@@ -166,7 +166,11 @@ def _save_local(pdf_bytes: bytes, institution_id, student_id, subject_id) -> str
         pdf_bytes = pdf_bytes.encode('utf-8')
     is_pdf = pdf_bytes.startswith(b'%PDF')
     ext = 'pdf' if is_pdf else 'html'
-    filename = f"{institution_id}_{student_id}_{subject_id}.{ext}"
+    from werkzeug.utils import secure_filename
+    safe_inst = secure_filename(str(institution_id or 'inst')) or 'inst'
+    safe_stu = secure_filename(str(student_id or 'student')) or 'student'
+    safe_sub = secure_filename(str(subject_id or 'subject')) or 'subject'
+    filename = f"{safe_inst}_{safe_stu}_{safe_sub}.{ext}"
     path = out_dir / filename
 
     if not is_pdf:
@@ -189,12 +193,13 @@ def _save_local(pdf_bytes: bytes, institution_id, student_id, subject_id) -> str
 
 def _fallback_html(student, subject, lab_entries, present_count, total_sessions) -> str:
     """Minimal HTML lab record when template is missing"""
-    name    = student.full_name if student else 'Unknown'
-    subj    = subject.name if subject else 'Unknown Subject'
+    import html as _html
+    name    = _html.escape(student.full_name if student and student.full_name else 'Unknown')
+    subj    = _html.escape(subject.name if subject and subject.name else 'Unknown Subject')
     rows    = ''.join(
-        f"<tr><td>{e['exp'].exp_number}</td><td>{e['exp'].title}</td>"
+        f"<tr><td>{_html.escape(str(e['exp'].exp_number))}</td><td>{_html.escape(str(e['exp'].title or ''))}</td>"
         f"<td>{'Submitted' if e['submission'] else 'Not submitted'}</td>"
-        f"<td>{e['grade'].final_grade if e['grade'] and e['grade'].final_grade is not None else '-'}</td></tr>"
+        f"<td>{_html.escape(str(e['grade'].final_grade)) if e['grade'] and e['grade'].final_grade is not None else '-'}</td></tr>"
         for e in lab_entries
     )
     return f"""<!DOCTYPE html><html><head><style>

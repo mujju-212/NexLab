@@ -30,8 +30,14 @@ _gdrive_cache = {'access_token': None, 'expires_at': 0}
 # ── local (always runs — fallback + default) ────────────────────────────────
 
 def _local_save(key: str, data: bytes) -> str:
+    if not key or '\x00' in key:
+        raise ValueError('invalid storage key')
     path = (UPLOAD_ROOT / key).resolve()
-    if not str(path).startswith(str(UPLOAD_ROOT)):
+    try:
+        inside = os.path.commonpath((str(UPLOAD_ROOT), str(path))) == str(UPLOAD_ROOT)
+    except ValueError:
+        inside = False
+    if not inside or path == UPLOAD_ROOT:
         raise ValueError('storage key escapes uploads root')
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
@@ -153,7 +159,7 @@ def store_bytes(key: str, data: bytes) -> dict:
         'backend': 'local' if not cloud else backend,
         'key': key,
         'local_path': local_path,
-        'url': (cloud or {}).get('url'),
+        'url': (cloud or {}).get('url') or f'/api/uploads/{key}',
         'cloud': cloud,
     }
 
