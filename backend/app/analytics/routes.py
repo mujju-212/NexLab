@@ -42,16 +42,17 @@ def _enforce_self_scope(target_student_id: str):
     the id, and the lookup itself (`User.query.get`) had no tenant filter, so a
     student from another institution resolved too.
     """
-    if g.role == 'student':
+    if g.role in ('student', 'platform_user'):
         if g.user_id != target_student_id:
-            return jsonify({'error': 'Access denied: students may only access their own analytics'}), 403
+            return jsonify({'error': 'Access denied: learners may only access their own analytics'}), 403
         return None
 
     student = User.query.get(target_student_id)
     if not student:
         return jsonify({'error': 'Student not found'}), 404
-    if student.institution_id and g.institution_id and student.institution_id != g.institution_id:
-        return jsonify({'error': 'Student is not part of this institution'}), 404
+    if g.role != 'platform_admin':
+        if not g.institution_id or student.institution_id != g.institution_id:
+            return jsonify({'error': 'Student is not part of this institution'}), 404
 
     if g.role == 'instructor':
         from app.models.academic import SectionSubject, SectionStudent
@@ -253,8 +254,13 @@ def cohort_leaderboard():
             scope_id = g.institution_id
         else:
             return jsonify({'error': 'Students may only view academic rankings within their institution'}), 403
-    elif scope_level == 'institution' and not scope_id:
-        scope_id = g.institution_id
+    elif g.role != 'platform_admin':
+        if scope_level == 'platform':
+            return jsonify({'error': 'Platform leaderboard requires platform admin permissions'}), 403
+        if scope_level == 'institution':
+            if scope_id and scope_id != g.institution_id:
+                return jsonify({'error': 'Access denied: rankings are limited to your institution'}), 403
+            scope_id = g.institution_id
 
     results = compute_rank_for_scope(
         scope_level=scope_level,
@@ -263,7 +269,13 @@ def cohort_leaderboard():
     )
 
     student_ids = [r['student_id'] for r in results if r.get('student_id')]
-    users_map = {u.id: u for u in User.query.filter(User.id.in_(student_ids)).all()} if student_ids else {}
+    if student_ids:
+        uq = User.query.filter(User.id.in_(student_ids))
+        if g.role != 'platform_admin':
+            uq = uq.filter(User.institution_id == g.institution_id) if g.institution_id else uq.filter(db.literal(False))
+        users_map = {u.id: u for u in uq.all()}
+    else:
+        users_map = {}
 
     current_user_entry = None
     for r in results:

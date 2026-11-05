@@ -40,9 +40,17 @@ platform_public_bp = Blueprint('platform_public', __name__)
 
 
 def _enforce_self_scope(target_student_id: str):
-    """Guards that student role users can strictly access only their own data."""
-    if g.role == 'student' and g.user_id != target_student_id:
-        return jsonify({'error': 'Access denied: students may only view their own analytics'}), 403
+    """Guards that student/platform_user only view their own data, and staff only view same-tenant students."""
+    if g.role == 'platform_admin':
+        return None
+    if g.role in ('student', 'platform_user') and g.user_id != target_student_id:
+        return jsonify({'error': 'Access denied: you may only view your own analytics'}), 403
+    if g.role in ('instructor', 'institution_admin') and g.user_id != target_student_id:
+        if not g.institution_id:
+            return jsonify({'error': 'Access denied: institution context required'}), 403
+        target = User.query.get(target_student_id)
+        if not target or target.institution_id != g.institution_id:
+            return jsonify({'error': 'Access denied: student not in your institution'}), 403
     return None
 
 
@@ -699,10 +707,13 @@ def platform_leaderboard():
     scope = request.args.get('scope', 'global')
     scope_id = request.args.get('scope_id')
     period = request.args.get('period', 'all_time')
-    limit = int(request.args.get('limit', 50))
+    try:
+        limit = max(1, min(100, int(request.args.get('limit', 50))))
+    except (TypeError, ValueError):
+        limit = 50
 
     if scope == 'institution':
-        if g.role == 'student':
+        if g.role != 'platform_admin':
             if not g.institution_id:
                 return jsonify({'error': 'Institution leaderboard is unavailable for this account'}), 403
             if scope_id and scope_id != g.institution_id:

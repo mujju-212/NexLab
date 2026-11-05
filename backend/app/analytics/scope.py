@@ -64,115 +64,171 @@ def resolve_scope_entities(
             if institution_id:
                 exp_q = exp_q.filter(Experiment.institution_id == institution_id)
             experiment_ids.update(row.id for row in exp_q.all())
-            sessions = LabSession.query.filter(LabSession.section_subject_id.in_(ss_ids)).all() if ss_ids else []
-            session_ids.update(row.id for row in sessions)
+            if ss_ids:
+                sess_q = LabSession.query.filter(LabSession.section_subject_id.in_(ss_ids))
+                if institution_id:
+                    sess_q = sess_q.filter(LabSession.institution_id == institution_id)
+                session_ids.update(row.id for row in sess_q.all())
 
     elif scope_level == 'experiment' and scope_id:
-        experiment_ids.add(scope_id)
-        exp = Experiment.query.get(scope_id)
-        if exp and exp.subject_id:
-            # All sections teaching this subject
-            sss = SectionSubject.query.filter_by(subject_id=exp.subject_id).all()
-            for s in sss:
+        exp_q = Experiment.query.filter_by(id=scope_id)
+        if institution_id:
+            exp_q = exp_q.filter_by(institution_id=institution_id)
+        exp = exp_q.first()
+        if exp:
+            experiment_ids.add(exp.id)
+            if exp.subject_id:
+                ss_q = SectionSubject.query.filter_by(subject_id=exp.subject_id)
+                if institution_id:
+                    ss_q = ss_q.filter_by(institution_id=institution_id)
+                for s in ss_q.all():
+                    ss_ids.add(s.id)
+                    section_ids.add(s.section_id)
+                if section_ids:
+                    stud_rows = SectionStudent.query.filter(SectionStudent.section_id.in_(list(section_ids))).all()
+                    for sr in stud_rows:
+                        student_ids.add(sr.student_id)
+                sess_q = LabSession.query.filter(LabSession.experiment_id == exp.id)
+                if institution_id:
+                    sess_q = sess_q.filter(LabSession.institution_id == institution_id)
+                for sr in sess_q.all():
+                    session_ids.add(sr.id)
+
+    elif scope_level == 'subject' and scope_id:
+        actual_subj_id = scope_id
+        ss_match_q = SectionSubject.query.filter_by(id=scope_id)
+        if institution_id:
+            ss_match_q = ss_match_q.filter_by(institution_id=institution_id)
+        ss_match = ss_match_q.first()
+        if ss_match:
+            actual_subj_id = ss_match.subject_id
+            ss_ids.add(ss_match.id)
+            section_ids.add(ss_match.section_id)
+        elif institution_id:
+            subj = Subject.query.filter_by(id=actual_subj_id, institution_id=institution_id).first()
+            if not subj:
+                actual_subj_id = None
+
+        if actual_subj_id:
+            exp_q = Experiment.query.filter_by(subject_id=actual_subj_id)
+            if institution_id:
+                exp_q = exp_q.filter_by(institution_id=institution_id)
+            for e in exp_q.all():
+                experiment_ids.add(e.id)
+            ss_q = SectionSubject.query.filter_by(subject_id=actual_subj_id)
+            if institution_id:
+                ss_q = ss_q.filter_by(institution_id=institution_id)
+            for s in ss_q.all():
                 ss_ids.add(s.id)
                 section_ids.add(s.section_id)
             if section_ids:
                 stud_rows = SectionStudent.query.filter(SectionStudent.section_id.in_(list(section_ids))).all()
                 for sr in stud_rows:
                     student_ids.add(sr.student_id)
-            sess_rows = LabSession.query.filter(LabSession.experiment_id == scope_id).all()
-            for sr in sess_rows:
-                session_ids.add(sr.id)
-
-    elif scope_level == 'subject' and scope_id:
-        actual_subj_id = scope_id
-        ss_match = SectionSubject.query.get(scope_id)
-        if ss_match:
-            actual_subj_id = ss_match.subject_id
-            ss_ids.add(ss_match.id)
-            section_ids.add(ss_match.section_id)
-
-        exps = Experiment.query.filter_by(subject_id=actual_subj_id).all()
-        for e in exps:
-            experiment_ids.add(e.id)
-        sss = SectionSubject.query.filter_by(subject_id=actual_subj_id).all()
-        for s in sss:
-            ss_ids.add(s.id)
-            section_ids.add(s.section_id)
-        if section_ids:
-            stud_rows = SectionStudent.query.filter(SectionStudent.section_id.in_(list(section_ids))).all()
-            for sr in stud_rows:
-                student_ids.add(sr.student_id)
-        if ss_ids:
-            sess_rows = LabSession.query.filter(LabSession.section_subject_id.in_(list(ss_ids))).all()
-            for sr in sess_rows:
-                session_ids.add(sr.id)
+            if ss_ids:
+                sess_q = LabSession.query.filter(LabSession.section_subject_id.in_(list(ss_ids)))
+                if institution_id:
+                    sess_q = sess_q.filter(LabSession.institution_id == institution_id)
+                for sr in sess_q.all():
+                    session_ids.add(sr.id)
 
     elif scope_level in ('section', 'section_subject') and scope_id:
         actual_section_id = scope_id
-        # If scope_id is a section_subject_id, resolve to actual section_id
-        ss_match = SectionSubject.query.filter_by(id=scope_id).first()
+        ss_match_q = SectionSubject.query.filter_by(id=scope_id)
+        if institution_id:
+            ss_match_q = ss_match_q.filter_by(institution_id=institution_id)
+        ss_match = ss_match_q.first()
         if ss_match:
             actual_section_id = ss_match.section_id
             ss_ids.add(ss_match.id)
-            sub_exps = Experiment.query.filter_by(subject_id=ss_match.subject_id).all()
-            for e in sub_exps:
+            sub_exp_q = Experiment.query.filter_by(subject_id=ss_match.subject_id)
+            if institution_id:
+                sub_exp_q = sub_exp_q.filter_by(institution_id=institution_id)
+            for e in sub_exp_q.all():
                 experiment_ids.add(e.id)
 
-        section_ids.add(actual_section_id)
-        stud_rows = SectionStudent.query.filter_by(section_id=actual_section_id).all()
-        for sr in stud_rows:
-            student_ids.add(sr.student_id)
-        sss = SectionSubject.query.filter_by(section_id=actual_section_id).all()
-        for s in sss:
-            ss_ids.add(s.id)
-            # Find subject experiments
-            sub_exps = Experiment.query.filter_by(subject_id=s.subject_id).all()
-            for e in sub_exps:
-                experiment_ids.add(e.id)
-        if ss_ids:
-            sess_rows = LabSession.query.filter(LabSession.section_subject_id.in_(list(ss_ids))).all()
-            for sr in sess_rows:
-                session_ids.add(sr.id)
+        sec_q = Section.query.filter_by(id=actual_section_id)
+        if institution_id:
+            sec_q = sec_q.filter_by(institution_id=institution_id)
+        if sec_q.first():
+            section_ids.add(actual_section_id)
+            stud_rows = SectionStudent.query.filter_by(section_id=actual_section_id).all()
+            for sr in stud_rows:
+                student_ids.add(sr.student_id)
+            ss_q = SectionSubject.query.filter_by(section_id=actual_section_id)
+            if institution_id:
+                ss_q = ss_q.filter_by(institution_id=institution_id)
+            for s in ss_q.all():
+                ss_ids.add(s.id)
+                sub_exp_q = Experiment.query.filter_by(subject_id=s.subject_id)
+                if institution_id:
+                    sub_exp_q = sub_exp_q.filter_by(institution_id=institution_id)
+                for e in sub_exp_q.all():
+                    experiment_ids.add(e.id)
+            if ss_ids:
+                sess_q = LabSession.query.filter(LabSession.section_subject_id.in_(list(ss_ids)))
+                if institution_id:
+                    sess_q = sess_q.filter(LabSession.institution_id == institution_id)
+                for sr in sess_q.all():
+                    session_ids.add(sr.id)
 
     elif scope_level in ('year', 'batch') and scope_id:
-        # scope_id can be year_id or batch_id
-        batches = Batch.query.filter((Batch.id == scope_id) | (Batch.year_id == scope_id)).all()
+        batch_q = Batch.query.filter((Batch.id == scope_id) | (Batch.year_id == scope_id))
+        if institution_id:
+            batch_q = batch_q.filter(Batch.institution_id == institution_id)
+        batches = batch_q.all()
         b_ids = [b.id for b in batches]
-        if not b_ids:
+        if not b_ids and not institution_id:
             b_ids = [scope_id]
-        secs = Section.query.filter(Section.batch_id.in_(b_ids)).all()
-        for s in secs:
-            section_ids.add(s.id)
+        if b_ids:
+            sec_q = Section.query.filter(Section.batch_id.in_(b_ids))
+            if institution_id:
+                sec_q = sec_q.filter(Section.institution_id == institution_id)
+            for s in sec_q.all():
+                section_ids.add(s.id)
         if section_ids:
             stud_rows = SectionStudent.query.filter(SectionStudent.section_id.in_(list(section_ids))).all()
             for sr in stud_rows:
                 student_ids.add(sr.student_id)
-            sss = SectionSubject.query.filter(SectionSubject.section_id.in_(list(section_ids))).all()
-            for s in sss:
+            ss_q = SectionSubject.query.filter(SectionSubject.section_id.in_(list(section_ids)))
+            if institution_id:
+                ss_q = ss_q.filter(SectionSubject.institution_id == institution_id)
+            for s in ss_q.all():
                 ss_ids.add(s.id)
             if ss_ids:
-                sess_rows = LabSession.query.filter(LabSession.section_subject_id.in_(list(ss_ids))).all()
-                for sr in sess_rows:
+                sess_q = LabSession.query.filter(LabSession.section_subject_id.in_(list(ss_ids)))
+                if institution_id:
+                    sess_q = sess_q.filter(LabSession.institution_id == institution_id)
+                for sr in sess_q.all():
                     session_ids.add(sr.id)
 
     elif scope_level == 'department' and scope_id:
-        users = User.query.filter_by(department_id=scope_id, role='student', is_active=True).all()
-        for u in users:
+        user_q = User.query.filter_by(department_id=scope_id, role='student', is_active=True)
+        if institution_id:
+            user_q = user_q.filter_by(institution_id=institution_id)
+        for u in user_q.all():
             student_ids.add(u.id)
-        subs = Subject.query.filter_by(department_id=scope_id).all()
-        sub_ids = [sub.id for sub in subs]
+        sub_q = Subject.query.filter_by(department_id=scope_id)
+        if institution_id:
+            sub_q = sub_q.filter_by(institution_id=institution_id)
+        sub_ids = [sub.id for sub in sub_q.all()]
         if sub_ids:
-            exps = Experiment.query.filter(Experiment.subject_id.in_(sub_ids)).all()
-            for e in exps:
+            exp_q = Experiment.query.filter(Experiment.subject_id.in_(sub_ids))
+            if institution_id:
+                exp_q = exp_q.filter(Experiment.institution_id == institution_id)
+            for e in exp_q.all():
                 experiment_ids.add(e.id)
-            sss = SectionSubject.query.filter(SectionSubject.subject_id.in_(sub_ids)).all()
-            for s in sss:
+            ss_q = SectionSubject.query.filter(SectionSubject.subject_id.in_(sub_ids))
+            if institution_id:
+                ss_q = ss_q.filter(SectionSubject.institution_id == institution_id)
+            for s in ss_q.all():
                 ss_ids.add(s.id)
                 section_ids.add(s.section_id)
             if ss_ids:
-                sess_rows = LabSession.query.filter(LabSession.section_subject_id.in_(list(ss_ids))).all()
-                for sr in sess_rows:
+                sess_q = LabSession.query.filter(LabSession.section_subject_id.in_(list(ss_ids)))
+                if institution_id:
+                    sess_q = sess_q.filter(LabSession.institution_id == institution_id)
+                for sr in sess_q.all():
                     session_ids.add(sr.id)
 
     elif scope_level == 'institution':
