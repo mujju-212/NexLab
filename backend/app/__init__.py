@@ -1,6 +1,6 @@
 import os
 import warnings
-from flask import Flask
+from flask import Flask, request
 from dotenv import load_dotenv
 
 # Suppress eventlet deprecation noise
@@ -54,19 +54,29 @@ def create_app(config_name=None):
 
     migrate.init_app(app, db)
     jwt.init_app(app)
+    if config_name == 'production' and not app.testing:
+        from app.config import ProductionConfig
+        ProductionConfig.validate()
+
+    allowed_origins = app.config.get('CORS_ORIGINS', [app.config.get('FRONTEND_URL', 'http://localhost:3000')])
     cors.init_app(app, resources={
         r"/api/*": {
-            "origins": "*",
+            "origins": allowed_origins,
             "allow_headers": ["Content-Type", "Authorization", "X-Requested-With", "Accept"],
-            "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"]
+            "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
+            "supports_credentials": True,
         }
     })
 
     @app.after_request
     def add_cors_headers(response):
-        response.headers['Access-Control-Allow-Origin'] = '*'
-        response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, X-Requested-With, Accept'
-        response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, OPTIONS, PATCH'
+        origin = request.headers.get('Origin')
+        if origin and origin in allowed_origins:
+            response.headers['Access-Control-Allow-Origin'] = origin
+            response.headers['Access-Control-Allow-Credentials'] = 'true'
+            response.headers['Vary'] = 'Origin'
+            response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, X-Requested-With, Accept'
+            response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, OPTIONS, PATCH'
         return response
 
     # async_mode: 'threading' pairs with waitress (local dev on Windows/Linux);
@@ -75,12 +85,31 @@ def create_app(config_name=None):
     # Redis message-broker so multi-worker fan-out keeps working
     # (single-worker setups don't need it).
     sio_kwargs = {
-        'cors_allowed_origins': '*',
+        'cors_allowed_origins': allowed_origins,
         'async_mode': os.environ.get('SOCKETIO_ASYNC_MODE', 'threading'),
     }
     if app.config.get('USE_REDIS'):
-        sio_kwargs['client_manager'] = app.config['REDIS_URL']
+        sio_kwargs['message_queue'] = app.config['REDIS_URL']
     socketio.init_app(app, **sio_kwargs)
+
+    @app.route('/api/uploads/<path:key>', methods=['GET'])
+    def serve_local_upload(key):
+        from flask import send_from_directory, abort
+        from app.services.storage import UPLOAD_ROOT
+        if not key or '\x00' in key:
+            abort(400)
+        resolved = (UPLOAD_ROOT / key).resolve()
+        try:
+            inside = os.path.commonpath((str(UPLOAD_ROOT), str(resolved))) == str(UPLOAD_ROOT)
+        except ValueError:
+            inside = False
+        if not inside or not resolved.is_file():
+            abort(404)
+        ext = resolved.suffix.lower().lstrip('.')
+        as_attach = ext not in {'png', 'jpg', 'jpeg', 'gif', 'webp'}
+        resp = send_from_directory(str(resolved.parent), resolved.name, as_attachment=as_attach)
+        resp.headers['X-Content-Type-Options'] = 'nosniff'
+        return resp
     limiter.init_app(app)
 
     # ── Register blueprints ───────────────────────────────────────────────

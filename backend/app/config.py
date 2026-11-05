@@ -48,6 +48,13 @@ class Config:
 
     # ── CORS ──────────────────────────────────────────────────────────────
     FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:3000')
+    _raw_cors = os.environ.get('CORS_ORIGINS', '')
+    CORS_ORIGINS = [o.strip() for o in _raw_cors.split(',') if o.strip()] or list(dict.fromkeys([
+        FRONTEND_URL,
+        'http://localhost:3000',
+        'http://127.0.0.1:3000',
+    ]))
+    ALLOW_DEMO_PASSWORDS = os.environ.get('ALLOW_DEMO_PASSWORDS', 'false').lower() == 'true'
 
     # ── Groq API ──────────────────────────────────────────────────────────
     GROQ_API_KEY = os.environ.get('GROQ_API_KEY', '')
@@ -116,10 +123,14 @@ class Config:
 
 class DevelopmentConfig(Config):
     DEBUG = True
+    ALLOW_DEMO_PASSWORDS = os.environ.get('ALLOW_DEMO_PASSWORDS', 'true').lower() == 'true'
 
 
 class ProductionConfig(Config):
     DEBUG = False
+    ALLOW_DEMO_PASSWORDS = False
+    _prod_cors = os.environ.get('CORS_ORIGINS', '')
+    CORS_ORIGINS = [o.strip() for o in _prod_cors.split(',') if o.strip()] or [Config.FRONTEND_URL]
     SQLALCHEMY_ENGINE_OPTIONS = {
         'pool_size': 20,
         'max_overflow': 30,
@@ -127,6 +138,16 @@ class ProductionConfig(Config):
         'pool_pre_ping': True,
         'pool_timeout': 20,
     }
+
+    @classmethod
+    def validate(cls):
+        weak = {'', 'dev-secret-change-in-prod', 'jwt-secret-change-in-prod', 'change-me'}
+        sk = cls.SECRET_KEY or ''
+        jsk = cls.JWT_SECRET_KEY or ''
+        if sk in weak or len(sk) < 32:
+            raise RuntimeError('ProductionConfig requires a strong SECRET_KEY (>= 32 chars).')
+        if jsk in weak or len(jsk) < 32:
+            raise RuntimeError('ProductionConfig requires a strong JWT_SECRET_KEY (>= 32 chars).')
 
 
 class TestingConfig(Config):

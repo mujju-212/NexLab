@@ -83,12 +83,30 @@ def _is_force_logged_out(claims: dict) -> bool:
             row[3] is None or row[3] > datetime.utcnow())
         user_active = bool(row[4])
         institution_id = row[5]
+        if len(_FORCE_LOGOUT_CACHE) > 2000:
+            expired_keys = [k for k, v in _FORCE_LOGOUT_CACHE.items() if v[0] <= now_mono]
+            for k in expired_keys:
+                _FORCE_LOGOUT_CACHE.pop(k, None)
+            if len(_FORCE_LOGOUT_CACHE) > 2000:
+                _FORCE_LOGOUT_CACHE.clear()
         _FORCE_LOGOUT_CACHE[uid] = (
             now_mono + 30.0, force_dt, True, suspended, user_active, institution_id)
         user_exists = True
 
     if not user_exists or not user_active or suspended:
         return True
+
+    imp = claims.get('imp')
+    if imp:
+        from app.models.governance import ImpersonationSession
+        sid = imp.get('sid') if isinstance(imp, dict) else None
+        if not sid:
+            return True
+        imp_row = db.session.query(
+            ImpersonationSession.ended_at, ImpersonationSession.revoked
+        ).filter_by(id=sid).first()
+        if not imp_row or imp_row[0] is not None or imp_row[1]:
+            return True
 
     if institution_id:
         from app.models.institution import Institution
@@ -196,6 +214,9 @@ def require_institution(f):
             return blocked
         if not claims.get('institution_id'):
             return jsonify({'error': 'Institution context required'}), 403
+        blocked = _impersonation_write_block(claims)
+        if blocked:
+            return blocked
         g.user_id        = claims['sub']
         g.institution_id = claims['institution_id']
         g.role           = claims.get('role')
