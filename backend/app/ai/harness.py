@@ -144,15 +144,16 @@ def vector_search_scoped_documents(institution_id, user_id, role, query, doc_id=
         return []
 
     q = InstitutionDocument.query
+    if role != 'platform_admin':
+        if institution_id:
+            q = q.filter(or_(
+                InstitutionDocument.institution_id == institution_id,
+                InstitutionDocument.uploaded_by == user_id,
+            ))
+        else:
+            q = q.filter(InstitutionDocument.uploaded_by == user_id)
     if doc_id:
         q = q.filter(InstitutionDocument.id == doc_id)
-    elif institution_id:
-        q = q.filter(or_(
-            InstitutionDocument.institution_id == institution_id,
-            InstitutionDocument.uploaded_by == user_id,
-        ))
-    else:
-        q = q.filter(InstitutionDocument.uploaded_by == user_id)
     docs = q.all()
     if not docs:
         return []
@@ -206,15 +207,16 @@ def search_scoped_documents(institution_id: str, user_id: str, role: str,
         return []
 
     q = InstitutionDocument.query
+    if role != 'platform_admin':
+        if institution_id:
+            q = q.filter(or_(
+                InstitutionDocument.institution_id == institution_id,
+                InstitutionDocument.uploaded_by == user_id,
+            ))
+        else:
+            q = q.filter(InstitutionDocument.uploaded_by == user_id)
     if doc_id:
         q = q.filter(InstitutionDocument.id == doc_id)
-    elif institution_id:
-        q = q.filter(or_(
-            InstitutionDocument.institution_id == institution_id,
-            InstitutionDocument.uploaded_by == user_id,
-        ))
-    else:
-        q = q.filter(InstitutionDocument.uploaded_by == user_id)
 
     docs = q.all()
     if not docs:

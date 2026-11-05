@@ -331,6 +331,10 @@ def finish_viva(viva_session_id):
     Called by instructor after all questions are evaluated.
     """
     viva = VivaSession.query.filter_by(id=viva_session_id).first_or_404()
+    from app.models.experiment import Experiment as _ExpModel
+    _exp = _ExpModel.query.get(viva.experiment_id)
+    if g.role != 'platform_admin' and (not _exp or not g.institution_id or _exp.institution_id != g.institution_id):
+        return jsonify({'error': 'Viva session not found'}), 404
 
     if viva.status == 'completed':
         return jsonify({'error': 'Viva already completed'}), 400
@@ -380,6 +384,14 @@ def finish_viva(viva_session_id):
 def get_viva_session(viva_session_id):
     """Get full viva session record with all answers and scores."""
     viva    = VivaSession.query.filter_by(id=viva_session_id).first_or_404()
+    if g.role in ('student', 'platform_user'):
+        if viva.student_id != g.user_id:
+            return jsonify({'error': 'Access denied'}), 403
+    elif g.role != 'platform_admin':
+        from app.models.experiment import Experiment as _ExpModel
+        _exp = _ExpModel.query.get(viva.experiment_id)
+        if not _exp or not g.institution_id or _exp.institution_id != g.institution_id:
+            return jsonify({'error': 'Viva session not found'}), 404
     answers = VivaAnswer.query.filter_by(
         viva_session_id=viva_session_id
     ).order_by(VivaAnswer.question_index).all()
@@ -1251,7 +1263,13 @@ def execute_chat_action():
         )
 
         if message_id:
-            msg = AdminChatMessage.query.filter_by(id=message_id).first()
+            from app.models.admin_copilot import AdminChatSession
+            mq = AdminChatMessage.query.join(
+                AdminChatSession, AdminChatMessage.session_id == AdminChatSession.id
+            ).filter(AdminChatMessage.id == message_id)
+            if g.role != 'platform_admin':
+                mq = mq.filter(AdminChatSession.user_id == g.user_id)
+            msg = mq.first()
             if msg:
                 msg.pending_action = None
                 db.session.commit()
@@ -1330,8 +1348,34 @@ def upload_document():
         current_app.logger.warning("[harness.rag] parsing error for %s: %s", orig_filename, exc)
         return jsonify({'error': f'Failed to parse document: {str(exc)}'}), 400
 
-    scope_type = request.form.get('scope_type') or ('institution' if g.role == 'institution_admin' else 'user')
-    scope_id = request.form.get('scope_id') or (g.institution_id if scope_type == 'institution' else g.user_id)
+    raw_scope_type = (request.form.get('scope_type') or '').strip()
+    scope_type = raw_scope_type or ('institution' if g.role == 'institution_admin' else 'user')
+    if scope_type not in ('institution', 'course', 'section', 'user'):
+        return jsonify({'error': 'Invalid scope_type'}), 400
+    raw_scope_id = (request.form.get('scope_id') or '').strip() or None
+    if scope_type == 'user':
+        scope_id = g.user_id
+    elif scope_type == 'institution':
+        if g.role not in ('institution_admin', 'platform_admin'):
+            return jsonify({'error': 'Institution scope requires admin privileges'}), 403
+        if g.role != 'platform_admin':
+            if raw_scope_id and raw_scope_id != g.institution_id:
+                return jsonify({'error': 'Cannot upload documents into another institution'}), 403
+            scope_id = g.institution_id
+        else:
+            scope_id = raw_scope_id or g.institution_id
+    elif scope_type == 'course':
+        from app.models.subject import Subject as _SubjModel
+        subj = _SubjModel.query.get(raw_scope_id) if raw_scope_id else None
+        if not subj or (g.role != 'platform_admin' and subj.institution_id != g.institution_id):
+            return jsonify({'error': 'Invalid course scope'}), 403
+        scope_id = subj.id
+    else:  # section
+        from app.models.academic import Section as _SecModel
+        sec = _SecModel.query.get(raw_scope_id) if raw_scope_id else None
+        if not sec or (g.role != 'platform_admin' and sec.institution_id != g.institution_id):
+            return jsonify({'error': 'Invalid section scope'}), 403
+        scope_id = sec.id
 
     doc = InstitutionDocument(
         id=file_id,
@@ -1435,7 +1479,14 @@ def download_generated_document(doc_id):
     doc = AIGeneratedDocument.query.filter_by(id=doc_id).first()
     if not doc:
         return jsonify({'error': 'Generated document not found'}), 404
-    if doc.user_id != g.user_id and g.role not in ('institution_admin', 'admin'):
+    is_owner = (doc.user_id == g.user_id)
+    is_platform = g.role in ('platform_admin', 'admin')
+    is_same_tenant_admin = (
+        g.role == 'institution_admin'
+        and bool(g.institution_id)
+        and doc.institution_id == g.institution_id
+    )
+    if not (is_owner or is_platform or is_same_tenant_admin):
         return jsonify({'error': 'Access denied'}), 403
 
     mime_map = {

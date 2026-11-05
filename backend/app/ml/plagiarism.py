@@ -120,6 +120,15 @@ def check_session_plagiarism(session_id: str, experiment_id: str,
 
     threshold = current_app.config.get('PLAGIARISM_THRESHOLD', 0.80)
 
+    from app.models.session import LabSession
+    from app.models.experiment import Experiment
+    if not institution_id:
+        return []
+    sess = LabSession.query.filter_by(id=session_id, institution_id=institution_id).first()
+    exp = Experiment.query.filter_by(id=experiment_id, institution_id=institution_id).first()
+    if not sess or not exp:
+        return []
+
     submissions = CodeAttempt.query.filter_by(
         session_id=session_id,
         experiment_id=experiment_id,

@@ -107,6 +107,12 @@ def focus_score():
     return jsonify({'focus_score': score, 'alerts': alerts}), 200
 
 
+def _require_tenant_match(entity_institution_id) -> bool:
+    if g.role == 'platform_admin':
+        return True
+    return bool(g.institution_id and entity_institution_id == g.institution_id)
+
+
 @ml_bp.route('/session-focus/<session_id>', methods=['GET'])
 @require_role('instructor', 'institution_admin', 'platform_admin')
 def session_focus(session_id):
@@ -114,6 +120,10 @@ def session_focus(session_id):
     Get all focus score records for a session.
     Instructor uses this to build timeline charts.
     """
+    from app.models.session import LabSession
+    sess = LabSession.query.get_or_404(session_id)
+    if not _require_tenant_match(sess.institution_id):
+        return jsonify({'error': 'Session not found'}), 404
     student_id = request.args.get('student_id')
     query = FocusScore.query.filter_by(session_id=session_id)
     if student_id:
@@ -167,8 +177,13 @@ def mastery_map(student_id):
     Get concept mastery map for a student.
     Students can only view their own. Instructors can view any.
     """
-    if g.role == 'student' and g.user_id != student_id:
+    if g.role in ('student', 'platform_user') and g.user_id != student_id:
         return jsonify({'error': 'Forbidden'}), 403
+    if g.user_id != student_id and g.role != 'platform_admin':
+        from app.models.user import User
+        student = User.query.get_or_404(student_id)
+        if not _require_tenant_match(student.institution_id):
+            return jsonify({'error': 'Student not found'}), 404
     mastery = get_mastery_map(student_id)
     weak    = get_weak_concepts(student_id)
     return jsonify({'mastery_map': mastery, 'weak_concepts': weak}), 200
@@ -193,11 +208,20 @@ def compute_rank():
     Called by background job after each session ends.
     Can also be triggered manually by instructor.
     """
-    data = request.get_json()
+    from app.models.academic import SectionSubject
+    from app.models.user import User
+    data = request.get_json(silent=True) or {}
+    student_id = data.get('student_id')
+    section_subject_id = data.get('section_subject_id')
+    ss = SectionSubject.query.get_or_404(section_subject_id)
+    student = User.query.get_or_404(student_id)
+    if not _require_tenant_match(ss.institution_id) or not _require_tenant_match(student.institution_id):
+        return jsonify({'error': 'Resource not found'}), 404
+    eff_inst = ss.institution_id if (g.role == 'platform_admin' and not g.institution_id) else g.institution_id
     score = compute_holistic_rank(
-        student_id=data.get('student_id'),
-        section_subject_id=data.get('section_subject_id'),
-        institution_id=g.institution_id
+        student_id=student_id,
+        section_subject_id=section_subject_id,
+        institution_id=eff_inst
     )
     return jsonify({'rank_score': score}), 200
 
@@ -210,10 +234,13 @@ def compute_rank_batch():
     Called by background job after session ends.
     """
     from app.models.academic import SectionStudent, SectionSubject
-    data              = request.get_json()
+    data              = request.get_json(silent=True) or {}
     section_subject_id = data.get('section_subject_id')
 
     ss = SectionSubject.query.get_or_404(section_subject_id)
+    if not _require_tenant_match(ss.institution_id):
+        return jsonify({'error': 'Section subject not found'}), 404
+    eff_inst = ss.institution_id if (g.role == 'platform_admin' and not g.institution_id) else g.institution_id
     enrollments = SectionStudent.query.filter_by(section_id=ss.section_id).all()
 
     results = {}
@@ -222,7 +249,7 @@ def compute_rank_batch():
             score = compute_holistic_rank(
                 student_id=enrollment.student_id,
                 section_subject_id=section_subject_id,
-                institution_id=g.institution_id
+                institution_id=eff_inst
             )
             results[enrollment.student_id] = score
         except Exception as e:
@@ -241,11 +268,20 @@ def plagiarism_check():
     on all final submissions for a session+experiment.
     Flags pairs above 80% similarity.
     """
-    data = request.get_json()
+    from app.models.session import LabSession
+    from app.models.experiment import Experiment
+    data = request.get_json(silent=True) or {}
+    session_id = data.get('session_id')
+    experiment_id = data.get('experiment_id')
+    sess = LabSession.query.get_or_404(session_id)
+    exp = Experiment.query.get_or_404(experiment_id)
+    if not _require_tenant_match(sess.institution_id) or not _require_tenant_match(exp.institution_id):
+        return jsonify({'error': 'Resource not found'}), 404
+    eff_inst = sess.institution_id if (g.role == 'platform_admin' and not g.institution_id) else g.institution_id
     flags = check_session_plagiarism(
-        session_id=data.get('session_id'),
-        experiment_id=data.get('experiment_id'),
-        institution_id=g.institution_id
+        session_id=session_id,
+        experiment_id=experiment_id,
+        institution_id=eff_inst
     )
     return jsonify({'flagged_pairs': flags, 'count': len(flags)}), 200
 
