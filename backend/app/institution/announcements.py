@@ -212,7 +212,7 @@ def create_announcement():
 
     title = (data.get('title') or '').strip()
     message = (data.get('message') or '').strip()
-    status = data.get('status', 'sent')  # 'sent' | 'scheduled' | 'draft'
+    status = data.get('status') or getattr(g, '_announcement_default_status', 'sent')  # 'sent' | 'scheduled' | 'draft'
     priority = data.get('priority', 'normal')  # 'normal' | 'important' | 'urgent'
     category = data.get('category', 'general')  # 'general' | 'cancellation' | 'schedule' | 'exam' | 'event'
     target = data.get('target', 'all')  # 'all' | 'students' | 'instructors' | 'custom'
@@ -569,6 +569,7 @@ def cancel_scheduled_announcement(announcement_id):
     Cancel/delete a scheduled announcement.
     """
     iid = g.institution_id
+    ann = Announcement.query.filter_by(id=announcement_id, institution_id=iid, status='scheduled').first_or_404()
     title = ann.title
     db.session.delete(ann)
     db.session.commit()
@@ -589,12 +590,27 @@ def upload_announcement_file():
     if file.filename == '':
         return jsonify({'error': 'No file selected'}), 400
 
-    filename = secure_filename(file.filename)
+    ALLOWED_ANN_EXTS = {'pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'doc', 'docx', 'txt', 'csv', 'xlsx'}
+    MAX_ANN_BYTES = 10 * 1024 * 1024
+    raw_name = file.filename or ''
+    ext = raw_name.rsplit('.', 1)[-1].lower() if '.' in raw_name else ''
+    if ext not in ALLOWED_ANN_EXTS:
+        return jsonify({'error': f'Unsupported file type ".{ext}". Allowed: {", ".join(sorted(ALLOWED_ANN_EXTS))}'}), 400
+
+    filename = secure_filename(raw_name) or f"attachment.{ext}"
+    if '.' not in filename:
+        filename = f"{filename}.{ext}"
+
+    blob = file.stream.read(MAX_ANN_BYTES + 1)
+    if len(blob) > MAX_ANN_BYTES:
+        return jsonify({'error': 'File exceeds 10 MB maximum size'}), 413
+
     unique_name = f"{uuid.uuid4().hex[:8]}_{filename}"
     filepath = os.path.join(UPLOAD_FOLDER, unique_name)
-    file.save(filepath)
+    with open(filepath, 'wb') as out_f:
+        out_f.write(blob)
 
-    file_size_bytes = os.path.getsize(filepath)
+    file_size_bytes = len(blob)
     if file_size_bytes < 1024 * 1024:
         size_label = f"{round(file_size_bytes / 1024, 1)} KB"
     else:
@@ -618,7 +634,9 @@ def send_targeted_announcement_compat():
 @require_role('institution_admin')
 def schedule_announcement_compat():
     """Compatibility alias for scheduling an announcement."""
-    data = request.get_json() or {}
-    data['status'] = 'scheduled'
-    return create_announcement()
+    g._announcement_default_status = 'scheduled'
+    try:
+        return create_announcement()
+    finally:
+        g._announcement_default_status = None
 

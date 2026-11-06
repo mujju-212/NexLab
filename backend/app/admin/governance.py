@@ -217,6 +217,9 @@ def _decide_user_change(change_id, decision):
                f'Rejected request {change.id} for {target.email}. Note: {note.strip() or "none"}',
                'user', target.id, severity='high')
     db.session.commit()
+    if decision == 'approved':
+        from app.auth.utils import invalidate_force_logout_cache
+        invalidate_force_logout_cache(target.id)
     return jsonify({'request': _change_request_payload(change), 'message': f'Request {decision}.'}), 200
 
 
@@ -287,7 +290,10 @@ def end_impersonation():
     claims = get_jwt()
     imp = claims.get('imp')
     if imp:
-        sess = ImpersonationSession.query.get(imp.get('sid'))
+        imp_sid = imp.get('sid') if isinstance(imp, dict) else None
+        if not imp_sid:
+            return jsonify({'error': 'Invalid impersonation session.'}), 400
+        sess = ImpersonationSession.query.get(imp_sid)
         if not sess or sess.ended_at or sess.revoked:
             return jsonify({'ended': True, 'already': True}), 200
         sess.ended_at = datetime.utcnow()
@@ -300,11 +306,13 @@ def end_impersonation():
     # admin path: end by session_id
     if claims.get('role') != 'platform_admin':
         return jsonify({'error': 'Insufficient permissions'}), 403
-    sid = (request.get_json() or {}).get('session_id')
+    sid = (request.get_json(silent=True) or {}).get('session_id')
     sess = ImpersonationSession.query.get(sid) if sid else ImpersonationSession.query.filter_by(
         admin_id=g.user_id, ended_at=None, revoked=False).first()
     if not sess:
         return jsonify({'error': 'No active impersonation session.'}), 404
+    if sess.admin_id != g.user_id:
+        return jsonify({'error': "Cannot end another administrator's impersonation session."}), 403
     sess.ended_at = datetime.utcnow()
     _audit('admin.user.impersonate_end',
            f'Impersonation session {sess.id[:8]} ended by admin', 'user', sess.target_id,
