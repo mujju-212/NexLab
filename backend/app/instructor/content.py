@@ -212,10 +212,24 @@ def add_content_module(exp_id):
     return jsonify(payload), 201
 
 
+def _require_experiment_access(exp_id):
+    """Verify experiment belongs to caller's institution (and instructor owns it when instructor)."""
+    exp = Experiment.query.filter_by(id=exp_id, institution_id=g.institution_id).first_or_404()
+    if g.role == 'instructor' and exp.instructor_id and exp.instructor_id != g.user_id:
+        from app.models.academic import SectionSubject
+        assigned = SectionSubject.query.filter_by(subject_id=exp.subject_id, instructor_id=g.user_id).first()
+        if not assigned:
+            return None, (jsonify({'error': 'Access denied: not assigned to this experiment'}), 403)
+    return exp, None
+
+
 @content_bp.route('/experiments/<exp_id>/content/<module_id>', methods=['PATCH'])
 @require_role('instructor', 'institution_admin')
 def update_content_module(exp_id, module_id):
     """Update title, content_data, min_watch_pct, or page_id of a module."""
+    _, err = _require_experiment_access(exp_id)
+    if err:
+        return err
     module = ContentModule.query.filter_by(
         id=module_id, experiment_id=exp_id
     ).first_or_404()
@@ -243,6 +257,9 @@ def update_content_module(exp_id, module_id):
 @require_role('instructor', 'institution_admin')
 def delete_content_module(exp_id, module_id):
     """Delete a content module (cascades quiz questions)."""
+    _, err = _require_experiment_access(exp_id)
+    if err:
+        return err
     module = ContentModule.query.filter_by(
         id=module_id, experiment_id=exp_id
     ).first_or_404()
@@ -264,6 +281,9 @@ def reorder_content(exp_id):
     The list is processed sequentially: display_order gets 1, 2, 3, …
     and page_id stays with each module.
     """
+    _, err = _require_experiment_access(exp_id)
+    if err:
+        return err
     data = request.get_json() or {}
     order = data.get('order', [])
     if not order:
@@ -344,6 +364,9 @@ def add_page(exp_id):
 @require_role('instructor', 'institution_admin')
 def update_page(exp_id, page_id):
     """Update a page's title, display_order, or scheduling (release_at / is_live)."""
+    _, err = _require_experiment_access(exp_id)
+    if err:
+        return err
     page = ContentPage.query.filter_by(id=page_id, experiment_id=exp_id).first_or_404()
 
     data = request.get_json() or {}
@@ -376,6 +399,9 @@ def update_page(exp_id, page_id):
 @require_role('instructor', 'institution_admin')
 def delete_page(exp_id, page_id):
     """Delete a page. Blocks on that page get page_id set to NULL (default page)."""
+    _, err = _require_experiment_access(exp_id)
+    if err:
+        return err
     page = ContentPage.query.filter_by(id=page_id, experiment_id=exp_id).first_or_404()
 
     # Reparent modules that were on this page to the default (NULL page_id)
@@ -610,15 +636,38 @@ def _strip_html(html_text: str) -> str:
 
 def _google_docs_export_url(url: str) -> str | None:
     """If url is a Google Docs/Sheets/Slides share link, return a plain-text export URL."""
-    # https://docs.google.com/document/d/<id>/edit  or  /pub  or  /view
     m = re.match(
-        r'https://docs\.google\.com/(?:document|spreadsheets|presentation)/d/([^/?#]+)',
+        r'https://docs\.google\.com/(document|spreadsheets|presentation)/d/([^/?#]+)',
         url,
     )
     if m:
-        doc_id = m.group(1)
+        kind, doc_id = m.group(1), m.group(2)
+        if kind == 'spreadsheets':
+            return f'https://docs.google.com/spreadsheets/d/{doc_id}/export?format=csv'
+        if kind == 'presentation':
+            return f'https://docs.google.com/presentation/d/{doc_id}/export/txt'
         return f'https://docs.google.com/document/d/{doc_id}/export?format=txt'
     return None
+
+
+def _is_safe_public_url(url: str) -> bool:
+    """SSRF guard: allow only http(s) URLs resolving exclusively to globally routable public IPs."""
+    import ipaddress, socket
+    from urllib.parse import urlparse
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+            return False
+        infos = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80), type=socket.SOCK_STREAM)
+        if not infos:
+            return False
+        for _, _, _, _, sockaddr in infos:
+            ip = ipaddress.ip_address(sockaddr[0])
+            if not ip.is_global:
+                return False
+        return True
+    except Exception:
+        return False
 
 
 @content_bp.route('/experiments/<exp_id>/ai/extract-text', methods=['POST'])
@@ -690,13 +739,30 @@ def extract_text_for_ai(exp_id):
     export_url = _google_docs_export_url(url)
     fetch_url = export_url or url
 
+    if not _is_safe_public_url(fetch_url):
+        return jsonify({'error': 'URL points to a disallowed or non-public network address.'}), 400
+
     try:
         import requests as req_lib
+        from urllib.parse import urljoin
         headers = {
             'User-Agent': 'NexLab-AI-Extract/1.0',
             'Accept': 'text/plain,text/html,*/*',
         }
-        resp = req_lib.get(fetch_url, headers=headers, timeout=15, stream=True)
+        cur_url = fetch_url
+        resp = None
+        for _ in range(4):
+            resp = req_lib.get(cur_url, headers=headers, timeout=15, stream=True, allow_redirects=False)
+            if resp.is_redirect or resp.is_permanent_redirect or resp.status_code in (301, 302, 303, 307, 308):
+                loc = resp.headers.get('Location')
+                resp.close()
+                if not loc:
+                    break
+                cur_url = urljoin(cur_url, loc)
+                if not _is_safe_public_url(cur_url):
+                    return jsonify({'error': 'Redirect target is a disallowed network address.'}), 400
+                continue
+            break
         resp.raise_for_status()
 
         content_type = resp.headers.get('Content-Type', '').lower()
@@ -1036,6 +1102,9 @@ Rules:
 def list_questions(module_id):
     """List all quiz questions for a module."""
     module = ContentModule.query.get_or_404(module_id)
+    _, err = _require_experiment_access(module.experiment_id)
+    if err:
+        return err
     if module.module_type != 'quiz':
         return jsonify({'error': 'Not a quiz module'}), 400
 
@@ -1058,6 +1127,9 @@ def add_questions(module_id):
     }
     """
     module = ContentModule.query.get_or_404(module_id)
+    _, err = _require_experiment_access(module.experiment_id)
+    if err:
+        return err
     if module.module_type != 'quiz':
         return jsonify({'error': 'Not a quiz module'}), 400
 
@@ -1097,6 +1169,10 @@ def add_questions(module_id):
 def update_question(question_id):
     """Update a quiz question."""
     q = QuizQuestion.query.get_or_404(question_id)
+    _mod_check = ContentModule.query.get_or_404(q.module_id)
+    _, err = _require_experiment_access(_mod_check.experiment_id)
+    if err:
+        return err
     data = request.get_json() or {}
     for field in ('question_text', 'options', 'correct_answer', 'points', 'explanation'):
         if field in data:
@@ -1113,8 +1189,11 @@ def update_question(question_id):
 def delete_question(question_id):
     """Delete a quiz question."""
     q = QuizQuestion.query.get_or_404(question_id)
-    _mod = ContentModule.query.get(q.module_id)
-    _exp_id = _mod.experiment_id if _mod else None
+    _mod = ContentModule.query.get_or_404(q.module_id)
+    _, err = _require_experiment_access(_mod.experiment_id)
+    if err:
+        return err
+    _exp_id = _mod.experiment_id
     db.session.delete(q)
     db.session.commit()
     if _exp_id:
@@ -1135,6 +1214,9 @@ def update_quiz_config(module_id):
            "cooldown_minutes": 30, "shuffle": true}
     """
     module = ContentModule.query.get_or_404(module_id)
+    _, err = _require_experiment_access(module.experiment_id)
+    if err:
+        return err
     if module.module_type != 'quiz':
         return jsonify({'error': 'Not a quiz module'}), 400
 
@@ -1168,6 +1250,9 @@ def content_progress_summary(exp_id):
     Per-module completion count — how many students completed each module.
     Useful to see if students are ready for the live session.
     """
+    _, err = _require_experiment_access(exp_id)
+    if err:
+        return err
     modules = ContentModule.query.filter_by(
         experiment_id=exp_id
     ).order_by(ContentModule.display_order).all()

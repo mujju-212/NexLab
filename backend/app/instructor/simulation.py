@@ -3,10 +3,10 @@ Instructor — Simulation Upload & Serve
 Instructors upload custom HTML simulations (single or multi-file zip).
 These render in a resizable iframe panel inside the student's session.
 """
-import os, uuid, zipfile, json
-from flask import Blueprint, request, jsonify, g, send_from_directory, current_app
+import os, uuid, zipfile, json, shutil
+from flask import Blueprint, request, jsonify, g, send_from_directory, current_app, make_response
 from werkzeug.utils import secure_filename
-from app.auth.utils import require_role
+from app.auth.utils import require_role, require_auth
 from app.extensions import db
 from app.models.experiment import Experiment
 
@@ -17,9 +17,25 @@ SIMULATION_DIR     = os.path.join(os.path.dirname(__file__), '..', '..', 'simula
 
 
 def _sim_dir(exp_id: str) -> str:
-    path = os.path.join(SIMULATION_DIR, exp_id)
+    safe_id = secure_filename(str(exp_id or ''))
+    if not safe_id:
+        raise ValueError('Invalid experiment id')
+    base = os.path.realpath(SIMULATION_DIR)
+    os.makedirs(base, exist_ok=True)
+    path = os.path.realpath(os.path.join(base, safe_id))
+    if os.path.commonpath([base, path]) != base:
+        raise ValueError('Invalid simulation directory')
     os.makedirs(path, exist_ok=True)
     return path
+
+
+def _clear_dir(directory: str) -> None:
+    for entry in os.listdir(directory):
+        full = os.path.join(directory, entry)
+        if os.path.isdir(full) and not os.path.islink(full):
+            shutil.rmtree(full)
+        else:
+            os.remove(full)
 
 
 def _allowed(filename: str) -> bool:
@@ -103,21 +119,45 @@ def upload_simulation(exp_id):
     ext      = filename.rsplit('.', 1)[1].lower()
 
     # Clear any previous simulation
-    for f in os.listdir(sim_dir):
-        os.remove(os.path.join(sim_dir, f))
+    _clear_dir(sim_dir)
 
     if ext == 'zip':
-        # Extract zip
+        # Extract zip safely with Zip Slip, zip-bomb, and nested-zip protection
         zip_path = os.path.join(sim_dir, filename)
         file.save(zip_path)
-        with zipfile.ZipFile(zip_path, 'r') as zf:
-            # Security: only allow safe extensions inside zip
-            for member in zf.namelist():
-                member_ext = member.rsplit('.', 1)[-1].lower() if '.' in member else ''
-                if member_ext not in ALLOWED_EXTENSIONS:
-                    return jsonify({'error': f'Zip contains disallowed file: {member}'}), 400
-            zf.extractall(sim_dir)
-        os.remove(zip_path)
+        MAX_ZIP_FILES = 50
+        MAX_ZIP_TOTAL_BYTES = 25 * 1024 * 1024
+        ZIP_INNER_ALLOWED = ALLOWED_EXTENSIONS - {'zip'}
+        base_real = os.path.realpath(sim_dir)
+        try:
+            with zipfile.ZipFile(zip_path, 'r') as zf:
+                infos = [i for i in zf.infolist() if not i.is_dir()]
+                if len(infos) > MAX_ZIP_FILES:
+                    return jsonify({'error': f'Zip contains too many files (max {MAX_ZIP_FILES})'}), 400
+                total_uncompressed = 0
+                for info in infos:
+                    if info.filename.startswith('/') or '..' in info.filename.replace('\\', '/').split('/'):
+                        return jsonify({'error': f'Unsafe path in zip: {info.filename}'}), 400
+                    member_ext = info.filename.rsplit('.', 1)[-1].lower() if '.' in info.filename else ''
+                    if member_ext not in ZIP_INNER_ALLOWED:
+                        return jsonify({'error': f'Zip contains disallowed file: {info.filename}'}), 400
+                    total_uncompressed += info.file_size
+                    if total_uncompressed > MAX_ZIP_TOTAL_BYTES:
+                        return jsonify({'error': 'Uncompressed zip size exceeds 25 MB limit'}), 400
+                    dest = os.path.realpath(os.path.join(base_real, info.filename))
+                    if os.path.commonpath([base_real, dest]) != base_real:
+                        return jsonify({'error': f'Unsafe path in zip: {info.filename}'}), 400
+                for info in infos:
+                    dest = os.path.realpath(os.path.join(base_real, info.filename))
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    with zf.open(info, 'r') as src, open(dest, 'wb') as dst:
+                        shutil.copyfileobj(src, dst)
+        except zipfile.BadZipFile:
+            _clear_dir(sim_dir)
+            return jsonify({'error': 'Invalid zip archive'}), 400
+        finally:
+            if os.path.exists(zip_path):
+                os.remove(zip_path)
 
         # Verify index.html exists
         if not os.path.exists(os.path.join(sim_dir, 'index.html')):
@@ -152,20 +192,31 @@ def upload_simulation(exp_id):
 @require_role('instructor', 'institution_admin')
 def preview_simulation(exp_id):
     """Serve the simulation's index.html for instructor preview."""
+    Experiment.query.filter_by(id=exp_id, institution_id=g.institution_id).first_or_404()
     sim_dir = _sim_dir(exp_id)
     if not os.path.exists(os.path.join(sim_dir, 'index.html')):
         return jsonify({'error': 'No simulation uploaded for this experiment'}), 404
-    return send_from_directory(sim_dir, 'index.html')
+    resp = make_response(send_from_directory(sim_dir, 'index.html'))
+    resp.headers['Content-Security-Policy'] = "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:;"
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    return resp
 
 
 @simulation_bp.route('/experiments/<exp_id>/simulation/asset/<path:filename>', methods=['GET'])
+@require_auth
 def serve_simulation_asset(exp_id, filename):
-    """Serve simulation assets (CSS, JS, images). Public — no auth needed for iframe."""
+    """Serve simulation assets (CSS, JS, images) to authenticated same-tenant users."""
+    exp = Experiment.query.get_or_404(exp_id)
+    if g.role != 'platform_admin' and (not g.institution_id or exp.institution_id != g.institution_id):
+        return jsonify({'error': 'Access denied'}), 403
     sim_dir = _sim_dir(exp_id)
     safe    = secure_filename(filename)
-    if not os.path.exists(os.path.join(sim_dir, safe)):
+    if not safe or not os.path.exists(os.path.join(sim_dir, safe)):
         return jsonify({'error': 'Asset not found'}), 404
-    return send_from_directory(sim_dir, safe)
+    resp = make_response(send_from_directory(sim_dir, safe))
+    resp.headers['Content-Security-Policy'] = "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:;"
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    return resp
 
 
 @simulation_bp.route('/experiments/<exp_id>/simulation', methods=['GET'])
@@ -195,8 +246,7 @@ def delete_simulation(exp_id):
     ).first_or_404()
     sim_dir = _sim_dir(exp_id)
 
-    for f in os.listdir(sim_dir):
-        os.remove(os.path.join(sim_dir, f))
+    _clear_dir(sim_dir)
 
     exp.simulation_entry = None
     exp.simulation_files = None
