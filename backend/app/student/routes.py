@@ -263,10 +263,7 @@ def my_subjects():
             fallback_subs = Subject.query.filter_by(institution_id=g.institution_id, is_active=True).all()
             if not fallback_subs:
                 fallback_subs = Subject.query.filter_by(institution_id=g.institution_id).all()
-        if not fallback_subs and not g.institution_id:
-            fallback_subs = Subject.query.filter_by(is_active=True).limit(10).all()
-            if not fallback_subs:
-                fallback_subs = Subject.query.limit(10).all()
+        # Security: never fall back to global subjects across other institutions when g.institution_id is missing
 
         for subject in fallback_subs:
             exps = Experiment.query.filter_by(
@@ -857,8 +854,10 @@ def submit_quiz(module_id):
     module, experiment, access_error = _student_content_module_access(module_id)
     if access_error:
         return access_error
-    data   = request.get_json()
+    data   = request.get_json(silent=True) or {}
     answers = data.get('answers', {})   # {question_id: "A"|"B"|"C"|"D"}
+    if not isinstance(answers, dict):
+        return jsonify({'error': 'answers must be an object'}), 400
 
     # Grade against the PUBLISHED snapshot so edits after publishing don't change
     # an in-flight quiz. Fall back to live rows when the module isn't snapshotted.
@@ -897,6 +896,18 @@ def submit_quiz(module_id):
     progress = ContentProgress.query.filter_by(
         student_id=g.user_id, module_id=module_id
     ).first()
+
+    # Enforce quiz max_attempts and cooldown_minutes from config
+    max_attempts = config.get('max_attempts')
+    if max_attempts and progress and (progress.attempts or 0) >= int(max_attempts):
+        return jsonify({'error': f'Maximum attempts ({int(max_attempts)}) reached for this quiz.'}), 429
+    cooldown_min = config.get('cooldown_minutes')
+    if cooldown_min and progress and progress.last_attempt_at:
+        elapsed_since = (datetime.utcnow() - progress.last_attempt_at).total_seconds()
+        if elapsed_since < float(cooldown_min) * 60:
+            remaining_sec = int(float(cooldown_min) * 60 - elapsed_since)
+            return jsonify({'error': f'Please wait {remaining_sec}s before retrying this quiz.'}), 429
+
     if not progress:
         progress = ContentProgress(
             student_id=g.user_id, module_id=module_id,
@@ -2398,12 +2409,37 @@ def record_proctor_event(session_id=None):
     if not sid:
         return jsonify({'error': 'No active or recent session found for telemetry'}), 400
 
+    sess = LabSession.query.get(sid)
+    if not sess:
+        return jsonify({'error': 'Session not found'}), 404
+    if not g.institution_id or sess.institution_id != g.institution_id:
+        return jsonify({'error': 'Access denied'}), 403
+
+    # Verify student has attendance or section enrollment for this session
+    from app.models.session import SessionAttendance as _SA
+    from app.models.academic import SectionStudent as _SS, SectionSubject as _SecSub
+    has_att = _SA.query.filter_by(session_id=sid, student_id=g.user_id).first() is not None
+    if not has_att and sess.section_subject_id:
+        sec_sub = _SecSub.query.get(sess.section_subject_id)
+        if sec_sub:
+            has_att = _SS.query.filter_by(section_id=sec_sub.section_id, student_id=g.user_id).first() is not None
+    if not has_att:
+        return jsonify({'error': 'Not enrolled in this session'}), 403
+
+    if severity not in ('low', 'medium', 'high', 'critical'):
+        severity = 'medium'
+    event_type = str(event_type)[:64]
+    if not isinstance(payload, dict):
+        payload = {}
+    else:
+        payload = {str(k)[:64]: (str(v)[:500] if isinstance(v, str) else v) for k, v in list(payload.items())[:20]}
+
     from app.models.proctor_event import ProctorEvent
     from app.extensions import socketio
 
     try:
         pe = ProctorEvent(
-            institution_id=g.institution_id,
+            institution_id=sess.institution_id,
             session_id=sid,
             student_id=g.user_id,
             event_type=event_type,

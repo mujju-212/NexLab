@@ -107,13 +107,17 @@ def _update_plan_progress(student_id, problem_slug):
 
 def _generate_plan_certificate(student_id, plan) -> str:
     """Render a completion certificate PDF via pdfkit (same infra as lab records)."""
+    import html as _html
     import pathlib
+    from werkzeug.utils import secure_filename
     from app.models.user import User as _User
 
     user = _User.query.get(student_id)
-    student_name = user.full_name if user else 'Student'
+    student_name = _html.escape(user.full_name if user and user.full_name else 'Student')
+    plan_title = _html.escape(plan.title or 'Practice Plan')
+    plan_diff = _html.escape(str(plan.difficulty_mix or ''))
     issued = datetime.utcnow().strftime('%d %B %Y')
-    cert_id = f'NEX-{plan.slug[:10].upper()}-{student_id[:8].upper()}'
+    cert_id = _html.escape(f'NEX-{plan.slug[:10].upper()}-{student_id[:8].upper()}')
 
     html = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><style>
@@ -132,8 +136,8 @@ def _generate_plan_certificate(student_id, plan) -> str:
     <p class="sub">This certifies that</p>
     <div class="name">{student_name}</div>
     <p class="body">has successfully completed the practice plan<br/>
-       <strong>{plan.title}</strong><br/>
-       ({len(_available_plan_slugs(plan))} problems &middot; {plan.difficulty_mix})</p>
+       <strong>{plan_title}</strong><br/>
+       ({len(_available_plan_slugs(plan))} problems &middot; {plan_diff})</p>
     <div class="meta">
       Certificate ID: {cert_id} &middot; Issued {issued}<br/>
       Verify at your NexLab profile.
@@ -146,7 +150,6 @@ def _generate_plan_certificate(student_id, plan) -> str:
         pdf_bytes = pdfkit.from_string(html, False, options={
             'page-size': 'A4', 'orientation': 'Landscape',
             'margin-top': '10mm', 'margin-bottom': '10mm',
-            'enable-local-file-access': '',
         })
     except Exception:
         from app.services.pdf_service import _render_pdf
@@ -154,7 +157,9 @@ def _generate_plan_certificate(student_id, plan) -> str:
 
     out_dir = pathlib.Path(__file__).parent.parent.parent / 'certificates'
     out_dir.mkdir(exist_ok=True)
-    path = out_dir / f'plan_{plan.slug}_{student_id[:8]}.pdf'
+    safe_slug = secure_filename(plan.slug or 'plan') or 'plan'
+    safe_uid = secure_filename(student_id[:8]) or 'user'
+    path = out_dir / f'plan_{safe_slug}_{safe_uid}.pdf'
     path.write_bytes(pdf_bytes)
     try:
         from app.services.storage import store_file
@@ -1205,10 +1210,15 @@ def submit_problem(slug):
         if stdout == expected and sid == 3:
             passed_count += 1
         elif fail_input is None:
-            # capture first failing case for feedback
-            fail_input    = tc.input_data
-            fail_expected = expected
-            fail_output   = stdout
+            # capture first failing case for feedback — mask hidden judge cases
+            if tc.is_sample:
+                fail_input    = tc.input_data
+                fail_expected = expected
+                fail_output   = stdout
+            else:
+                fail_input    = '[Hidden test case]'
+                fail_expected = '[Hidden]'
+                fail_output   = '[Hidden]'
             first_bad_status = res.get('status', 'Wrong Answer')
 
     n = len(all_cases)
