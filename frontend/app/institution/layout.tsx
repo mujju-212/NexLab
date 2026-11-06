@@ -2,46 +2,75 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Cookies from 'js-cookie';
 import { useAuthStore } from '@/store/auth-store';
+import { authService } from '@/services/auth.service';
 
-/**
- * Institution layout — guards all /institution/* routes.
- * Waits for Zustand persist hydration before checking auth,
- * preventing a false redirect on first load.
- */
+const ROLE_HOME: Record<string, string> = {
+  platform_admin: '/admin/dashboard',
+  institution_admin: '/institution/dashboard',
+  instructor: '/instructor/dashboard',
+  student: '/student/dashboard',
+  platform_user: '/practice/dashboard',
+};
+
+function getStoredToken(): string | null {
+  return Cookies.get('access_token') || (typeof window !== 'undefined' ? localStorage.getItem('access_token') : null);
+}
+
 export default function InstitutionLayout({ children }: { children: React.ReactNode }) {
-  const { user, isAuthenticated } = useAuthStore();
+  const { user, isAuthenticated, hasHydrated, setUser, clearAuth } = useAuthStore();
   const router = useRouter();
-  const [hydrated, setHydrated] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const [checking, setChecking] = useState(false);
 
-  // Wait one tick for Zustand's persist middleware to rehydrate from localStorage
   useEffect(() => {
-    setHydrated(true);
+    setMounted(true);
   }, []);
 
-  useEffect(() => {
-    if (!hydrated) return; // don't redirect until store is hydrated
+  const isReady = mounted && hasHydrated;
 
-    if (!isAuthenticated) {
+  useEffect(() => {
+    if (!isReady) return;
+
+    const token = getStoredToken();
+    if (!token && !isAuthenticated) {
       router.replace('/login');
       return;
     }
-    if (user?.role === 'platform_admin') {
-      router.replace('/admin/dashboard');
-    } else if (user?.role === 'instructor') {
-      router.replace('/instructor/dashboard');
-    } else if (user?.role === 'student') {
-      router.replace('/student/dashboard');
-    } else if (user?.role === 'platform_user') {
-      router.replace('/practice/dashboard');
-    }
-    // institution_admin is allowed through
-  }, [hydrated, isAuthenticated, user, router]);
 
-  // Show nothing until hydrated (avoid flash)
-  if (!hydrated) return null;
-  if (!isAuthenticated) return null;
-  if (user?.role !== 'institution_admin') return null;
+    if (token && (!isAuthenticated || !user)) {
+      let active = true;
+      setChecking(true);
+      authService.getMe()
+        .then((u) => {
+          if (!active) return;
+          setUser(u);
+          if (u.role !== 'institution_admin') {
+            router.replace(ROLE_HOME[u.role] ?? '/login');
+          }
+        })
+        .catch(() => {
+          if (!active) return;
+          Cookies.remove('access_token', { path: '/' });
+          if (typeof window !== 'undefined') localStorage.removeItem('access_token');
+          clearAuth();
+          router.replace('/login');
+        })
+        .finally(() => {
+          if (active) setChecking(false);
+        });
+      return () => { active = false; };
+    }
+
+    if (user && user.role !== 'institution_admin') {
+      router.replace(ROLE_HOME[user.role] ?? '/login');
+    }
+  }, [isReady, isAuthenticated, user, router, setUser, clearAuth]);
+
+  if (!isReady || checking) return null;
+  if (!isAuthenticated || !user) return null;
+  if (user.role !== 'institution_admin') return null;
 
   return <>{children}</>;
 }

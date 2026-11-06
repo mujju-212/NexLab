@@ -99,7 +99,8 @@ export default function LoginPageClient() {
       // Return the user to where they were heading (e.g. a course page that
       // required sign-in) instead of always dumping them on the role home.
       const nextParam = new URLSearchParams(window.location.search).get('next');
-      const targetRoute = (nextParam && nextParam.startsWith('/'))
+      const isSafeNext = !!nextParam && nextParam.startsWith('/') && !nextParam.startsWith('//') && !nextParam.startsWith('/\\');
+      const targetRoute = isSafeNext
         ? nextParam
         : (ROLE_ROUTES[data.user.role] ?? '/practice/dashboard');
       router.push(targetRoute);
