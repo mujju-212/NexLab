@@ -95,8 +95,10 @@ export default function PlatformLessonStudio({ blocks, onChange, languages }: Pr
             const html = readString(data.html);
             const md = readString(data.md);
             const code = readString(data.code);
-            const cleanHtml = typeof window === 'undefined' ? html : DOMPurify.sanitize(html);
+            const cleanHtml = typeof window === 'undefined' ? '' : DOMPurify.sanitize(html);
             const renderedMarkdown = typeof window === 'undefined' ? '' : DOMPurify.sanitize(renderMarkdown(md));
+            const rawUrl = readString(data.url).trim();
+            const safeUrl = rawUrl && (/^https?:\/\//i.test(rawUrl) || (rawUrl.startsWith('/') && !rawUrl.startsWith('//'))) ? rawUrl : '';
             return (
               <article key={block.id} style={{ border: '1px solid #e5e2eb', borderRadius: 11, padding: 12, background: '#fff' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 10 }}>
@@ -131,10 +133,10 @@ export default function PlatformLessonStudio({ blocks, onChange, languages }: Pr
 
                 {['image', 'video', 'pdf', 'link'].includes(block.module_type) && <div style={{ display: 'grid', gap: 8 }}>
                   <label style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>URL<input aria-label={`${meta?.label || 'Media'} URL`} style={inputStyle} value={readString(data.url)} placeholder="https://… or /simulations/…" onChange={e => updateData(block, { url: e.target.value })} /></label>
-                  {block.module_type === 'image' && <><input aria-label="Image alt text" style={inputStyle} value={readString(data.alt)} placeholder="Alt text" onChange={e => updateData(block, { alt: e.target.value })} /><input aria-label="Image caption" style={inputStyle} value={readString(data.caption)} placeholder="Caption (optional)" onChange={e => updateData(block, { caption: e.target.value })} />{data.url ? <img src={readString(data.url)} alt={readString(data.alt)} style={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain', borderRadius: 8 }} /> : null}</>}
-                  {block.module_type === 'video' && <>{data.url ? <video controls src={readString(data.url)} style={{ maxWidth: '100%', maxHeight: 280 }} /> : null}<input aria-label="Video caption" style={inputStyle} value={readString(data.caption)} placeholder="Caption (optional)" onChange={e => updateData(block, { caption: e.target.value })} /></>}
-                  {block.module_type === 'pdf' && data.url ? <iframe title={`${block.title} PDF preview`} src={readString(data.url)} style={{ width: '100%', height: 260, border: '1px solid #e5e7eb', borderRadius: 8 }} /> : null}
-                  {block.module_type === 'link' && <><input aria-label="Link label" style={inputStyle} value={readString(data.label)} placeholder="Link label" onChange={e => updateData(block, { label: e.target.value })} /><input aria-label="Link description" style={inputStyle} value={readString(data.description)} placeholder="Description (optional)" onChange={e => updateData(block, { description: e.target.value })} />{data.url ? <a href={readString(data.url)} target="_blank" rel="noreferrer" style={{ color: '#5b21b6', fontWeight: 700, fontSize: 12 }}>{readString(data.label) || readString(data.url)}</a> : null}</>}
+                  {block.module_type === 'image' && <><input aria-label="Image alt text" style={inputStyle} value={readString(data.alt)} placeholder="Alt text" onChange={e => updateData(block, { alt: e.target.value })} /><input aria-label="Image caption" style={inputStyle} value={readString(data.caption)} placeholder="Caption (optional)" onChange={e => updateData(block, { caption: e.target.value })} />{safeUrl ? <img src={safeUrl} alt={readString(data.alt)} style={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain', borderRadius: 8 }} /> : null}</>}
+                  {block.module_type === 'video' && <>{safeUrl ? <video controls src={safeUrl} style={{ maxWidth: '100%', maxHeight: 280 }} /> : null}<input aria-label="Video caption" style={inputStyle} value={readString(data.caption)} placeholder="Caption (optional)" onChange={e => updateData(block, { caption: e.target.value })} /></>}
+                  {block.module_type === 'pdf' && safeUrl ? <iframe title={`${block.title} PDF preview`} sandbox="allow-downloads" referrerPolicy="no-referrer" src={safeUrl} style={{ width: '100%', height: 260, border: '1px solid #e5e7eb', borderRadius: 8 }} /> : null}
+                  {block.module_type === 'link' && <><input aria-label="Link label" style={inputStyle} value={readString(data.label)} placeholder="Link label" onChange={e => updateData(block, { label: e.target.value })} /><input aria-label="Link description" style={inputStyle} value={readString(data.description)} placeholder="Description (optional)" onChange={e => updateData(block, { description: e.target.value })} />{safeUrl ? <a href={safeUrl} target="_blank" rel="noopener noreferrer" style={{ color: '#5b21b6', fontWeight: 700, fontSize: 12 }}>{readString(data.label) || safeUrl}</a> : null}</>}
                 </div>}
               </article>
             );

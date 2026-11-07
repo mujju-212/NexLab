@@ -14,6 +14,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import DOMPurify from 'dompurify';
 import {
   ArrowLeft, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, RotateCcw,
   Play, Send, Lightbulb, CheckCircle2, XCircle, Star, X,
@@ -442,7 +443,9 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                 {/* Description */}
                 <div
                   className={styles.description}
-                  dangerouslySetInnerHTML={{ __html: problem.description || '' }}
+                  dangerouslySetInnerHTML={{
+                    __html: typeof window === 'undefined' ? '' : DOMPurify.sanitize(problem.description || ''),
+                  }}
                 />
 
                 {/* How this judge works — stdin/stdout contract */}
