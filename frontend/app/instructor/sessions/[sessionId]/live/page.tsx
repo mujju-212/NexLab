@@ -167,6 +167,7 @@ export default function ConductorPage() {
   // ── Present Tab Sidebar Resize & Minimize ──────────────────────────────
   const [presentSidebarWidth, setPresentSidebarWidth] = useState(220);
   const [presentSidebarMinimized, setPresentSidebarMinimized] = useState(false);
+  const [fullscreenPreviewOpen, setFullscreenPreviewOpen] = useState(false);
   const [isDraggingPresentSidebar, setIsDraggingPresentSidebar] = useState(false);
 
   // Floating Screen Share Popover state (docked at bottom-right)
@@ -991,9 +992,9 @@ export default function ConductorPage() {
                 </>
               )}
 
-              {/* Open fullscreen */}
+              {/* Open fullscreen (sandboxed in-app modal — no same-origin document.write XSS) */}
               <button style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 12px', borderRadius: 8, border: '1px solid #e5e7eb', background: '#fff', cursor: 'pointer', fontSize: 12.5, color: '#374151' }}
-                onClick={() => { const w = window.open('', '_blank'); if (w && activeModule) { w.document.write(`<html><body style="margin:0;background:#fff">${activeModule.content_data?.html_content ?? activeModule.title}</body></html>`); }}}>
+                onClick={() => { if (activeModule) setFullscreenPreviewOpen(true); }}>
                 <Square size={12} /> Fullscreen
               </button>
             </div>
@@ -2042,6 +2043,48 @@ export default function ConductorPage() {
 
       </div>{/* end tab content container */}
       </div>{/* end outer flex-column */}
+
+      {fullscreenPreviewOpen && activeModule && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Fullscreen module preview"
+          style={{
+            position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(15, 23, 42, 0.72)',
+            display: 'flex', flexDirection: 'column', padding: 20,
+          }}
+        >
+          <div style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            background: '#fff', padding: '10px 16px', borderRadius: '12px 12px 0 0', borderBottom: '1px solid #e5e7eb',
+          }}>
+            <strong style={{ fontSize: 14, color: '#111827' }}>{activeModule.title || 'Preview'}</strong>
+            <button
+              type="button"
+              onClick={() => setFullscreenPreviewOpen(false)}
+              style={{
+                padding: '5px 12px', borderRadius: 8, border: '1px solid #e5e7eb',
+                background: '#f9fafb', cursor: 'pointer', fontSize: 12.5, fontWeight: 600, color: '#374151',
+              }}
+            >
+              Close
+            </button>
+          </div>
+          <iframe
+            title={activeModule.title || 'Fullscreen preview'}
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            srcDoc={
+              activeModule.content_data?.html_content
+                ? String(activeModule.content_data.html_content)
+                : `<!doctype html><html><body style="margin:24px;font-family:system-ui,sans-serif;background:#fff;color:#111827"><h2>${String(activeModule.title || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] || c))}</h2></body></html>`
+            }
+            style={{
+              flex: 1, width: '100%', border: 'none', background: '#fff', borderRadius: '0 0 12px 12px',
+            }}
+          />
+        </div>
+      )}
     </InstructorShell>
   );
 }

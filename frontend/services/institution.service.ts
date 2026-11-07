@@ -3302,7 +3302,7 @@ export const institutionService = {
     return data;
   },
 
-  async addPaymentMethod(payload: { cardholder_name: string; card_number: string; exp_month: number; exp_year: number; card_brand?: string; is_default?: boolean }): Promise<{ message: string; payment_method: PaymentMethodItem }> {
+  async addPaymentMethod(payload: { cardholder_name: string; last4: string; exp_month: number; exp_year: number; card_brand?: string; is_default?: boolean }): Promise<{ message: string; payment_method: PaymentMethodItem }> {
     const { data } = await apiClient.post('/institution/billing/payment-methods', payload);
     return data;
   },

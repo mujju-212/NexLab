@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import InstitutionShell from '@/components/layout/InstitutionShell';
 import { toast } from '@/components/ui/toast';
+import { confirmDialog } from '@/components/ui/confirm';
 import { useAuthStore } from '@/store/auth-store';
 import {
   institutionService,
@@ -180,6 +181,11 @@ export default function BillingPage() {
       setShowContactModal(true);
       return;
     }
+    if (!(await confirmDialog({
+      title: `Switch to ${targetPlanKey.toUpperCase()} plan?`,
+      message: `Your institution billing plan will change to ${targetPlanKey.toUpperCase()} (${billingCycle}).`,
+      confirmLabel: 'Confirm Plan Change',
+    }))) return;
     try {
       setUpdatingPlan(true);
       const res = await institutionService.updateBillingPlan({
@@ -198,9 +204,17 @@ export default function BillingPage() {
 
   // Toggle Auto-Renewal
   const handleToggleAutoRenewal = async () => {
+    const newStatus = !plan.auto_renewal;
+    if (!(await confirmDialog({
+      title: newStatus ? 'Enable auto-renewal?' : 'Disable auto-renewal?',
+      message: newStatus
+        ? 'Your subscription will automatically renew at the end of each billing cycle.'
+        : 'Your subscription will not automatically renew at the end of the current billing cycle.',
+      confirmLabel: newStatus ? 'Enable' : 'Disable',
+      danger: !newStatus,
+    }))) return;
     try {
       setTogglingAutoRenewal(true);
-      const newStatus = !plan.auto_renewal;
       const res = await institutionService.toggleAutoRenewal(newStatus);
       setPlan((p) => ({ ...p, auto_renewal: res.auto_renewal }));
       showToast(res.message);
@@ -229,21 +243,30 @@ export default function BillingPage() {
     }
   };
 
-  // Add New Payment Method
+  // Add New Payment Method (client-side masking: never transmit full card PAN)
   const handleAddCard = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!cardForm.card_number.trim()) {
-      showToast('Please enter a card number.');
+    const digits = cardForm.card_number.replace(/\D/g, '');
+    if (digits.length < 12) {
+      showToast('Please enter a valid card number (at least 12 digits).');
       return;
     }
+    const last4 = digits.slice(-4);
+    const detectedBrand =
+      cardForm.card_brand ||
+      (digits.startsWith('4') ? 'VISA'
+        : /^5[1-5]/.test(digits) ? 'Mastercard'
+        : /^(60|65)/.test(digits) ? 'RuPay'
+        : /^(34|37)/.test(digits) ? 'Amex'
+        : 'VISA');
     try {
       setSavingCard(true);
       const res = await institutionService.addPaymentMethod({
         cardholder_name: cardForm.cardholder_name,
-        card_number: cardForm.card_number,
+        last4,
         exp_month: parseInt(cardForm.exp_month, 10),
         exp_year: parseInt(cardForm.exp_year, 10),
-        card_brand: cardForm.card_brand,
+        card_brand: detectedBrand,
         is_default: true,
       });
       showToast(res.message);

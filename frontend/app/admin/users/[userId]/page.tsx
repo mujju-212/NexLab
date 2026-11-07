@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Cookies from 'js-cookie';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/auth-store';
 import AdminShell from '@/components/layout/AdminShell';
@@ -200,7 +201,7 @@ export default function User360Page() {
             }}>
               <KeyRound size={14} /> Reset password
             </button>
-            <button className={styles.btnSecondary} disabled={busy} onClick={() => {
+            <button className={styles.btnSecondary} disabled={busy || u.role === 'platform_admin'} title={u.role === 'platform_admin' ? 'Platform admins cannot be force-logged out here' : 'End all active sessions for this user'} onClick={() => {
               if (window.confirm(`End all live sessions for ${u.full_name}?`)) act(() => adminUsersService.forceLogoutUser(u.id).then(() => {}), 'All sessions ended.');
             }}>
               <LogOut size={14} /> Force logout
@@ -212,13 +213,17 @@ export default function User360Page() {
               onClick={async () => {
                 const reason = window.prompt('Impersonation reason (stored in the audit log):');
                 if (!reason || !reason.trim()) return;
+                const prevToken = localStorage.getItem('access_token') || Cookies.get('access_token') || '';
+                if (!prevToken) {
+                  setNotice('Admin session token not found. Please sign in again.');
+                  return;
+                }
+                const cookieOpts = { path: '/', sameSite: 'lax' as const, secure: window.location.protocol === 'https:' };
                 try {
                   const res = await adminGovernanceService.impersonate(u.id, reason.trim());
-                  // stash the admin token, install the read-only impersonation token
-                  localStorage.setItem('imp_admin_backup',
-                    localStorage.getItem('access_token') || '');
+                  localStorage.setItem('imp_admin_backup', prevToken);
                   localStorage.setItem('access_token', res.token);
-                  document.cookie = `access_token=${res.token}; path=/`;
+                  Cookies.set('access_token', res.token, cookieOpts);
                   const { authService } = await import('@/services/auth.service');
                   const me = await authService.getMe();
                   setUser(me as never);
@@ -228,6 +233,9 @@ export default function User360Page() {
                     : '/institution/dashboard';
                   router.push(home);
                 } catch (e) {
+                  localStorage.setItem('access_token', prevToken);
+                  Cookies.set('access_token', prevToken, cookieOpts);
+                  localStorage.removeItem('imp_admin_backup');
                   setNotice((e as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Impersonation failed.');
                 }
               }}
