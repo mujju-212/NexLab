@@ -58,9 +58,10 @@ interface StudentShellProps {
   title?: string;
   subtitle?: string;
   chrome?: boolean; // default true, false for immersive fullscreen lab sessions
+  hideAgent?: boolean; // explicitly hide AI assistant (e.g. during proctored exams)
 }
 
-export default function StudentShell({ activePage, children, title, subtitle, chrome = true }: StudentShellProps) {
+export default function StudentShell({ activePage, children, title, subtitle, chrome = true, hideAgent = false }: StudentShellProps) {
   const router = useRouter();
   const pathname = usePathname();
   const { user, clearAuth } = useAuthStore();
@@ -417,7 +418,9 @@ export default function StudentShell({ activePage, children, title, subtitle, ch
       </div>
 
       <AppToaster />
-      <AgentChatPanel roleOverride="student" pageContext={{ page_title: title || activePage }} />
+      {chrome && !hideAgent && !(pathname?.includes('/student/exams/') && pathname?.endsWith('/take')) && (
+        <AgentChatPanel roleOverride="student" pageContext={{ page_title: title || activePage }} />
+      )}
     </div>
   );
 }

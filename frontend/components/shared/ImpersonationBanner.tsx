@@ -7,6 +7,7 @@
  * End-session control that restores the admin token.
  */
 import { useState, useEffect } from 'react';
+import Cookies from 'js-cookie';
 import { useRouter } from 'next/navigation';
 import { Eye, LogOut } from 'lucide-react';
 import { useAuthStore } from '@/store/auth-store';
@@ -33,17 +34,26 @@ export default function ImpersonationBanner() {
     } catch { /* session may already be closed */ }
     // restore the admin token stashed at impersonation start
     const backup = localStorage.getItem('imp_admin_backup');
+    localStorage.removeItem('imp_admin_backup');
     if (backup) {
       localStorage.setItem('access_token', backup);
-      document.cookie = `access_token=${backup}; path=/`;
-      localStorage.removeItem('imp_admin_backup');
+      Cookies.set('access_token', backup, {
+        path: '/',
+        sameSite: 'lax',
+        secure: window.location.protocol === 'https:',
+      });
+      try {
+        const { authService } = await import('@/services/auth.service');
+        const me = await authService.getMe();
+        setUser(me as never);
+      } catch { /* fall through to admin area */ }
+      router.push('/admin/users');
+    } else {
+      localStorage.removeItem('access_token');
+      Cookies.remove('access_token', { path: '/' });
+      setUser(null as never);
+      router.push('/login');
     }
-    try {
-      const { authService } = await import('@/services/auth.service');
-      const me = await authService.getMe();
-      setUser(me as never);
-    } catch { /* fall through to admin area */ }
-    router.push('/admin/users');
   };
 
   return (

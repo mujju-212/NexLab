@@ -1,4 +1,7 @@
+'use client';
+
 import { useState, useEffect, useRef } from 'react';
+import PasswordGate from './PasswordGate';
 import { useRouter, usePathname } from 'next/navigation';
 import {
   LayoutDashboard, GraduationCap, Terminal, TrendingUp,
@@ -71,6 +74,10 @@ export default function IndividualShell({ activePage, children, title, subtitle,
     [styles.navItem, id.toLowerCase() === activePage.toLowerCase() ? styles.navItemActive : '', isLogout ? styles.navItemLogout : '']
       .filter(Boolean).join(' ');
 
+
+  if (mounted && user?.must_change_password) {
+    return <PasswordGate>{null}</PasswordGate>;
+  }
 
   return (
     <div className={styles.stage}>
