@@ -30,7 +30,7 @@ class Institution(db.Model):
     billing_email          = db.Column(db.Text)            # separate billing contact
     billing_cycle          = db.Column(db.String(20), default='monthly') # monthly | yearly
     auto_renewal           = db.Column(db.Boolean, default=True)
-    next_billing_date      = db.Column(db.String(30), default='10 Oct 2026')
+    next_billing_date      = db.Column(db.String(30), nullable=True)
     billing_contact_person = db.Column(db.String(100), default='Institution Admin')
 
     # ── Onboarding workflow ───────────────────────────────────────────────
@@ -73,6 +73,14 @@ class Institution(db.Model):
     users           = db.relationship('User', backref='institution', lazy='dynamic')
     subjects        = db.relationship('Subject', backref='institution', lazy='dynamic')
 
+    def _computed_next_billing_date(self) -> str:
+        if self.next_billing_date and self.next_billing_date != '10 Oct 2026':
+            return self.next_billing_date
+        from datetime import timedelta
+        anchor = self.plan_updated_at or self.onboarded_at or datetime.utcnow()
+        delta = timedelta(days=365 if (self.billing_cycle or 'monthly') == 'yearly' else 30)
+        return (anchor + delta).strftime('%d %b %Y')
+
     def to_dict(self):
         return {
             'id':                       self.id,
@@ -94,7 +102,7 @@ class Institution(db.Model):
             'billing_email':            self.billing_email,
             'billing_cycle':            self.billing_cycle or 'monthly',
             'auto_renewal':             bool(self.auto_renewal) if self.auto_renewal is not None else True,
-            'next_billing_date':        self.next_billing_date or '10 Oct 2026',
+            'next_billing_date':        self._computed_next_billing_date(),
             'billing_contact_person':   self.billing_contact_person or 'Institution Admin',
             'onboarding_status':        self.onboarding_status,
             'onboarding_completed_at':  self.onboarding_completed_at.isoformat() if self.onboarding_completed_at else None,

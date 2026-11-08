@@ -49,6 +49,10 @@ class User(db.Model):
     timezone        = db.Column(db.String(50), default='(GMT+05:30) Asia/Kolkata')
     language        = db.Column(db.String(50), default='English (India)')
     two_factor_enabled = db.Column(db.Boolean, default=False)
+    totp_secret     = db.Column(db.String(64), nullable=True)
+    website         = db.Column(db.String(300), nullable=True)
+    github_url      = db.Column(db.String(300), nullable=True)
+    linkedin_url    = db.Column(db.String(300), nullable=True)
     is_active       = db.Column(db.Boolean, default=True)
     created_at      = db.Column(db.DateTime, default=datetime.utcnow)
     last_login      = db.Column(db.DateTime)
@@ -89,6 +93,9 @@ class User(db.Model):
             'timezone': self.timezone or '(GMT+05:30) Asia/Kolkata',
             'language': self.language or 'English (India)',
             'two_factor_enabled': bool(self.two_factor_enabled),
+            'website': self.website or '',
+            'github_url': self.github_url or '',
+            'linkedin_url': self.linkedin_url or '',
             'is_active': self.is_active,
             'must_change_password': bool(self.must_change_password),
             'status': self.status or 'active',

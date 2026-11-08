@@ -166,7 +166,7 @@ class AuditLog(db.Model):
     target_id      = db.Column(db.String(36))
     detail         = db.Column(db.Text)         # human-readable description
     module         = db.Column(db.String(50), nullable=True, default='System')
-    ip_address     = db.Column(db.String(45), nullable=True, default='192.168.1.24')
+    ip_address     = db.Column(db.String(45), nullable=True, default=None)
     severity       = db.Column(db.String(20), default='low', nullable=False)  # low | medium | high
     created_at     = db.Column(db.DateTime, default=datetime.utcnow)
 
@@ -188,7 +188,7 @@ class AuditLog(db.Model):
             'target_type': self.target_type,
             'target_id':   self.target_id,
             'detail':      self.detail,
-            'ip_address':  self.ip_address or '192.168.1.24',
+            'ip_address':  self.ip_address,
             'severity':    self.severity or 'low',
             'created_at':  self.created_at.isoformat() + 'Z' if self.created_at else None,
         }

@@ -327,18 +327,22 @@ class StudentXP(db.Model):
 
     def to_dict(self):
         level_num, level_name = xp_to_level(self.total_xp)
-        # Next level XP required
+        # Current & next level XP thresholds
+        current_level_xp = 0
         next_level_xp = None
         for num, name, req in LEVELS:
-            if req > self.total_xp:
+            if req <= self.total_xp:
+                current_level_xp = req
+            elif next_level_xp is None:
                 next_level_xp = req
                 break
         return {
-            'student_id':      self.student_id,
-            'total_xp':        self.total_xp,
-            'level':           level_num,
-            'level_name':      level_name,
-            'next_level_xp':   next_level_xp,
+            'student_id':       self.student_id,
+            'total_xp':         self.total_xp,
+            'level':            level_num,
+            'level_name':       level_name,
+            'current_level_xp': current_level_xp,
+            'next_level_xp':    next_level_xp,
             'streak_days':     self.streak_days,
             'problems_solved': self.problems_solved,
             'easy_solved':     self.easy_solved,
