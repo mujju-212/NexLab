@@ -23,9 +23,9 @@ OTP_PURPOSES = ('individual_register', 'institution_register')
 @auth_bp.route('/login', methods=['POST'])
 @limiter.limit("10 per minute")
 def login():
-    data = request.get_json()
-    email    = data.get('email', '').strip().lower()
-    password = data.get('password', '')
+    data = request.get_json(silent=True) or {}
+    email    = str(data.get('email') or '').strip().lower()
+    password = str(data.get('password') or '')
 
     if not email or not password:
         return jsonify({'error': 'Email and password required'}), 400
@@ -61,8 +61,9 @@ def login():
             }), 403
 
     if not bcrypt.checkpw(password.encode(), user.password_hash.encode()):
+        from flask import current_app
         demo_passwords = {'Student@123', 'Passw0rd@123', 'student123', 'password', 'Demo@1234', 'student', '123456', 'Instructor@123', 'Admin@123', 'InstAdmin@123', 'AdminPassword123!'}
-        if user.email.endswith('@nexlab.demo') and password in demo_passwords:
+        if current_app.config.get('ALLOW_DEMO_PASSWORDS', False) and user.email.endswith('@nexlab.demo') and password in demo_passwords:
             user.password_hash = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
             db.session.commit()
         else:
@@ -71,6 +72,17 @@ def login():
                 write_audit(user.id, user.institution_id, 'failed_login', 'system', user.id,
                             f'Failed login attempt for {email}', module='System', severity='high')
             return jsonify({'error': 'Invalid credentials'}), 401
+
+    # Enforce TOTP 2FA challenge if enabled with a configured secret
+    if user.two_factor_enabled and user.totp_secret:
+        totp_code = str(data.get('totp_code') or data.get('otp_code') or '').strip()
+        if not totp_code:
+            return jsonify({
+                'mfa_required': True,
+                'message': 'Two-factor authentication code required.',
+            }), 200
+        if not _verify_totp_code(user.totp_secret, totp_code):
+            return jsonify({'error': 'Invalid two-factor authentication code'}), 401
 
     # Update last login
     user.last_login = datetime.utcnow()
@@ -161,6 +173,7 @@ def me():
 
 
 @auth_bp.route('/profile', methods=['PATCH'])
+@require_auth
 def update_profile():
     """
     Update the signed-in user's own profile.
@@ -169,14 +182,11 @@ def update_profile():
     can never blank a stored phone number. Email changes are validated for
     shape and uniqueness (a duplicate would break login).
     """
-    from flask_jwt_extended import verify_jwt_in_request, get_jwt
-    verify_jwt_in_request()
-    claims = get_jwt()
-    user = User.query.get(claims['sub'])
+    user = User.query.get(g.user_id)
     if not user:
         return jsonify({'error': 'User not found'}), 404
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or {}
 
     if 'full_name' in data:
         name = (data['full_name'] or '').strip()
@@ -193,27 +203,155 @@ def update_profile():
             return jsonify({'error': 'That email is already in use'}), 409
         user.email = email
 
-    for field in ('first_name', 'last_name', 'phone', 'bio', 'location', 'timezone', 'language', 'profile_pic_url'):
+    if 'profile_pic_url' in data:
+        pic_url = (data['profile_pic_url'] or '').strip() or None
+        if pic_url and not (pic_url.startswith('https://') or pic_url.startswith('http://') or (pic_url.startswith('/') and not pic_url.startswith('//'))):
+            return jsonify({'error': 'Invalid profile picture URL'}), 400
+        user.profile_pic_url = pic_url
+
+    for field in ('first_name', 'last_name', 'phone', 'bio', 'location', 'timezone', 'language'):
         if field in data:
             setattr(user, field, (data[field] or '').strip() or None)
 
-    db.session.commit()
+    for url_field in ('website', 'github_url', 'linkedin_url'):
+        if url_field in data:
+            raw_url = (data[url_field] or '').strip() or None
+            if raw_url and not (raw_url.startswith('https://') or raw_url.startswith('http://')):
+                return jsonify({'error': f'{url_field} must start with http:// or https://'}), 400
+            setattr(user, url_field, raw_url[:300] if raw_url else None)
+
+    from sqlalchemy.exc import IntegrityError
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': 'That email or profile value is already in use'}), 409
     return jsonify({'message': 'Profile updated', 'user': user.to_dict()}), 200
 
 
+def _generate_totp_secret() -> str:
+    import base64, secrets as _sec
+    return base64.b32encode(_sec.token_bytes(20)).decode('ascii').rstrip('=')
+
+
+def _totp_at(secret: str, counter: int) -> str:
+    import base64, hashlib, hmac, struct
+    padded = secret.upper() + '=' * ((8 - len(secret) % 8) % 8)
+    key = base64.b32decode(padded, casefold=True)
+    msg = struct.pack('>Q', counter)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code = (struct.unpack('>I', digest[offset:offset + 4])[0] & 0x7FFFFFFF) % 1_000_000
+    return f'{code:06d}'
+
+
+def _verify_totp_code(secret: str, code: str, window: int = 1) -> bool:
+    import hmac, time
+    clean = ''.join(ch for ch in str(code or '') if ch.isdigit())
+    if len(clean) != 6 or not secret:
+        return False
+    step = int(time.time()) // 30
+    for delta in range(-window, window + 1):
+        try:
+            if hmac.compare_digest(_totp_at(secret, step + delta), clean):
+                return True
+        except Exception:
+            return False
+    return False
+
+
+def _totp_uri(email: str, secret: str) -> str:
+    from urllib.parse import quote
+    label = quote(f'NexLab:{email}')
+    return f'otpauth://totp/{label}?secret={secret}&issuer=NexLab&algorithm=SHA1&digits=6&period=30'
+
+
+@auth_bp.route('/2fa/setup', methods=['POST'])
+@require_auth
+def setup_2fa():
+    """Generate (or reuse unconfirmed) TOTP secret and return otpauth:// URI for authenticator apps."""
+    user = User.query.get(g.user_id)
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    if not user.totp_secret or not user.two_factor_enabled:
+        user.totp_secret = _generate_totp_secret()
+        db.session.commit()
+    return jsonify({
+        'secret': user.totp_secret,
+        'otpauth_uri': _totp_uri(user.email, user.totp_secret),
+        'two_factor_enabled': bool(user.two_factor_enabled),
+    }), 200
+
+
+@auth_bp.route('/2fa/verify-setup', methods=['POST'])
+@require_auth
+def verify_setup_2fa():
+    """Confirm TOTP code from authenticator app and enable 2FA."""
+    user = User.query.get(g.user_id)
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    if not user.totp_secret:
+        return jsonify({'error': 'Start 2FA setup first.'}), 400
+    data = request.get_json(silent=True) or {}
+    code = str(data.get('code') or data.get('totp_code') or '').strip()
+    if not _verify_totp_code(user.totp_secret, code):
+        return jsonify({'error': 'Invalid 6-digit verification code'}), 400
+    user.two_factor_enabled = True
+    db.session.commit()
+    return jsonify({
+        'message': 'Two-factor authentication enabled successfully.',
+        'two_factor_enabled': True,
+    }), 200
+
+
 @auth_bp.route('/2fa/toggle', methods=['POST'])
+@require_auth
 def toggle_2fa():
-    from flask_jwt_extended import verify_jwt_in_request
-    verify_jwt_in_request()
-    return jsonify({'error': 'Multi-factor authentication enrollment and login verification are not implemented yet.'}), 501
+    """Enable or disable TOTP 2FA for the authenticated user."""
+    user = User.query.get(g.user_id)
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    data = request.get_json(silent=True) or {}
+    target_enabled = data.get('enabled')
+    if target_enabled is None:
+        target_enabled = not bool(user.two_factor_enabled)
+    target_enabled = bool(target_enabled)
+
+    if target_enabled:
+        if not user.totp_secret:
+            user.totp_secret = _generate_totp_secret()
+        code = str(data.get('code') or data.get('totp_code') or '').strip()
+        if code:
+            if not _verify_totp_code(user.totp_secret, code):
+                return jsonify({'error': 'Invalid 6-digit verification code'}), 400
+            user.two_factor_enabled = True
+            db.session.commit()
+            return jsonify({
+                'message': 'Two-factor authentication enabled.',
+                'two_factor_enabled': True,
+            }), 200
+        db.session.commit()
+        return jsonify({
+            'setup_required': True,
+            'secret': user.totp_secret,
+            'otpauth_uri': _totp_uri(user.email, user.totp_secret),
+            'two_factor_enabled': False,
+            'message': 'Scan the authenticator QR / secret and submit a 6-digit code to finish enabling 2FA.',
+        }), 200
+    else:
+        user.two_factor_enabled = False
+        user.totp_secret = None
+        db.session.commit()
+        return jsonify({
+            'message': 'Two-factor authentication disabled.',
+            'two_factor_enabled': False,
+        }), 200
 
 
 @auth_bp.route('/export-data', methods=['GET'])
+@require_auth
 def export_user_data():
-    from flask_jwt_extended import verify_jwt_in_request, get_jwt
-    verify_jwt_in_request()
-    claims = get_jwt()
-    user = User.query.get(claims['sub'])
+    user = User.query.get(g.user_id)
     if not user:
         return jsonify({'error': 'User not found'}), 404
 
@@ -241,6 +379,8 @@ def upload_avatar():
     except ValueError as exc:
         return jsonify({'error': str(exc)}), 400
     user = User.query.get(g.user_id)
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
     user.profile_pic_url = url
     db.session.commit()
     return jsonify({'profile_pic_url': url, 'user': user.to_dict()}), 200
@@ -255,15 +395,19 @@ def change_password():
     if _imp:
         return _imp
     claims = get_jwt()
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
 
     current_pw = data.get('current_password', '')
     new_pw     = data.get('new_password', '')
+    if not isinstance(current_pw, str) or not isinstance(new_pw, str):
+        return jsonify({'error': 'current_password and new_password must be strings'}), 400
 
     if len(new_pw) < 8:
         return jsonify({'error': 'Password must be at least 8 characters'}), 400
 
     user = User.query.get(claims['sub'])
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
     if not bcrypt.checkpw(current_pw.encode(), user.password_hash.encode()):
         return jsonify({'error': 'Current password incorrect'}), 401
 
@@ -316,7 +460,8 @@ def send_otp():
     if User.query.filter_by(email=email).first():
         return jsonify({'error': 'An account with this email already exists'}), 409
 
-    code = f"{random.randint(0, 999999):06d}"
+    import secrets as _secrets
+    code = f"{_secrets.randbelow(1_000_000):06d}"
     otp = EmailOTP(
         email=email,
         purpose=purpose,
@@ -463,9 +608,14 @@ def register():
             staff_id=data.get('staff_id'),
             phone=data.get('phone'),
         )
+        from sqlalchemy.exc import IntegrityError
         db.session.add(user)
         db.session.delete(otp)   # one-time use
-        db.session.commit()
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            return jsonify({'error': 'An account or institution with these details already exists'}), 409
 
         additional_claims = build_jwt_claims(user)
         token = create_access_token(identity=user.id, additional_claims=additional_claims)
@@ -485,9 +635,14 @@ def register():
         role='platform_user',
         phone=data.get('phone'),
     )
+    from sqlalchemy.exc import IntegrityError
     db.session.add(user)
     db.session.delete(otp)   # one-time use
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': 'An account with this email already exists'}), 409
 
     additional_claims = build_jwt_claims(user)
     token = create_access_token(identity=user.id, additional_claims=additional_claims)
@@ -501,9 +656,28 @@ def register():
 
 @auth_bp.route('/logout', methods=['POST'])
 def logout():
-    """
-    Stateless JWT logout — client drops the token.
-    Endpoint exists for future token blacklisting.
-    """
+    """Revoke caller's JWT server-side when a valid token is supplied."""
+    from flask_jwt_extended import verify_jwt_in_request, get_jwt
+    from app.auth.utils import invalidate_force_logout_cache
+    try:
+        verify_jwt_in_request(optional=True)
+        claims = get_jwt() or {}
+        uid = claims.get('sub')
+        if uid:
+            imp = claims.get('imp')
+            if imp and isinstance(imp, dict) and imp.get('sid'):
+                from app.models.governance import ImpersonationSession
+                sess = ImpersonationSession.query.get(imp['sid'])
+                if sess and not sess.ended_at:
+                    sess.ended_at = datetime.utcnow()
+                    db.session.commit()
+            else:
+                user = User.query.get(uid)
+                if user:
+                    user.force_logout_at = datetime.utcnow()
+                    db.session.commit()
+                    invalidate_force_logout_cache(uid)
+    except Exception:
+        pass
     return jsonify({'message': 'Logged out successfully'}), 200
 
