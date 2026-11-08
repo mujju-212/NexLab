@@ -52,6 +52,9 @@ export interface AuthUser {
   phone?: string | null;
   location?: string | null;
   bio?: string | null;
+  website?: string | null;
+  github_url?: string | null;
+  linkedin_url?: string | null;
   profile_pic_url?: string | null;
   timezone?: string | null;
   language?: string | null;
@@ -112,7 +115,7 @@ export const authService = {
     return data.user;
   },
 
-  async updateProfile(updates: { full_name?: string; email?: string; first_name?: string; last_name?: string; phone?: string; bio?: string; location?: string; timezone?: string; language?: string }): Promise<AuthUser> {
+  async updateProfile(updates: { full_name?: string; email?: string; first_name?: string; last_name?: string; phone?: string; bio?: string; location?: string; website?: string; github_url?: string; linkedin_url?: string; timezone?: string; language?: string }): Promise<AuthUser> {
     const { data } = await apiClient.patch<{ user: AuthUser; message?: string }>('/auth/profile', updates);
     return data.user;
   },

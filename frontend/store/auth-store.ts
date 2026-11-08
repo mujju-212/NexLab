@@ -26,6 +26,9 @@ interface User {
   phone?: string | null;
   location?: string | null;
   bio?: string | null;
+  website?: string | null;
+  github_url?: string | null;
+  linkedin_url?: string | null;
   profile_pic_url?: string | null;
   timezone?: string | null;
   language?: string | null;
