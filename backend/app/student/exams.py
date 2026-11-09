@@ -592,6 +592,7 @@ def record_violation(exam_id, attempt_id):
     attempt = ExamAttempt.query.filter(
         ExamAttempt.id == attempt_id,
         ExamAttempt.student_id == g.user_id,
+        or_(ExamAttempt.exam_id == exam_id, ExamAttempt.experiment_id == exam_id),
     ).first_or_404()
 
     cfg = _proctor_config(exam)
@@ -601,8 +602,10 @@ def record_violation(exam_id, attempt_id):
         return jsonify({'error': 'This attempt is no longer active.',
                         'finalized': True}), 409
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or {}
     event_type = str(data.get('event_type') or '').strip()
+    if event_type == 'devtools_shortcut':
+        event_type = 'devtools'
     if event_type not in _VIOLATION_TYPES:
         return jsonify({
             'error': f'event_type must be one of: {", ".join(sorted(_VIOLATION_TYPES))}',
@@ -629,11 +632,17 @@ def record_violation(exam_id, attempt_id):
     summary = _violation_summary(row.exam_id, attempt.id)
     limit = cfg['max_violations']
     auto_submitted = False
+    finalize_error = None
     if limit and summary['total'] >= limit:
-        _finalize_attempt(exam, attempt, attempt.answers or {}, force_expired=False)
-        attempt.status = 'submitted'
-        db.session.commit()
-        auto_submitted = True
+        _, ferr = _finalize_attempt(exam, attempt, attempt.answers or {}, force_expired=False)
+        if ferr is None:
+            if attempt.status != 'expired':
+                attempt.status = 'submitted'
+            db.session.commit()
+            auto_submitted = True
+        else:
+            db.session.rollback()
+            finalize_error = 'Auto-submission grading deferred due to an internal error.'
 
     return jsonify({
         'recorded': True,
@@ -643,6 +652,7 @@ def record_violation(exam_id, attempt_id):
         'max_violations': limit,
         'remaining_before_auto_submit': max(0, limit - summary['total']) if limit else None,
         'auto_submitted': auto_submitted,
+        'finalize_error': finalize_error,
         'server_now': _iso_z(datetime.utcnow()),
     }), 201
 
@@ -674,12 +684,14 @@ def save_attempt(exam_id, attempt_id):
             'server_now': _iso_z(now),
         }), 403
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or {}
     raw = data.get('answers') or {}
     if not isinstance(raw, dict):
         return jsonify({'error': 'answers must be an object keyed by question id.'}), 400
+    valid_qids = {str(q.id) for q in _get_exam_questions_list(exam)}
+    filtered_raw = {str(k): v for k, v in raw.items() if str(k) in valid_qids}
     merged = dict(attempt.answers or {})
-    merged.update(raw)
+    merged.update(filtered_raw)
     attempt.answers = merged
     db.session.commit()
     return jsonify({'saved': True, 'server_now': _iso_z(datetime.utcnow())}), 200
@@ -700,19 +712,28 @@ def submit_attempt(exam_id, attempt_id):
     ).first_or_404()
 
     if attempt.status != 'in_progress':
-        # Idempotent: already graded — return the stored result.
-        return jsonify({'attempt': attempt.to_dict(include_answers=True),
-                        'already_submitted': True}), 200
+        # Idempotent: already graded — return full contract including score/passed/status.
+        return jsonify({
+            'attempt': attempt.to_dict(include_answers=True),
+            'score': attempt.score,
+            'passed': bool(attempt.passed),
+            'status': attempt.status,
+            'already_submitted': True,
+        }), 200
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or {}
     body_answers = data.get('answers') or {}
     if not isinstance(body_answers, dict):
         return jsonify({'error': 'answers must be an object keyed by question id.'}), 400
-    # Merge saved answers with the final submission (submission wins).
+    # Reject fresh body_answers after expiry + grace; grade only previously saved answers as expired.
+    now = datetime.utcnow()
+    is_past_deadline = bool(attempt.expires_at and now > attempt.expires_at + timedelta(seconds=_GRACE_SECONDS))
     raw = dict(attempt.answers or {})
-    raw.update(body_answers)
+    if not is_past_deadline:
+        valid_qids = {str(q.id) for q in _get_exam_questions_list(exam)}
+        raw.update({str(k): v for k, v in body_answers.items() if str(k) in valid_qids})
 
-    attempt, ferr = _finalize_attempt(exam, attempt, raw)
+    attempt, ferr = _finalize_attempt(exam, attempt, raw, force_expired=is_past_deadline)
     if ferr:
         return ferr
     return jsonify({'attempt': attempt.to_dict(include_answers=True),

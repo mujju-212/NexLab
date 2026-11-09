@@ -108,9 +108,10 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
 
   // ── Debounced auto-save (1.2s after the last edit) ───────────────────────
   useEffect(() => {
-    if (!attempt || submitting || !dirtyRef.current) return;
+    if (!attempt || submitting || submittedRef.current || cd.expired || !dirtyRef.current) return;
     setSaveState('saving');
     const t = setTimeout(() => {
+      if (submittedRef.current || cd.expired) return;
       examService.saveAttempt(examId!, attempt.id, answersRef.current)
         .then(() => { setSaveState('saved'); dirtyRef.current = false; })
         .catch((err: unknown) => {
@@ -173,8 +174,20 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
         .catch(() => { /* never block the exam on a reporting failure */ });
     };
 
-    const onVisibility = () => { if (document.hidden) report('tab_switch', 'tab hidden during exam'); };
-    const onBlur = () => report('focus_lost', 'window lost focus');
+    let lastFocusEventAt = 0;
+    const onVisibility = () => {
+      if (!document.hidden) return;
+      const now = Date.now();
+      if (now - lastFocusEventAt < 1500) return;
+      lastFocusEventAt = now;
+      report('tab_switch', 'tab hidden during exam');
+    };
+    const onBlur = () => {
+      const now = Date.now();
+      if (now - lastFocusEventAt < 1500) return;
+      lastFocusEventAt = now;
+      report('focus_lost', 'window lost focus');
+    };
     const onFullscreen = () => {
       if (!document.fullscreenElement) report('fullscreen_exit', 'left fullscreen');
     };
@@ -182,6 +195,11 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
       if (!proctor.lockdown_enabled) return;
       e.preventDefault();
       report('copy', 'copy attempted');
+    };
+    const onCut = (e: ClipboardEvent) => {
+      if (!proctor.lockdown_enabled) return;
+      e.preventDefault();
+      report('copy', 'cut attempted');
     };
     const onPaste = (e: ClipboardEvent) => {
       if (!proctor.lockdown_enabled) return;
@@ -193,21 +211,44 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
       e.preventDefault();
       report('context_menu', 'right-click attempted');
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!proctor.lockdown_enabled) return;
+      const key = e.key.toLowerCase();
+      const isDevTools =
+        e.key === 'F12' ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && (key === 'i' || key === 'j' || key === 'c')) ||
+        ((e.ctrlKey || e.metaKey) && key === 'u');
+      if (isDevTools) {
+        e.preventDefault();
+        report('devtools', `blocked shortcut ${e.key}`);
+      }
+    };
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (submittedRef.current) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
 
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('blur', onBlur);
     document.addEventListener('fullscreenchange', onFullscreen);
     document.addEventListener('copy', onCopy);
+    document.addEventListener('cut', onCut);
     document.addEventListener('paste', onPaste);
     document.addEventListener('contextmenu', onContextMenu);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('beforeunload', onBeforeUnload);
 
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('fullscreenchange', onFullscreen);
       document.removeEventListener('copy', onCopy);
+      document.removeEventListener('cut', onCut);
       document.removeEventListener('paste', onPaste);
       document.removeEventListener('contextmenu', onContextMenu);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('beforeunload', onBeforeUnload);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [proctor, attempt, examId, submitting, router]);
@@ -276,7 +317,7 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
   const answeredCount = questions.filter(isAnswered).length;
 
   return (
-    <StudentShell activePage="Exams" title={exam?.title || 'Exam'} subtitle="Answer every question — your work auto-saves">
+    <StudentShell activePage="Exams" chrome={false} hideAgent title={exam?.title || 'Exam'} subtitle="Answer every question — your work auto-saves">
       {error && <div className={styles.errorBox}>⚠️ {error}</div>}
 
       {/* Proctoring: the student is told, in advance and as it happens. */}
@@ -324,6 +365,15 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
           <span className={`${styles.countdownPill} ${cd.warn ? styles.countdownWarn : ''} ${cd.expired ? styles.countdownExpired : ''}`}>
             <Timer size={16} /> {cd.label}
           </span>
+          {proctor?.lockdown_enabled && (
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              onClick={() => { document.documentElement.requestFullscreen?.().catch(() => {}); }}
+            >
+              Enter Fullscreen
+            </button>
+          )}
           <button type="button" className={styles.primaryBtn} onClick={() => setConfirmOpen(true)} disabled={submitting}>
             {submitting ? <Loader2 size={16} className={styles.spinner} /> : <Send size={16} />} Submit
           </button>
