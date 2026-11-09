@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import IndividualShell from '@/components/layout/IndividualShell';
 import { useAuthStore } from '@/store/auth-store';
 import { authService } from '@/services/auth.service';
+import { apiClient } from '@/services/api-client';
 import { platformUserService, type PlatformAnalyticsOverview } from '@/services/platform-user.service';
 import { practiceExtraService } from '@/services/practice-extra.service';
 import styles from './profile.module.css';
@@ -60,7 +61,10 @@ export default function ProfilePage() {
   const [editBio, setEditBio] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editLocation, setEditLocation] = useState('');
-  const [editWebsite, setEditWebsite] = useState('https://nexlab.io');
+  const [editWebsite, setEditWebsite] = useState('');
+  const [billingInvoices, setBillingInvoices] = useState<Array<{ id: string; date: string; description: string; amount: string; status: string }>>([]);
+  const [upgradeBusy, setUpgradeBusy] = useState(false);
+  const [upgradeMsg, setUpgradeMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [editSaving, setEditSaving] = useState(false);
   const [editMsg, setEditMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -125,6 +129,7 @@ export default function ProfilePage() {
       setEditBio(user.bio || '');
       setEditPhone(user.phone || '');
       setEditLocation(user.location || 'Global');
+      setEditWebsite(user.website || '');
       setTwoFactorEnabled(Boolean(user.two_factor_enabled));
     }
   }, [user]);
@@ -139,7 +144,8 @@ export default function ProfilePage() {
       platformUserService.getSubmissions(20).catch(() => ({ submissions: [], total: 0 })),
       platformUserService.getMyShowcase().catch(() => null),
       platformUserService.getCoursesAnalytics().catch(() => null),
-    ]).then(([overviewData, subsData, showcaseData, coursesData]) => {
+      apiClient.get('/platform-user/billing/invoices').then((r) => r.data).catch(() => null),
+    ]).then(([overviewData, subsData, showcaseData, coursesData, billingData]) => {
       if (overviewData) {
         setAnalytics(overviewData);
       }
@@ -151,6 +157,9 @@ export default function ProfilePage() {
       }
       if (coursesData) {
         setCourseCertificates(coursesData.certificates || []);
+      }
+      if (billingData && Array.isArray(billingData.invoices)) {
+        setBillingInvoices(billingData.invoices);
       }
     }).finally(() => {
       setLoading(false);
@@ -169,6 +178,7 @@ export default function ProfilePage() {
         bio: editBio,
         phone: editPhone || undefined,
         location: editLocation || undefined,
+        website: editWebsite,
       });
       setUser(updatedUser);
       setEditMsg({ type: 'success', text: 'Profile updated successfully!' });
@@ -988,7 +998,23 @@ export default function ProfilePage() {
                     <button
                       type="button"
                       className={styles.certDownloadBtn}
-                      onClick={() => window.open(c.download_url || `/api/platform-user/courses/${c.course_id}/certificate`, '_blank')}
+                      onClick={async () => {
+                        try {
+                          const rawUrl = c.download_url || `/platform-user/courses/${c.course_id}/certificate`;
+                          const apiPath = rawUrl.startsWith('/api/') ? rawUrl.slice(4) : rawUrl;
+                          const resp = await apiClient.get(apiPath, { responseType: 'blob' });
+                          const blobUrl = URL.createObjectURL(resp.data);
+                          const a = document.createElement('a');
+                          a.href = blobUrl;
+                          a.download = `${(c.course_title || c.title || 'certificate').replace(/[^a-zA-Z0-9_-]+/g, '_')}.pdf`;
+                          document.body.appendChild(a);
+                          a.click();
+                          a.remove();
+                          URL.revokeObjectURL(blobUrl);
+                        } catch {
+                          setEditMsg({ type: 'error', text: 'Unable to download certificate right now.' });
+                        }
+                      }}
                     >
                       <Download size={13} /> PDF
                     </button>
@@ -1482,12 +1508,29 @@ export default function ProfilePage() {
                 <button
                   type="button"
                   className={styles.saveBtn}
-                  disabled
-                  title="Online checkout is coming soon."
-                  style={{ width: '100%', justifyContent: 'center', marginTop: 'auto', opacity: 0.7, cursor: 'not-allowed' }}
+                  disabled={upgradeBusy}
+                  style={{ width: '100%', justifyContent: 'center', marginTop: 'auto' }}
+                  onClick={async () => {
+                    setUpgradeBusy(true);
+                    setUpgradeMsg(null);
+                    try {
+                      const { data } = await apiClient.post('/platform-user/billing/upgrade-request', { plan: 'pro', billing_cycle: 'monthly' });
+                      setUpgradeMsg({ type: 'success', text: data.message || 'Pro upgrade request submitted! We will contact you shortly.' });
+                    } catch (err: unknown) {
+                      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error ?? 'Could not submit upgrade request.';
+                      setUpgradeMsg({ type: 'error', text: msg });
+                    } finally {
+                      setUpgradeBusy(false);
+                    }
+                  }}
                 >
-                  <Sparkles size={16} /> Upgrade to Pro — Coming Soon
+                  <Sparkles size={16} /> {upgradeBusy ? 'Submitting…' : 'Request Upgrade to Pro'}
                 </button>
+                {upgradeMsg && (
+                  <div style={{ marginTop: 10, fontSize: 12.5, color: upgradeMsg.type === 'success' ? '#15803d' : '#b91c1c', fontWeight: 600 }}>
+                    {upgradeMsg.text}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1515,11 +1558,23 @@ export default function ProfilePage() {
                     </tr>
                   </thead>
                   <tbody>
-                    <tr>
-                      <td colSpan={5} style={{ textAlign: 'center', color: '#9ca3af', padding: '18px 8px', fontSize: 13 }}>
-                        No invoices yet — your account is on the free Platform tier.
-                      </td>
-                    </tr>
+                    {billingInvoices.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} style={{ textAlign: 'center', color: '#9ca3af', padding: '18px 8px', fontSize: 13 }}>
+                          No invoices yet — your account is on the free Platform tier.
+                        </td>
+                      </tr>
+                    ) : (
+                      billingInvoices.map((inv) => (
+                        <tr key={inv.id}>
+                          <td>{inv.date}</td>
+                          <td>{inv.description}</td>
+                          <td>{inv.amount}</td>
+                          <td>{inv.status}</td>
+                          <td>—</td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>

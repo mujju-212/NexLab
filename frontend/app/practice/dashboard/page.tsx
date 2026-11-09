@@ -40,6 +40,7 @@ interface QuestXPData {
   total_xp: number;
   level: number;
   level_name: string;
+  current_level_xp?: number;
   next_level_xp: number | null;
   streak_days: number;
   problems_solved: number;
@@ -142,9 +143,12 @@ export default function IndividualDashboardPage() {
 
   // Level & XP math
   const level = questXP?.level ?? 1;
-  const nextLevelXp = questXP?.next_level_xp ?? 100;
-  const xpInLevel = totalXp % nextLevelXp;
-  const levelProgressPct = Math.min(100, Math.round((xpInLevel / Math.max(nextLevelXp, 1)) * 100));
+  const currentLevelXp = questXP?.current_level_xp ?? 0;
+  const rawNextLevelXp = questXP ? questXP.next_level_xp : 100;
+  const nextLevelXp = rawNextLevelXp ?? totalXp;
+  const levelSpan = rawNextLevelXp !== null ? Math.max(rawNextLevelXp - currentLevelXp, 1) : 1;
+  const xpInLevel = rawNextLevelXp !== null ? Math.max(0, totalXp - currentLevelXp) : levelSpan;
+  const levelProgressPct = rawNextLevelXp === null ? 100 : Math.min(100, Math.round((xpInLevel / levelSpan) * 100));
 
   // Courses overall completion percentage
   const totalCourseExercises = courses.reduce((acc, c) => acc + (c.exercise_count || 0), 0);

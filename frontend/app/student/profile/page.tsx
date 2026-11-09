@@ -60,20 +60,18 @@ export default function ProfilePage() {
         setBio(freshUser.bio || '');
         setPhone(freshUser.phone || '');
         setLocation(freshUser.location || 'Bengaluru, Karnataka');
+        setGithubUrl(freshUser.github_url || '');
+        setLinkedinUrl(freshUser.linkedin_url || '');
       })
       .catch(() => {
         if (storeUser) {
           setBio(storeUser.bio || '');
           setPhone(storeUser.phone || '');
           setLocation(storeUser.location || 'Bengaluru, Karnataka');
+          setGithubUrl(storeUser.github_url || '');
+          setLinkedinUrl(storeUser.linkedin_url || '');
         }
       });
-
-    // Load dev links from localStorage for personalized student presence
-    if (typeof window !== 'undefined') {
-      setGithubUrl(localStorage.getItem('student_github') || '');
-      setLinkedinUrl(localStorage.getItem('student_linkedin') || '');
-    }
 
     Promise.allSettled([
       studentService.getDashboard(),
@@ -96,12 +94,10 @@ export default function ProfilePage() {
         bio,
         phone,
         location,
+        github_url: githubUrl,
+        linkedin_url: linkedinUrl,
       });
       setUser(updated);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('student_github', githubUrl);
-        localStorage.setItem('student_linkedin', linkedinUrl);
-      }
       setProfileMsg({ ok: true, text: 'Profile preferences updated successfully.' });
     } catch (e) {
       setProfileMsg({ ok: false, text: e instanceof Error ? e.message : 'Failed to update profile.' });

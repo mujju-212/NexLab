@@ -334,7 +334,7 @@ export default function CertificatesPage() {
                     <div className={styles.certActions}>
                       <button
                         className={styles.downloadBtn}
-                        onClick={() => window.open(`/practice/courses/${cert.course_slug}`, '_blank')}
+                        onClick={() => window.open(`/student/courses/${cert.course_slug}`, '_blank')}
                       >
                         <ExternalLink size={13} style={{ display: 'inline', marginRight: 4 }} /> View Track
                       </button>
@@ -425,7 +425,7 @@ export default function CertificatesPage() {
                       <button
                         className={styles.shareBtn}
                         style={{ padding: '6px 12px', fontSize: 12 }}
-                        onClick={() => window.open(`/practice/courses/${c.slug}`, '_blank')}
+                        onClick={() => window.open(`/student/courses/${c.slug}`, '_blank')}
                       >
                         Continue →
                       </button>

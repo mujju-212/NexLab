@@ -1440,8 +1440,8 @@ export default function LiveLabRoomPage() {
         setMediaSignal({ action: 'camera', value: data.value, ts: Date.now() });
         showToast(data.value ? '📵 Your camera was disabled by the instructor.' : '📹 The instructor requested you to enable your camera.');
       } else if (data.action === 'remove') {
-        alert('You have been removed from the session by the instructor.');
-        router.push('/student/sessions');
+        showToast('You have been removed from the session by the instructor.');
+        setTimeout(() => router.push('/student/live-lab'), 1200);
       }
     }, [router, showToast]),
   });
@@ -2375,7 +2375,7 @@ export default function LiveLabRoomPage() {
               <p style={{ margin: '0 0 18px', fontSize: 14, lineHeight: 1.55 }}>
                 Secure live video and required screen sharing could not be connected. The session will not continue without the proctoring connection.
               </p>
-              <button type="button" onClick={() => router.push('/student/sessions')} style={{ padding: '10px 16px', borderRadius: 9, border: 0, background: '#7c3aed', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
+              <button type="button" onClick={() => router.push('/student/live-lab')} style={{ padding: '10px 16px', borderRadius: 9, border: 0, background: '#7c3aed', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
                 Return to sessions
               </button>
             </div>
