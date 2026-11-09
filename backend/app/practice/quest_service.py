@@ -239,7 +239,16 @@ def get_quest_dashboard_data(user_id: str, role: str = 'student', institution_id
     w2_prog = min(10, medium_solved_week)
     w3_prog = min(5, topics_solved_week)
     w4_prog = min(3, xp.streak_days)
-    w5_prog = 0  # Contest participation count
+    try:
+        from app.models.practice_extras import ContestParticipant
+        week_start_dt = datetime.combine(start_of_week, datetime.min.time())
+        weekly_contests = ContestParticipant.query.filter(
+            ContestParticipant.user_id == user_id,
+            ContestParticipant.joined_at >= week_start_dt,
+        ).count()
+    except Exception:
+        weekly_contests = 0
+    w5_prog = min(1, weekly_contests)
 
     weekly_items = [
         {
@@ -418,38 +427,30 @@ def get_quest_dashboard_data(user_id: str, role: str = 'student', institution_id
 
 
 def claim_quest_reward(user_id: str, quest_key: str) -> dict:
+    if not quest_key or not isinstance(quest_key, str):
+        return {'error': 'Invalid quest_key'}
+
     existing = StudentQuestClaim.query.filter_by(student_id=user_id, quest_key=quest_key).first()
     if existing:
         return {'error': 'Quest reward already claimed', 'claimed': True}
 
-    # Reward amounts by prefix
-    reward_map = {
-        'daily_solve_1': 10,
-        'daily_array_3': 30,
-        'daily_streak_1': 20,
-        'daily_first_attempt': 25,
-        'daily_medium_1': 30,
-        'weekly_solve_20': 200,
-        'weekly_medium_10': 250,
-        'weekly_topics_5': 200,
-        'weekly_streak_3': 300,
-        'weekly_contest_1': 400,
-        'first_solve': 50,
-        'streak_7': 100,
-        'streak_30': 500,
-        'easy_10': 100,
-        'medium_10': 150,
-        'hard_5': 300,
-        'century': 500,
-    }
+    # Verify quest_key against the user's actual completed, unclaimed quests
+    dashboard = get_quest_dashboard_data(user_id)
+    eligible = {}
+    for item in (dashboard.get('daily_quests') or {}).get('items', []):
+        if item.get('is_completed') and not item.get('is_claimed'):
+            eligible[item['id']] = ('daily', int(item.get('xp_reward') or 0))
+    for item in (dashboard.get('weekly_quests') or {}).get('items', []):
+        if item.get('is_completed') and not item.get('is_claimed'):
+            eligible[item['id']] = ('weekly', int(item.get('xp_reward') or 0))
+    for item in (dashboard.get('achievement_quests') or {}).get('items', []):
+        if item.get('is_earned'):
+            eligible[item['id']] = ('achievement', int(item.get('xp_reward') or 0))
 
-    reward = 10
-    for prefix, amt in reward_map.items():
-        if quest_key.startswith(prefix) or quest_key == prefix:
-            reward = amt
-            break
+    if quest_key not in eligible:
+        return {'error': 'Quest is not completed or not eligible for claiming'}
 
-    q_type = 'daily' if 'daily' in quest_key else ('weekly' if 'weekly' in quest_key else 'achievement')
+    q_type, reward = eligible[quest_key]
 
     claim = StudentQuestClaim(
         student_id=user_id,

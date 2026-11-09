@@ -419,7 +419,10 @@ def submit_mcq(exercise_id):
     if ex.exercise_type != 'mcq':
         return jsonify({'error': 'Not an MCQ exercise'}), 400
 
-    answer = (request.get_json() or {}).get('answer', '').upper()
+    raw_answer = (request.get_json(silent=True) or {}).get('answer')
+    if not isinstance(raw_answer, str) or not raw_answer.strip():
+        return jsonify({'error': 'answer must be a non-empty string'}), 400
+    answer = raw_answer.strip().upper()
     correct = answer == (ex.mcq_answer or '').upper()
 
     # Save progress
@@ -492,7 +495,7 @@ def complete_simulation(exercise_id):
         ex.solves_count = (ex.solves_count or 0) + 1
 
         from app.models.practice import StudentXP, StudentBadge
-        from app.platform_rank.rating import compute_student_platform_rating, update_all_platform_ranks
+        from app.platform_rank.rating import compute_student_platform_rating
         xp = StudentXP.query.filter_by(student_id=g.user_id).first()
         if not xp:
             xp = StudentXP(student_id=g.user_id)
@@ -501,8 +504,8 @@ def complete_simulation(exercise_id):
         xp.update_streak()
         if not StudentBadge.query.filter_by(student_id=g.user_id, badge_id='first_solve').first():
             db.session.add(StudentBadge(student_id=g.user_id, badge_id='first_solve'))
+        db.session.flush()
         compute_student_platform_rating(g.user_id, commit=False)
-        update_all_platform_ranks()
 
     db.session.commit()
 
@@ -566,7 +569,7 @@ def course_certificate(course_id):
         plan = StudyPlan.query.filter((StudyPlan.id == course_id) | (StudyPlan.slug == course_id)).first()
         if plan:
             prog = StudyPlanProgress.query.filter_by(student_id=g.user_id, plan_id=plan.id).first()
-            if not prog or not prog.completed:
+            if not prog or not prog.completed_at:
                 return jsonify({'error': 'Complete the plan first to earn your certificate.'}), 400
             path = prog.certificate_path
             if not path or not os.path.exists(path):
@@ -577,8 +580,8 @@ def course_certificate(course_id):
             return send_file(path, as_attachment=True, download_name=f'nexlab_certificate_{plan.slug}.pdf')
         return jsonify({'error': 'Course not found.'}), 404
 
-    # Check that user solved all exercises in this course
-    total_exercises = PlatformExercise.query.filter_by(course_id=course.id).count()
+    # Check that user solved all published exercises in this course
+    total_exercises = PlatformExercise.query.filter_by(course_id=course.id, is_published=True).count()
     if total_exercises == 0:
         return jsonify({'error': 'Course has no exercises.'}), 400
 
@@ -589,10 +592,14 @@ def course_certificate(course_id):
     if solved_count < total_exercises:
         return jsonify({'error': f'Complete all exercises ({solved_count}/{total_exercises} solved) to earn your certificate.'}), 400
 
+    import html as _html
+    from werkzeug.utils import secure_filename
     user = _User.query.get(g.user_id)
-    student_name = user.full_name if user else 'Learner'
+    student_name = _html.escape(user.full_name if user and user.full_name else 'Learner')
+    course_title = _html.escape(course.title or 'Course')
+    course_diff = _html.escape(str(course.difficulty or ''))
     issued = datetime.utcnow().strftime('%d %B %Y')
-    cert_id = f'NEX-{course.slug[:12].upper()}-{g.user_id[:8].upper()}'
+    cert_id = _html.escape(f'NEX-{course.slug[:12].upper()}-{g.user_id[:8].upper()}')
 
     html = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><style>
@@ -611,8 +618,8 @@ def course_certificate(course_id):
     <p class="sub">This certifies that</p>
     <div class="name">{student_name}</div>
     <p class="body">has successfully completed the interactive curriculum<br/>
-       <strong>{course.title}</strong><br/>
-       ({total_exercises} exercises &middot; {course.difficulty})</p>
+       <strong>{course_title}</strong><br/>
+       ({total_exercises} exercises &middot; {course_diff})</p>
     <div class="meta">
       Certificate ID: {cert_id} &middot; Issued {issued}<br/>
       Verify at your NexLab profile.
@@ -622,14 +629,15 @@ def course_certificate(course_id):
 
     out_dir = pathlib.Path(__file__).parent.parent.parent / 'certificates'
     out_dir.mkdir(exist_ok=True)
-    path = out_dir / f'course_{course.slug}_{g.user_id[:8]}.pdf'
+    safe_slug = secure_filename(course.slug or 'course') or 'course'
+    safe_uid = secure_filename(g.user_id[:8]) or 'user'
+    path = out_dir / f'course_{safe_slug}_{safe_uid}.pdf'
 
     try:
         import pdfkit
         pdf_bytes = pdfkit.from_string(html, False, options={
             'page-size': 'A4', 'orientation': 'Landscape',
             'margin-top': '10mm', 'margin-bottom': '10mm',
-            'enable-local-file-access': '',
         })
         path.write_bytes(pdf_bytes)
         try:
@@ -648,11 +656,11 @@ def course_certificate(course_id):
             except Exception:
                 pass
         except Exception:
-            html_path = out_dir / f'course_{course.slug}_{g.user_id[:8]}.html'
+            html_path = out_dir / f'course_{safe_slug}_{safe_uid}.html'
             html_path.write_text(html, encoding='utf-8')
-            return send_file(html_path, as_attachment=True, download_name=f'nexlab_certificate_{course.slug}.html')
+            return send_file(html_path, as_attachment=True, download_name=f'nexlab_certificate_{safe_slug}.html')
 
-    return send_file(path, as_attachment=True, download_name=f'nexlab_certificate_{course.slug}.pdf')
+    return send_file(path, as_attachment=True, download_name=f'nexlab_certificate_{safe_slug}.pdf')
 
 
 @platform_user_bp.route('/progress/<course_id>', methods=['GET'])
@@ -868,3 +876,71 @@ def publish_course(course_id):
                'course', course.id)
         db.session.commit()
     return jsonify({'course': course.to_dict()}), 200
+
+# ── Platform User Billing & Pro Upgrade Requests (P2-S12) ─────────────────────
+
+@platform_user_bp.route('/billing/invoices', methods=['GET'])
+@require_auth
+def list_platform_user_invoices():
+    """Return real billing invoices / upgrade requests for the signed-in learner."""
+    from app.models.academic import AuditLog
+    rows = AuditLog.query.filter_by(
+        actor_id=g.user_id,
+        action='pro_upgrade_request',
+    ).order_by(AuditLog.created_at.desc()).limit(20).all()
+
+    invoices = [{
+        'id': r.id,
+        'invoice_number': f'PRO-{r.id[:8].upper()}',
+        'description': r.detail or 'NexLab Pro Plan Upgrade Request',
+        'amount': '₹499/mo',
+        'status': 'pending_activation',
+        'date': r.created_at.isoformat() + 'Z' if r.created_at else None,
+    } for r in rows]
+
+    return jsonify({
+        'plan': 'free',
+        'has_pending_upgrade': len(invoices) > 0,
+        'invoices': invoices,
+    }), 200
+
+
+@platform_user_bp.route('/billing/upgrade-request', methods=['POST'])
+@require_auth
+def request_pro_upgrade():
+    """Record a persisted Pro plan upgrade / checkout request for the signed-in learner."""
+    from app.models.academic import AuditLog
+    data = request.get_json(silent=True) or {}
+    billing_cycle = str(data.get('billing_cycle') or 'monthly').strip().lower()
+    if billing_cycle not in ('monthly', 'yearly'):
+        billing_cycle = 'monthly'
+
+    existing = AuditLog.query.filter_by(
+        actor_id=g.user_id,
+        action='pro_upgrade_request',
+    ).order_by(AuditLog.created_at.desc()).first()
+    if existing:
+        return jsonify({
+            'status': 'already_requested',
+            'request_id': existing.id,
+            'message': 'Your NexLab Pro upgrade request is already queued. We will notify you by email once checkout activates.',
+        }), 200
+
+    entry = AuditLog(
+        institution_id=g.institution_id,
+        actor_id=g.user_id,
+        action='pro_upgrade_request',
+        module='Billing',
+        target_type='user',
+        target_id=g.user_id,
+        detail=f'NexLab Pro ({billing_cycle}) upgrade request',
+        ip_address=request.remote_addr,
+        severity='low',
+    )
+    db.session.add(entry)
+    db.session.commit()
+    return jsonify({
+        'status': 'requested',
+        'request_id': entry.id,
+        'message': 'Upgrade request recorded! Our team will activate your NexLab Pro access and send your invoice by email.',
+    }), 201
