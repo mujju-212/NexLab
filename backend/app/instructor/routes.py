@@ -145,9 +145,8 @@ def update_instructor_subject(subject_id):
             instructor_id=g.user_id
         ).first()
         if not assignment:
-            subject = Subject.query.filter_by(id=subject_id, institution_id=g.institution_id).first_or_404()
-        else:
-            subject = Subject.query.get_or_404(subject_id)
+            return jsonify({'error': 'Access denied: you are not assigned to this subject'}), 403
+        subject = Subject.query.filter_by(id=subject_id, institution_id=g.institution_id).first_or_404()
     else:
         subject = Subject.query.filter_by(id=subject_id, institution_id=g.institution_id).first_or_404()
 
@@ -1636,16 +1635,23 @@ def end_session(session_id):
     session.ended_at = datetime.utcnow()
     session.current_mode = 'ended'   # D1 terminal mode
 
-    # Finalize attendance statuses
+    # Finalize attendance statuses and commit session termination FIRST so a
+    # downstream grade sync error can never roll back session end.
     _finalize_attendance(session_id)
+    db.session.commit()
 
-    # Finalize grades (D3) — best-attempt quiz grade + final blend
+    # Finalize grades (D3) in an isolated transaction
+    grades_finalized = True
     try:
         _finalize_session_grades(session_id, session.experiment_id)
-    except Exception:
+        db.session.commit()
+    except Exception as exc:
+        grades_finalized = False
         db.session.rollback()
-
-    db.session.commit()
+        import logging
+        logging.getLogger(__name__).warning(
+            '[instructor] end_session grade finalization failed for %s: %s', session_id, exc
+        )
 
     # Broadcast session end to all students
     from app.extensions import socketio
@@ -1668,7 +1674,7 @@ def end_session(session_id):
                 'message': 'Session has ended.'
             }, room=f"user_{enrollment.student_id}")
 
-    return jsonify({'status': 'ended'}), 200
+    return jsonify({'status': 'ended', 'grades_finalized': grades_finalized}), 200
 
 
 def _finalize_session_grades(session_id, experiment_id):
@@ -1706,21 +1712,42 @@ def _finalize_session_grades(session_id, experiment_id):
 
 
 def _finalize_attendance(session_id):
-    """Apply attendance rules after session ends"""
+    """Apply attendance rules after session ends and record absent rows for no-shows."""
+    from datetime import timedelta
     attendances = SessionAttendance.query.filter_by(session_id=session_id).all()
     session = LabSession.query.get(session_id)
+    existing_sids = {att.student_id for att in attendances}
+
+    # Create explicit absent records for enrolled students who never joined
+    if session and session.section_subject_id:
+        ss = SectionSubject.query.get(session.section_subject_id)
+        if ss:
+            for enr in SectionStudent.query.filter_by(section_id=ss.section_id).all():
+                if enr.student_id not in existing_sids:
+                    db.session.add(SessionAttendance(
+                        session_id=session_id,
+                        student_id=enr.student_id,
+                        status='absent',
+                        total_time_seconds=0,
+                    ))
+
+    late_window = (
+        session.late_join_window_min
+        if (session and session.late_join_window_min is not None)
+        else 15
+    )
+    started_at = session.started_at if session else None
 
     for att in attendances:
         if att.override_reason:  # manually overridden — don't touch
             continue
+        total_sec = att.total_time_seconds or 0
         if not att.joined_at:
             att.status = 'absent'
-        elif att.total_time_seconds >= 1800:   # 30 minutes
-            att.status = 'present' if not att.is_catchup else 'present'
-            # Check if joined late
-            if att.joined_at > session.started_at:
-                from datetime import timedelta
-                late_threshold = session.started_at + timedelta(minutes=session.late_join_window_min)
+        elif total_sec >= 1800:   # 30 minutes
+            att.status = 'present'
+            if started_at and att.joined_at > started_at:
+                late_threshold = started_at + timedelta(minutes=late_window)
                 if att.joined_at > late_threshold:
                     att.status = 'late'
             if att.status == 'present' and not att.is_active_participant:
@@ -2189,7 +2216,7 @@ def subject_grade_summary(subject_id):
 @require_role('instructor', 'institution_admin')
 def list_submissions(experiment_id):
     """Rich final submissions + rubric + grade breakdown for one experiment."""
-    exp = Experiment.query.get(experiment_id)
+    exp = Experiment.query.filter_by(id=experiment_id, institution_id=g.institution_id).first_or_404()
     section_id_filter = request.args.get('section_id')
     include_unsubmitted = request.args.get('include_unsubmitted', 'true').lower() != 'false'
 
@@ -2413,6 +2440,13 @@ def save_grade():
     if not student_id or not experiment_id:
         return jsonify({'error': 'student_id and experiment_id are required.'}), 400
 
+    _exp_check = Experiment.query.filter_by(id=experiment_id, institution_id=g.institution_id).first()
+    if not _exp_check:
+        return jsonify({'error': 'Experiment not found.'}), 404
+    _stu_check = User.query.filter_by(id=student_id, institution_id=g.institution_id).first()
+    if not _stu_check:
+        return jsonify({'error': 'Student not found in your institution.'}), 404
+
     # Per-component rubric entry: {test_cases|lab_report|code_quality|viva|quiz: 0-100}
     component_scores = data.get('components')
     if component_scores is not None and not isinstance(component_scores, dict):
@@ -2525,7 +2559,13 @@ def save_grade():
 @instructor_bp.route('/grades/<grade_id>/inline-comment', methods=['POST'])
 @require_role('instructor', 'institution_admin')
 def add_inline_comment(grade_id):
-    data = request.get_json()
+    grade = Grade.query.get_or_404(grade_id)
+    exp_check = Experiment.query.filter_by(id=grade.experiment_id, institution_id=g.institution_id).first()
+    if not exp_check:
+        return jsonify({'error': 'Access denied'}), 403
+    data = request.get_json(silent=True) or {}
+    if data.get('line_number') is None or not data.get('comment'):
+        return jsonify({'error': 'line_number and comment are required'}), 400
     comment = InlineComment(
         grade_id=grade_id,
         file_name=data.get('file_name', 'main'),
@@ -2543,6 +2583,8 @@ def add_inline_comment(grade_id):
 @require_role('instructor', 'institution_admin')
 def code_replay(student_id, experiment_id):
     """Get all code versions for replay"""
+    Experiment.query.filter_by(id=experiment_id, institution_id=g.institution_id).first_or_404()
+    User.query.filter_by(id=student_id, institution_id=g.institution_id).first_or_404()
     versions = CodeVersion.query.filter_by(
         student_id=student_id, experiment_id=experiment_id
     ).order_by(CodeVersion.version_number).all()

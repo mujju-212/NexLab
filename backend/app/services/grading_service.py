@@ -199,12 +199,13 @@ def sync_student_experiment_grade(
         grade.viva_grade, grade.code_quality_grade,
     ))
     if not has_evidence:
-        if is_new_grade:
-            # Nothing was earned: don't leave a blank Grade row behind.
+        if is_new_grade and manual_feedback is None and not assessed:
+            # Nothing was earned and no feedback was provided: don't leave a blank Grade row behind.
             db.session.expunge(grade)
-        else:
-            db.session.commit()
-        return None if is_new_grade else grade
+            return None
+        grade.final_grade = None
+        db.session.commit()
+        return grade
 
     grade.calculate_final(rubric, assessed=None)
     db.session.commit()
