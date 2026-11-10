@@ -18,7 +18,7 @@ from flask import Blueprint, request, jsonify, g
 from app.auth.utils import require_role
 from app.extensions import db
 from app.models.user import User
-from app.models.experiment import Experiment, TestCase, ContentModule, QuizQuestion, ContentProgress
+from app.models.experiment import Experiment, TestCase, ContentPage, ContentModule, QuizQuestion, ContentProgress
 from app.models.submission import CodeAttempt
 from app.models.grading import Grade, HintLog
 from app.models.knowledge import ConceptMastery, FocusScore
@@ -410,35 +410,46 @@ def curve_grades():
     def _apply(v):
         return max(0, min(scale, v + value if mode == 'add' else v * value))
 
-    before = [g.final_grade for g in grades if g.final_grade is not None]
-    after = [_apply(v) for v in before]
+    graded = [g_ for g_ in grades if g_.final_grade is not None]
+    locked = [g_ for g_ in graded if g_.is_locked]
+    eligible = [g_ for g_ in graded if not g_.is_locked]
+    ungraded_skipped = len(grades) - len(graded)
 
-    if data.get('mode') and mode == 'apply' or data.get('apply') is True:
+    before = [g_.final_grade for g_ in graded]
+    after = [
+        g_.final_grade if g_.is_locked else round(_apply(g_.final_grade), 2)
+        for g_ in graded
+    ]
+
+    if data.get('apply') is True:
         changed = 0
-        for g_ in grades:
-            if g_.final_grade is None:
-                continue
-            if g_.is_locked:
-                continue   # moderation-locked rows survive curves
+        for g_ in eligible:
             g_.final_grade = round(_apply(g_.final_grade), 2)
             changed += 1
         db.session.commit()
         return jsonify({
-            'applied': True, 'changed': changed,
+            'applied': True,
+            'changed': changed,
+            'locked_skipped': len(locked),
+            'ungraded_skipped': ungraded_skipped,
             'class_avg_before': round(sum(before) / len(before), 2) if before else None,
             'class_avg_after': round(sum(after) / len(after), 2) if after else None,
         }), 200
 
     return jsonify({
         'applied': False,
-        'affected': len(before),
-        'locked_skipped': len(grades) - len(before),
+        'affected': len(eligible),
+        'locked_skipped': len(locked),
+        'ungraded_skipped': ungraded_skipped,
         'class_avg_before': round(sum(before) / len(before), 2) if before else None,
         'class_avg_after': round(sum(after) / len(after), 2) if after else None,
         'rows': [{
             'student_id': g_.student_id,
             'before': g_.final_grade,
-            'after': round(_apply(g_.final_grade), 2) if g_.final_grade is not None else None,
+            'after': (
+                g_.final_grade if g_.is_locked
+                else (round(_apply(g_.final_grade), 2) if g_.final_grade is not None else None)
+            ),
             'locked': bool(g_.is_locked),
         } for g_ in grades],
     }), 200
@@ -456,7 +467,9 @@ def moderation_lock():
     if not row:
         return jsonify({'error': 'Grade not found.'}), 404
     exp = Experiment.query.get(row.experiment_id)
-    if not exp or (g.role == 'instructor' and exp.instructor_id != g.user_id):
+    if not exp or not g.institution_id or exp.institution_id != g.institution_id:
+        return jsonify({'error': 'Not your grade row.'}), 403
+    if g.role == 'instructor' and exp.instructor_id != g.user_id:
         return jsonify({'error': 'Not your grade row.'}), 403
     row.is_locked = bool(data.get('is_locked'))
     db.session.commit()
@@ -606,7 +619,20 @@ def clone_experiment(exp_id):
     db.session.add(copy)
     db.session.flush()
 
-    copied = {'test_cases': 0, 'modules': 0, 'questions': 0, 'checkpoints': 0}
+    copied = {'pages': 0, 'test_cases': 0, 'modules': 0, 'questions': 0, 'checkpoints': 0}
+    page_id_map = {}
+    for pg in ContentPage.query.filter_by(experiment_id=src.id).order_by(ContentPage.display_order).all():
+        npg = ContentPage(
+            experiment_id=copy.id,
+            title=pg.title,
+            display_order=pg.display_order,
+            release_at=pg.release_at,
+            is_live=False,
+        )
+        db.session.add(npg)
+        db.session.flush()
+        page_id_map[pg.id] = npg.id
+        copied['pages'] += 1
     for tc in TestCase.query.filter_by(experiment_id=src.id).all():
         db.session.add(TestCase(
             experiment_id=copy.id,
@@ -618,6 +644,7 @@ def clone_experiment(exp_id):
     for m in ContentModule.query.filter_by(experiment_id=src.id).all():
         nm = ContentModule(
             experiment_id=copy.id,
+            page_id=page_id_map.get(m.page_id),
             title=m.title, module_type=m.module_type,
             content_data=m.content_data, display_order=m.display_order,
             min_watch_pct=m.min_watch_pct,
@@ -637,7 +664,8 @@ def clone_experiment(exp_id):
             experiment_id=copy.id, order=cp.order, title=cp.title,
             description=cp.description,
             test_case_ids=list(cp.test_case_ids or []),
-            weight=cp.weight, is_gated=cp.is_gated, page_id=cp.page_id,
+            weight=cp.weight, is_gated=cp.is_gated,
+            page_id=page_id_map.get(cp.page_id),
         ))
         copied['checkpoints'] += 1
 
