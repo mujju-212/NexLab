@@ -290,7 +290,7 @@ def live_state(session_id):
         'focus_ml_enabled': bool(sess.focus_ml_enabled),
         'mode_rules': MODE_RULES.get(sess.current_mode or 'briefing', {}),
         'live_page_state': lps.to_dict() if lps else None,
-        'experiment': exp.to_dict() if exp else None,
+        'experiment': exp_dict,
         'checkpoints': checkpoints,
         'spark_grid': spark_grid,
         'pages': pages,
@@ -446,8 +446,8 @@ def launch_quiz(session_id):
     data = request.get_json() or {}
     module_id = data.get('module_id')
     module = ContentModule.query.get(module_id)
-    if not module or module.module_type != 'quiz':
-        return jsonify({'error': 'Quiz module not found.'}), 404
+    if not module or module.module_type != 'quiz' or module.experiment_id != sess.experiment_id:
+        return jsonify({'error': 'Quiz module not found for this session experiment.'}), 404
 
     lps = _get_or_create_live_state(session_id, g.user_id)
     lps.launched_quiz_module_id = module_id
@@ -664,8 +664,19 @@ def checkpoint_override(session_id, checkpoint_id):
 @require_role('instructor', 'institution_admin', 'student')
 def get_chat(session_id):
     """Fetch missed chat messages since ?since=<iso-ts> (late-join)."""
+    sess = LabSession.query.get(session_id)
+    if not sess or not g.institution_id or sess.institution_id != g.institution_id:
+        return jsonify({'error': 'Session not found.'}), 404
+    if g.role == 'student':
+        ss = SectionSubject.query.get(sess.section_subject_id) if sess.section_subject_id else None
+        enrolled = SectionStudent.query.filter_by(section_id=ss.section_id, student_id=g.user_id).first() if ss else None
+        if not enrolled:
+            return jsonify({'error': 'You are not enrolled in this session.'}), 403
     since = request.args.get('since')
     q = ChatMessage.query.filter_by(session_id=session_id)
+    if g.role == 'student':
+        from sqlalchemy import or_ as _or
+        q = q.filter(_or(ChatMessage.to_id.is_(None), ChatMessage.to_id == g.user_id, ChatMessage.from_id == g.user_id))
     if since:
         try:
             since_dt = datetime.fromisoformat(since)
@@ -708,15 +719,16 @@ def send_chat(session_id):
     sess = LabSession.query.get(session_id)
     if not sess:
         return jsonify({'error': 'Session not found.'}), 404
-    if getattr(sess, 'institution_id', None) != getattr(g, 'institution_id', None):
+    if not g.institution_id or getattr(sess, 'institution_id', None) != g.institution_id:
         return jsonify({'error': 'Session not found.'}), 404
 
     # Students may only chat inside a live session they attend.
     if role == 'student':
+        ss_obj = SectionSubject.query.get(sess.section_subject_id) if sess.section_subject_id else None
         enrolled = SectionStudent.query.filter_by(
-            section_id=SectionSubject.query.get(sess.section_subject_id).section_id,
+            section_id=ss_obj.section_id,
             student_id=g.user_id,
-        ).first()
+        ).first() if ss_obj else None
         if not enrolled:
             return jsonify({'error': 'You are not enrolled in this session.'}), 403
 
@@ -1010,12 +1022,12 @@ def finalize_grades(session_id):
     if not sess or not sess.experiment_id:
         return jsonify({'error': 'Session has no experiment to grade.'}), 400
 
-    updated, count = _finalize_grades_core(sess)
+    updated, count, ungraded = _finalize_grades_core(sess)
     return jsonify({
         'updated': updated,
         'count': count,
-        'ungraded': getattr(_finalize_grades_core, 'last_ungraded', []),
-        'ungraded_count': len(getattr(_finalize_grades_core, 'last_ungraded', [])),
+        'ungraded': ungraded,
+        'ungraded_count': len(ungraded),
     }), 200
 
 
@@ -1025,18 +1037,7 @@ def _finalize_grades_core(sess):
     exp = Experiment.query.get(sess.experiment_id)
     session_id = sess.id
     if not exp:
-        return [], 0
-
-    rubric = {
-        'test_cases':   exp.rubric_test_cases or 0,
-        'lab_report':   exp.rubric_lab_report or 0,
-        'code_quality': exp.rubric_code_quality or 0,
-        'viva':         exp.rubric_viva or 0,
-        'quiz':         exp.rubric_quiz or 0,
-    }
-
-    from app.models.experiment import ContentModule, ContentProgress
-    from app.models.grading import Grade
+        return [], 0, []
 
     # Students who attended or submitted in this session
     attempts = CodeAttempt.query.filter(
@@ -1046,26 +1047,6 @@ def _finalize_grades_core(sess):
     student_ids = {a.student_id for a in attempts}
     attendance = SessionAttendance.query.filter_by(session_id=session_id).all()
     student_ids |= {a.student_id for a in attendance if a.status != 'absent'}
-
-    # Quiz modules + their best progress scores — batch ONCE, not per student.
-    # (Each loop iteration previously re-queried ContentModule + ContentProgress.)
-    # ContentProgress.score is already the best-per-module; average across the
-    # experiment's quiz modules to match the original per-student mean.
-    quiz_module_ids = [
-        qm.id for qm in ContentModule.query.filter_by(
-            experiment_id=exp.id, module_type='quiz').all()
-    ]
-    quiz_scores_by_student: dict[str, list[float]] = {}
-    if quiz_module_ids:
-        cps = ContentProgress.query.filter(
-            ContentProgress.module_id.in_(quiz_module_ids),
-        ).with_entities(
-            ContentProgress.student_id, ContentProgress.score,
-        ).all()
-        for c_sid, c_score in cps:
-            if c_score is None:
-                continue
-            quiz_scores_by_student.setdefault(c_sid, []).append(c_score)
 
     from app.services.grading_service import sync_student_experiment_grade
     updated = []
@@ -1084,9 +1065,7 @@ def _finalize_grades_core(sess):
             # Nothing earned yet — report it rather than recording a 0.
             ungraded.append(sid)
 
-    if ungraded:
-        _finalize_grades_core.last_ungraded = ungraded
-    return updated, len(updated)
+    return updated, len(updated), ungraded
 
 
 def _spawn_finalize_worker(session_id):
