@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip } from 'recharts';
 import DeltaPill from '@/components/analytics/DeltaPill';
+import { apiClient } from '@/services/api-client';
 import styles from './instructor-analytics.module.css';
 import type {
   IntegrityOverviewData,
@@ -50,6 +51,8 @@ export function IntegrityTab({
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [evidenceModalStudent, setEvidenceModalStudent] = useState<IntegrityQueueStudent | null>(null);
   const [compareModalPair, setCompareModalPair] = useState<PlagiarismPairItem | null>(null);
+  const [flagActionBusy, setFlagActionBusy] = useState<boolean>(false);
+  const [flagActionMsg, setFlagActionMsg] = useState<string | null>(null);
   const [showHowItWorksModal, setShowHowItWorksModal] = useState<boolean>(false);
   const [showSessionModal, setShowSessionModal] = useState<boolean>(false);
   const [showAllPairsModal, setShowAllPairsModal] = useState<boolean>(false);
@@ -1419,9 +1422,15 @@ export function IntegrityTab({
               </div>
             </div>
 
+            {flagActionMsg && (
+              <div style={{ padding: '8px 16px', fontSize: '0.75rem', color: '#4f46e5', fontWeight: 600 }}>
+                {flagActionMsg}
+              </div>
+            )}
             <div className={styles.modalFooter}>
               <button
                 type="button"
+                disabled={flagActionBusy}
                 style={{
                   padding: '6px 12px',
                   borderRadius: 8,
@@ -1429,14 +1438,30 @@ export function IntegrityTab({
                   background: '#ffffff',
                   fontSize: '0.75rem',
                   fontWeight: 600,
-                  cursor: 'pointer',
+                  cursor: flagActionBusy ? 'wait' : 'pointer',
                 }}
-                onClick={() => setCompareModalPair(null)}
+                onClick={async () => {
+                  setFlagActionBusy(true);
+                  setFlagActionMsg(null);
+                  try {
+                    await apiClient.patch(`/instructor/plagiarism-flags/${compareModalPair.id}`, {
+                      status: 'cleared',
+                      review_notes: 'Dismissed after side-by-side code comparison',
+                    });
+                    onRefresh?.();
+                    setCompareModalPair(null);
+                  } catch {
+                    setFlagActionMsg('Could not dismiss flag. Please retry.');
+                  } finally {
+                    setFlagActionBusy(false);
+                  }
+                }}
               >
-                Dismiss Flag
+                {flagActionBusy ? 'Updating…' : 'Dismiss Flag'}
               </button>
               <button
                 type="button"
+                disabled={flagActionBusy}
                 style={{
                   padding: '6px 12px',
                   borderRadius: 8,
@@ -1445,14 +1470,26 @@ export function IntegrityTab({
                   color: '#ffffff',
                   fontSize: '0.75rem',
                   fontWeight: 600,
-                  cursor: 'pointer',
+                  cursor: flagActionBusy ? 'wait' : 'pointer',
                 }}
-                onClick={() => {
-                  alert(`Intervention notice initiated for ${compareModalPair.student_a} and ${compareModalPair.student_b}`);
-                  setCompareModalPair(null);
+                onClick={async () => {
+                  setFlagActionBusy(true);
+                  setFlagActionMsg(null);
+                  try {
+                    await apiClient.patch(`/instructor/plagiarism-flags/${compareModalPair.id}`, {
+                      status: 'actioned',
+                      review_notes: `Scheduled academic integrity review for ${compareModalPair.student_a} and ${compareModalPair.student_b}`,
+                    });
+                    onRefresh?.();
+                    setCompareModalPair(null);
+                  } catch {
+                    setFlagActionMsg('Could not schedule integrity review. Please retry.');
+                  } finally {
+                    setFlagActionBusy(false);
+                  }
                 }}
               >
-                Schedule Academic Integrity Review
+                {flagActionBusy ? 'Scheduling…' : 'Schedule Academic Integrity Review'}
               </button>
             </div>
           </div>

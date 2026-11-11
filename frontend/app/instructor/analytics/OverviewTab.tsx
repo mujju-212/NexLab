@@ -30,6 +30,7 @@ import {
 } from 'recharts';
 import Sparkline from '@/components/analytics/Sparkline';
 import DeltaPill from '@/components/analytics/DeltaPill';
+import { apiClient } from '@/services/api-client';
 import { MetricValue } from '@/components/analytics/MetricValue';
 import styles from './instructor-analytics.module.css';
 import {
@@ -157,6 +158,7 @@ export function OverviewTab({
   // ── State for Interactive Features ──
   const [activeRiskFilter, setActiveRiskFilter] = useState<'all' | 'critical' | 'high' | 'watch'>('all');
   const [selectedStudentIds, setSelectedStudentIds] = useState<Record<string, boolean>>({});
+  const [bulkStatusMsg, setBulkStatusMsg] = useState<string | null>(null);
   const [hoveredRiskBand, setHoveredRiskBand] = useState<string | null>(null);
   const [hoveredQualityGrade, setHoveredQualityGrade] = useState<string | null>(null);
   const [selectedQuadrant, setSelectedQuadrant] = useState<string | null>(null);
@@ -1348,6 +1350,11 @@ export function OverviewTab({
             </div>
           </div>
 
+          {bulkStatusMsg && (
+            <div style={{ marginTop: 10, padding: '8px 14px', borderRadius: 8, background: '#eef2ff', color: '#4338ca', fontSize: '0.8rem', fontWeight: 600 }}>
+              {bulkStatusMsg}
+            </div>
+          )}
           {/* Bulk Selection Floating Action Bar */}
           {selectedCount > 0 && (
             <div className={styles.bulkActionBar}>
@@ -1361,8 +1368,26 @@ export function OverviewTab({
                 <button
                   type="button"
                   className={styles.bulkActionBtn}
-                  onClick={() => {
-                    alert(`Intervention scheduled for ${selectedCount} selected students.`);
+                  onClick={async () => {
+                    const ids = Object.entries(selectedStudentIds).filter(([, v]) => v).map(([id]) => id);
+                    if (!ids.length) return;
+                    const results = await Promise.allSettled(
+                      ids.map((student_id) =>
+                        apiClient.post('/instructor/interventions', {
+                          student_id,
+                          action_type: 'tutoring',
+                          note: 'Scheduled group catch-up session from analytics overview.',
+                        })
+                      )
+                    );
+                    const ok = results.filter((r) => r.status === 'fulfilled').length;
+                    setSelectedStudentIds({});
+                    setBulkStatusMsg(
+                      ok > 0
+                        ? `Scheduled group catch-up for ${ok} student${ok > 1 ? 's' : ''}.`
+                        : 'Could not schedule catch-up. Please retry.'
+                    );
+                    setTimeout(() => setBulkStatusMsg(null), 4000);
                   }}
                 >
                   <Sparkles size={12} /> Schedule Group Catch-Up
