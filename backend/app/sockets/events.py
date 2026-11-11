@@ -2,7 +2,7 @@
 Socket.io event handlers for live session real-time communication.
 All events here — zero ML logic. Pure routing and relay.
 """
-from flask import g, current_app
+from flask import g, current_app, request
 from flask_socketio import join_room, leave_room, emit
 from flask_jwt_extended import decode_token
 
@@ -17,6 +17,8 @@ _log = logging.getLogger(__name__)
 
 # Cache of latest screenshots: (session_id, student_id) -> {'full_name': str, 'frame': str, 'timestamp': str}
 _LATEST_SCREENSHOTS = {}
+# Active socket memberships: sid -> (session_id, user_id, role, full_name)
+_ACTIVE_SOCKETS = {}
 
 
 def _persist_proctor_event(institution_id: str, session_id: str, student_id: str,
@@ -79,11 +81,29 @@ def _get_session_or_none(session_id):
             if u:
                 inst_id = u.institution_id
                 user['institution_id'] = inst_id
-        if inst_id and sess.institution_id and sess.institution_id != inst_id:
-            return None
+        if user.get('role') != 'platform_admin':
+            if not inst_id or not sess.institution_id or sess.institution_id != inst_id:
+                return None
         return sess
     except Exception:
         return None
+
+
+def _is_same_tenant_student(student_id, user) -> bool:
+    """Verify target student belongs to the caller's institution (bypass for platform_admin)."""
+    if not student_id or not user:
+        return False
+    if user.get('role') == 'platform_admin':
+        return True
+    inst_id = user.get('institution_id')
+    if not inst_id:
+        return False
+    try:
+        from app.models.user import User
+        target = User.query.get(student_id)
+        return bool(target and target.institution_id == inst_id)
+    except Exception:
+        return False
 
 
 def _cap_elapsed(raw) -> int:
@@ -149,8 +169,29 @@ def handle_connect(auth):
 
 @socketio.on('disconnect')
 def handle_disconnect():
-    # Handled per-room via leave events or timeout detection
-    pass
+    sid = getattr(request, 'sid', None)
+    meta = _ACTIVE_SOCKETS.pop(sid, None) if sid else None
+    if not meta:
+        return
+    session_id, user_id, role, full_name = meta
+    if role == 'student' and session_id:
+        try:
+            att = SessionAttendance.query.filter_by(
+                session_id=session_id, student_id=user_id
+            ).first()
+            if att:
+                att.left_at = datetime.utcnow()
+                db.session.commit()
+        except Exception:
+            try:
+                db.session.rollback()
+            except Exception:
+                pass
+        emit('student_left', {
+            'student_id': user_id,
+            'full_name': full_name,
+            'timestamp': datetime.utcnow().isoformat(),
+        }, room=f"session_{session_id}_instructor")
 
 
 # ── Session Room Management ────────────────────────────────────────────────────
@@ -196,6 +237,11 @@ def handle_join_session(data):
         if not enrolled:
             emit('session_error', {'error': 'You are not enrolled in this session.'})
             return
+
+        # Track active socket for disconnect cleanup
+        sid = getattr(request, 'sid', None)
+        if sid:
+            _ACTIVE_SOCKETS[sid] = (session_id, user['user_id'], role, user.get('full_name', ''))
 
         # Student joins student room
         join_room(f"session_{session_id}_students")
@@ -301,6 +347,10 @@ def handle_leave_session(data):
 
     session_id = data.get('session_id')
 
+    sid = getattr(request, 'sid', None)
+    if sid:
+        _ACTIVE_SOCKETS.pop(sid, None)
+
     if user['role'] == 'student':
         leave_room(f"session_{session_id}_students")
         try:
@@ -403,10 +453,12 @@ def handle_checkpoint(data):
     """Student passed a checkpoint — persist to CheckpointProgress and relay to instructor"""
     from flask import session as sock_session
     user = sock_session.get('user')
-    if not user:
+    if not user or user.get('role') != 'student':
         return
 
     session_id      = data.get('session_id')
+    if not _get_session_or_none(session_id):
+        return
     checkpoint_num  = data.get('checkpoint_number')
     test_cases_done = data.get('test_cases_passed', 0)
     checkpoint_id   = data.get('checkpoint_id')   # optional — direct CP id
@@ -482,6 +534,8 @@ def handle_focus_update(data):
         return
 
     session_id  = data.get('session_id')
+    if not _get_session_or_none(session_id):
+        return
     student_id  = data.get('student_id')
     focus_score = data.get('focus_score')
 
@@ -516,7 +570,24 @@ def handle_broadcast(data):
         return
 
     session_id = data.get('session_id')
-    message    = data.get('message')
+    if not _get_session_or_none(session_id):
+        return
+    message    = (data.get('message') or '').strip()
+    if not message:
+        return
+
+    try:
+        from app.models.conductor import ChatMessage
+        db.session.add(ChatMessage(
+            session_id=session_id,
+            from_id=user['user_id'],
+            to_id=None,
+            text=message,
+        ))
+        db.session.commit()
+    except Exception as exc:
+        _log.warning('[sockets] broadcast chat persist failed: %s', exc)
+        db.session.rollback()
 
     emit('instructor_message', {
         'message':   message,
@@ -539,7 +610,24 @@ def handle_private_message(data):
 
     session_id = data.get('session_id')
     student_id = data.get('student_id')
-    message    = data.get('message')
+    if not _get_session_or_none(session_id) or not _is_same_tenant_student(student_id, user):
+        return
+    message    = (data.get('message') or '').strip()
+    if not message:
+        return
+
+    try:
+        from app.models.conductor import ChatMessage
+        db.session.add(ChatMessage(
+            session_id=session_id,
+            from_id=user['user_id'],
+            to_id=student_id,
+            text=message,
+        ))
+        db.session.commit()
+    except Exception as exc:
+        _log.warning('[sockets] private chat persist failed: %s', exc)
+        db.session.rollback()
 
     emit('private_message', {
         'message':   message,
@@ -556,9 +644,24 @@ def handle_session_extended(data):
         return
 
     session_id     = data.get('session_id')
-    added_minutes  = data.get('added_minutes')
+    sess = _get_session_or_none(session_id)
+    if not sess:
+        return
+    try:
+        added_minutes = int(data.get('added_minutes') or 0)
+    except (TypeError, ValueError):
+        return
+    if added_minutes <= 0 or added_minutes > 240:
+        return
+    try:
+        sess.duration_minutes = (sess.duration_minutes or 60) + added_minutes
+        db.session.commit()
+    except Exception as exc:
+        _log.warning('[sockets] session_extended persist failed: %s', exc)
+        db.session.rollback()
     emit('session_time_extended', {
         'added_minutes': added_minutes,
+        'duration_minutes': sess.duration_minutes,
         'timestamp': datetime.utcnow().isoformat(),
     }, room=f"session_{session_id}_students")
 
@@ -574,8 +677,19 @@ def handle_force_submit(data):
 
     session_id = data.get('session_id')
     student_id = data.get('student_id')
+    if not _get_session_or_none(session_id) or not _is_same_tenant_student(student_id, user):
+        return
+    reason = data.get('reason', 'Session ended by instructor')
+    _persist_proctor_event(
+        institution_id=user.get('institution_id', ''),
+        session_id=session_id,
+        student_id=student_id,
+        event_type='force_submit',
+        payload={'reason': reason, 'by': user.get('user_id')},
+        severity='high',
+    )
     emit('force_submission', {
-        'reason':    data.get('reason', 'Session ended by instructor'),
+        'reason':    reason,
         'timestamp': datetime.utcnow().isoformat(),
     }, room=f"student_{student_id}")
 
@@ -680,7 +794,7 @@ def handle_request_screenshare(data):
 
     session_id = data.get('session_id')
     student_id = data.get('student_id')
-    if not student_id:
+    if not student_id or not _get_session_or_none(session_id) or not _is_same_tenant_student(student_id, user):
         return
 
     emit('screenshare_request', {
@@ -704,6 +818,8 @@ def handle_screenshare_response(data):
         return
 
     session_id = data.get('session_id')
+    if not _get_session_or_none(session_id):
+        return
     accepted = bool(data.get('accepted'))
 
     emit('screenshare_response_relay', {
@@ -775,9 +891,17 @@ def handle_screenshot_frame(data):
         return
 
     session_id = data.get('session_id')
+    if not _get_session_or_none(session_id):
+        return
     frame      = data.get('frame', '')
 
     ts = datetime.utcnow().isoformat()
+    if len(_LATEST_SCREENSHOTS) >= 500:
+        try:
+            oldest_key = next(iter(_LATEST_SCREENSHOTS))
+            _LATEST_SCREENSHOTS.pop(oldest_key, None)
+        except Exception:
+            _LATEST_SCREENSHOTS.clear()
     _LATEST_SCREENSHOTS[(session_id, user['user_id'])] = {
         'full_name': user.get('full_name', ''),
         'frame':     frame,
@@ -873,13 +997,6 @@ def handle_behavioral_signals(data):
     session_id = data.get('session_id')
     student_id = user['user_id']
 
-    # The conductor's "Focus ML monitoring" switch must actually switch the
-    # pipeline off — otherwise the instructor sees focus scores for a data stream
-    # they deliberately turned off, and the student is scored while unmonitored.
-    sess_for_focus = _get_session_or_none(session_id)
-    if sess_for_focus is not None and not sess_for_focus.focus_ml_enabled:
-        return
-
     # Auto-resolve session_id if missing
     if not session_id:
         try:
@@ -904,6 +1021,11 @@ def handle_behavioral_signals(data):
                         session_id = active_s.id
         except Exception:
             pass
+
+    # Enforce Focus ML monitoring toggle AFTER resolving session_id
+    sess_for_focus = _get_session_or_none(session_id)
+    if sess_for_focus is not None and not sess_for_focus.focus_ml_enabled:
+        return
 
     signals = {
         'tab_switches_per_min': data.get('tab_switches_per_min', 0),
