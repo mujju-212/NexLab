@@ -20,6 +20,25 @@ from app.models.knowledge import FocusScore
 
 attendance_bp = Blueprint('instructor_attendance', __name__)
 
+_ATTENDANCE_CREDIT = {
+    'present': 1.0,
+    'excused': 1.0,
+    'late': 0.8,
+    'partial': 0.6,
+    'inactive_present': 0.5,
+    'absent': 0.0,
+}
+
+
+def _instructor_section_subjects(iid):
+    q = SectionSubject.query.filter_by(institution_id=iid)
+    if g.role != 'institution_admin':
+        q = q.filter(or_(
+            SectionSubject.instructor_id == g.user_id,
+            SectionSubject.co_instructor_id == g.user_id,
+        ))
+    return q
+
 
 # ── Hierarchical Filter Structure ──────────────────────────────────────────────
 
@@ -38,15 +57,8 @@ def get_attendance_filter_tree():
     ).all()
     years_data = [y.to_dict() for y in years]
 
-    # 2. Teaching Assignments (SectionSubject)
-    if g.role == 'institution_admin':
-        assignments = SectionSubject.query.filter_by(institution_id=iid).all()
-    else:
-        assignments = SectionSubject.query.filter_by(
-            institution_id=iid, instructor_id=g.user_id
-        ).all()
-        if not assignments:
-            assignments = SectionSubject.query.filter_by(institution_id=iid).all()
+    # 2. Teaching Assignments (SectionSubject — includes co-instructor)
+    assignments = _instructor_section_subjects(iid).all()
 
     ss_ids = [ss.id for ss in assignments]
     section_ids = list({ss.section_id for ss in assignments if ss.section_id})
@@ -372,20 +384,12 @@ def get_cohort_attendance_summary():
     iid = g.institution_id
     ss_id = request.args.get('section_subject_id')
 
-    if g.role == 'institution_admin':
-        q = SectionSubject.query.filter_by(institution_id=iid)
-    else:
-        q = SectionSubject.query.filter_by(institution_id=iid)
-        q = q.filter(or_(SectionSubject.instructor_id == g.user_id, SectionSubject.co_instructor_id == g.user_id))
+    q = _instructor_section_subjects(iid)
 
     if ss_id and ss_id not in ('', 'all', 'undefined', 'null'):
         q = q.filter(SectionSubject.id == ss_id)
 
     my_ss = q.all()
-    if not my_ss:
-        my_ss = SectionSubject.query.filter_by(institution_id=iid).all()
-        if ss_id and ss_id not in ('', 'all', 'undefined', 'null'):
-            my_ss = [s for s in my_ss if s.id == ss_id]
 
     my_ss_ids = [ss.id for ss in my_ss]
     section_ids = list({ss.section_id for ss in my_ss if ss.section_id})
@@ -418,7 +422,7 @@ def get_cohort_attendance_summary():
             overall_status_counts['absent'] += 1
         att_by_student[a.student_id].append(st)
 
-    _CREDIT = {'present': 1.0, 'late': 0.8, 'partial': 0.6, 'inactive_present': 0.5, 'excused': 1.0, 'absent': 0.0}
+    _CREDIT = _ATTENDANCE_CREDIT
 
     student_records = []
     student_rates = []
@@ -485,22 +489,15 @@ def get_student_attendance_history(student_id):
     subjects and sessions taught by this instructor (or all sessions if institution_admin).
     """
     iid = g.institution_id
-    student = User.query.filter_by(id=student_id, role='student').first_or_404()
+    student = User.query.filter_by(id=student_id, role='student', institution_id=iid).first_or_404()
 
     # Determine sections this student is enrolled in
     enrolled_sec_ids = [
         ss.section_id for ss in SectionStudent.query.filter_by(student_id=student_id).all()
     ]
 
-    # SectionSubjects for instructor
-    if g.role == 'institution_admin':
-        my_ss = SectionSubject.query.filter_by(institution_id=iid).all()
-    else:
-        my_ss = SectionSubject.query.filter_by(
-            institution_id=iid, instructor_id=g.user_id
-        ).all()
-        if not my_ss:
-            my_ss = SectionSubject.query.filter_by(institution_id=iid).all()
+    # SectionSubjects for instructor (includes co-instructor)
+    my_ss = _instructor_section_subjects(iid).all()
 
     my_ss_ids = [ss.id for ss in my_ss]
     my_sec_ids = {ss.section_id for ss in my_ss}
@@ -545,7 +542,7 @@ def get_student_attendance_history(student_id):
     ).group_by(FocusScore.session_id).all()) if session_ids else {}
 
     history = []
-    status_counts = {'present': 0, 'late': 0, 'absent': 0, 'partial': 0, 'inactive_present': 0}
+    status_counts = {'present': 0, 'late': 0, 'absent': 0, 'partial': 0, 'inactive_present': 0, 'excused': 0}
     focus_values = []
 
     for s in sessions:
@@ -583,9 +580,10 @@ def get_student_attendance_history(student_id):
             'override_reason': att.override_reason if att else None,
         })
 
-    total_past_sessions = status_counts['present'] + status_counts['late'] + status_counts['absent'] + status_counts['partial'] + status_counts['inactive_present']
-    attended = status_counts['present'] + status_counts['late']
-    att_rate = round((attended / total_past_sessions) * 100, 1) if total_past_sessions > 0 else 0.0
+    total_past_sessions = sum(status_counts.values())
+    attended = status_counts['present'] + status_counts['late'] + status_counts['excused']
+    credit_sum = sum(status_counts[k] * _ATTENDANCE_CREDIT.get(k, 0.0) for k in status_counts)
+    att_rate = round((credit_sum / total_past_sessions) * 100.0, 1) if total_past_sessions > 0 else 0.0
     avg_focus = round(sum(focus_values) / len(focus_values), 1) if focus_values else None
 
     # Student's primary section
@@ -624,14 +622,7 @@ def search_attendance_students():
         return jsonify({'students': []}), 200
 
     iid = g.institution_id
-    if g.role == 'institution_admin':
-        assignments = SectionSubject.query.filter_by(institution_id=iid).all()
-    else:
-        assignments = SectionSubject.query.filter_by(
-            institution_id=iid, instructor_id=g.user_id
-        ).all()
-        if not assignments:
-            assignments = SectionSubject.query.filter_by(institution_id=iid).all()
+    assignments = _instructor_section_subjects(iid).all()
 
     section_ids = list({ss.section_id for ss in assignments if ss.section_id})
     if not section_ids:
