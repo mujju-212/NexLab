@@ -234,16 +234,20 @@ def system_health():
 @admin_bp.route('/groq-usage', methods=['GET'])
 @require_role('platform_admin')
 def groq_usage():
-    from datetime import date
-    from sqlalchemy import text
-    today = date.today().isoformat()
-    result = db.session.execute(
-        text("SELECT institution_id, count FROM groq_usage WHERE usage_date = :date ORDER BY count DESC"),
-        {'date': today}
-    ).fetchall()
+    from datetime import date, datetime
+    from sqlalchemy import func
+    from app.models.ai_usage import AIUsageLog
+    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    rows = (
+        db.session.query(AIUsageLog.institution_id, func.count(AIUsageLog.id).label('cnt'))
+        .filter(AIUsageLog.created_at >= today_start)
+        .group_by(AIUsageLog.institution_id)
+        .order_by(func.count(AIUsageLog.id).desc())
+        .all()
+    )
     return jsonify({
-        'date': today,
-        'usage': [{'institution_id': r[0], 'count': r[1]} for r in result]
+        'date': date.today().isoformat(),
+        'usage': [{'institution_id': r[0], 'count': int(r[1])} for r in rows]
     }), 200
 
 

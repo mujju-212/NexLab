@@ -216,11 +216,16 @@ def create_course():
         language=data.get('language', 'python'), order_index=int(data.get('order_index') or 0),
         is_published=bool(data.get('is_published', False)),
     )
-    db.session.add(course)
-    db.session.flush()
-    _audit('admin.content.course_create', f'Created platform course {title!r} ({slug})',
-           'course', course.id)
-    db.session.commit()
+    from sqlalchemy.exc import IntegrityError
+    try:
+        db.session.add(course)
+        db.session.flush()
+        _audit('admin.content.course_create', f'Created platform course {title!r} ({slug})',
+               'course', course.id)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': 'Slug already exists.'}), 409
     return jsonify({'course': _course_row(course)}), 201
 
 

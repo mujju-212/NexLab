@@ -13,6 +13,7 @@ import styles from './institutions.module.css';
 
 const PLAN_META = {
   free:       { label: 'Free',       color: '#64748b', bg: 'rgba(100,116,139,0.15)', icon: Shield },
+  starter:    { label: 'Starter',    color: '#2563eb', bg: 'rgba(37,99,235,0.15)',   icon: Shield },
   pro:        { label: 'Pro',        color: '#9333ea', bg: 'rgba(147,51,234,0.15)', icon: Zap   },
   enterprise: { label: 'Enterprise', color: '#f59e0b', bg: 'rgba(245,158,11,0.15)', icon: Crown },
 };

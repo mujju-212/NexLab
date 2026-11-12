@@ -9,7 +9,7 @@ export interface Institution {
   code: string;
   email_domain: string | null;
   logo_url: string | null;
-  plan: 'free' | 'pro' | 'enterprise';
+  plan: 'free' | 'starter' | 'pro' | 'enterprise';
   is_active: boolean;
   contact_email: string;
   address: string | null;

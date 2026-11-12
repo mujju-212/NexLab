@@ -42,6 +42,7 @@ def _audit_platform(action, target_type, target_id, detail, severity='medium'):
 
 PLAN_LIMITS = {
     'free':       {'groq': 50,  'students': 100},
+    'starter':    {'groq': 100, 'students': 250},
     'pro':        {'groq': 200, 'students': 500},
     'enterprise': {'groq': 500, 'students': 99999},
 }
@@ -329,20 +330,19 @@ def analytics_overview():
 @platform_bp.route('/analytics/groq-trend', methods=['GET'])
 @require_role('platform_admin')
 def groq_trend():
-    """Groq usage per day — last N days, all institutions combined."""
-    days = int(request.args.get('days', 7))
-    try:
-        rows = db.session.execute(text("""
-            SELECT usage_date, SUM(count) as total
-            FROM groq_usage
-            WHERE usage_date >= CURRENT_DATE - :days
-            GROUP BY usage_date
-            ORDER BY usage_date ASC
-        """), {'days': days}).fetchall()
-        trend = [{'date': str(r[0]), 'total': int(r[1])} for r in rows]
-    except Exception:
-        db.session.rollback()   # prevent aborted-transaction from poisoning next queries
-        trend = []              # groq_usage table not yet created
+    """AI/Groq usage per day — last N days, all institutions combined (from AIUsageLog)."""
+    from app.models.ai_usage import AIUsageLog
+    days = max(1, min(int(request.args.get('days', 7)), 90))
+    cutoff = datetime.utcnow() - timedelta(days=days)
+    day_col = func.date(AIUsageLog.created_at)
+    rows = (
+        db.session.query(day_col, func.count(AIUsageLog.id))
+        .filter(AIUsageLog.created_at >= cutoff)
+        .group_by(day_col)
+        .order_by(day_col.asc())
+        .all()
+    )
+    trend = [{'date': str(r[0]), 'total': int(r[1])} for r in rows]
     return jsonify({'days': days, 'trend': trend}), 200
 
 
