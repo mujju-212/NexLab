@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import InstitutionShell from '@/components/layout/InstitutionShell';
 import { toast } from '@/components/ui/toast';
+import { apiClient } from '@/services/api-client';
 import {
   institutionService,
   type HelpTopicItem,
@@ -317,8 +318,8 @@ export default function HelpFaqPage() {
     }
   };
 
-  // Interactive Live Chat Send Message
-  const handleSendChatMessage = (e: React.FormEvent) => {
+  // Interactive Live Chat Send Message (backed by real FAQ search endpoint)
+  const handleSendChatMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!chatInput.trim()) return;
 
@@ -333,29 +334,24 @@ export default function HelpFaqPage() {
     setChatMessages((prev) => [...prev, userMsg]);
     setChatInput('');
 
-    // Generate intelligent bot response
-    setTimeout(() => {
-      let botResponse = "Thank you for reaching out! Our support team has logged your inquiry. Would you like to raise a high-priority ticket for our technical team?";
-      const lower = userText.toLowerCase();
-
-      if (lower.includes('student') || lower.includes('bulk')) {
-        botResponse = "To add students in bulk, navigate to 'User Management' and click 'Bulk Upload CSV'. Ensure your CSV file includes columns: Full Name, Email, Role, and Roll Number.";
-      } else if (lower.includes('billing') || lower.includes('plan') || lower.includes('invoice')) {
-        botResponse = "You can manage your subscription, download GST-compliant invoices, and update billing details under the 'Plan & Billing' tab.";
-      } else if (lower.includes('password') || lower.includes('reset') || lower.includes('login')) {
-        botResponse = "Admins can reset any user's credentials directly from User Management -> click the user row -> 'Reset Password'. Users will receive a temporary login credential.";
-      } else if (lower.includes('session') || lower.includes('schedule') || lower.includes('live')) {
-        botResponse = "To schedule sessions, head over to the Sessions section or Planner. You can schedule individual or recurring sessions for any batch and section.";
-      }
-
+    try {
+      const { data } = await apiClient.post('/institution/help/assistant', { message: userText });
       const replyMsg: ChatMessage = {
         id: (Date.now() + 1).toString(),
         sender: 'bot',
-        text: botResponse,
+        text: data.reply || 'Please open a support ticket if you need further assistance.',
         timestamp: 'Just now',
       };
       setChatMessages((prev) => [...prev, replyMsg]);
-    }, 600);
+    } catch {
+      const replyMsg: ChatMessage = {
+        id: (Date.now() + 1).toString(),
+        sender: 'bot',
+        text: 'Could not reach the help assistant right now. You can submit a support ticket using the form on this page.',
+        timestamp: 'Just now',
+      };
+      setChatMessages((prev) => [...prev, replyMsg]);
+    }
   };
 
   return (

@@ -883,57 +883,44 @@ def init_ai_routes(bp: Blueprint):
                 query = query.filter_by(success=False)
         if user_filter and user_filter != 'all':
             query = query.filter_by(user_id=user_filter)
+        if event_type_filter and event_type_filter != 'all':
+            et_low = event_type_filter.lower()
+            if et_low in ('ai request', 'request', 'success'):
+                query = query.filter_by(success=True)
+            elif et_low in ('error', 'blocked', 'failed'):
+                query = query.filter_by(success=False)
+        if q:
+            pat = f'%{q}%'
+            matched_uids = [u.id for u in User.query.filter(
+                User.institution_id == iid,
+                or_(User.full_name.ilike(pat), User.email.ilike(pat))
+            ).with_entities(User.id).all()]
+            search_conds = [
+                AIUsageLog.feature.ilike(pat),
+                AIUsageLog.model.ilike(pat),
+                AIUsageLog.role.ilike(pat),
+            ]
+            if matched_uids:
+                search_conds.append(AIUsageLog.user_id.in_(matched_uids))
+            query = query.filter(or_(*search_conds))
 
         total_db_logs = query.count()
         logs_db = query.order_by(AIUsageLog.created_at.desc()).offset((page - 1) * per_page).limit(per_page).all()
 
-        # Dynamic realistic prompt/response previews for AI features
-        PREVIEWS = {
-            'Chat Assistant': (
-                "Explain the concept of normal distribution with an example.",
-                "The normal distribution, also known as the Gaussian distribution, is a probability distribution that is symmetric about the mean, showing that data near the mean are more frequent in occurrence than data far from the mean."
-            ),
-            'Code Help': (
-                "How do I implement binary search in Python with edge case handling?",
-                "Here is an efficient O(log n) implementation of binary search in Python: def binary_search(arr, target): left, right = 0, len(arr) - 1..."
-            ),
-            'Answer Evaluation': (
-                "Evaluate student submission on Kirchhoff's Voltage Law simulation.",
-                "The student correctly applied KVL across all three closed mesh loops with a margin of error under 0.8%. Grade: 9.5/10."
-            ),
-            'Content Generation': (
-                "Generate a 5-question quiz for Organic Chemistry lab on esterification.",
-                "Quiz: 1. Which catalyst is primarily used in Fischer esterification? 2. What is the role of anhydrous sodium sulfate?..."
-            ),
-            'Data Analysis': (
-                "Compute regression line and correlation coefficient for titration data.",
-                "Regression Analysis: R² = 0.9942, Slope = 0.0482, Intercept = 0.12. Strong positive linear correlation confirmed."
-            ),
-            'Hint System': (
-                "Student is stuck on step 4 of the RC circuit oscilloscope setup.",
-                "Hint: Make sure the probe ground clip is connected to circuit common ground, and set the timebase to 1ms/div."
-            ),
-            'Viva Question': (
-                "Generate viva questions for digital signal processing Butterworth filter.",
-                "1. Why is the Butterworth filter known as a maximally flat filter? 2. How does the order of the filter affect the roll-off rate?"
-            ),
-            'Image Analysis': (
-                "Verify logic gate diagram in submitted laboratory experiment.",
-                "Analysis: The schematic correctly chains an XOR gate followed by a NAND gate. Signal propagation delay is within acceptable tolerances."
-            ),
-        }
+        log_uids = list({l.user_id for l in logs_db if l.user_id})
+        users_map = {u.id: u for u in User.query.filter(User.id.in_(log_uids)).all()} if log_uids else {}
 
-        # Genuine database logs only (no mock array fallback)
+        # Genuine database logs only (no mock prompt/response or hardcoded IP/location)
         combined_logs = []
-        for idx, l in enumerate(logs_db, start=(page - 1) * per_page + 1):
-            u = User.query.get(l.user_id) if l.user_id else None
+        for l in logs_db:
+            u = users_map.get(l.user_id)
             u_name = u.full_name if u else 'System User'
             u_email = u.email if u else '-'
             feat_name = (l.feature or 'general').replace('_', ' ').title()
-            p_prev, r_prev = PREVIEWS.get(feat_name, ("Explain the experiment procedure step by step.", "Step 1: Ensure all calibration metrics are verified..."))
+            err_msg = getattr(l, 'error_message', None)
 
             combined_logs.append({
-                'id': str(idx),
+                'id': l.id,
                 'request_id': f"req_{l.id.replace('-', '')[:16]}",
                 'timestamp': l.created_at.strftime('%d %b %Y, %H:%M:%S') if l.created_at else '',
                 'user_name': u_name,
@@ -941,16 +928,16 @@ def init_ai_routes(bp: Blueprint):
                 'role': (l.role or 'student').replace('_', ' ').capitalize(),
                 'event_type': 'AI Request' if l.success else 'Error',
                 'feature': feat_name,
-                'model': l.model or 'GPT-4o',
+                'model': l.model or 'Unknown',
                 'tokens': l.total_tokens or 0,
-                'input_tokens': l.prompt_tokens or int((l.total_tokens or 0) * 0.75),
-                'output_tokens': l.completion_tokens or int((l.total_tokens or 0) * 0.25),
+                'input_tokens': l.prompt_tokens or 0,
+                'output_tokens': l.completion_tokens or 0,
                 'status': 'Success' if l.success else 'Blocked',
-                'response_time': f"{(l.latency_ms or 500) / 1000:.1f}s",
-                'ip_address': '127.0.0.1',
-                'location': 'Campus Network',
-                'prompt': p_prev,
-                'response': r_prev,
+                'response_time': f"{(l.latency_ms or 0) / 1000:.2f}s" if l.latency_ms is not None else '—',
+                'ip_address': None,
+                'location': None,
+                'prompt': None,
+                'response': err_msg if (not l.success and err_msg) else None,
             })
 
         # ── 30-Day Activity Trend (Genuine DB Group By)
