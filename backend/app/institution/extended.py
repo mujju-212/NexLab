@@ -327,31 +327,29 @@ def experiment_usage():
         func.count(LabSession.id).desc()
     ).all()
 
-    # Enrich with experiment names via raw SQL (avoids hard model dependency)
+    # Enrich with experiment names via ORM scoped to this institution
     exp_ids = [r[0] for r in rows if r[0]]
     exp_names = {}
-    if exp_ids:
-        try:
-            name_rows = db.session.execute(
-                text("SELECT id, title FROM experiments WHERE id IN :ids"),
-                {'ids': tuple(exp_ids)}
-            ).fetchall()
-            exp_names = {r[0]: r[1] for r in name_rows}
-        except Exception:
-            pass
-
-    # Grade stats per experiment — attempt count + avg final grade
-    # Grade stats and completion funnel per experiment
-    grade_stats = {}
+    exp_diff_map = {}
     if exp_ids:
         from app.models.experiment import Experiment
-        exp_diff_map = {e.id: (e.difficulty or 'medium').lower() for e in Experiment.query.filter(Experiment.id.in_(exp_ids)).all()}
+        inst_exps = Experiment.query.filter(
+            Experiment.id.in_(exp_ids),
+            Experiment.institution_id == iid,
+        ).all()
+        exp_names = {e.id: e.title for e in inst_exps}
+        exp_diff_map = {e.id: (e.difficulty or 'medium').lower() for e in inst_exps}
+
+    # Grade stats and completion funnel per experiment (tenant-scoped)
+    grade_stats = {}
+    if exp_ids:
         diff_weights = {'easy': 0.9, 'medium': 1.0, 'hard': 1.15}
 
         grade_rows = db.session.query(
             Grade.experiment_id,
             Grade.final_grade,
         ).filter(
+            Grade.institution_id == iid,
             Grade.experiment_id.in_(exp_ids),
             Grade.final_grade.isnot(None),
         ).all()
@@ -1125,12 +1123,42 @@ def session_history():
 @institution_ext_bp.route('/sessions/<session_id>', methods=['DELETE'])
 @require_role('institution_admin')
 def delete_session(session_id):
-    """Delete a lab session permanently, cleaning up attendance records."""
-    s = LabSession.query.filter_by(id=session_id, institution_id=g.institution_id).first_or_404()
+    """Delete a lab session if it has no student history, or archive/cancel with ?archive=true."""
+    from sqlalchemy.exc import IntegrityError
     from app.models.session import SessionAttendance
-    SessionAttendance.query.filter_by(session_id=s.id).delete()
-    db.session.delete(s)
-    db.session.commit()
+    from app.models.submission import CodeAttempt
+    from app.models.knowledge import FocusScore
+    from app.models.conductor import LivePageState, CheckpointProgress, ChatMessage
+    from app.models.proctor_event import ProctorEvent
+
+    s = LabSession.query.filter_by(id=session_id, institution_id=g.institution_id).first_or_404()
+    archive_mode = (request.args.get('archive') or '').lower() in ('1', 'true', 'yes')
+
+    has_history = bool(
+        CodeAttempt.query.filter_by(session_id=s.id).first()
+        or FocusScore.query.filter_by(session_id=s.id).first()
+        or CheckpointProgress.query.filter_by(session_id=s.id).first()
+        or ProctorEvent.query.filter_by(session_id=s.id).first()
+        or ChatMessage.query.filter_by(session_id=s.id).first()
+    )
+    if has_history:
+        if archive_mode:
+            s.status = 'cancelled'
+            s.current_mode = 'ended'
+            db.session.commit()
+            return jsonify({'message': 'Session cancelled to preserve student records', 'id': session_id, 'archived': True}), 200
+        return jsonify({
+            'error': 'This session has recorded student activity (submissions, focus scores, or proctoring logs) and cannot be permanently deleted. Use ?archive=true to cancel it instead.'
+        }), 409
+
+    try:
+        LivePageState.query.filter_by(session_id=s.id).delete()
+        SessionAttendance.query.filter_by(session_id=s.id).delete()
+        db.session.delete(s)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': 'Cannot delete session because dependent records still reference it. Use ?archive=true to cancel it instead.'}), 409
     return jsonify({'message': 'Session deleted successfully', 'id': session_id}), 200
 
 

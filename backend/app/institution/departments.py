@@ -69,8 +69,13 @@ def create_department():
         color=data.get('color', '#7c3aed'),
         is_active=data.get('is_active', True),
     )
-    db.session.add(dept)
-    db.session.commit()
+    from sqlalchemy.exc import IntegrityError
+    try:
+        db.session.add(dept)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': 'A department with this name or code already exists'}), 409
     write_audit(g.user_id, g.institution_id, 'create_department', 'department',
                 dept.id, f"Created department {dept.name}")
     d_dict = dept.to_dict()
@@ -84,10 +89,15 @@ def create_department():
 def update_department(dept_id):
     dept = Department.query.filter_by(id=dept_id, institution_id=g.institution_id).first_or_404()
     data = request.get_json() or {}
+    from sqlalchemy.exc import IntegrityError
     for field in ('name', 'code', 'description', 'color', 'is_active'):
         if field in data:
             setattr(dept, field, data[field])
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': 'A department with this name or code already exists'}), 409
     write_audit(g.user_id, g.institution_id, 'update_department', 'department',
                 dept.id, f"Updated department {dept.name}")
     from app.models.subject import Subject
@@ -121,9 +131,14 @@ def delete_department(dept_id):
             'error': f'Cannot delete: {" and ".join(reasons)} are still assigned to this department. Reassign them first.'
         }), 409
 
+    from sqlalchemy.exc import IntegrityError
     name = dept.name
-    db.session.delete(dept)
-    db.session.commit()
+    try:
+        db.session.delete(dept)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': 'Department is still referenced by existing records and cannot be deleted'}), 409
     write_audit(g.user_id, g.institution_id, 'delete_department', 'department',
                 dept_id, f"Deleted department {name}")
     return jsonify({'message': 'Department deleted'}), 200

@@ -475,7 +475,9 @@ def change_user_role(user_id):
     """
     ALLOWED_ROLES = ('student', 'instructor', 'institution_admin')
     user = User.query.filter_by(id=user_id, institution_id=g.institution_id).first_or_404()
-    new_role = (request.get_json() or {}).get('role')
+    if user.role == 'platform_admin':
+        return jsonify({'error': 'Cannot modify role of a platform_admin account'}), 403
+    new_role = (request.get_json(silent=True) or {}).get('role')
 
     if new_role not in ALLOWED_ROLES:
         return jsonify({'error': f'role must be one of {ALLOWED_ROLES}'}), 400
@@ -488,6 +490,30 @@ def change_user_role(user_id):
     return jsonify({'user': user.to_dict()}), 200
 
 
+def _user_delete_blockers(user_id):
+    """Return a short reason string if deleting this user would orphan records, else None."""
+    from app.models.submission import CodeAttempt, CodeVersion
+    from app.models.grading import Grade
+    from app.models.session import LabSession, SessionAttendance
+    from app.models.experiment import Experiment
+    if (
+        CodeAttempt.query.filter_by(student_id=user_id).first()
+        or CodeVersion.query.filter_by(student_id=user_id).first()
+        or Grade.query.filter_by(student_id=user_id).first()
+        or SessionAttendance.query.filter_by(student_id=user_id).first()
+    ):
+        return 'submission, grade, or attendance history'
+    if (
+        SectionSubject.query.filter(
+            or_(SectionSubject.instructor_id == user_id, SectionSubject.co_instructor_id == user_id)
+        ).first()
+        or LabSession.query.filter_by(instructor_id=user_id).first()
+        or Experiment.query.filter_by(created_by=user_id).first()
+    ):
+        return 'assigned courses, lab sessions, or authored experiments'
+    return None
+
+
 @institution_bp.route('/users/<user_id>', methods=['DELETE'])
 @require_role('institution_admin')
 def delete_user(user_id):
@@ -497,27 +523,29 @@ def delete_user(user_id):
     this is only safe for users with no submissions/grades/sessions on record,
     to avoid orphaning foreign-key-referenced data.
     """
+    from sqlalchemy.exc import IntegrityError
     user = User.query.filter_by(id=user_id, institution_id=g.institution_id).first_or_404()
 
     if user.id == g.user_id:
         return jsonify({'error': 'You cannot delete your own account'}), 400
 
-    from app.models.submission import CodeAttempt, CodeVersion
-    from app.models.grading import Grade
-    has_activity = (
-        CodeAttempt.query.filter_by(student_id=user_id).first() or
-        CodeVersion.query.filter_by(student_id=user_id).first() or
-        Grade.query.filter_by(student_id=user_id).first()
-    )
-    if has_activity:
+    blocker = _user_delete_blockers(user_id)
+    if blocker:
         return jsonify({
-            'error': 'This user has submission/grade history and cannot be deleted. '
+            'error': f'This user has {blocker} and cannot be deleted. '
                      'Deactivate the account instead to preserve records.'
         }), 409
 
     name, email = user.full_name, user.email
-    db.session.delete(user)
-    db.session.commit()
+    try:
+        SectionStudent.query.filter_by(student_id=user_id).delete()
+        db.session.delete(user)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({
+            'error': 'This user is still referenced by existing records and cannot be deleted. Deactivate the account instead.'
+        }), 409
     _write_audit(g.user_id, g.institution_id, 'delete_user', 'user', user_id,
                  detail=f'Deleted {name} ({email})')
     return jsonify({'message': f'{name} has been removed'}), 200
@@ -982,30 +1010,53 @@ def batches():
             res.append(bd)
         return jsonify({'batches': res}), 200
 
-    data = request.get_json() or {}
+    from sqlalchemy.exc import IntegrityError
+    data = request.get_json(silent=True) or {}
+    year_id = (data.get('year_id') or '').strip()
+    name = (data.get('name') or '').strip()
+    if not year_id or not name:
+        return jsonify({'error': 'year_id and name are required'}), 400
+    if not AcademicYear.query.filter_by(id=year_id, institution_id=g.institution_id).first():
+        return jsonify({'error': 'Academic year not found in this institution'}), 404
+    dept_id = (data.get('department_id') or '').strip() or None
+    if dept_id:
+        from app.models.academic import Department
+        if not Department.query.filter_by(id=dept_id, institution_id=g.institution_id).first():
+            return jsonify({'error': 'Department not found in this institution'}), 404
+    try:
+        total_sections = int(data.get('total_sections') or 0)
+        max_students = int(data.get('max_students') or 60)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'total_sections and max_students must be integers'}), 400
+    if total_sections < 0 or total_sections > 52:
+        return jsonify({'error': 'total_sections must be between 0 and 52'}), 400
+
     batch = Batch(
         institution_id=g.institution_id,
-        year_id=data['year_id'],
-        name=data['name'],
+        year_id=year_id,
+        name=name,
         program=data.get('program'),
-        department_id=data.get('department_id'),
+        department_id=dept_id,
     )
-    db.session.add(batch)
-    db.session.flush()
+    try:
+        db.session.add(batch)
+        db.session.flush()
 
-    total_sections = int(data.get('total_sections') or 0)
-    for i in range(total_sections):
-        sec_name = chr(ord('A') + i)
-        sec = Section(
-            institution_id=g.institution_id,
-            batch_id=batch.id,
-            name=sec_name,
-            max_students=int(data.get('max_students') or 60),
-            is_active=True
-        )
-        db.session.add(sec)
+        for i in range(total_sections):
+            sec_name = chr(ord('A') + i) if i < 26 else ('A' + chr(ord('A') + (i - 26)))
+            sec = Section(
+                institution_id=g.institution_id,
+                batch_id=batch.id,
+                name=sec_name,
+                max_students=max(1, max_students),
+                is_active=True
+            )
+            db.session.add(sec)
 
-    db.session.commit()
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': 'A batch with these details already exists'}), 409
     _write_audit(g.user_id, g.institution_id, 'create_batch', 'batch', batch.id,
                  f"Created department/batch {batch.name}")
     bd = batch.to_dict()
@@ -1136,17 +1187,33 @@ def sections():
             result.append(sd)
         return jsonify({'sections': result}), 200
 
-    data = request.get_json() or {}
+    from sqlalchemy.exc import IntegrityError
+    data = request.get_json(silent=True) or {}
+    batch_id = (data.get('batch_id') or '').strip()
+    sec_name = (data.get('name') or '').strip()
+    if not batch_id or not sec_name:
+        return jsonify({'error': 'batch_id and name are required'}), 400
+    if not Batch.query.filter_by(id=batch_id, institution_id=g.institution_id).first():
+        return jsonify({'error': 'Batch not found in this institution'}), 404
+    try:
+        max_students = int(data.get('max_students') or 60)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'max_students must be an integer'}), 400
+
     section = Section(
         institution_id=g.institution_id,
-        batch_id=data['batch_id'],
-        name=data['name'],
+        batch_id=batch_id,
+        name=sec_name,
         section_code=data.get('section_code', ''),
-        max_students=int(data.get('max_students') or 60),
+        max_students=max(1, max_students),
         is_active=data.get('is_active', True),
     )
-    db.session.add(section)
-    db.session.commit()
+    try:
+        db.session.add(section)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': 'A section with this name already exists in the batch'}), 409
     _write_audit(g.user_id, g.institution_id, 'create_section', 'section', section.id,
                  f"Created section {section.name}")
     sd = section.to_dict()
@@ -5343,11 +5410,24 @@ def bulk_user_action():
                 skipped += 1
 
     elif action == 'delete':
+        from sqlalchemy.exc import IntegrityError
         for user in users:
             if user.id == g.user_id:
+                errors.append({'user_id': user.id, 'reason': 'Cannot delete your own account'})
                 skipped += 1; continue
-            db.session.delete(user)
-            processed += 1
+            blocker = _user_delete_blockers(user.id)
+            if blocker:
+                errors.append({'user_id': user.id, 'reason': f'Has {blocker}; deactivate instead'})
+                skipped += 1; continue
+            try:
+                with db.session.begin_nested():
+                    SectionStudent.query.filter_by(student_id=user.id).delete()
+                    db.session.delete(user)
+                    db.session.flush()
+                processed += 1
+            except IntegrityError:
+                errors.append({'user_id': user.id, 'reason': 'Referenced by existing records; deactivate instead'})
+                skipped += 1
 
     db.session.commit()
 
@@ -5834,7 +5914,8 @@ def update_profile():
 @institution_bp.route('/profile/2fa/toggle', methods=['POST'])
 @require_role('institution_admin')
 def toggle_2fa():
-    return jsonify({'error': 'Multi-factor authentication enrollment and login verification are not implemented yet.'}), 501
+    from app.auth.routes import toggle_2fa as auth_toggle_2fa
+    return auth_toggle_2fa()
 
 
 @institution_bp.route('/profile/export-data', methods=['GET'])
@@ -6461,8 +6542,39 @@ def update_billing_plan():
     if not inst:
         return jsonify({'error': 'Institution not found'}), 404
 
-    if new_plan and new_plan in ['starter', 'pro', 'enterprise', 'free']:
-        inst.plan = 'pro' if new_plan == 'pro' else ('starter' if new_plan == 'starter' else new_plan)
+    if new_plan == 'enterprise' and inst.plan != 'enterprise':
+        from app.models.help import SupportTicket
+        ticket = SupportTicket(
+            institution_id=g.institution_id,
+            user_id=g.user_id,
+            subject='Enterprise Plan Upgrade Request',
+            category='Billing & Plan',
+            priority='high',
+            description=f"Institution '{inst.name}' requested upgrade from '{inst.plan}' to 'enterprise' ({new_cycle or getattr(inst, 'billing_cycle', 'monthly')}).",
+            status='open',
+        )
+        db.session.add(ticket)
+        _write_audit(
+            actor_id=g.user_id,
+            institution_id=g.institution_id,
+            action='request_enterprise_upgrade',
+            target_type='plan',
+            target_id=g.institution_id,
+            detail='Submitted Enterprise plan upgrade request for review',
+            module='Billing & Plan',
+            severity='medium',
+        )
+        db.session.commit()
+        return jsonify({
+            'status': 'pending_approval',
+            'plan': inst.plan,
+            'requested_plan': 'enterprise',
+            'ticket_id': ticket.id,
+            'message': 'Enterprise upgrade request submitted. Our team will contact you to finalize provisioning.',
+        }), 202
+
+    if new_plan and new_plan in ['starter', 'pro', 'free']:
+        inst.plan = new_plan
         inst.plan_updated_at = datetime.utcnow()
 
     if new_cycle and new_cycle in ['monthly', 'yearly']:
@@ -6581,26 +6693,31 @@ def add_payment_method():
     from app.models.billing import PaymentMethod
 
     data = request.get_json(silent=True) or {}
-    card_number = (data.get('card_number') or '').replace(' ', '').replace('-', '')
-    if len(card_number) < 12:
-        return jsonify({'error': 'Invalid card number'}), 400
+    # PCI hygiene: accept tokenized/masked last4 + brand directly; never require raw PAN
+    ALLOWED_BRANDS = {'VISA', 'Mastercard', 'RuPay', 'Amex', 'Discover'}
+    raw_last4 = str(data.get('last4') or '').strip()
+    if not raw_last4 and data.get('card_number'):
+        # Backwards-compatible fallback: extract only last 4 digits and discard PAN immediately
+        digits = ''.join(ch for ch in str(data.get('card_number')) if ch.isdigit())
+        if len(digits) < 12:
+            return jsonify({'error': 'Invalid card number'}), 400
+        raw_last4 = digits[-4:]
+    if not raw_last4.isdigit() or len(raw_last4) != 4:
+        return jsonify({'error': 'last4 must be exactly 4 digits'}), 400
+    last4 = raw_last4
 
-    last4 = card_number[-4:]
-    cardholder = data.get('cardholder_name') or 'Institution Admin'
-    exp_month = int(data.get('exp_month') or 12)
-    exp_year = int(data.get('exp_year') or 2028)
-    card_brand = data.get('card_brand')
-    if not card_brand:
-        if card_number.startswith('4'):
-            card_brand = 'VISA'
-        elif card_number.startswith(('51', '52', '53', '54', '55')):
-            card_brand = 'Mastercard'
-        elif card_number.startswith(('60', '65')):
-            card_brand = 'RuPay'
-        elif card_number.startswith(('34', '37')):
-            card_brand = 'Amex'
-        else:
-            card_brand = 'VISA'
+    cardholder = str(data.get('cardholder_name') or 'Institution Admin').strip()[:120]
+    try:
+        exp_month = int(data.get('exp_month') or 12)
+        exp_year = int(data.get('exp_year') or 2028)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Invalid expiration date'}), 400
+    if not (1 <= exp_month <= 12) or not (2024 <= exp_year <= 2060):
+        return jsonify({'error': 'Expiration month/year out of range'}), 400
+
+    card_brand = str(data.get('card_brand') or 'VISA').strip()
+    if card_brand not in ALLOWED_BRANDS:
+        card_brand = 'VISA'
 
     is_default = bool(data.get('is_default', True))
     if is_default:
@@ -6942,6 +7059,65 @@ def list_support_tickets():
 
     return jsonify({
         'tickets': [t.to_dict() for t in tickets],
+    }), 200
+
+
+@institution_bp.route('/help/assistant', methods=['POST'])
+@require_role('institution_admin')
+def help_assistant():
+    """Search published FAQ articles to answer institution admin help questions."""
+    from app.models.help import FAQArticle
+    data = request.get_json(silent=True) or {}
+    message = (data.get('message') or '').strip()
+    if not message:
+        return jsonify({'error': 'message is required'}), 400
+
+    tokens = [t.lower() for t in re.findall(r'[A-Za-z0-9]{3,}', message)]
+    articles = FAQArticle.query.filter_by(is_published=True).order_by(
+        FAQArticle.order.asc(), FAQArticle.helpful_count.desc()
+    ).all()
+
+    scored = []
+    q_lower = message.lower()
+    for art in articles:
+        haystack = ' '.join([
+            art.question or '',
+            art.answer or '',
+            art.tags or '',
+            art.category_title or '',
+        ]).lower()
+        score = 0
+        if q_lower in haystack:
+            score += 5
+        for tok in tokens:
+            if tok in (art.question or '').lower():
+                score += 3
+            elif tok in (art.tags or '').lower() or tok in (art.category_title or '').lower():
+                score += 2
+            elif tok in haystack:
+                score += 1
+        if score > 0:
+            scored.append((score, art))
+
+    scored.sort(key=lambda x: (-x[0], -(x[1].helpful_count or 0)))
+    top = [art for _, art in scored[:3]]
+
+    if top:
+        primary = top[0]
+        reply = f"{primary.question}\n\n{primary.answer}"
+        if len(top) > 1:
+            related = ', '.join(a.question for a in top[1:])
+            reply += f"\n\nRelated guides: {related}"
+        return jsonify({
+            'reply': reply,
+            'matched_articles': [a.to_dict() for a in top],
+            'suggest_ticket': False,
+        }), 200
+
+    return jsonify({
+        'reply': 'I could not find an exact FAQ match for that question. You can open a support ticket below and our engineering support team will respond with institution-specific help.',
+        'matched_articles': [],
+        'suggest_ticket': True,
     }), 200
 
 
