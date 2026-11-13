@@ -102,7 +102,7 @@ def institution_analytics(iid):
     if err:
         return err
 
-    days = min(max(int(request.args.get('days', 30)), 7), 90)
+    days = _bounded_int(request.args.get('days'), 30, 7, 90)
     since = datetime.utcnow() - timedelta(days=days)
     since_30 = datetime.utcnow() - timedelta(days=30)
 

@@ -17,6 +17,13 @@ import re
 
 platform_bp = Blueprint('platform', __name__)
 
+def _safe_int(raw, default: int, lo: int, hi: int) -> int:
+    try:
+        val = int(raw) if raw is not None and str(raw).strip() != '' else default
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, val))
+
 _NUMERIC_CONFIG_LIMITS = {
     'groq_daily_limit': 1_000_000,
     'platform_user_daily_ai_calls': 1_000_000,
@@ -160,9 +167,9 @@ def global_audit_logs():
     institution_id = request.args.get('institution_id')
     action         = request.args.get('action')
     actor_id       = request.args.get('actor_id')
-    days           = int(request.args.get('days', 7))
-    page           = int(request.args.get('page', 1))
-    per_page       = min(int(request.args.get('per_page', 50)), 200)
+    days           = _safe_int(request.args.get('days'), 7, 1, 365)
+    page           = _safe_int(request.args.get('page'), 1, 1, 100000)
+    per_page       = _safe_int(request.args.get('per_page'), 50, 1, 200)
 
     since = datetime.utcnow() - timedelta(days=days)
     q = AuditLog.query.filter(AuditLog.created_at >= since)
@@ -301,7 +308,7 @@ def reset_onboarding(iid):
 @require_role('platform_admin')
 def analytics_overview():
     """Platform-wide KPIs — users, sessions, active institutions."""
-    days = int(request.args.get('days', 30))
+    days = _safe_int(request.args.get('days'), 30, 1, 365)
     since = datetime.utcnow() - timedelta(days=days)
 
     # A session's activity timestamp is when it started, or — for sessions that
@@ -332,7 +339,7 @@ def analytics_overview():
 def groq_trend():
     """AI/Groq usage per day — last N days, all institutions combined (from AIUsageLog)."""
     from app.models.ai_usage import AIUsageLog
-    days = max(1, min(int(request.args.get('days', 7)), 90))
+    days = _safe_int(request.args.get('days'), 7, 1, 90)
     cutoff = datetime.utcnow() - timedelta(days=days)
     day_col = func.date(AIUsageLog.created_at)
     rows = (
@@ -352,7 +359,7 @@ def groq_trend():
 @require_role('platform_admin')
 def sessions_trend():
     """Daily session count — last N days."""
-    days = int(request.args.get('days', 14))
+    days = _safe_int(request.args.get('days'), 14, 1, 365)
     since = datetime.utcnow() - timedelta(days=days)
     activity_ts = func.coalesce(LabSession.started_at, LabSession.scheduled_at)
     rows = db.session.query(
@@ -421,7 +428,7 @@ def cross_institution_ai_usage():
     sorted by tokens desc. Institutions with no AI activity are included with
     zeroed totals so the platform admin sees the whole tenant list at once.
     """
-    days = int(request.args.get('days', 30) or 30)
+    days = _safe_int(request.args.get('days'), 30, 1, 365)
     days = max(1, min(days, 365))
     since = datetime.utcnow() - timedelta(days=days)
 

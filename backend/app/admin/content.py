@@ -617,8 +617,14 @@ def problem_bank_health():
     if filt not in {'all', 'no_tests', 'disabled', 'zero_solves'}:
         return jsonify({'error': 'filter must be all, no_tests, disabled, or zero_solves.'}), 400
     try:
-        page = max(1, int(request.args.get('page', 1)))
-        per_page = min(max(1, int(request.args.get('per_page', 25))), 100)
+        try:
+            page = max(1, int(request.args.get('page', 1) or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            per_page = min(max(1, int(request.args.get('per_page', 25) or 25)), 100)
+        except (TypeError, ValueError):
+            per_page = 25
     except (TypeError, ValueError):
         return jsonify({'error': 'page and per_page must be integers.'}), 400
 

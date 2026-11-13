@@ -404,6 +404,10 @@ def create_export(user_id):
         _audit('admin.user.export', f'GDPR export generated for {user.email}',
                'user', user.id, severity='medium')
     except Exception as exc:
+        db.session.rollback()
+        from flask import current_app
+        current_app.logger.warning('[governance] GDPR export failed for %s: %s', user.email, exc)
+        job = DataExportJob.query.get(job.id) or job
         job.status = 'failed'
         _audit('admin.user.export', f'GDPR export FAILED for {user.email}: {exc}',
                'user', user.id, severity='high')
@@ -458,8 +462,9 @@ def jobs_monitor():
                 'trigger': str(j.trigger),
                 'next_run': j.next_run_time.isoformat() + 'Z' if getattr(j, 'next_run_time', None) else None,
             })
-    except Exception:
-        pass
+    except Exception as exc:
+        from flask import current_app
+        current_app.logger.warning('[governance] scheduler.get_jobs failed: %s', exc)
     snap = db.session.execute(text("""
         SELECT metric, MAX(day) AS last_day, MAX(computed_at) AS last_computed
         FROM platform_metrics_daily GROUP BY metric ORDER BY metric
@@ -480,7 +485,10 @@ def jobs_monitor():
 @admin_governance_bp.route('/governance/audit-logs/export', methods=['GET'])
 @require_role('platform_admin')
 def audit_csv():
-    days = min(max(int(request.args.get('days', 30)), 1), 365)
+    try:
+        days = min(max(int(request.args.get('days', 30) or 30), 1), 365)
+    except (TypeError, ValueError):
+        days = 30
     since = datetime.utcnow() - timedelta(days=days)
     q = AuditLog.query.filter(AuditLog.created_at >= since)
     if request.args.get('institution_id'):
