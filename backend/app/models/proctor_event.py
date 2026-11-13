@@ -43,6 +43,7 @@ class ProctorEvent(db.Model):
         db.Index('ix_proctor_events_inst_date',      'institution_id', 'recorded_at'),
         db.Index('ix_proctor_events_exam_attempt',   'exam_id', 'attempt_id'),
         db.Index('ix_proctor_events_exam_student',   'exam_id', 'student_id'),
+        db.Index('ix_proctor_events_session_student', 'session_id', 'student_id'),
     )
 
     def to_dict(self):

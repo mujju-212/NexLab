@@ -5,6 +5,9 @@ from app.extensions import db
 
 class AcademicYear(db.Model):
     __tablename__ = 'academic_years'
+    __table_args__ = (
+        db.Index('ix_academic_years_institution_id', 'institution_id'),
+    )
     id             = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     institution_id = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=False)
     year_label     = db.Column(db.String(20), nullable=False)   # e.g. "2024-2025"
@@ -19,6 +22,10 @@ class AcademicYear(db.Model):
 
 class Batch(db.Model):
     __tablename__ = 'batches'
+    __table_args__ = (
+        db.Index('ix_batches_inst_dept', 'institution_id', 'department_id'),
+        db.Index('ix_batches_year_id', 'year_id'),
+    )
     id             = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     institution_id = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=False)
     year_id        = db.Column(db.String(36), db.ForeignKey('academic_years.id'), nullable=False)
@@ -44,6 +51,9 @@ class Batch(db.Model):
 class Department(db.Model):
     """Academic department, e.g. Computer Science, Mechanical Engineering."""
     __tablename__ = 'departments'
+    __table_args__ = (
+        db.Index('ix_departments_inst_active', 'institution_id', 'is_active'),
+    )
     id             = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     institution_id = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=False)
     name           = db.Column(db.Text, nullable=False)        # e.g. "Computer Science"
@@ -70,6 +80,10 @@ class Department(db.Model):
 
 class Section(db.Model):
     __tablename__ = 'sections'
+    __table_args__ = (
+        db.Index('ix_sections_inst_batch', 'institution_id', 'batch_id'),
+        db.Index('ix_sections_class_teacher_id', 'class_teacher_id'),
+    )
     id                = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     institution_id    = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=False)
     batch_id          = db.Column(db.String(36), db.ForeignKey('batches.id'), nullable=False)

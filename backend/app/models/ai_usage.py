@@ -171,6 +171,10 @@ class AIAgentRun(db.Model):
     Enables replay, cost attribution, and admin oversight.
     """
     __tablename__ = 'ai_agent_run'
+    __table_args__ = (
+        db.Index('ix_ai_agent_run_inst_created', 'institution_id', 'created_at'),
+        db.Index('ix_ai_agent_run_user_created', 'user_id', 'created_at'),
+    )
 
     id             = db.Column(db.String(36), primary_key=True,
                                default=lambda: str(uuid.uuid4()))

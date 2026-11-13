@@ -147,6 +147,9 @@ class Grade(db.Model):
 
 class InlineComment(db.Model):
     __tablename__ = 'inline_comments'
+    __table_args__ = (
+        db.Index('ix_inline_comments_grade_id', 'grade_id'),
+    )
     id          = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     grade_id    = db.Column(db.String(36), db.ForeignKey('grades.id'), nullable=False)
     file_name   = db.Column(db.String(100), default='main')  # for multi-file support
@@ -180,6 +183,7 @@ class VivaSession(db.Model):
     __table_args__ = (
         # /vivas order-by
         db.Index('ix_viva_sessions_experiment_created', 'experiment_id', 'created_at'),
+        db.Index('ix_viva_sessions_student_exp', 'student_id', 'experiment_id'),
     )
     id              = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     student_id      = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=False)
@@ -197,6 +201,9 @@ class VivaSession(db.Model):
 
 class VivaAnswer(db.Model):
     __tablename__ = 'viva_answers'
+    __table_args__ = (
+        db.Index('ix_viva_answers_viva_session_id', 'viva_session_id'),
+    )
     id              = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     viva_session_id = db.Column(db.String(36), db.ForeignKey('viva_sessions.id'), nullable=False)
     question_index  = db.Column(db.Integer, nullable=False)
