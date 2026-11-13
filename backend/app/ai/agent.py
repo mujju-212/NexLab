@@ -117,8 +117,9 @@ def search_document_chunks(institution_id: str, query: str, doc_id: str = None, 
                     institution_id, None, 'institution_admin', query, doc_id=doc_id, top_k=top_k)
                 if vec_results:
                     return vec_results
-    except Exception:
-        pass  # fall through to existing TF-IDF logic unchanged
+    except Exception as exc:
+        db.session.rollback()
+        log.warning('[copilot.rag] pgvector fallback to TF-IDF: %s', exc)
 
     corpus_chunks = []
     for d in docs:
@@ -245,9 +246,17 @@ def tool_query_sessions(date_str: str = None, status: str = None, instructor_nam
 
     rows = query.order_by(LabSession.scheduled_at.desc()).limit(min(int(limit or 25), 50)).all()
 
+    sec_ids = list({sec.id for _, _, sec, _, _ in rows if sec})
+    sec_counts = dict(
+        db.session.query(SectionStudent.section_id, func.count(SectionStudent.id))
+        .filter(SectionStudent.section_id.in_(sec_ids))
+        .group_by(SectionStudent.section_id)
+        .all()
+    ) if sec_ids else {}
+
     sessions = []
     for sess, ss, sec, subj, instr in rows:
-        student_count = SectionStudent.query.filter_by(section_id=sec.id).count()
+        student_count = sec_counts.get(sec.id, 0)
         sessions.append({
             'session_id': sess.id,
             'title': sess.title or 'Untitled Session',
@@ -501,35 +510,51 @@ def tool_query_academic_structure(department_name: str = None, **_):
         depts_q = depts_q.filter(Department.name.ilike(f"%{department_name.strip()}%"))
     departments = depts_q.all()
 
+    # 4-query upfront prefetch instead of nested department × batch × section N+1
+    all_batches = Batch.query.filter_by(institution_id=inst_id).all()
+    all_secs = Section.query.filter_by(institution_id=inst_id).all()
+    secs_by_batch = {}
+    for _s in all_secs:
+        secs_by_batch.setdefault(_s.batch_id, []).append(_s)
+
+    all_sec_ids = [_s.id for _s in all_secs]
+    st_counts = dict(
+        db.session.query(SectionStudent.section_id, func.count(SectionStudent.id))
+        .filter(SectionStudent.section_id.in_(all_sec_ids))
+        .group_by(SectionStudent.section_id)
+        .all()
+    ) if all_sec_ids else {}
+
+    ss_by_sec = {}
+    if all_sec_ids:
+        for _ss, _subj, _instr in (
+            db.session.query(SectionSubject, Subject, User)
+            .join(Subject, SectionSubject.subject_id == Subject.id)
+            .outerjoin(User, SectionSubject.instructor_id == User.id)
+            .filter(SectionSubject.section_id.in_(all_sec_ids))
+            .all()
+        ):
+            ss_by_sec.setdefault(_ss.section_id, []).append({
+                'subject': _subj.name,
+                'instructor': _instr.full_name if _instr else 'Unassigned',
+            })
+
+    has_dept_id = hasattr(Batch, 'department_id')
     structure = []
     for d in departments:
-        # Batches & sections
-        batches_q = Batch.query.filter_by(institution_id=inst_id)
-        if hasattr(Batch, 'department_id'):
-            batches_q = batches_q.filter(or_(Batch.department_id == d.id, Batch.department_id.is_(None)))
-        batches = batches_q.all()
+        batches = [
+            b for b in all_batches
+            if (not has_dept_id) or b.department_id == d.id or b.department_id is None
+        ]
         dept_sections = []
         for b in batches:
-            secs = Section.query.filter_by(batch_id=b.id, institution_id=inst_id).all()
-            for s in secs:
-                st_count = SectionStudent.query.filter_by(section_id=s.id).count()
-                # Assigned subjects
-                ss_rows = db.session.query(SectionSubject, Subject, User).join(
-                    Subject, SectionSubject.subject_id == Subject.id
-                ).outerjoin(User, SectionSubject.instructor_id == User.id
-                ).filter(SectionSubject.section_id == s.id).all()
-
-                subjects_info = [{
-                    'subject': subj.name,
-                    'instructor': instr.full_name if instr else 'Unassigned'
-                } for _, subj, instr in ss_rows]
-
+            for s in secs_by_batch.get(b.id, []):
                 dept_sections.append({
                     'section_id': s.id,
                     'section_name': s.name,
                     'batch': b.name,
-                    'enrolled_students': st_count,
-                    'subjects': subjects_info,
+                    'enrolled_students': st_counts.get(s.id, 0),
+                    'subjects': ss_by_sec.get(s.id, []),
                 })
 
         structure.append({

@@ -68,8 +68,13 @@ def _platform_daily_tokens() -> int:
         if raw:
             count = int(raw)
             return count * 2_000   # 200 requests * 2 000 tokens/req = 400 000 tokens
-    except Exception:
-        pass
+    except Exception as exc:
+        from app.extensions import db
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        log.warning('[ai.gate] platform daily limit read failed: %s', exc)
     return _DEFAULT_PLATFORM_DAILY_TOKENS
 
 
@@ -87,7 +92,12 @@ def _tokens_used_today(institution_id: str) -> int:
                )
                .scalar())
         return int(row or 0)
-    except Exception:
+    except Exception as exc:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        log.warning('[ai.gate] _tokens_used_today failed: %s', exc)
         return 0   # fail-open: don't block on DB error
 
 
@@ -105,7 +115,12 @@ def _tokens_used_this_month(institution_id: str) -> int:
                )
                .scalar())
         return int(row or 0)
-    except Exception:
+    except Exception as exc:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        log.warning('[ai.gate] _tokens_used_this_month failed: %s', exc)
         return 0   # fail-open: don't block on DB error
 
 
@@ -124,7 +139,12 @@ def _student_tokens_today(institution_id: str, user_id: str) -> int:
                )
                .scalar())
         return int(row or 0)
-    except Exception:
+    except Exception as exc:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        log.warning('[ai.gate] _student_tokens_today failed: %s', exc)
         return 0
 
 
@@ -205,8 +225,13 @@ def guarded_ai_call(
             raise AIDisabled('AI hints are disabled platform-wide by the administrator.')
     except AIDisabled:
         raise
-    except Exception:
-        pass   # PlatformConfig read failure → fail-open
+    except Exception as exc:
+        from app.extensions import db
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        log.warning('[ai.gate] PlatformConfig check failed (fail-open): %s', exc)
 
     # ── 2. Institution policy switch ──────────────────────────────────────
     policy = None

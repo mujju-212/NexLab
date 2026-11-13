@@ -1150,11 +1150,15 @@ def build_complete_experiment_suite(
             uid = inst_u.id
             g.user_id = uid
 
-    # 1. Resolve target Subject
+    # 1. Resolve target Subject (batched lookup)
     ss_rows = _instructor_section_subjects()
+    ss_subj_ids = list({ss.subject_id for ss in ss_rows if ss.subject_id})
+    subj_map = {
+        s.id: s for s in Subject.query.filter(Subject.id.in_(ss_subj_ids)).all()
+    } if ss_subj_ids else {}
     subj = None
     for ss in ss_rows:
-        s = Subject.query.get(ss.subject_id)
+        s = subj_map.get(ss.subject_id)
         if s and (not subject_name or subject_name.lower() in s.name.lower() or (s.code and subject_name.lower() in s.code.lower())):
             subj = s
             break
@@ -1915,9 +1919,13 @@ def build_complete_exam(
     iid = g.institution_id
     uid = g.user_id
     ss_rows = _instructor_section_subjects()
+    ss_subj_ids = list({ss.subject_id for ss in ss_rows if ss.subject_id})
+    subj_map = {
+        s.id: s for s in Subject.query.filter(Subject.id.in_(ss_subj_ids)).all()
+    } if ss_subj_ids else {}
     subj = None
     for ss in ss_rows:
-        s = Subject.query.get(ss.subject_id)
+        s = subj_map.get(ss.subject_id)
         if s and (not subject_name or subject_name.lower() in s.name.lower()):
             subj = s
             break
@@ -2032,9 +2040,17 @@ def autonomous_bulk_autograde(experiment_title: str = None, publish_immediately:
         if att.student_id not in best_by_student or pct >= best_by_student[att.student_id]:
             best_by_student[att.student_id] = round(pct, 1)
 
+    existing_grades = {
+        g_row.student_id: g_row
+        for g_row in Grade.query.filter(
+            Grade.experiment_id == exp.id,
+            Grade.student_id.in_(list(best_by_student.keys())),
+        ).all()
+    } if best_by_student else {}
+
     graded_count = 0
     for sid, auto_sc in best_by_student.items():
-        gr = Grade.query.filter_by(student_id=sid, experiment_id=exp.id).first()
+        gr = existing_grades.get(sid)
         if not gr:
             gr = Grade(student_id=sid, experiment_id=exp.id)
             db.session.add(gr)
@@ -2232,13 +2248,38 @@ def autonomous_grant_extension_or_intervention(
 def instructor_get_my_sections(**_):
     """List all sections and subjects assigned to the authenticated instructor."""
     ss_rows = _instructor_section_subjects()
+    if not ss_rows:
+        return {'assigned_classes_count': 0, 'classes': []}
+
+    sec_ids = list({ss.section_id for ss in ss_rows if ss.section_id})
+    subj_ids = list({ss.subject_id for ss in ss_rows if ss.subject_id})
+    ss_ids = [ss.id for ss in ss_rows]
+
+    sec_map = {s.id: s for s in Section.query.filter(Section.id.in_(sec_ids)).all()} if sec_ids else {}
+    subj_map = {s.id: s for s in Subject.query.filter(Subject.id.in_(subj_ids)).all()} if subj_ids else {}
+    stu_counts = dict(
+        db.session.query(SectionStudent.section_id, func.count(SectionStudent.id))
+        .filter(SectionStudent.section_id.in_(sec_ids))
+        .group_by(SectionStudent.section_id)
+        .all()
+    ) if sec_ids else {}
+    exp_counts = dict(
+        db.session.query(Experiment.subject_id, func.count(Experiment.id))
+        .filter(Experiment.subject_id.in_(subj_ids))
+        .group_by(Experiment.subject_id)
+        .all()
+    ) if subj_ids else {}
+    sess_counts = dict(
+        db.session.query(LabSession.section_subject_id, func.count(LabSession.id))
+        .filter(LabSession.section_subject_id.in_(ss_ids))
+        .group_by(LabSession.section_subject_id)
+        .all()
+    ) if ss_ids else {}
+
     out = []
     for ss in ss_rows:
-        sec = Section.query.get(ss.section_id)
-        subj = Subject.query.get(ss.subject_id)
-        stu_count = SectionStudent.query.filter_by(section_id=ss.section_id).count()
-        exp_count = Experiment.query.filter_by(subject_id=ss.subject_id).count() if ss.subject_id else 0
-        sess_count = LabSession.query.filter_by(section_subject_id=ss.id).count()
+        sec = sec_map.get(ss.section_id)
+        subj = subj_map.get(ss.subject_id)
         out.append({
             'section_subject_id': ss.id,
             'section_id': ss.section_id,
@@ -2246,9 +2287,9 @@ def instructor_get_my_sections(**_):
             'subject_id': ss.subject_id,
             'subject_name': subj.name if subj else 'Subject',
             'subject_code': subj.code if subj else '',
-            'enrolled_students': stu_count,
-            'experiments_count': exp_count,
-            'sessions_count': sess_count,
+            'enrolled_students': stu_counts.get(ss.section_id, 0),
+            'experiments_count': exp_counts.get(ss.subject_id, 0),
+            'sessions_count': sess_counts.get(ss.id, 0),
         })
     return {'assigned_classes_count': len(out), 'classes': out}
 
@@ -2259,10 +2300,15 @@ def instructor_get_section_analytics(section_name: str = None, subject_name: str
     if not ss_rows:
         return {'found': False, 'message': 'No sections are currently assigned to your instructor account.'}
 
+    sec_ids = list({ss.section_id for ss in ss_rows if ss.section_id})
+    subj_ids = list({ss.subject_id for ss in ss_rows if ss.subject_id})
+    sec_map = {s.id: s for s in Section.query.filter(Section.id.in_(sec_ids)).all()} if sec_ids else {}
+    subj_map = {s.id: s for s in Subject.query.filter(Subject.id.in_(subj_ids)).all()} if subj_ids else {}
+
     matched_ss = []
     for ss in ss_rows:
-        sec = Section.query.get(ss.section_id)
-        subj = Subject.query.get(ss.subject_id)
+        sec = sec_map.get(ss.section_id)
+        subj = subj_map.get(ss.subject_id)
         if section_name and sec and section_name.lower() not in sec.name.lower():
             continue
         if subject_name and subj and subject_name.lower() not in subj.name.lower():
@@ -2270,7 +2316,7 @@ def instructor_get_section_analytics(section_name: str = None, subject_name: str
         matched_ss.append((ss, sec, subj))
 
     if not matched_ss:
-        matched_ss = [(ss, Section.query.get(ss.section_id), Subject.query.get(ss.subject_id)) for ss in ss_rows]
+        matched_ss = [(ss, sec_map.get(ss.section_id), subj_map.get(ss.subject_id)) for ss in ss_rows]
 
     summaries = []
     for ss, sec, subj in matched_ss:

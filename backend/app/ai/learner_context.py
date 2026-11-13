@@ -118,7 +118,9 @@ def _admin_snapshot(user) -> str:
             WHERE metric='dau' AND institution_id='platform'
             ORDER BY day DESC LIMIT 1
         """)).scalar()
-    except Exception:
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning('learner_context admin snapshot DAU fallback: %s', exc)
         db.session.rollback()
     return (f"PLATFORM CONTEXT — {user.full_name} (Platform Admin):\n"
             f"- {total} users across {insts} institutions"
@@ -152,7 +154,9 @@ def build_role_context(user) -> str:
             return _instructor_snapshot(user)
         if role in ('admin', 'platform_admin'):
             return _admin_snapshot(user)
-    except Exception:
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning('learner_context build failed: %s', exc)
         # The context engine must NEVER break a tutor turn — degrade silently.
         # CRITICAL: roll back any aborted transaction. If a raw SQL statement
         # above failed, the Postgres transaction is aborted; without a rollback

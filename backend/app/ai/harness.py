@@ -234,6 +234,10 @@ def search_scoped_documents(institution_id: str, user_id: str, role: str,
                 if vec_results:
                     return vec_results
         except Exception as exc:
+            try:
+                db.session.rollback()
+            except Exception:
+                pass
             log.warning("[harness.rag] vector search failed, falling back to TF-IDF: %s", exc)
 
     corpus_chunks = []
