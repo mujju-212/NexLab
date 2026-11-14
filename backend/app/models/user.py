@@ -111,6 +111,7 @@ class User(db.Model):
                 if inst:
                     data['institution_name'] = inst.name
                     data['institution_code'] = inst.code
-            except Exception:
-                pass
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).warning('[models.user] institution lookup failed: %s', exc)
         return data

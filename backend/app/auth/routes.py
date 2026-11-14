@@ -139,8 +139,9 @@ def me():
             if inst:
                 user_dict['institution_name'] = inst.name
                 user_dict['institution_code'] = inst.code
-        except Exception:
-            pass
+        except Exception as exc:
+            db.session.rollback()
+            current_app.logger.warning('[auth.me] institution lookup failed: %s', exc)
 
     if user.department_id:
         try:
@@ -149,8 +150,9 @@ def me():
             if dept:
                 user_dict['department_name'] = dept.name
                 user_dict['department_code'] = dept.code
-        except Exception:
-            pass
+        except Exception as exc:
+            db.session.rollback()
+            current_app.logger.warning('[auth.me] department lookup failed: %s', exc)
 
     if user.role == 'student':
         try:
@@ -166,8 +168,9 @@ def me():
                         if batch:
                             user_dict['batch_name'] = batch.name
                             user_dict['program'] = batch.program
-        except Exception:
-            pass
+        except Exception as exc:
+            db.session.rollback()
+            current_app.logger.warning('[auth.me] section lookup failed: %s', exc)
 
     return jsonify({'user': user_dict}), 200
 
@@ -267,6 +270,7 @@ def _totp_uri(email: str, secret: str) -> str:
 
 
 @auth_bp.route('/2fa/setup', methods=['POST'])
+@limiter.limit("5 per 10 minutes")
 @require_auth
 def setup_2fa():
     """Generate (or reuse unconfirmed) TOTP secret and return otpauth:// URI for authenticator apps."""
@@ -284,6 +288,7 @@ def setup_2fa():
 
 
 @auth_bp.route('/2fa/verify-setup', methods=['POST'])
+@limiter.limit("10 per 10 minutes")
 @require_auth
 def verify_setup_2fa():
     """Confirm TOTP code from authenticator app and enable 2FA."""
@@ -305,6 +310,7 @@ def verify_setup_2fa():
 
 
 @auth_bp.route('/2fa/toggle', methods=['POST'])
+@limiter.limit("10 per 10 minutes")
 @require_auth
 def toggle_2fa():
     """Enable or disable TOTP 2FA for the authenticated user."""
@@ -349,6 +355,7 @@ def toggle_2fa():
 
 
 @auth_bp.route('/export-data', methods=['GET'])
+@limiter.limit("5 per hour")
 @require_auth
 def export_user_data():
     user = User.query.get(g.user_id)
@@ -364,6 +371,7 @@ def export_user_data():
 
 
 @auth_bp.route('/me/avatar', methods=['POST'])
+@limiter.limit("10 per hour")
 @require_auth
 def upload_avatar():
     """Upload the caller's profile picture (multipart 'file') -> Cloudinary
@@ -387,6 +395,7 @@ def upload_avatar():
 
 
 @auth_bp.route('/change-password', methods=['POST'])
+@limiter.limit("5 per 15 minutes")
 def change_password():
     from flask_jwt_extended import verify_jwt_in_request, get_jwt
     verify_jwt_in_request()
@@ -677,7 +686,64 @@ def logout():
                     user.force_logout_at = datetime.utcnow()
                     db.session.commit()
                     invalidate_force_logout_cache(uid)
-    except Exception:
-        pass
+    except Exception as exc:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        current_app.logger.warning('[auth.logout] session revoke failed: %s', exc)
     return jsonify({'message': 'Logged out successfully'}), 200
+
+
+@auth_bp.route('/forgot-password', methods=['POST'])
+@limiter.limit("3 per 15 minutes")
+def forgot_password():
+    """Enumeration-safe password reset request: records audit + admin notification."""
+    data = request.get_json(silent=True) or {}
+    email = str(data.get('email') or '').strip().lower()
+    if not email or not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', email):
+        return jsonify({'error': 'A valid email address is required.'}), 400
+
+    generic_msg = (
+        'If an active account matches that email, a password reset request has been logged '
+        'and your administrator has been notified.'
+    )
+    try:
+        user = User.query.filter_by(email=email, is_active=True).first()
+        if user:
+            from app.models.feedback import Notification
+            if user.institution_id:
+                try:
+                    from app.institution.audit import write_audit
+                    write_audit(
+                        user.id, user.institution_id, 'password_reset_requested',
+                        'user', user.id, f'Password reset requested for {user.email}',
+                        module='System', severity='medium',
+                    )
+                except Exception as exc:
+                    db.session.rollback()
+                    current_app.logger.warning('[auth.forgot_password] audit write failed: %s', exc)
+                admins = User.query.filter_by(
+                    institution_id=user.institution_id, role='institution_admin', is_active=True
+                ).all()
+            else:
+                admins = User.query.filter_by(role='platform_admin', is_active=True).all()
+
+            for adm in admins:
+                db.session.add(Notification(
+                    user_id=adm.id,
+                    type='alert',
+                    title='Password reset requested',
+                    message=f'{user.full_name} ({user.email}) requested a password reset.',
+                ))
+            db.session.commit()
+            current_app.logger.info('[auth.forgot_password] reset request logged for user_id=%s', user.id)
+    except Exception as exc:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        current_app.logger.warning('[auth.forgot_password] error processing request: %s', exc)
+
+    return jsonify({'message': generic_msg}), 200
 
