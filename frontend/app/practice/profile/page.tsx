@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import IndividualShell from '@/components/layout/IndividualShell';
 import { useAuthStore } from '@/store/auth-store';
 import { authService } from '@/services/auth.service';
+import { toast } from '@/components/ui/toast';
+import TwoFactorSetupModal from '@/components/shared/TwoFactorSetupModal';
 import { apiClient } from '@/services/api-client';
 import { platformUserService, type PlatformAnalyticsOverview } from '@/services/platform-user.service';
 import { practiceExtraService } from '@/services/practice-extra.service';
@@ -221,17 +223,29 @@ export default function ProfilePage() {
     }
   };
 
-  // Handle 2FA Toggle
+  const [twoFaModalOpen, setTwoFaModalOpen] = useState(false);
+  const [twoFaSecret, setTwoFaSecret] = useState('');
+  const [twoFaUri, setTwoFaUri] = useState('');
+
+  // Handle 2FA Toggle (opens TOTP enrollment modal when enabling; disables directly when active)
   const handleToggle2FA = async () => {
     setToggling2FA(true);
     try {
-      const res = await authService.toggle2FA();
-      setTwoFactorEnabled(res.two_factor_enabled);
-      if (user) {
-        setUser({ ...user, two_factor_enabled: res.two_factor_enabled });
+      if (!twoFactorEnabled) {
+        const setup = await authService.setup2FA();
+        setTwoFaSecret(setup.secret);
+        setTwoFaUri(setup.otpauth_uri);
+        setTwoFaModalOpen(true);
+      } else {
+        const res = await authService.toggle2FA({ enabled: false });
+        setTwoFactorEnabled(res.two_factor_enabled);
+        if (user) {
+          setUser({ ...user, two_factor_enabled: res.two_factor_enabled });
+        }
+        toast.success('Two-factor authentication disabled.');
       }
     } catch {
-      // Keep state
+      toast.error('Failed to update two-factor authentication settings.');
     } finally {
       setToggling2FA(false);
     }
@@ -249,7 +263,7 @@ export default function ProfilePage() {
       a.click();
       URL.revokeObjectURL(url);
     } catch {
-      alert('Failed to export account data.');
+      toast.error('Failed to export account data.');
     }
   };
 
@@ -1372,7 +1386,7 @@ export default function ProfilePage() {
                   </label>
                 </div>
                 <p style={{ fontSize: 13, color: '#4b5563', lineHeight: 1.5, margin: 0 }}>
-                  Two-factor authentication adds an extra layer of protection by requiring your password and a verification code sent to your registered email during logins.
+                  Two-factor authentication adds an extra layer of protection by requiring your password and a 6-digit code from your TOTP authenticator app during logins.
                 </p>
                   <span
                     className={styles.roleBadge}
@@ -1695,6 +1709,18 @@ export default function ProfilePage() {
         )}
 
       </div>
+      <TwoFactorSetupModal
+        open={twoFaModalOpen}
+        secret={twoFaSecret}
+        otpauthUri={twoFaUri}
+        onClose={() => setTwoFaModalOpen(false)}
+        onVerified={() => {
+          setTwoFactorEnabled(true);
+          if (user) {
+            setUser({ ...user, two_factor_enabled: true });
+          }
+        }}
+      />
     </IndividualShell>
   );
 }

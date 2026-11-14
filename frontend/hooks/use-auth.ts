@@ -19,10 +19,14 @@ export function useAuth() {
 
   const login = async (dto: LoginDto) => {
     const data = await authService.login(dto);
+    if ('mfa_required' in data) {
+      return data;
+    }
     setUser(data.user);
     // Route based on actual backend role string
     const route = ROLE_ROUTES[data.user.role] ?? '/practice/dashboard';
     router.push(route);
+    return data;
   };
 
   const logout = async () => {

@@ -4,6 +4,7 @@ import Cookies from 'js-cookie';
 export interface LoginDto {
   email: string;
   password: string;
+  totp_code?: string;
 }
 
 export interface RegisterDto {
@@ -69,6 +70,27 @@ export interface AuthResponse {
   message?: string;
 }
 
+export interface MfaChallengeResponse {
+  mfa_required: true;
+  message: string;
+}
+
+export type LoginResult = AuthResponse | MfaChallengeResponse;
+
+export interface TwoFactorSetupResponse {
+  secret: string;
+  otpauth_uri: string;
+  two_factor_enabled: boolean;
+}
+
+export interface TwoFactorToggleResponse {
+  message: string;
+  two_factor_enabled: boolean;
+  setup_required?: boolean;
+  secret?: string;
+  otpauth_uri?: string;
+}
+
 export const authService = {
   // OTP verification is required before `register()` will succeed — call
   // sendOtp() then verifyOtp() with the same (email, purpose) pair first.
@@ -84,12 +106,21 @@ export const authService = {
     return data;
   },
 
-  async login(dto: LoginDto): Promise<AuthResponse> {
-    const { data } = await apiClient.post<AuthResponse>('/auth/login', dto);
-    Cookies.set('access_token', data.token, { expires: 7, path: '/', sameSite: 'lax' });
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('access_token', data.token);
+  async login(dto: LoginDto): Promise<LoginResult> {
+    const { data } = await apiClient.post<LoginResult>('/auth/login', dto);
+    if ('mfa_required' in data && data.mfa_required) {
+      return data;
     }
+    const auth = data as AuthResponse;
+    Cookies.set('access_token', auth.token, { expires: 7, path: '/', sameSite: 'lax' });
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('access_token', auth.token);
+    }
+    return auth;
+  },
+
+  async requestPasswordReset(email: string): Promise<{ message: string }> {
+    const { data } = await apiClient.post<{ message: string }>('/auth/forgot-password', { email });
     return data;
   },
 
@@ -120,8 +151,21 @@ export const authService = {
     return data.user;
   },
 
-  async toggle2FA(): Promise<{ message: string; two_factor_enabled: boolean }> {
-    const { data } = await apiClient.post<{ message: string; two_factor_enabled: boolean }>('/auth/2fa/toggle');
+  async setup2FA(): Promise<TwoFactorSetupResponse> {
+    const { data } = await apiClient.post<TwoFactorSetupResponse>('/auth/2fa/setup');
+    return data;
+  },
+
+  async verify2FASetup(code: string): Promise<{ message: string; two_factor_enabled: boolean }> {
+    const { data } = await apiClient.post<{ message: string; two_factor_enabled: boolean }>(
+      '/auth/2fa/verify-setup',
+      { code }
+    );
+    return data;
+  },
+
+  async toggle2FA(payload?: { enabled?: boolean; code?: string }): Promise<TwoFactorToggleResponse> {
+    const { data } = await apiClient.post<TwoFactorToggleResponse>('/auth/2fa/toggle', payload ?? {});
     return data;
   },
 

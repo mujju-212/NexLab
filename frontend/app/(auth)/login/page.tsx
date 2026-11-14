@@ -24,6 +24,9 @@ import {
   Building2,
   Loader2,
   AlertCircle,
+  KeyRound,
+  X,
+  CheckCircle2,
 } from 'lucide-react';
 
 const ROLE_ROUTES: Record<BackendRole, string> = {
@@ -44,6 +47,15 @@ export default function LoginPageClient() {
   const [rememberMe, setRememberMe] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mfaRequired, setMfaRequired] = useState(false);
+  const [totpCode, setTotpCode] = useState('');
+
+  // Forgot Password modal state
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetSending, setResetSending] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetSuccess, setResetSuccess] = useState<string | null>(null);
 
   // Load remembered email on mount
   useEffect(() => {
@@ -94,7 +106,24 @@ export default function LoginPageClient() {
     Object.values(ROLE_ROUTES).forEach(safePrefetch);
 
     try {
-      const data = await authService.login({ email: em, password: pw });
+      const cleanTotp = mfaRequired ? totpCode.replace(/\D/g, '').slice(0, 6) : undefined;
+      if (mfaRequired && (!cleanTotp || cleanTotp.length !== 6)) {
+        setError('Please enter the 6-digit code from your authenticator app.');
+        setLoading(false);
+        return;
+      }
+      const data = await authService.login({
+        email: em,
+        password: pw,
+        ...(cleanTotp ? { totp_code: cleanTotp } : {}),
+      });
+      if ('mfa_required' in data) {
+        setMfaRequired(true);
+        setTotpCode('');
+        setError(null);
+        setLoading(false);
+        return;
+      }
       setUser(data.user);
       // Return the user to where they were heading (e.g. a course page that
       // required sign-in) instead of always dumping them on the role home.
@@ -395,17 +424,51 @@ export default function LoginPageClient() {
                 <span>Remember me</span>
               </label>
 
-              <a
-                href="#"
-                onClick={(e) => {
-                  e.preventDefault();
-                  alert('Password reset instructions have been dispatched to administrator services.');
+              <button
+                type="button"
+                onClick={() => {
+                  setResetEmail(email.trim());
+                  setResetError(null);
+                  setResetSuccess(null);
+                  setForgotOpen(true);
                 }}
                 className={styles.forgotPwLink}
+                style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
               >
                 Forgot password?
-              </a>
+              </button>
             </div>
+
+            {mfaRequired && (
+              <div className={styles.formGroup}>
+                <label className={styles.inputLabel} htmlFor="login-totp">
+                  Authenticator 6-Digit Code
+                </label>
+                <div className={styles.inputWrapper}>
+                  <span className={styles.inputIcon}>
+                    <KeyRound size={16} />
+                  </span>
+                  <input
+                    id="login-totp"
+                    name="totp_code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    className={styles.textInput}
+                    placeholder="000000"
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    style={{ letterSpacing: '0.25em', fontFamily: 'monospace' }}
+                    autoFocus
+                    required
+                  />
+                </div>
+                <p style={{ fontSize: 12, color: '#64748b', margin: '6px 0 0' }}>
+                  Enter the 6-digit verification code from your authenticator app to finish signing in.
+                </p>
+              </div>
+            )}
 
             {/* Error Message */}
             {error && (
@@ -429,7 +492,7 @@ export default function LoginPageClient() {
                 </>
               ) : (
                 <>
-                  <span>Sign In</span>
+                  <span>{mfaRequired ? 'Verify & Sign In' : 'Sign In'}</span>
                   <ArrowRight size={16} />
                 </>
               )}
@@ -451,6 +514,137 @@ export default function LoginPageClient() {
               </Link>
             </p>
           </div>
+
+          {forgotOpen && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="forgot-pw-title"
+              style={{
+                position: 'fixed',
+                inset: 0,
+                zIndex: 1000,
+                background: 'rgba(15, 23, 42, 0.55)',
+                backdropFilter: 'blur(4px)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 16,
+              }}
+              onClick={() => setForgotOpen(false)}
+            >
+              <div
+                style={{
+                  width: '100%',
+                  maxWidth: 420,
+                  background: '#ffffff',
+                  borderRadius: 16,
+                  border: '1px solid #e2e8f0',
+                  boxShadow: '0 24px 60px rgba(15, 23, 42, 0.22)',
+                  padding: 24,
+                  color: '#0f172a',
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                  <h3 id="forgot-pw-title" style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+                    Request Password Reset
+                  </h3>
+                  <button
+                    type="button"
+                    aria-label="Close"
+                    onClick={() => setForgotOpen(false)}
+                    style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: 4 }}
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+                <p style={{ margin: '0 0 14px', fontSize: 13, color: '#64748b', lineHeight: 1.5 }}>
+                  Enter your account email. Your institution or platform administrator will be notified to issue a password reset.
+                </p>
+
+                <form
+                  onSubmit={async (ev) => {
+                    ev.preventDefault();
+                    const trimmed = resetEmail.trim();
+                    if (!trimmed) {
+                      setResetError('Please enter your email address.');
+                      return;
+                    }
+                    setResetSending(true);
+                    setResetError(null);
+                    setResetSuccess(null);
+                    try {
+                      const res = await authService.requestPasswordReset(trimmed);
+                      setResetSuccess(res.message);
+                    } catch (err: unknown) {
+                      const msg =
+                        (err as { response?: { data?: { error?: string } } })?.response?.data?.error ||
+                        'Could not submit password reset request. Please try again.';
+                      setResetError(msg);
+                    } finally {
+                      setResetSending(false);
+                    }
+                  }}
+                  style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+                >
+                  <div>
+                    <label htmlFor="reset-email" style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#334155', marginBottom: 6 }}>
+                      Account Email
+                    </label>
+                    <input
+                      id="reset-email"
+                      type="email"
+                      value={resetEmail}
+                      onChange={(e) => setResetEmail(e.target.value)}
+                      placeholder="you@institution.edu"
+                      required
+                      style={{
+                        width: '100%',
+                        padding: '10px 12px',
+                        borderRadius: 10,
+                        border: '1px solid #cbd5e1',
+                        fontSize: 14,
+                        boxSizing: 'border-box',
+                      }}
+                    />
+                  </div>
+
+                  {resetError && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: 12.5 }}>
+                      <AlertCircle size={15} />
+                      <span>{resetError}</span>
+                    </div>
+                  )}
+
+                  {resetSuccess && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 8, background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#047857', fontSize: 12.5 }}>
+                      <CheckCircle2 size={15} />
+                      <span>{resetSuccess}</span>
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+                    <button
+                      type="button"
+                      onClick={() => setForgotOpen(false)}
+                      style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={resetSending}
+                      style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#fff', fontSize: 13, fontWeight: 600, cursor: resetSending ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    >
+                      {resetSending && <Loader2 size={14} className="animate-spin" />}
+                      <span>{resetSending ? 'Submitting…' : 'Send Reset Request'}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
 
           {/* Bottom Security Trust Badge */}
           <div className={styles.trustBadge}>

@@ -7,6 +7,7 @@ import InstitutionShell from '@/components/layout/InstitutionShell';
 import { toast } from '@/components/ui/toast';
 import { useAuthStore } from '@/store/auth-store';
 import { authService } from '@/services/auth.service';
+import TwoFactorSetupModal from '@/components/shared/TwoFactorSetupModal';
 import {
   institutionService,
   type UserProfileData,
@@ -111,6 +112,49 @@ export default function ProfilePage() {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showPublicModal, setShowPublicModal] = useState(false);
   const [showFaqModal, setShowFaqModal] = useState(false);
+
+  // Two-Factor Authentication state
+  const [twoFactorEnabled, setTwoFactorEnabled] = useState(Boolean(authUser?.two_factor_enabled));
+  const [toggling2FA, setToggling2FA] = useState(false);
+  const [twoFaModalOpen, setTwoFaModalOpen] = useState(false);
+  const [twoFaSecret, setTwoFaSecret] = useState('');
+  const [twoFaUri, setTwoFaUri] = useState('');
+
+  useEffect(() => {
+    const enabled = profileData?.user?.two_factor_enabled ?? authUser?.two_factor_enabled;
+    if (typeof enabled === 'boolean') {
+      setTwoFactorEnabled(enabled);
+    }
+  }, [profileData?.user?.two_factor_enabled, authUser?.two_factor_enabled]);
+
+  const handleStart2FASetup = async () => {
+    setToggling2FA(true);
+    try {
+      const res = await authService.setup2FA();
+      setTwoFaSecret(res.secret);
+      setTwoFaUri(res.otpauth_uri);
+      setTwoFaModalOpen(true);
+    } catch {
+      showToast('Could not initialize 2FA setup. Please try again.', 'error');
+    } finally {
+      setToggling2FA(false);
+    }
+  };
+
+  const handleDisable2FA = async () => {
+    setToggling2FA(true);
+    try {
+      const res = await authService.toggle2FA({ enabled: false });
+      setTwoFactorEnabled(res.two_factor_enabled);
+      if (authUser) setAuthUser({ ...authUser, two_factor_enabled: res.two_factor_enabled });
+      setProfileData(prev => prev ? { ...prev, user: { ...prev.user, two_factor_enabled: res.two_factor_enabled } } : prev);
+      showToast('Two-factor authentication disabled.');
+    } catch {
+      showToast('Failed to disable two-factor authentication.', 'error');
+    } finally {
+      setToggling2FA(false);
+    }
+  };
 
   // Toast notification helper
   const showToast = (message: string, type: 'success' | 'error' = 'success') =>
@@ -663,21 +707,52 @@ export default function ProfilePage() {
                 </form>
               </div>
 
-              {/* Multi-factor authentication is not implemented on the login path yet. */}
+              {/* Multi-factor authentication (TOTP) */}
               <div className={styles.securityCard}>
                 <div className={styles.sectionHeader} style={{ marginBottom: 12 }}>
                   <div className={styles.sectionHeaderLeft}>
                     <div className={styles.sectionIconBox}><ShieldCheck size={18} /></div>
                     <div>
                       <h3 className={styles.sectionTitle}>Multi-factor authentication</h3>
-                      <p className={styles.sectionSubtitle}>Authenticator enrollment and login challenges are not available yet.</p>
+                      <p className={styles.sectionSubtitle}>Protect your administrator account with a TOTP authenticator app.</p>
                     </div>
                   </div>
                 </div>
                 <div className={styles.twoFactorCenter}>
-                  <div className={styles.twoFactorIconCircle}><Lock size={28} /></div>
-                  <h4 className={styles.twoFactorTitle}>Not configured</h4>
-                  <p className={styles.twoFactorDesc}>This account currently uses password authentication. We will show an enrollment option here when multi-factor verification is supported end to end.</p>
+                  <div className={styles.twoFactorIconCircle}>
+                    {twoFactorEnabled ? <ShieldCheck size={28} color="#059669" /> : <Lock size={28} />}
+                  </div>
+                  <h4 className={styles.twoFactorTitle}>
+                    {twoFactorEnabled ? 'Authenticator 2FA Active' : 'Not configured'}
+                  </h4>
+                  <p className={styles.twoFactorDesc}>
+                    {twoFactorEnabled
+                      ? 'Your account requires a 6-digit code from your authenticator app whenever you sign in.'
+                      : 'Add an extra layer of protection by linking Google Authenticator, Authy, or 1Password to your login.'}
+                  </p>
+                  {twoFactorEnabled ? (
+                    <button
+                      type="button"
+                      onClick={handleDisable2FA}
+                      disabled={toggling2FA}
+                      className={styles.updatePasswordBtn}
+                      style={{ marginTop: 12, background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca' }}
+                    >
+                      <Lock size={14} />
+                      <span>{toggling2FA ? 'Disabling…' : 'Disable 2FA'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleStart2FASetup}
+                      disabled={toggling2FA}
+                      className={styles.updatePasswordBtn}
+                      style={{ marginTop: 12 }}
+                    >
+                      <ShieldCheck size={14} />
+                      <span>{toggling2FA ? 'Preparing…' : 'Set Up Authenticator 2FA'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -746,7 +821,9 @@ export default function ProfilePage() {
 
                 <div className={styles.summaryItem}>
                   <div className={styles.summaryLeft}><Shield size={15} color="#94a3b8" /><span>Multi-factor auth</span></div>
-                  <span className={styles.statusInactive}>● Not configured</span>
+                  <span className={twoFactorEnabled ? styles.statusActive : styles.statusInactive}>
+                    {twoFactorEnabled ? '● Active (TOTP)' : '● Not configured'}
+                  </span>
                 </div>
 
                 {/* Plan */}
@@ -799,12 +876,18 @@ export default function ProfilePage() {
                   <ChevronRight size={16} color="#94a3b8" />
                 </button>
 
-                <div className={styles.actionItem} aria-label="Multi-factor authentication is not configured">
+                <button
+                  type="button"
+                  className={styles.actionItem}
+                  onClick={twoFactorEnabled ? handleDisable2FA : handleStart2FASetup}
+                  disabled={toggling2FA}
+                >
                   <div className={styles.actionItemLeft}>
                     <span className={styles.actionItemIcon}><ShieldCheck size={16} /></span>
-                    <span>Multi-factor authentication — not configured</span>
+                    <span>{twoFactorEnabled ? 'Disable Authenticator 2FA' : 'Set Up Authenticator 2FA'}</span>
                   </div>
-                </div>
+                  <ChevronRight size={16} color="#94a3b8" />
+                </button>
 
                 {/* Action 3: Download My Data */}
                 <button
@@ -1030,7 +1113,7 @@ export default function ProfilePage() {
                     Is multi-factor authentication available?
                   </h4>
                   <p style={{ margin: 0, fontSize: 12.5, color: '#64748b', lineHeight: 1.45 }}>
-                    Multi-factor enrollment and login challenges are not available in this account experience yet.
+                    Yes — enable TOTP 2FA under Profile Security to require a 6-digit authenticator app code at login.
                   </p>
                 </div>
 
@@ -1049,6 +1132,17 @@ export default function ProfilePage() {
 
         {/* ── Toast Notification ─────────────────────────────────────────────────── */}
       </div>
+      <TwoFactorSetupModal
+        open={twoFaModalOpen}
+        secret={twoFaSecret}
+        otpauthUri={twoFaUri}
+        onClose={() => setTwoFaModalOpen(false)}
+        onVerified={() => {
+          setTwoFactorEnabled(true);
+          if (authUser) setAuthUser({ ...authUser, two_factor_enabled: true });
+          setProfileData(prev => prev ? { ...prev, user: { ...prev.user, two_factor_enabled: true } } : prev);
+        }}
+      />
     </InstitutionShell>
   );
 }
