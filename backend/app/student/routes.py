@@ -939,8 +939,9 @@ def submit_quiz(module_id):
     try:
         from app.services.grading_service import sync_student_experiment_grade
         sync_student_experiment_grade(g.user_id, module.experiment_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        db.session.rollback()
+        current_app.logger.warning('Grade sync failed after quiz submit: %s', exc)
 
     # P0: Update concept mastery after quiz submission (with fallback tags)
     try:
@@ -966,8 +967,9 @@ def submit_quiz(module_id):
                     'difficulty': _exp.difficulty_level or 1,
                 },
             )
-    except Exception:
-        pass  # mastery update is non-critical — never block the submission response
+    except Exception as exc:
+        db.session.rollback()
+        current_app.logger.warning('Mastery update failed after quiz submit: %s', exc)
 
     return jsonify({
         'score': round(score, 1),
@@ -1874,8 +1876,9 @@ def submit_assignment(module_id):
         sync_student_experiment_grade(
             g.user_id, module.experiment_id, session_id=active_session.id if active_session else None
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        db.session.rollback()
+        current_app.logger.warning('Grade sync failed after coding submit: %s', exc)
 
     # P0: Update concept mastery after coding assignment submission (with fallback tags)
     try:
@@ -1904,8 +1907,9 @@ def submit_assignment(module_id):
                     'difficulty': _exp.difficulty_level or 1,
                 },
             )
-    except Exception:
-        pass  # mastery update is non-critical — never block the submission response
+    except Exception as exc:
+        db.session.rollback()
+        current_app.logger.warning('Mastery update failed after coding submit: %s', exc)
 
     return jsonify({
         'score': round(score, 1),
@@ -2039,8 +2043,9 @@ def submit_viva(module_id):
     try:
         from app.services.grading_service import sync_student_experiment_grade
         sync_student_experiment_grade(g.user_id, module.experiment_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        db.session.rollback()
+        current_app.logger.warning('Grade sync failed after viva submit: %s', exc)
 
     # P0: Update concept mastery after viva submission (with fallback tags)
     try:
@@ -2066,8 +2071,9 @@ def submit_viva(module_id):
                     'difficulty': _exp.difficulty_level or 1,
                 },
             )
-    except Exception:
-        pass  # mastery update is non-critical — never block the submission response
+    except Exception as exc:
+        db.session.rollback()
+        current_app.logger.warning('Mastery update failed after viva submit: %s', exc)
 
     return jsonify({
         'score': round(score, 1),
@@ -2118,17 +2124,23 @@ def student_search():
     if g.institution_id and my_ss_ids:
         seen_subjects = {ss.subject_id for ss in SectionSubject.query.filter(
             SectionSubject.id.in_(my_ss_ids)).all()}
-        for e in (Experiment.query.filter(
-                Experiment.institution_id == g.institution_id,
-                Experiment.subject_id.in_(seen_subjects),
-                Experiment.title.ilike(like),
-        ).limit(6).all()):
-            from app.models.subject import Subject as _Subject
-            subj = _Subject.query.get(e.subject_id)
+        matched_exps = Experiment.query.filter(
+            Experiment.institution_id == g.institution_id,
+            Experiment.subject_id.in_(seen_subjects),
+            Experiment.title.ilike(like),
+        ).limit(6).all() if seen_subjects else []
+        from app.models.subject import Subject as _Subject
+        subj_map = {
+            _s.id: _s for _s in _Subject.query.filter(
+                _Subject.id.in_(list({e.subject_id for e in matched_exps if e.subject_id}))
+            ).all()
+        } if matched_exps else {}
+        for e in matched_exps:
+            subj = subj_map.get(e.subject_id)
             results.append({
                 'type': 'experiment', 'id': e.id,
                 'label': e.title,
-                'sub_label': f'{subj.name if subj else "Subject"} Â· Exp #{e.exp_number}',
+                'sub_label': f'{subj.name if subj else "Subject"} · Exp #{e.exp_number}',
                 'link': '/student/subjects',
             })
 

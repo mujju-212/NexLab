@@ -3585,8 +3585,14 @@ def risk_trends():
     from app.models.analytics_snapshot import StudentMetricSnapshot
 
     iid = g.institution_id
-    days = int(request.args.get('days', 14))
-    limit = int(request.args.get('limit', 20))
+    try:
+        days = max(1, min(365, int(request.args.get('days', 14) or 14)))
+    except (TypeError, ValueError):
+        days = 14
+    try:
+        limit = max(1, min(200, int(request.args.get('limit', 20) or 20)))
+    except (TypeError, ValueError):
+        limit = 20
     since_date = datetime.utcnow().date() - timedelta(days=days)
 
     snapshots = StudentMetricSnapshot.query.filter(
@@ -4563,7 +4569,10 @@ def analytics_outcomes():
     dept_id = request.args.get('dept')
     sec_id = request.args.get('section')
     batch_id = request.args.get('batch')
-    days = int(request.args.get('range', 30))
+    try:
+        days = max(1, min(365, int(request.args.get('range', 30) or 30)))
+    except (TypeError, ValueError):
+        days = 30
 
     query = Subject.query.filter_by(institution_id=iid)
     if dept_id:
@@ -4739,19 +4748,43 @@ def analytics_outcomes():
         ],
     }
 
-    # 4. Real Curriculum Learning Outcomes Rollup (Table)
+    # 4. Real Curriculum Learning Outcomes Rollup (Table) — batched queries (eliminates 4*N N+1)
+    all_sub_ids = [sub.id for sub in all_subjects]
+    ss_by_sub = {}
+    all_sec_ids_for_subs = set()
+    if all_sub_ids:
+        for _ss in SectionSubject.query.filter(SectionSubject.subject_id.in_(all_sub_ids)).all():
+            ss_by_sub.setdefault(_ss.subject_id, []).append(_ss.section_id)
+            if _ss.section_id:
+                all_sec_ids_for_subs.add(_ss.section_id)
+    sec_stu_counts = dict(
+        db.session.query(SectionStudent.section_id, func.count(SectionStudent.id))
+        .filter(SectionStudent.section_id.in_(list(all_sec_ids_for_subs)))
+        .group_by(SectionStudent.section_id)
+        .all()
+    ) if all_sec_ids_for_subs else {}
+    exps_by_sub = {}
+    all_exp_ids_for_subs = []
+    if all_sub_ids:
+        for _e in Experiment.query.filter(Experiment.subject_id.in_(all_sub_ids)).all():
+            exps_by_sub.setdefault(_e.subject_id, []).append(_e.id)
+            all_exp_ids_for_subs.append(_e.id)
+    grades_by_exp = {}
+    if all_exp_ids_for_subs:
+        for _gr in Grade.query.filter(Grade.experiment_id.in_(all_exp_ids_for_subs), Grade.final_grade.isnot(None)).all():
+            grades_by_exp.setdefault(_gr.experiment_id, []).append(_gr)
+
     subject_results = []
     for sub in all_subjects:
         c = (sub.code or '').strip()
         dept_name = dept_map.get(sub.department_id, 'General Science')
 
-        sec_subjs = SectionSubject.query.filter_by(subject_id=sub.id).all()
-        sec_ids = [ss.section_id for ss in sec_subjs]
-        enrolled = SectionStudent.query.filter(SectionStudent.section_id.in_(sec_ids)).count() if sec_ids else 0
+        sec_ids = list(set(ss_by_sub.get(sub.id, [])))
+        enrolled = sum(sec_stu_counts.get(sid, 0) for sid in sec_ids)
 
-        sub_exps = Experiment.query.filter_by(subject_id=sub.id).all()
-        exp_ids = [e.id for e in sub_exps]
-        sub_grades = Grade.query.filter(Grade.experiment_id.in_(exp_ids), Grade.final_grade.isnot(None)).all() if exp_ids else []
+        exp_ids = exps_by_sub.get(sub.id, [])
+        sub_exps = exp_ids
+        sub_grades = [gr for eid in exp_ids for gr in grades_by_exp.get(eid, [])]
 
         if sub_grades:
             vals = [float(grd.final_grade) for grd in sub_grades]
@@ -4840,7 +4873,10 @@ def run_snapshots_endpoint():
 
     iid = g.institution_id
     do_backfill = request.args.get('backfill', 'false').lower() in ('true', '1')
-    backfill_days = int(request.args.get('days', 14))
+    try:
+        backfill_days = max(1, min(90, int(request.args.get('days', 14) or 14)))
+    except (TypeError, ValueError):
+        backfill_days = 14
 
     if do_backfill:
         res = backfill_snapshots(iid, days=backfill_days)

@@ -39,6 +39,14 @@ from app.analytics.benchmark import compute_percentile
 
 analytics_bp = Blueprint('instructor_analytics', __name__)
 
+def _safe_days(default: int = 30, lo: int = 1, hi: int = 365) -> int:
+    raw = request.args.get('days')
+    try:
+        val = int(raw) if raw is not None and str(raw).strip() != '' else default
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, val))
+
 
 
 def _instructor_ss_query():
@@ -168,7 +176,7 @@ def _date_window(default_days=30):
             return start, end
         except ValueError:
             pass
-    days  = int(request.args.get('days', default_days))
+    days  = _safe_days(default_days)
     end   = datetime.utcnow()
     start = end - timedelta(days=days)
     return start, end
@@ -316,7 +324,7 @@ def analytics_experiments_overview():
     my_exp_ids = _my_exp_ids()
     ss_filter = request.args.get('section_subject_id')
     exp_filter = request.args.get('experiment_id')
-    days = int(request.args.get('days', 30))
+    days = _safe_days(30)
 
     if ss_filter and ss_filter in my_ss_ids:
         active_ss_ids = [ss_filter]
@@ -852,7 +860,7 @@ def analytics_trends_overview():
     my_exp_ids = _my_exp_ids()
     ss_filter = request.args.get('section_subject_id')
     exp_filter = request.args.get('experiment_id')
-    days = int(request.args.get('days', 30))
+    days = _safe_days(30)
 
     if ss_filter and ss_filter in my_ss_ids:
         active_ss_ids = [ss_filter]
@@ -1632,7 +1640,7 @@ def analytics_overview():
     my_ss_ids = _my_ss_ids()
     my_exp_ids = _my_exp_ids()
     active_ss_ids, active_exp_ids = _resolve_active_scope(my_ss_ids, my_exp_ids)
-    days = int(request.args.get('days', 30))
+    days = _safe_days(30)
     exp_filter = request.args.get('experiment_id')
 
     # 1. Enrolled / Active Students
@@ -2118,7 +2126,7 @@ def analytics_cohort_matrix():
     my_ss_ids = _my_ss_ids()
     my_exp_ids = _my_exp_ids()
     active_ss_ids, active_exp_ids = _resolve_active_scope(my_ss_ids, my_exp_ids)
-    days = int(request.args.get('days', 30))
+    days = _safe_days(30)
     exp_filter = request.args.get('experiment_id')
 
     # 1. Resolve active SectionSubject
@@ -2670,7 +2678,7 @@ def analytics_mastery_overview():
     ss_filter = request.args.get('section_subject_id')
     subj_filter = request.args.get('subject_id')
     exp_filter = request.args.get('experiment_id')
-    days = int(request.args.get('days', 30))
+    days = _safe_days(30)
 
     from collections import defaultdict
     from app.models.subject import Subject
@@ -3184,7 +3192,7 @@ def analytics_engagement_overview():
     my_ss_ids = _my_ss_ids()
     my_exp_ids = _my_exp_ids()
     active_ss_ids, active_exp_ids = _resolve_active_scope(my_ss_ids, my_exp_ids)
-    days = int(request.args.get('days', 30))
+    days = _safe_days(30)
     exp_filter = request.args.get('experiment_id')
 
     from collections import defaultdict
@@ -3629,7 +3637,7 @@ def analytics_integrity_overview():
 
     ss_filter = request.args.get('section_subject_id')
     exp_filter = request.args.get('experiment_id')
-    days = int(request.args.get('days', 30))
+    days = _safe_days(30)
     requested_student_id = request.args.get('student_id')
 
     now = datetime.utcnow()
@@ -4067,7 +4075,7 @@ def analytics_rankings_overview():
     scope_param = request.args.get('scope', 'section').lower().strip()
     search = request.args.get('search', '').lower().strip()
     ss_filter = _get_ss_filter()
-    days = int(request.args.get('days', 30))
+    days = _safe_days(30)
 
     scope_map = {
         'section': 'section',
@@ -4359,7 +4367,7 @@ def ai_usage_overview():
     ss_filter = request.args.get('section_subject_id')
     exp_filter = request.args.get('experiment_id')
     search = request.args.get('search', '').strip().lower()
-    days = int(request.args.get('days', 30))
+    days = _safe_days(30)
 
     start, end = _date_window(days)
 
@@ -4685,7 +4693,7 @@ def analytics_at_risk():
     my_ss_ids = _my_ss_ids()
     my_exp_ids = _my_exp_ids()
     active_ss_ids, active_exp_ids = _resolve_active_scope(my_ss_ids, my_exp_ids)
-    days = int(request.args.get('days', 30) or 30)
+    days = _safe_days(30)
     min_band = (request.args.get('min_band') or '').lower()
 
     # Live config so custom weights/bands apply here too

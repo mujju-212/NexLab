@@ -96,9 +96,9 @@ def list_interventions():
 def create_intervention():
     """
     Record an action on a struggling student.
-    Body: {student_id, action_type, note?, follow_up_at?}
+    Body: {student_id, action_type, note?, follow_up_at?, notify_student?, notification_title?}
     """
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or {}
     student_id = data.get('student_id')
     action_type = data.get('action_type')
 
@@ -117,18 +117,91 @@ def create_intervention():
         if follow_up_at <= datetime.utcnow():
             return jsonify({'error': 'follow_up_at must be in the future'}), 400
 
+    note_text = (data.get('note') or '').strip() or None
     row = Intervention(
         institution_id=g.institution_id,
         student_id=student_id,
         created_by=g.user_id,
         action_type=action_type,
-        note=(data.get('note') or '').strip() or None,
+        note=note_text,
         follow_up_at=follow_up_at,
         outcome='open',
     )
     db.session.add(row)
+
+    notified = False
+    if data.get('notify_student'):
+        title = (data.get('notification_title') or 'Instructor Follow-Up Notice').strip()[:200]
+        body = note_text or 'Your instructor has sent you a follow-up notice. Please check in regarding your recent lab activity.'
+        db.session.add(Notification(
+            user_id=student_id,
+            type='alert',
+            title=title,
+            message=body[:500],
+        ))
+        notified = True
+
     db.session.commit()
-    return jsonify({'intervention': row.to_dict()}), 201
+    return jsonify({'intervention': row.to_dict(), 'notified': notified}), 201
+
+
+@mgmt_bp.route('/interventions/bulk', methods=['POST'])
+@require_role('instructor', 'institution_admin')
+def create_interventions_bulk():
+    """
+    Record an intervention (and optionally send a student notification) for multiple
+    students in the instructor's sections in one transaction.
+    Body: {student_ids: [...], action_type, note?, notify_student?, notification_title?}
+    """
+    data = request.get_json(silent=True) or {}
+    raw_ids = data.get('student_ids')
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return jsonify({'error': 'student_ids must be a non-empty list.'}), 400
+    action_type = data.get('action_type')
+    if action_type not in VALID_ACTIONS:
+        return jsonify({'error': f'action_type must be one of: {", ".join(VALID_ACTIONS)}'}), 400
+
+    _, my_ids = _my_students()
+    allowed = set(my_ids)
+    # Deduplicate while preserving order; cap batch size
+    target_ids = list(dict.fromkeys(str(sid) for sid in raw_ids if sid))[:200]
+    valid_ids = [sid for sid in target_ids if sid in allowed]
+    skipped_ids = [sid for sid in target_ids if sid not in allowed]
+    if not valid_ids:
+        return jsonify({'error': 'None of the specified students are in your sections.'}), 403
+
+    note_text = (data.get('note') or '').strip() or None
+    notify = bool(data.get('notify_student', True))
+    title = (data.get('notification_title') or 'Attendance & Lab Follow-Up').strip()[:200]
+    body = note_text or 'Your instructor has sent you an attendance and lab follow-up notice.'
+
+    created_rows = []
+    for sid in valid_ids:
+        row = Intervention(
+            institution_id=g.institution_id,
+            student_id=sid,
+            created_by=g.user_id,
+            action_type=action_type,
+            note=note_text,
+            outcome='open',
+        )
+        db.session.add(row)
+        created_rows.append(row)
+        if notify:
+            db.session.add(Notification(
+                user_id=sid,
+                type='alert',
+                title=title,
+                message=body[:500],
+            ))
+
+    db.session.commit()
+    return jsonify({
+        'created': len(created_rows),
+        'notified': len(created_rows) if notify else 0,
+        'skipped': len(skipped_ids),
+        'interventions': [r.to_dict() for r in created_rows],
+    }), 201
 
 
 @mgmt_bp.route('/interventions/<row_id>/outcome', methods=['PATCH'])
