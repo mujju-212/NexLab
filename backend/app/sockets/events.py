@@ -85,7 +85,12 @@ def _get_session_or_none(session_id):
             if not inst_id or not sess.institution_id or sess.institution_id != inst_id:
                 return None
         return sess
-    except Exception:
+    except Exception as exc:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        _log.warning('[sockets] _get_session_or_none failed: %s', exc)
         return None
 
 
@@ -102,7 +107,12 @@ def _is_same_tenant_student(student_id, user) -> bool:
         from app.models.user import User
         target = User.query.get(student_id)
         return bool(target and target.institution_id == inst_id)
-    except Exception:
+    except Exception as exc:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        _log.warning('[sockets] _is_same_tenant_student failed: %s', exc)
         return False
 
 
@@ -182,7 +192,8 @@ def handle_disconnect():
             if att:
                 att.left_at = datetime.utcnow()
                 db.session.commit()
-        except Exception:
+        except Exception as exc:
+            _log.warning('[sockets] disconnect attendance update failed (sid=%s): %s', sid, exc)
             try:
                 db.session.rollback()
             except Exception:
@@ -333,7 +344,11 @@ def handle_join_session(data):
                 'chat':              chat,
             })
         except Exception as exc:   # never block the join itself
-            print(f'[sock] session_state snapshot failed: {exc}', flush=True)
+            try:
+                db.session.rollback()
+            except Exception:
+                pass
+            _log.warning('[sockets] session_state snapshot failed: %s', exc)
             emit('session_state', {'session_id': session_id, 'status': sess.status,
                                    'ended': sess.status == 'ended'})
 
@@ -342,7 +357,7 @@ def handle_join_session(data):
 def handle_leave_session(data):
     from flask import session as sock_session
     user = sock_session.get('user')
-    if not user:
+    if not user or not isinstance(data, dict):
         return
 
     session_id = data.get('session_id')
@@ -361,7 +376,8 @@ def handle_leave_session(data):
                 if attendance:
                     attendance.left_at = datetime.utcnow()
                     db.session.commit()
-        except Exception:
+        except Exception as exc:
+            _log.warning('[sockets] leave_session attendance update failed: %s', exc)
             try:
                 db.session.rollback()
             except Exception:
@@ -389,6 +405,8 @@ def handle_heartbeat(data):
     if not user or user['role'] != 'student':
         return
 
+    if not isinstance(data, dict):
+        return
     session_id    = data.get('session_id')
     elapsed       = _cap_elapsed(data.get('elapsed_seconds', 30))
 
@@ -396,12 +414,16 @@ def handle_heartbeat(data):
     if not _get_session_or_none(session_id):
         return
 
-    attendance = SessionAttendance.query.filter_by(
-        session_id=session_id, student_id=user['user_id']
-    ).first()
-    if attendance:
-        attendance.total_time_seconds = (attendance.total_time_seconds or 0) + elapsed
-        db.session.commit()
+    try:
+        attendance = SessionAttendance.query.filter_by(
+            session_id=session_id, student_id=user['user_id']
+        ).first()
+        if attendance:
+            attendance.total_time_seconds = (attendance.total_time_seconds or 0) + elapsed
+            db.session.commit()
+    except Exception as exc:
+        db.session.rollback()
+        _log.warning('[sockets] heartbeat attendance update failed: %s', exc)
 
 
 # ── Checkpoint Events ──────────────────────────────────────────────────────────
@@ -416,6 +438,8 @@ def handle_poll_vote(data):
     if not user or user['role'] != 'student':
         return
 
+    if not isinstance(data, dict):
+        return
     from app.models.enhancements import SessionPoll
     poll_id = data.get('poll_id')
     option_idx = data.get('option_idx')
@@ -437,7 +461,12 @@ def handle_poll_vote(data):
     responses = dict(poll.responses or {})
     responses[user['user_id']] = option_idx
     poll.responses = responses
-    db.session.commit()
+    try:
+        db.session.commit()
+    except Exception as exc:
+        db.session.rollback()
+        _log.warning('[sockets] poll_vote commit failed: %s', exc)
+        return
 
     results = poll.results()
     payload = {'poll_id': poll.id, 'results': results,
@@ -480,8 +509,9 @@ def handle_checkpoint(data):
                         cp_row = cps_all[idx_cp]
                 if cp_row:
                     checkpoint_id = cp_row.id
-        except Exception:
-            pass
+        except Exception as exc:
+            db.session.rollback()
+            _log.warning('[sockets] checkpoint lookup failed: %s', exc)
 
     # Persist to CheckpointProgress (D-S1 Hybrid model)
     if checkpoint_id and session_id:
@@ -505,8 +535,9 @@ def handle_checkpoint(data):
                 cp.last_signal_at = datetime.utcnow()
                 cp.attempts = (cp.attempts or 0) + 1
             db.session.commit()
-        except Exception:
+        except Exception as exc:
             db.session.rollback()
+            _log.warning('[sockets] checkpoint progress commit failed: %s', exc)
 
     emit('student_checkpoint_update', {
         'student_id':       user['user_id'],
@@ -925,8 +956,9 @@ def handle_screenshot_frame(data):
                     p_load['evidence_screenshot'] = frame
                     pe.payload = p_load
             db.session.commit()
-        except Exception:
-            pass
+        except Exception as exc:
+            db.session.rollback()
+            _log.warning('[sockets] screenshot evidence attach failed: %s', exc)
 
     emit('student_screenshot', {
         'student_id': user['user_id'],
@@ -1019,8 +1051,9 @@ def handle_behavioral_signals(data):
                     ).order_by(LabSession.started_at.desc()).first()
                     if active_s:
                         session_id = active_s.id
-        except Exception:
-            pass
+        except Exception as exc:
+            db.session.rollback()
+            _log.warning('[sockets] behavioral_signals active session lookup failed: %s', exc)
 
     # Enforce Focus ML monitoring toggle AFTER resolving session_id
     sess_for_focus = _get_session_or_none(session_id)
@@ -1146,5 +1179,9 @@ def handle_ai_harness_message(data):
         )
         emit('ai:response', res)
     except Exception as exc:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
         _log.warning('[sockets.ai] ai:message error: %s', exc)
-        emit('ai:error', {'error': str(exc)})
+        emit('ai:error', {'error': 'AI request failed. Please try again.'})
