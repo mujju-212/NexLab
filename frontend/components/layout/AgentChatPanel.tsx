@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
+import { toast } from '@/components/ui/toast';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -664,7 +665,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
     const lower = file.name.toLowerCase();
     const allowed = ['.pdf', '.docx', '.xlsx', '.csv', '.md', '.txt'];
     if (!allowed.some(ext => lower.endsWith(ext))) {
-      alert(`Supported document formats: ${allowed.join(', ')}`);
+      toast.error(`Supported document formats: ${allowed.join(', ')}`);
       return;
     }
 
@@ -675,7 +676,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
       setAttachedDoc(res.document);
       setShowDocsModal(false);
     } catch (err: any) {
-      alert(err?.response?.data?.error || 'Failed to upload and index document.');
+      toast.error(err?.response?.data?.error || 'Failed to upload and index document.');
     } finally {
       setUploadingDoc(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -890,7 +891,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
         )
       );
     } catch (err: any) {
-      alert(err?.response?.data?.error || 'Action execution failed.');
+      toast.error(err?.response?.data?.error || 'Action execution failed.');
     } finally {
       setExecutingActionId(null);
     }

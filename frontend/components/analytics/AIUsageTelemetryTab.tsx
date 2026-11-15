@@ -37,6 +37,8 @@ import {
 } from 'lucide-react';
 import type { AIUsageReport, HighAIRelianceStudent } from '@/services/institution.service';
 import { exportCSV } from '@/lib/analytics-utils';
+import { experienceService } from '@/services/experience.service';
+import { toast } from '@/components/ui/toast';
 import styles from './analytics.module.css';
 
 interface AIUsageTelemetryTabProps {
@@ -1756,9 +1758,20 @@ export default function AIUsageTelemetryTab({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => {
+                                  onClick={async () => {
                                     setActionMenuStudentId(null);
-                                    alert(`AI Reliance notice sent to ${st.full_name} (${st.roll_number})`);
+                                    try {
+                                      await experienceService.createIntervention({
+                                        student_id: st.student_id,
+                                        action_type: 'resources_shared',
+                                        note: `AI reliance guidance notice sent (${st.roll_number || st.full_name}). Please review independent coding practice guidelines.`,
+                                        notify_student: true,
+                                        notification_title: 'AI Usage Guidance Notice',
+                                      });
+                                      toast.success(`Guidance notice sent to ${st.full_name}.`);
+                                    } catch {
+                                      toast.error(`Could not send guidance notice to ${st.full_name}.`);
+                                    }
                                   }}
                                   style={{
                                     width: '100%',

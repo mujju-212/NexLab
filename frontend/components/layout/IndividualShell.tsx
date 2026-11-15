@@ -13,6 +13,7 @@ import styles from './IndividualShell.module.css';
 import { ShellNotifications, ShellSearchBox, type SearchHit } from './shell-widgets';
 import AgentChatPanel from './AgentChatPanel';
 import ImpersonationBanner from '../shared/ImpersonationBanner';
+import { AppToaster } from '@/components/ui/toast';
 import { practiceExtraService } from '@/services/practice-extra.service';
 import { authService } from '@/services/auth.service';
 import { useAuthStore } from '@/store/auth-store';
@@ -218,6 +219,7 @@ export default function IndividualShell({ activePage, children, title, subtitle,
       {pathname?.startsWith('/practice/playground') ? null : (
           <AgentChatPanel roleOverride="platform_user" pageContext={{ page_title: title || activePage }} />
         )}
+      <AppToaster />
     </div>
   );
 }

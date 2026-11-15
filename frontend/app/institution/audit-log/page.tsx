@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import InstitutionShell from '@/components/layout/InstitutionShell';
+import { toast } from '@/components/ui/toast';
 import {
   institutionService,
   type AuditLog,
@@ -204,7 +205,7 @@ export default function AuditLogPage() {
       });
     } catch (err) {
       console.error('Export failed:', err);
-      alert('Could not export audit log. Please try again.');
+      toast.error('Could not export audit log. Please try again.');
     } finally {
       setExporting(false);
     }

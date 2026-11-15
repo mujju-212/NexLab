@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import type { UnifiedStudentOverview } from '@/services/student-analytics.service';
 import styles from './growth-overview.module.css';
+import { toast } from '@/components/ui/toast';
 
 interface TopStandingsRowProps {
   overview: UnifiedStudentOverview | null;
@@ -81,7 +82,7 @@ export const TopStandingsRow: React.FC<TopStandingsRowProps> = ({
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 5 * 1024 * 1024) {
-        alert('Please select an image smaller than 5MB');
+        toast.error('Please select an image smaller than 5MB');
         return;
       }
       const reader = new FileReader();

@@ -35,6 +35,8 @@ import {
 } from 'lucide-react';
 import type { AttendanceReport, LowAttendanceStudent } from '@/services/institution.service';
 import { exportCSV } from '@/lib/analytics-utils';
+import { experienceService } from '@/services/experience.service';
+import { toast } from '@/components/ui/toast';
 
 interface AttendanceMatrixTabProps {
   data: AttendanceReport;
@@ -1808,9 +1810,20 @@ export default function AttendanceMatrixTab({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => {
+                                onClick={async () => {
                                   setActionMenuStudentId(null);
-                                  alert(`Warning notification queued for ${st.full_name} (${st.roll_number})`);
+                                  try {
+                                    await experienceService.createIntervention({
+                                      student_id: st.student_id,
+                                      action_type: 'talked_to_student',
+                                      note: `Low attendance warning sent to ${st.full_name} (${st.roll_number || 'student'}).`,
+                                      notify_student: true,
+                                      notification_title: 'Attendance Warning Notice',
+                                    });
+                                    toast.success(`Attendance warning sent to ${st.full_name}.`);
+                                  } catch {
+                                    toast.error(`Could not send attendance warning to ${st.full_name}.`);
+                                  }
                                 }}
                                 style={{
                                   width: '100%',
@@ -1920,9 +1933,22 @@ export default function AttendanceMatrixTab({
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
                   type="button"
-                  onClick={() => {
-                    alert(`Queued automated warning emails to ${selectedStudentIds.size} students.`);
-                    setSelectedStudentIds(new Set());
+                  onClick={async () => {
+                    const ids = Array.from(selectedStudentIds);
+                    if (ids.length === 0) return;
+                    try {
+                      const res = await experienceService.createInterventionsBulk({
+                        student_ids: ids,
+                        action_type: 'talked_to_student',
+                        note: 'Batch attendance warning notice sent from attendance matrix.',
+                        notify_student: true,
+                        notification_title: 'Attendance Warning Notice',
+                      });
+                      toast.success(`Attendance warning sent to ${res.notified} student${res.notified === 1 ? '' : 's'}.`);
+                      setSelectedStudentIds(new Set());
+                    } catch {
+                      toast.error('Failed to send batch attendance warnings.');
+                    }
                   }}
                   style={{
                     padding: '4px 10px',
