@@ -18,6 +18,7 @@ class Config:
     SECRET_KEY = os.environ.get('SECRET_KEY', 'dev-secret-change-in-prod')
     DEBUG = False
     TESTING = False
+    MAX_CONTENT_LENGTH = int(os.environ.get('MAX_CONTENT_LENGTH_MB', 25)) * 1024 * 1024
 
     # ── Database ──────────────────────────────────────────────────────────
     SQLALCHEMY_DATABASE_URI = _get_db_url()

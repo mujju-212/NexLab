@@ -1,6 +1,8 @@
 import os
+import time
+import uuid
 import warnings
-from flask import Flask, request
+from flask import Flask, request, g
 from dotenv import load_dotenv
 
 # Suppress eventlet deprecation noise
@@ -57,16 +59,33 @@ def create_app(config_name=None):
     if config_name == 'production' and not app.testing:
         from app.config import ProductionConfig
         ProductionConfig.validate()
+    else:
+        _jsk = app.config.get('JWT_SECRET_KEY') or ''
+        if len(_jsk.encode('utf-8')) < 32:
+            app.logger.warning(
+                'JWT_SECRET_KEY is shorter than 32 bytes (%d bytes); rotate to a >=32-byte random secret.',
+                len(_jsk.encode('utf-8')),
+            )
 
     allowed_origins = app.config.get('CORS_ORIGINS', [app.config.get('FRONTEND_URL', 'http://localhost:3000')])
     cors.init_app(app, resources={
         r"/api/*": {
             "origins": allowed_origins,
-            "allow_headers": ["Content-Type", "Authorization", "X-Requested-With", "Accept"],
+            "allow_headers": ["Content-Type", "Authorization", "X-Requested-With", "Accept", "X-Request-ID"],
+            "expose_headers": ["X-Request-ID"],
             "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
             "supports_credentials": True,
         }
     })
+
+    @app.before_request
+    def start_request_context():
+        incoming_rid = (request.headers.get('X-Request-ID') or '').strip()
+        if incoming_rid and len(incoming_rid) <= 128 and incoming_rid.isascii() and '\n' not in incoming_rid and '\r' not in incoming_rid:
+            g.request_id = incoming_rid
+        else:
+            g.request_id = uuid.uuid4().hex
+        g.req_start_ns = time.perf_counter_ns()
 
     @app.after_request
     def add_cors_headers(response):
@@ -75,8 +94,39 @@ def create_app(config_name=None):
             response.headers['Access-Control-Allow-Origin'] = origin
             response.headers['Access-Control-Allow-Credentials'] = 'true'
             response.headers['Vary'] = 'Origin'
-            response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, X-Requested-With, Accept'
+            response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, X-Requested-With, Accept, X-Request-ID'
+            response.headers['Access-Control-Expose-Headers'] = 'X-Request-ID'
             response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, OPTIONS, PATCH'
+        return response
+
+    @app.after_request
+    def add_security_and_observability_headers(response):
+        rid = getattr(g, 'request_id', None) or uuid.uuid4().hex
+        response.headers['X-Request-ID'] = rid
+        response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+        if request.path.startswith('/lab_records/') or request.path.startswith('/api/uploads/'):
+            response.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
+        else:
+            response.headers.setdefault('X-Frame-Options', 'DENY')
+        response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+        response.headers.setdefault(
+            'Permissions-Policy',
+            'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()'
+        )
+        if request.path.startswith('/api/auth/'):
+            response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+            response.headers['Pragma'] = 'no-cache'
+        is_https = request.is_secure or request.headers.get('X-Forwarded-Proto', '').split(',')[0].strip() == 'https'
+        if not app.debug and not app.testing and config_name == 'production' and is_https:
+            response.headers.setdefault('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+
+        start_ns = getattr(g, 'req_start_ns', None)
+        latency_ms = round((time.perf_counter_ns() - start_ns) / 1_000_000, 2) if start_ns is not None else -1.0
+        if request.path != '/health' or response.status_code >= 400:
+            app.logger.info(
+                'http_request method=%s path=%s status=%d latency_ms=%.2f request_id=%s',
+                request.method, request.path, response.status_code, latency_ms, rid,
+            )
         return response
 
     # async_mode: 'threading' pairs with waitress (local dev on Windows/Linux);
@@ -299,7 +349,32 @@ def create_app(config_name=None):
 
     @app.route('/health')
     def health():
-        return {'status': 'ok', 'service': 'virtual-lab-api'}, 200
+        from sqlalchemy import text as _sqla_text
+        _t0 = time.perf_counter_ns()
+        try:
+            db.session.execute(_sqla_text('SELECT 1'))
+            db_latency_ms = round((time.perf_counter_ns() - _t0) / 1_000_000, 2)
+            return {
+                'status': 'ok',
+                'service': 'virtual-lab-api',
+                'database': 'ok',
+                'db_latency_ms': db_latency_ms,
+                'request_id': getattr(g, 'request_id', None),
+            }, 200
+        except Exception as exc:
+            db_latency_ms = round((time.perf_counter_ns() - _t0) / 1_000_000, 2)
+            try:
+                db.session.rollback()
+            except Exception:
+                pass
+            app.logger.warning('[health] DB connectivity check failed: %s', exc)
+            return {
+                'status': 'degraded',
+                'service': 'virtual-lab-api',
+                'database': 'error',
+                'db_latency_ms': db_latency_ms,
+                'request_id': getattr(g, 'request_id', None),
+            }, 503
 
     # ── Serve workspace (platform courses) as static files ────────────────────
     import os as _os
@@ -340,17 +415,42 @@ def create_app(config_name=None):
         return {'error': 'Authorization header required', 'code': 'authorization_required'}, 401
 
     # ── Global error handlers ──────────────────────────────────────────────
+    @app.errorhandler(400)
+    def bad_request(e):
+        return {'error': 'Bad request'}, 400
+
     @app.errorhandler(404)
     def not_found(e):
         return {'error': 'Not found'}, 404
+
+    @app.errorhandler(405)
+    def method_not_allowed(e):
+        return {'error': 'Method not allowed'}, 405
+
+    @app.errorhandler(413)
+    def payload_too_large(e):
+        return {'error': 'Request payload too large'}, 413
+
+    @app.errorhandler(415)
+    def unsupported_media_type(e):
+        return {'error': 'Content-Type must be application/json'}, 415
 
     @app.errorhandler(422)
     def unprocessable(e):
         return {'error': 'Unprocessable entity'}, 422
 
+    @app.errorhandler(429)
+    def rate_limit_exceeded(e):
+        return {'error': 'Too many requests. Please try again later.'}, 429
+
     @app.errorhandler(500)
     def internal_error(e):
-        db.session.rollback()
-        return {'error': 'Internal server error'}, 500
+        rid = getattr(g, 'request_id', None)
+        app.logger.exception('Unhandled 500 error (request_id=%s): %s', rid, e)
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        return {'error': 'Internal server error', 'request_id': rid}, 500
 
     return app
