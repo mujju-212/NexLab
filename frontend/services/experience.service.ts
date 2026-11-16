@@ -688,9 +688,29 @@ export const experienceService = {
     const { data } = await apiClient.get('/instructor/interventions', { params: status ? { status } : {} });
     return data;
   },
-  async createIntervention(payload: { student_id: string; action_type: string; note?: string; follow_up_at?: string }): Promise<InterventionRow> {
+  async createIntervention(payload: {
+    student_id: string;
+    action_type: string;
+    note?: string;
+    follow_up_at?: string;
+    notify_student?: boolean;
+    notification_title?: string;
+  }): Promise<InterventionRow> {
     const { data } = await apiClient.post<{ intervention: InterventionRow }>('/instructor/interventions', payload);
     return data.intervention;
+  },
+  async createInterventionsBulk(payload: {
+    student_ids: string[];
+    action_type: string;
+    note?: string;
+    notify_student?: boolean;
+    notification_title?: string;
+  }): Promise<{ created: number; notified: number; skipped: number }> {
+    const { data } = await apiClient.post<{ created: number; notified: number; skipped: number }>(
+      '/instructor/interventions/bulk',
+      payload
+    );
+    return data;
   },
   async setInterventionOutcome(id: string, outcome: string, outcome_note?: string): Promise<InterventionRow> {
     const { data } = await apiClient.patch<{ intervention: InterventionRow }>(`/instructor/interventions/${id}/outcome`, { outcome, outcome_note });
@@ -698,6 +718,14 @@ export const experienceService = {
   },
   async dueInterventions(): Promise<{ due: InterventionRow[] }> {
     const { data } = await apiClient.get('/instructor/interventions/due');
+    return data;
+  },
+  async duplicateSubject(subjectId: string): Promise<{ subject: { id: string; name: string }; experiments_cloned: number }> {
+    const { data } = await apiClient.post(`/instructor/subjects/${subjectId}/duplicate`);
+    return data;
+  },
+  async deleteSubject(subjectId: string): Promise<{ message: string }> {
+    const { data } = await apiClient.delete(`/instructor/subjects/${subjectId}`);
     return data;
   },
 

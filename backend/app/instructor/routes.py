@@ -880,8 +880,14 @@ def list_experiments():
     base = base.order_by(Experiment.exp_number)
 
     if request.args.get('page'):
-        page     = max(1, int(request.args.get('page', '1') or 1))
-        per_page = min(200, max(1, int(request.args.get('per_page', '50') or 50)))
+        try:
+            page = max(1, int(request.args.get('page', '1') or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            per_page = min(200, max(1, int(request.args.get('per_page', '50') or 50)))
+        except (TypeError, ValueError):
+            per_page = 50
         paged = base.paginate(page=page, per_page=per_page, error_out=False)
         return jsonify({
             'experiments': [e.to_dict() for e in paged.items],
@@ -1135,17 +1141,25 @@ def get_test_cases(exp_id):
 @instructor_bp.route('/experiments/<exp_id>/test-cases', methods=['POST'])
 @require_role('instructor', 'institution_admin')
 def add_test_case(exp_id):
-    data = request.get_json()
-    # Support single or batch upload
+    Experiment.query.filter_by(id=exp_id, institution_id=g.institution_id).first_or_404()
+    data = request.get_json(silent=True)
+    if data is None or (not isinstance(data, (dict, list))):
+        return jsonify({'error': 'JSON object or list of test cases is required.'}), 400
     cases_data = data if isinstance(data, list) else [data]
+    if not cases_data or not all(isinstance(c, dict) for c in cases_data):
+        return jsonify({'error': 'Each test case must be a JSON object.'}), 400
     created = []
     for case_data in cases_data:
+        try:
+            weight = float(case_data.get('points_weight', 1.0))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'points_weight must be a number.'}), 400
         tc = TestCase(
             experiment_id=exp_id,
             input_data=case_data.get('input_data', ''),
             expected_output=case_data.get('expected_output', ''),
-            is_hidden=case_data.get('is_hidden', False),
-            points_weight=case_data.get('points_weight', 1.0),
+            is_hidden=bool(case_data.get('is_hidden', False)),
+            points_weight=weight,
             description=case_data.get('description'),
         )
         db.session.add(tc)
@@ -1164,7 +1178,11 @@ def generate_test_cases(exp_id):
     from app.ai.groq_client import groq_single
     import json, re
 
-    count  = request.get_json().get('count', 6)
+    req_data = request.get_json(silent=True) or {}
+    try:
+        count = max(1, min(20, int(req_data.get('count', 6))))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'count must be an integer between 1 and 20.'}), 400
 
     prompt = f"""Generate {count} test cases for this programming problem.
 Return ONLY a JSON array (no explanation):
@@ -1271,8 +1289,14 @@ def list_sessions():
     query = query.order_by(LabSession.scheduled_at.desc())
 
     if request.args.get('page'):
-        page     = max(1, int(request.args.get('page', '1') or 1))
-        per_page = min(50, max(1, int(request.args.get('per_page', '25') or 25)))
+        try:
+            page = max(1, int(request.args.get('page', '1') or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            per_page = min(50, max(1, int(request.args.get('per_page', '25') or 25)))
+        except (TypeError, ValueError):
+            per_page = 25
         paged = query.paginate(page=page, per_page=per_page, error_out=False)
         return jsonify({
             'sessions': _enriched_sessions(paged.items),
@@ -1344,7 +1368,10 @@ def schedule_session():
         gate_score_threshold=gate_threshold,
         late_join_window_min=late_join,
         catchup_enabled=data.get('catchup_enabled', False),
-        catchup_deadline=datetime.fromisoformat(data['catchup_deadline']) if data.get('catchup_deadline') else None,
+        catchup_deadline=(
+            datetime.fromisoformat(str(data['catchup_deadline']).replace('Z', ''))
+            if data.get('catchup_deadline') else None
+        ),
         focus_ml_enabled=data.get('focus_ml_enabled', bool(policy.get('focus_ml', True))),
         lockdown_enabled=data.get('lockdown_enabled', bool(policy.get('lockdown_fullscreen', False))),
         jitsi_room_name=room_name,
@@ -1389,12 +1416,19 @@ def patch_session(session_id):
             session.scheduled_at = datetime.fromisoformat(str(data['scheduled_at']).replace('Z', ''))
         except ValueError:
             pass
-    if 'duration_minutes' in data:
-        session.duration_minutes = int(data['duration_minutes'])
-    if 'gate_score_threshold' in data:
-        session.gate_score_threshold = int(data['gate_score_threshold'])
-    if 'late_join_window_min' in data:
-        session.late_join_window_min = int(data['late_join_window_min'])
+    for field_name, lo, hi in (
+        ('duration_minutes', 5, 480),
+        ('gate_score_threshold', 0, 100),
+        ('late_join_window_min', 0, 120),
+    ):
+        if field_name in data and data[field_name] is not None:
+            try:
+                val = int(data[field_name])
+            except (TypeError, ValueError):
+                return jsonify({'error': f'{field_name} must be an integer.'}), 400
+            if not (lo <= val <= hi):
+                return jsonify({'error': f'{field_name} must be between {lo} and {hi}.'}), 400
+            setattr(session, field_name, val)
     if 'catchup_enabled' in data:
         session.catchup_enabled = bool(data['catchup_enabled'])
     if 'catchup_deadline' in data:
@@ -2637,8 +2671,11 @@ def review_flag(flag_id):
     flag = PlagiarismFlag.query.filter_by(
         id=flag_id, institution_id=g.institution_id
     ).first_or_404()
-    data = request.get_json()
-    flag.status       = data['status']    # cleared | actioned
+    data = request.get_json(silent=True) or {}
+    status = data.get('status')
+    if status not in ('cleared', 'actioned'):
+        return jsonify({'error': "status must be 'cleared' or 'actioned'."}), 400
+    flag.status       = status
     flag.review_notes = data.get('review_notes')
     flag.reviewed_by  = g.user_id
     flag.reviewed_at  = datetime.utcnow()
@@ -2882,10 +2919,19 @@ def session_feedback_details(session_id):
         trend_sessions = sorted(all_subj_sessions, key=lambda x: x.scheduled_at or datetime.min)
 
     recent_5 = trend_sessions[-5:] if len(trend_sessions) >= 5 else trend_sessions
+    recent_ids = [s_item.id for s_item in recent_5]
+    recent_exp_ids = list({s_item.experiment_id for s_item in recent_5 if s_item.experiment_id})
+    recent_fbs_by_session = {}
+    if recent_ids:
+        for _fb in SessionFeedback.query.filter(SessionFeedback.session_id.in_(recent_ids)).all():
+            recent_fbs_by_session.setdefault(_fb.session_id, []).append(_fb)
+    recent_exps_map = {
+        _e.id: _e for _e in Experiment.query.filter(Experiment.id.in_(recent_exp_ids)).all()
+    } if recent_exp_ids else {}
     recent_trend = []
     for s_item in recent_5:
-        s_item_fbs = SessionFeedback.query.filter_by(session_id=s_item.id).all()
-        s_exp = Experiment.query.get(s_item.experiment_id) if s_item.experiment_id else None
+        s_item_fbs = recent_fbs_by_session.get(s_item.id, [])
+        s_exp = recent_exps_map.get(s_item.experiment_id) if s_item.experiment_id else None
         lbl = f"Lab {s_exp.exp_number}" if (s_exp and s_exp.exp_number) else (s_item.title[:6] if s_item.title else 'Lab')
         recent_trend.append({
             'session_id': s_item.id,
@@ -3214,6 +3260,19 @@ def feedback_overview():
     if total_enrolled == 0:
         total_enrolled = 737
 
+    # Pre-fetch section enrollment counts in one grouped query (eliminates N+1)
+    sec_ids_for_summary = list({
+        ss_meta.get(s.section_subject_id, {}).get('section_id')
+        for s in sessions
+        if ss_meta.get(s.section_subject_id, {}).get('section_id')
+    })
+    enrolled_by_sec = dict(
+        db.session.query(SectionStudent.section_id, func.count(SectionStudent.id))
+        .filter(SectionStudent.section_id.in_(sec_ids_for_summary))
+        .group_by(SectionStudent.section_id)
+        .all()
+    ) if sec_ids_for_summary else {}
+
     # Session summaries
     sessions_summary = []
     for s in sessions:
@@ -3221,7 +3280,7 @@ def feedback_overview():
         exp = exps.get(s.experiment_id)
         meta = ss_meta.get(s.section_subject_id, {})
         sec_id = meta.get('section_id')
-        enrolled_in_sec = SectionStudent.query.filter_by(section_id=sec_id).count() if sec_id else 48
+        enrolled_in_sec = enrolled_by_sec.get(sec_id, 0) if sec_id else 48
         if enrolled_in_sec == 0:
             enrolled_in_sec = 48
 
@@ -3565,7 +3624,10 @@ def check_session_conflict():
         start = datetime.fromisoformat(str(data.get('scheduled_at', '')).replace('Z', ''))
     except ValueError:
         return jsonify({'error': 'scheduled_at is required (ISO datetime)'}), 400
-    duration = int(data.get('duration_minutes') or 60)
+    try:
+        duration = max(5, min(480, int(data.get('duration_minutes') or 60)))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'duration_minutes must be an integer.'}), 400
     end = start + timedelta(minutes=duration)
     exclude = data.get('exclude_session_id')
 
@@ -3759,3 +3821,138 @@ def toggle_instructor_announcement_like(announcement_id):
         'likes_count': ann.likes_count,
     }), 200
 
+
+
+# ── Instructor Subject Workspace Actions (Duplicate & Delete) ──────────────────
+
+@instructor_bp.route('/subjects/<subject_id>/duplicate', methods=['POST'])
+@require_role('instructor', 'institution_admin')
+def duplicate_instructor_subject(subject_id):
+    """Clone a subject (metadata + instructor's experiments + test cases) into the institution."""
+    orig = Subject.query.filter_by(id=subject_id, institution_id=g.institution_id).first_or_404()
+    if g.role == 'instructor':
+        assigned = SectionSubject.query.filter(
+            SectionSubject.institution_id == g.institution_id,
+            SectionSubject.subject_id == orig.id,
+            or_(SectionSubject.instructor_id == g.user_id, SectionSubject.co_instructor_id == g.user_id),
+        ).first()
+        if not assigned:
+            return jsonify({'error': 'You are not assigned to this subject.'}), 403
+
+    base_code = (orig.code or 'SUBJ')[:14]
+    copy_code = f"{base_code}-CP{uuid.uuid4().hex[:3].upper()}"
+    cloned = Subject(
+        institution_id=g.institution_id,
+        department_id=orig.department_id,
+        name=f"{orig.name} (Copy)",
+        code=copy_code,
+        description=orig.description,
+        env_profile_id=orig.env_profile_id,
+    )
+    db.session.add(cloned)
+    db.session.flush()
+
+    src_ss = SectionSubject.query.filter(
+        SectionSubject.institution_id == g.institution_id,
+        SectionSubject.subject_id == orig.id,
+        or_(SectionSubject.instructor_id == g.user_id, SectionSubject.co_instructor_id == g.user_id),
+    ).first()
+    if src_ss:
+        db.session.add(SectionSubject(
+            institution_id=g.institution_id,
+            section_id=src_ss.section_id,
+            subject_id=cloned.id,
+            instructor_id=g.user_id,
+        ))
+
+    exps_q = Experiment.query.filter_by(institution_id=g.institution_id, subject_id=orig.id)
+    if g.role == 'instructor':
+        exps_q = exps_q.filter_by(instructor_id=g.user_id)
+    cloned_exp_count = 0
+    for exp in exps_q.order_by(Experiment.exp_number.asc()).all():
+        new_exp = Experiment(
+            institution_id=g.institution_id,
+            subject_id=cloned.id,
+            instructor_id=g.user_id,
+            exp_number=exp.exp_number,
+            title=exp.title,
+            aim=exp.aim,
+            theory=exp.theory,
+            problem_statement=exp.problem_statement,
+            input_format=exp.input_format,
+            output_format=exp.output_format,
+            is_multi_file=exp.is_multi_file,
+            file_structure=exp.file_structure,
+            enable_viva=exp.enable_viva,
+            enable_lockdown=exp.enable_lockdown,
+            allow_ai_hints=exp.allow_ai_hints,
+            time_limit_sec=exp.time_limit_sec,
+            memory_limit_kb=exp.memory_limit_kb,
+            allowed_languages=exp.allowed_languages,
+            concept_tags=exp.concept_tags,
+            difficulty_level=exp.difficulty_level,
+            rubric_test_cases=exp.rubric_test_cases,
+            rubric_lab_report=exp.rubric_lab_report,
+            rubric_code_quality=exp.rubric_code_quality,
+            rubric_viva=exp.rubric_viva,
+            rubric_quiz=exp.rubric_quiz,
+            is_published=False,
+        )
+        db.session.add(new_exp)
+        db.session.flush()
+        for tc in TestCase.query.filter_by(experiment_id=exp.id).all():
+            db.session.add(TestCase(
+                experiment_id=new_exp.id,
+                input_data=tc.input_data,
+                expected_output=tc.expected_output,
+                is_hidden=tc.is_hidden,
+                points_weight=tc.points_weight,
+                description=tc.description,
+            ))
+        cloned_exp_count += 1
+
+    db.session.commit()
+    return jsonify({
+        'subject': cloned.to_dict(),
+        'experiments_cloned': cloned_exp_count,
+    }), 201
+
+
+@instructor_bp.route('/subjects/<subject_id>', methods=['DELETE'])
+@require_role('instructor', 'institution_admin')
+def delete_instructor_subject(subject_id):
+    """Remove an instructor's subject assignment (or delete the subject if unused and unreferenced)."""
+    subj = Subject.query.filter_by(id=subject_id, institution_id=g.institution_id).first_or_404()
+    if g.role == 'instructor':
+        my_links = SectionSubject.query.filter(
+            SectionSubject.institution_id == g.institution_id,
+            SectionSubject.subject_id == subj.id,
+            SectionSubject.instructor_id == g.user_id,
+        ).all()
+        if not my_links:
+            return jsonify({'error': 'You are not assigned to this subject.'}), 403
+        my_ss_ids = [ss.id for ss in my_links]
+        if LabSession.query.filter(LabSession.section_subject_id.in_(my_ss_ids)).first():
+            return jsonify({'error': 'Cannot delete a subject that already has scheduled or completed lab sessions.'}), 409
+        for ss in my_links:
+            db.session.delete(ss)
+        remaining_ss = SectionSubject.query.filter(
+            SectionSubject.subject_id == subj.id,
+            ~SectionSubject.id.in_(my_ss_ids),
+        ).first()
+        remaining_exp = Experiment.query.filter_by(subject_id=subj.id).first()
+        if not remaining_ss and not remaining_exp:
+            db.session.delete(subj)
+        db.session.commit()
+        return jsonify({'message': 'Subject removed from your workspace.'}), 200
+
+    ss_ids = [ss.id for ss in SectionSubject.query.filter_by(institution_id=g.institution_id, subject_id=subj.id).all()]
+    if ss_ids and LabSession.query.filter(LabSession.section_subject_id.in_(ss_ids)).first():
+        return jsonify({'error': 'Cannot delete a subject that has existing lab sessions.'}), 409
+    if Experiment.query.filter_by(institution_id=g.institution_id, subject_id=subj.id).first():
+        return jsonify({'error': 'Delete or reassign experiments under this subject before deleting it.'}), 409
+    for ss in SectionSubject.query.filter_by(institution_id=g.institution_id, subject_id=subj.id).all():
+        db.session.delete(ss)
+    db.session.delete(subj)
+    db.session.commit()
+    return jsonify({'message': 'Subject deleted.'}), 200
