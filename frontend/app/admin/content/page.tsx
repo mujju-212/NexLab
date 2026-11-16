@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmDialog } from '@/components/ui/confirm';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import AdminShell from '@/components/layout/AdminShell';
 import PlatformLessonStudio from '@/components/admin/PlatformLessonStudio';
@@ -446,8 +447,8 @@ export default function ContentPage() {
                           <button type="button" title="Add exercise" aria-label={`Add exercise to ${c.title}`} onClick={() => { setExForm(emptyExerciseForm()); setEditingExercise(null); setShowExForm(c.id); }} style={{ border: 'none', cursor: 'pointer', borderRadius: 8, padding: '6px 8px', background: '#e0e7ff', color: '#4338ca' }}>
                             <Plus size={13} />
                           </button>
-                          <button title="Delete" disabled={busy} onClick={() => {
-                            if (window.confirm(`Delete course "${c.title}"? Blocked if learners have progress.`)) {
+                          <button title="Delete" disabled={busy} onClick={async () => {
+                            if (await confirmDialog({ title: 'Delete course?', message: `Delete course "${c.title}"? Blocked if learners have progress.`, confirmLabel: 'Delete', danger: true })) {
                               act(() => adminContentService.deleteCourse(c.id).then(() => {}), 'Course deleted.');
                             }
                           }} style={{ border: 'none', cursor: 'pointer', borderRadius: 8, padding: '6px 8px', background: '#fee2e2', color: '#b91c1c' }}>
@@ -476,8 +477,8 @@ export default function ContentPage() {
                                 <button type="button" title="Edit exercise" aria-label={`Edit ${e.title}`} onClick={() => openEditExercise(c.id, e)} style={{ border: 'none', cursor: 'pointer', borderRadius: 8, padding: '5px 7px', background: '#e0e7ff', color: '#4338ca' }}>
                                   <Pencil size={12} />
                                 </button>
-                                <button type="button" title="Delete exercise" aria-label={`Delete ${e.title}`} disabled={busy} onClick={() => {
-                                  if (window.confirm(`Delete exercise "${e.title}"?`)) {
+                                <button type="button" title="Delete exercise" aria-label={`Delete ${e.title}`} disabled={busy} onClick={async () => {
+                                  if (await confirmDialog({ title: 'Delete exercise?', message: `Delete exercise "${e.title}"?`, confirmLabel: 'Delete', danger: true })) {
                                     act(async () => {
                                       await adminContentService.deleteExercise(e.id);
                                       const res = await adminContentService.listExercises(c.id);

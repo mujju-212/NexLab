@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmDialog } from '@/components/ui/confirm';
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Check, Clock3, Loader2, RefreshCw, X } from 'lucide-react';
 import AdminShell from '@/components/layout/AdminShell';
@@ -42,7 +43,7 @@ export default function AdminEnvironmentsPage() {
   useEffect(() => { void load(); }, [load]);
 
   const decide = async (request: EnvironmentRequest, action: 'approve' | 'reject') => {
-    if (action === 'reject' && !window.confirm(`Reject the request “${request.display_name}”?`)) return;
+    if (action === 'reject' && !(await confirmDialog({ title: 'Reject environment request?', message: `Reject the request “${request.display_name}”?`, confirmLabel: 'Reject', danger: true }))) return;
     setWorkingId(request.id);
     setError('');
     setNotice('');

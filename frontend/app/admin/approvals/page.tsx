@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmDialog, promptDialog } from '@/components/ui/confirm';
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Check, Loader2, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import AdminShell from '@/components/layout/AdminShell';
@@ -73,8 +74,29 @@ export default function AccessApprovalsPage() {
 
   const decide = async (item: ChangeRequest, decision: 'approve' | 'reject') => {
     if (item.requested_by === currentUserId) { setError('A different platform admin must review this request.'); return; }
-    const note = decision === 'reject' ? (window.prompt('Reason for rejection (optional):') || '') : '';
-    if (decision === 'approve' && !window.confirm(`Approve ${item.user_email} → ${item.to_role} at ${item.to_institution_name}? Their active sessions will be signed out.`)) return;
+    let note = '';
+    if (decision === 'reject') {
+      const entered = await promptDialog({
+        title: 'Reject change request?',
+        message: `Reject ${item.user_email} → ${item.to_role}?`,
+        label: 'Reason for rejection (optional)',
+        placeholder: 'Add context for the requester…',
+        confirmLabel: 'Reject',
+        danger: true,
+        required: false,
+      });
+      if (entered === null) return;
+      note = entered;
+    }
+    if (
+      decision === 'approve' &&
+      !(await confirmDialog({
+        title: 'Approve role change?',
+        message: `Approve ${item.user_email} → ${item.to_role} at ${item.to_institution_name}? Their active sessions will be signed out.`,
+        confirmLabel: 'Approve',
+        danger: true,
+      }))
+    ) return;
     setBusy(true); setError(''); setNotice('');
     try {
       const result = decision === 'approve'

@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmDialog, promptDialog } from '@/components/ui/confirm';
 import { useCallback, useEffect, useState } from 'react';
 import Cookies from 'js-cookie';
 import { useParams, useRouter } from 'next/navigation';
@@ -185,15 +186,27 @@ export default function User360Page() {
                 <ShieldCheck size={14} /> Activate
               </button>
             ) : (
-              <button className={styles.btnSecondary} disabled={busy || u.role === 'platform_admin'} title={u.role === 'platform_admin' ? 'Two-admin rule — not available here' : ''} onClick={() => {
-                const reason = window.prompt('Suspension reason (stored in the audit log):');
+              <button className={styles.btnSecondary} disabled={busy || u.role === 'platform_admin'} title={u.role === 'platform_admin' ? 'Two-admin rule — not available here' : ''} onClick={async () => {
+                const reason = await promptDialog({
+                  title: `Suspend ${u.full_name}?`,
+                  label: 'Suspension reason (stored in the audit log)',
+                  placeholder: 'Enter reason…',
+                  confirmLabel: 'Suspend',
+                  danger: true,
+                  required: true,
+                });
                 if (reason && reason.trim()) act(() => adminUsersService.suspendUser(u.id, reason.trim()).then(() => {}), 'User suspended.');
               }}>
                 <ShieldOff size={14} /> Suspend
               </button>
             )}
-            <button className={styles.btnSecondary} disabled={busy || u.role === 'platform_admin'} onClick={() => {
-              if (window.confirm(`Issue a temp password for ${u.full_name}? Their old password and sessions stop working.`)) {
+            <button className={styles.btnSecondary} disabled={busy || u.role === 'platform_admin'} onClick={async () => {
+              if (await confirmDialog({
+                title: 'Reset user password?',
+                message: `Issue a temp password for ${u.full_name}? Their old password and sessions stop working.`,
+                confirmLabel: 'Reset password',
+                danger: true,
+              })) {
                 adminUsersService.resetUserPassword(u.id)
                   .then((r) => setTemp(r.temp_password))
                   .catch((e) => setNotice((e as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Reset failed.'));
@@ -201,8 +214,13 @@ export default function User360Page() {
             }}>
               <KeyRound size={14} /> Reset password
             </button>
-            <button className={styles.btnSecondary} disabled={busy || u.role === 'platform_admin'} title={u.role === 'platform_admin' ? 'Platform admins cannot be force-logged out here' : 'End all active sessions for this user'} onClick={() => {
-              if (window.confirm(`End all live sessions for ${u.full_name}?`)) act(() => adminUsersService.forceLogoutUser(u.id).then(() => {}), 'All sessions ended.');
+            <button className={styles.btnSecondary} disabled={busy || u.role === 'platform_admin'} title={u.role === 'platform_admin' ? 'Platform admins cannot be force-logged out here' : 'End all active sessions for this user'} onClick={async () => {
+              if (await confirmDialog({
+                title: 'Force logout user?',
+                message: `End all live sessions for ${u.full_name}?`,
+                confirmLabel: 'Force logout',
+                danger: true,
+              })) act(() => adminUsersService.forceLogoutUser(u.id).then(() => {}), 'All sessions ended.');
             }}>
               <LogOut size={14} /> Force logout
             </button>
@@ -211,7 +229,14 @@ export default function User360Page() {
               disabled={busy || u.role === 'platform_admin'}
               title={u.role === 'platform_admin' ? 'Platform admins cannot be impersonated' : 'Open a read-only session as this user (30 min, audited)'}
               onClick={async () => {
-                const reason = window.prompt('Impersonation reason (stored in the audit log):');
+                const reason = await promptDialog({
+                  title: `Impersonate ${u.full_name}?`,
+                  message: 'Opens a read-only session for 30 minutes (audited).',
+                  label: 'Impersonation reason (stored in the audit log)',
+                  placeholder: 'Enter reason…',
+                  confirmLabel: 'Continue',
+                  required: true,
+                });
                 if (!reason || !reason.trim()) return;
                 const prevToken = localStorage.getItem('access_token') || Cookies.get('access_token') || '';
                 if (!prevToken) {

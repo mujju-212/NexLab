@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmDialog, promptDialog } from '@/components/ui/confirm';
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import AdminShell from '@/components/layout/AdminShell';
@@ -545,8 +546,16 @@ export default function InstitutionDetailPage() {
           </p>
           <div style={{ display: 'grid', gap: 12 }}>
             {inst.is_active ? (
-              <button className={styles.btnSecondary} disabled={busy} onClick={() => {
-                const reason = window.prompt('Suspension reason:');
+              <button className={styles.btnSecondary} disabled={busy} onClick={async () => {
+                const reason = await promptDialog({
+                  title: 'Suspend institution?',
+                  message: 'This blocks logins for every member of this institution.',
+                  label: 'Suspension reason',
+                  placeholder: 'Enter reason for audit log…',
+                  confirmLabel: 'Suspend',
+                  danger: true,
+                  required: true,
+                });
                 if (reason) act(() => adminService.suspendInstitution(id, reason), 'Institution suspended — logins blocked.');
               }}>
                 <ShieldOff size={14} /> Suspend institution (blocks all logins)
@@ -556,8 +565,13 @@ export default function InstitutionDetailPage() {
                 <ShieldCheck size={14} /> Activate institution
               </button>
             )}
-            <button className={styles.btnSecondary} disabled={busy} onClick={() => {
-              if (window.confirm('Issue a new one-time password and sign the institution admin out of all sessions?')) {
+            <button className={styles.btnSecondary} disabled={busy} onClick={async () => {
+              if (await confirmDialog({
+                title: 'Reset institution admin password?',
+                message: 'Issue a new one-time password and sign the institution admin out of all sessions?',
+                confirmLabel: 'Reset password',
+                danger: true,
+              })) {
                 void resetInstitutionAdminPassword();
               }
             }}>

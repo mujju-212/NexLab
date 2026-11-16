@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmDialog } from '@/components/ui/confirm';
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, Megaphone, RefreshCw, Send } from 'lucide-react';
 import AdminShell from '@/components/layout/AdminShell';
@@ -39,7 +40,12 @@ export default function PlatformAnnouncementsPage() {
     const cleanMessage = message.trim();
     if (!cleanTitle || !cleanMessage) { setError('Enter both a title and a message.'); return; }
     if (recipientCount === null) { setError('Refresh the recipient preview before sending.'); return; }
-    const confirmed = window.confirm(`Send this platform announcement to ${recipientCount} active institution admin account(s)? This action cannot be recalled.`);
+    const confirmed = await confirmDialog({
+      title: 'Send platform announcement?',
+      message: `Send this platform announcement to ${recipientCount} active institution admin account(s)? This action cannot be recalled.`,
+      confirmLabel: 'Send announcement',
+      danger: true,
+    });
     if (!confirmed) return;
     setSending(true); setError(''); setNotice('');
     try {
