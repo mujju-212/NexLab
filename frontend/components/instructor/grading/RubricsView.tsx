@@ -1,7 +1,7 @@
 'use client';
 
-import React from 'react';
-import { SlidersHorizontal, BookOpen } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { SlidersHorizontal, BookOpen, X, AlertTriangle } from 'lucide-react';
 import hub from '@/app/instructor/grading/hub.module.css';
 
 interface RubricsViewProps {
@@ -51,7 +51,27 @@ export default function RubricsView({
   saving,
   onCopyDefaults,
 }: RubricsViewProps) {
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const lastWeightsRef = useRef<Record<string, number>>({
+    test_cases: 60,
+    lab_report: 20,
+    code_quality: 10,
+    viva: 10,
+    quiz: 10,
+  });
   const totalWeight = editingRubric.test_cases + editingRubric.lab_report + editingRubric.code_quality + editingRubric.viva + editingRubric.quiz;
+
+  const toggleComponent = (key: keyof typeof editingRubric) => {
+    setEditingRubric(prev => {
+      const curr = prev[key];
+      if (curr > 0) {
+        lastWeightsRef.current[key] = curr;
+        return { ...prev, [key]: 0 };
+      }
+      const restored = lastWeightsRef.current[key] || 10;
+      return { ...prev, [key]: restored };
+    });
+  };
 
   return (
     <div className={hub.viewContainer}>
@@ -101,7 +121,7 @@ export default function RubricsView({
             <button
               type="button"
               className={hub.cardLinkBtn}
-              onClick={() => {}}
+              onClick={() => setPreviewOpen(true)}
             >
               Preview Rubric
             </button>
@@ -137,12 +157,20 @@ export default function RubricsView({
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                     {/* Toggle switch */}
-                    <div
-                      className={`${hub.toggleSwitch} ${hub.toggleSwitchActive}`}
-                      onClick={e => { e.stopPropagation(); }}
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={weightVal > 0}
+                      aria-label={`Toggle ${comp.name}`}
+                      className={`${hub.toggleSwitch} ${weightVal > 0 ? hub.toggleSwitchActive : ''}`}
+                      style={{ border: 'none', padding: 0, cursor: 'pointer' }}
+                      onClick={e => {
+                        e.stopPropagation();
+                        toggleComponent(comp.key as keyof typeof editingRubric);
+                      }}
                     >
                       <div className={hub.toggleSwitchKnob} />
-                    </div>
+                    </button>
 
                     {/* Weight input */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -276,6 +304,88 @@ export default function RubricsView({
           </div>
         </div>
       </div>
+
+      {previewOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Rubric Preview"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 11000,
+            background: 'rgba(15, 23, 42, 0.55)',
+            backdropFilter: 'blur(3px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+          onClick={() => setPreviewOpen(false)}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 460,
+              background: '#ffffff',
+              borderRadius: 16,
+              padding: 24,
+              boxShadow: '0 24px 60px rgba(15, 23, 42, 0.25)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+              <h3 style={{ margin: 0, fontSize: 16.5, fontWeight: 800, color: '#0f172a' }}>Rubric Breakdown Preview</h3>
+              <button
+                type="button"
+                onClick={() => setPreviewOpen(false)}
+                aria-label="Close preview"
+                style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: 4 }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {totalWeight !== 100 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 8, background: '#fef3c7', border: '1px solid #fde68a', color: '#92400e', fontSize: 12.5, marginBottom: 14 }}>
+                <AlertTriangle size={15} />
+                <span>Total weight is {totalWeight}%. Adjust components to equal 100% before saving.</span>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
+              {[
+                { label: 'Test Cases', weight: editingRubric.test_cases },
+                { label: 'Lab Report', weight: editingRubric.lab_report },
+                { label: 'Code Quality', weight: editingRubric.code_quality },
+                { label: 'Oral Viva', weight: editingRubric.viva },
+                { label: 'Pre/Post Quiz', weight: editingRubric.quiz },
+              ].map((row) => (
+                <div key={row.label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: row.weight > 0 ? '#0f172a' : '#94a3b8' }}>{row.label}</span>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: row.weight > 0 ? '#7c3aed' : '#94a3b8' }}>{row.weight}%</span>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ fontSize: 12.5, color: '#475569', background: '#f8fafc', borderRadius: 8, padding: '10px 12px', marginBottom: 16, lineHeight: 1.6 }}>
+              <div><strong>Test Case Split:</strong> Public {publicTestWeight}% / Hidden {hiddenTestWeight}%</div>
+              <div><strong>Pass/Fail Criteria:</strong> {passFailCriteria || 'Standard threshold'}</div>
+              <div><strong>Execution Time Limits:</strong> {applyTimeLimits ? 'Enforced' : 'Disabled'}</div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className={hub.primaryBtn}
+                onClick={() => setPreviewOpen(false)}
+              >
+                Close Preview
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmDialog } from '@/components/ui/confirm';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -302,7 +303,7 @@ export default function ExperimentsPage() {
   };
 
   const removeExp = async (exp: ExpRow) => {
-    if (!window.confirm(`Delete experiment "${exp.title}"?`)) return;
+    if (!(await confirmDialog({ title: 'Delete experiment?', message: `Delete experiment "${exp.title}"?`, confirmLabel: 'Delete', danger: true }))) return;
     setBusyId(exp.id);
     try {
       await experimentService.delete(exp.id);
@@ -363,7 +364,7 @@ export default function ExperimentsPage() {
   };
 
   const removeExam = async (exam: InstructorExam) => {
-    if (!window.confirm(`Delete exam "${exam.title}"? All questions and student attempts will be lost.`)) return;
+    if (!(await confirmDialog({ title: 'Delete exam?', message: `Delete exam "${exam.title}"? All questions and student attempts will be lost.`, confirmLabel: 'Delete', danger: true }))) return;
     setBusyId(exam.id);
     try {
       await experienceService.deleteExam(exam.id);
@@ -1112,7 +1113,16 @@ export default function ExperimentsPage() {
                       </button>
                       <button
                         className={styles.quickActionBtn}
-                        onClick={() => toast3('Subject duplicated to workspace!')}
+                        onClick={async () => {
+                          try {
+                            const res = await experienceService.duplicateSubject(selectedSubject.subject_id);
+                            toast3(`Duplicated "${res.subject.name}" (${res.experiments_cloned} experiment${res.experiments_cloned === 1 ? '' : 's'}).`);
+                            invalidateExperiments();
+                            loadData();
+                          } catch (err: any) {
+                            toast3(err?.response?.data?.error || 'Could not duplicate subject.');
+                          }
+                        }}
                       >
                         <Copy size={15} /> Duplicate Subject
                       </button>
@@ -1124,10 +1134,24 @@ export default function ExperimentsPage() {
                       </button>
                       <button
                         className={styles.deleteActionBtn}
-                        onClick={() => {
-                          if (window.confirm(`Delete subject "${selectedSubject.subject_name}"?`)) {
-                            backToSubjects();
-                            toast3('Subject deleted.');
+                        onClick={async () => {
+                          if (
+                            await confirmDialog({
+                              title: 'Delete subject?',
+                              message: `Remove subject "${selectedSubject.subject_name}" from your workspace? Subjects with existing lab sessions cannot be deleted.`,
+                              confirmLabel: 'Delete',
+                              danger: true,
+                            })
+                          ) {
+                            try {
+                              const res = await experienceService.deleteSubject(selectedSubject.subject_id);
+                              invalidateExperiments();
+                              backToSubjects();
+                              loadData();
+                              toast3(res.message || 'Subject deleted.');
+                            } catch (err: any) {
+                              toast3(err?.response?.data?.error || 'Could not delete subject.');
+                            }
                           }
                         }}
                       >
