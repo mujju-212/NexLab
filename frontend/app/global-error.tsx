@@ -1,5 +1,7 @@
 'use client';
 
+import { useEffect } from 'react';
+
 export default function GlobalError({
   error,
   reset,
@@ -7,6 +9,15 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useEffect(() => {
+    console.error('[NexLab GlobalError]', error);
+  }, [error]);
+
+  const displayMsg =
+    process.env.NODE_ENV !== 'production' && error?.message
+      ? error.message
+      : 'An unexpected error occurred. Please try again.';
+
   return (
     <html>
       <body
@@ -36,7 +47,8 @@ export default function GlobalError({
             Something went wrong
           </h2>
           <p style={{ fontSize: 14, color: '#6b7280', margin: '0 0 24px' }}>
-            {error.message || 'An unexpected error occurred.'}
+            {displayMsg}
+          {error?.digest ? <span style={{ display: 'block', marginTop: 6, fontSize: 11.5, color: '#9ca3af' }}>Ref: {error.digest}</span> : null}
           </p>
           <button
             onClick={reset}

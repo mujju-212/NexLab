@@ -5,6 +5,24 @@ const BACKEND_URL = process.env.BACKEND_URL || 'http://127.0.0.1:5000';
 const API_URL = process.env.BACKEND_API_URL || `${BACKEND_URL}/api`;
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  async headers() {
+    return [
+      {
+        source: '/(.*)',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          {
+            key: 'Permissions-Policy',
+            value: 'camera=(self), microphone=(self), display-capture=(self), geolocation=()',
+          },
+          { key: 'X-DNS-Prefetch-Control', value: 'on' },
+        ],
+      },
+    ];
+  },
   experimental: {
     optimizePackageImports: [
       'lucide-react',
