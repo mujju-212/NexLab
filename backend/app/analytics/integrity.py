@@ -195,14 +195,20 @@ def get_integrity_review_queue(
     for row in pe_sids:
         flagged_students.add(row[0])
 
-    pf_sids = (
-        db.session.query(PlagiarismFlag.student_a_id)
-        .filter(PlagiarismFlag.student_a_id.in_(student_ids))
-        .distinct()
+    pf_rows = (
+        db.session.query(PlagiarismFlag.student_a_id, PlagiarismFlag.student_b_id)
+        .filter(
+            (PlagiarismFlag.student_a_id.in_(student_ids))
+            | (PlagiarismFlag.student_b_id.in_(student_ids))
+        )
         .all()
     )
-    for row in pf_sids:
-        flagged_students.add(row[0])
+    st_set = set(student_ids)
+    for a_id, b_id in pf_rows:
+        if a_id in st_set:
+            flagged_students.add(a_id)
+        if b_id in st_set:
+            flagged_students.add(b_id)
 
     queue = []
     for sid in flagged_students:

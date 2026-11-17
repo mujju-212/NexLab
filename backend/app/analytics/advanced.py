@@ -141,13 +141,20 @@ def cluster_error_patterns(
     Parses and clusters compiler stderr / test failures across all attempts of an experiment.
     Groups recurring bugs into standardized error signatures for targeted classroom reviews.
     """
-    exp = Experiment.query.get(experiment_id)
+    if institution_id:
+        exp = Experiment.query.filter_by(id=experiment_id, institution_id=institution_id).first()
+        if not exp:
+            return {'experiment_id': experiment_id, 'experiment_title': None, 'total_failed_attempts': 0, 'clusters': [], 'error': 'Experiment not found'}
+    else:
+        exp = Experiment.query.get(experiment_id)
     exp_title = exp.title if exp else 'Experiment'
 
     q = CodeAttempt.query.filter(
         CodeAttempt.experiment_id == experiment_id,
         (CodeAttempt.compile_status != 'success') | (CodeAttempt.stderr.isnot(None)),
     )
+    if institution_id:
+        q = q.join(User, User.id == CodeAttempt.student_id).filter(User.institution_id == institution_id)
     attempts = q.all()
 
     total_failed = len(attempts)
@@ -210,7 +217,10 @@ def get_attempt_replay(
     for a student on an experiment using CodeVersion diffs and CodeAttempt execution states.
     """
     student = User.query.get(student_id)
-    exp = Experiment.query.get(experiment_id)
+    if student and student.institution_id:
+        exp = Experiment.query.filter_by(id=experiment_id, institution_id=student.institution_id).first()
+    else:
+        exp = Experiment.query.get(experiment_id)
 
     versions = (
         CodeVersion.query.filter_by(student_id=student_id, experiment_id=experiment_id)

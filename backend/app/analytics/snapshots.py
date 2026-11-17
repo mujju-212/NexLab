@@ -51,8 +51,13 @@ def record_daily_snapshot_for_institution(
     ).all()
     prev_risk_map = {}
     for ps in prev_snapshots:
-        if isinstance(ps.metrics, dict) and 'risk' in ps.metrics:
-            prev_risk_map[ps.student_id] = float(ps.metrics['risk'].get('risk_score', 0.0))
+        if isinstance(ps.metrics, dict) and isinstance(ps.metrics.get('risk'), dict):
+            _rs = ps.metrics['risk'].get('risk_score')
+            if _rs is not None and not isinstance(_rs, bool):
+                try:
+                    prev_risk_map[ps.student_id] = float(_rs)
+                except (TypeError, ValueError):
+                    pass
 
     # 3. Batch compute atomic metrics
     atomic_results = batch_student_atomic_metrics(
@@ -79,17 +84,21 @@ def record_daily_snapshot_for_institution(
         prev_r = prev_risk_map.get(sid)
         r = compute_student_risk(m, cfg, previous_risk=prev_r)
 
+        def _mval(key, default):
+            entry = m.get(key) if isinstance(m, dict) else None
+            return entry.get('value', default) if isinstance(entry, dict) else default
+
         frozen_metrics = {
-            'mastery_avg': m.get('mastery_avg', {}).get('value', 0.0),
-            'mastery_breadth': m.get('mastery_breadth', {}).get('value', 0),
-            'grade_avg': m.get('grade_avg', {}).get('value', 0.0),
-            'grade_trend': m.get('grade_trend', {}).get('value', 0.0),
-            'attendance_rate': m.get('attendance_rate', {}).get('value', 0.0),
-            'focus_avg': m.get('focus_avg', {}).get('value', 50.0),
-            'consistency': m.get('consistency', {}).get('value', 100.0),
-            'efficiency': m.get('efficiency', {}).get('value', 70.0),
-            'submission_recency_days': m.get('submission_recency_days', {}).get('value', 99.0),
-            'integrity_score': m.get('integrity_score', {}).get('value', 100.0),
+            'mastery_avg': _mval('mastery_avg', 0.0),
+            'mastery_breadth': _mval('mastery_breadth', 0),
+            'grade_avg': _mval('grade_avg', 0.0),
+            'grade_trend': _mval('grade_trend', 0.0),
+            'attendance_rate': _mval('attendance_rate', 0.0),
+            'focus_avg': _mval('focus_avg', 50.0),
+            'consistency': _mval('consistency', 100.0),
+            'efficiency': _mval('efficiency', 70.0),
+            'submission_recency_days': _mval('submission_recency_days', 99.0),
+            'integrity_score': _mval('integrity_score', 100.0),
             'risk': r,
         }
 
@@ -113,8 +122,8 @@ def record_daily_snapshot_for_institution(
     cohort_risk = compute_cohort_risk_summary(student_risk_items, cfg)
     
     # Campus-wide average grade, attendance, focus
-    valid_grades = [item['metrics']['grade_avg'] for item in student_risk_items if item['metrics']['grade_avg'] > 0]
-    valid_atts = [item['metrics']['attendance_rate'] for item in student_risk_items]
+    valid_grades = [item['metrics']['grade_avg'] for item in student_risk_items if item['metrics']['grade_avg'] is not None and item['metrics']['grade_avg'] > 0]
+    valid_atts = [item['metrics']['attendance_rate'] for item in student_risk_items if item['metrics']['attendance_rate'] is not None]
     valid_focus = [item['metrics']['focus_avg'] for item in student_risk_items if item['metrics']['focus_avg'] is not None]
 
     campus_kpis = {

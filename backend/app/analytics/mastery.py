@@ -129,6 +129,7 @@ def get_concept_prerequisite_graph(
     student_id: str,
     subject_id: Optional[str] = None,
     mastery_threshold: float = 50.0,
+    institution_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Constructs the directed dependency graph of concepts and computes blocked paths
@@ -137,17 +138,26 @@ def get_concept_prerequisite_graph(
     If concept A requires concept B, and student's mastery(B) < mastery_threshold,
     then concept A is considered 'blocked' due to deficiency in prerequisite B.
     """
+    from app.models.subject import Subject
     prereq_q = ConceptPrereq.query
     if subject_id:
         prereq_q = prereq_q.filter(
             (ConceptPrereq.subject_id == subject_id) | (ConceptPrereq.subject_id.is_(None))
         )
+    elif institution_id:
+        tenant_subj_ids = db.session.query(Subject.id).filter_by(institution_id=institution_id)
+        prereq_q = prereq_q.filter(
+            ConceptPrereq.subject_id.in_(tenant_subj_ids) | ConceptPrereq.subject_id.is_(None)
+        )
     prereqs = prereq_q.all()
 
     # Get student's current mastery
+    cm_q = ConceptMastery.query.filter_by(student_id=student_id).filter(ConceptMastery.experiment_count > 0)
+    if institution_id:
+        cm_q = cm_q.filter_by(institution_id=institution_id)
     st_mastery = {
         m.concept: float(m.mastery_score)
-        for m in ConceptMastery.query.filter_by(student_id=student_id).filter(ConceptMastery.experiment_count > 0).all()
+        for m in cm_q.all()
         if m.mastery_score is not None
     }
 

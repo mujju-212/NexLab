@@ -267,16 +267,29 @@ def reset_user_password(user_id):
         id=user_id, institution_id=g.institution_id
     ).first_or_404()
 
-    data = request.get_json() or {}
-    new_password = (data.get('new_password') or '').strip()
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    raw_np = data.get('new_password')
+    if raw_np is not None and not isinstance(raw_np, str):
+        return jsonify({'error': 'new_password must be a string.'}), 400
+    new_password = (raw_np or '').strip()
     must_change = data.get('must_change_password', True)
 
     if not new_password:
         import secrets, string
-        suffix = ''.join(secrets.choice(string.digits) for _ in range(4))
-        new_password = f"NexLab#{suffix}"
-    elif len(new_password) < 6:
-        return jsonify({'error': 'Password must be at least 6 characters'}), 400
+        alphabet = string.ascii_letters + string.digits
+        new_password = ''.join(secrets.choice(alphabet) for _ in range(18)) + 'A9!'
+    else:
+        import re
+        if len(new_password) < 8 or not (
+            re.search(r'[A-Z]', new_password)
+            and re.search(r'[a-z]', new_password)
+            and re.search(r'\d', new_password)
+        ):
+            return jsonify({'error': 'Password must be at least 8 characters and contain an uppercase letter, a lowercase letter, and a number'}), 400
 
     user.password_hash = bcrypt.hashpw(
         new_password.encode(), bcrypt.gensalt()
@@ -565,7 +578,11 @@ def update_settings():
     They cannot change: name, code, plan (only platform_admin can).
     """
     inst = Institution.query.get_or_404(g.institution_id)
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
 
     # Fields institution admin is allowed to update
     allowed = ['logo_url', 'address', 'contact_email', 'billing_email', 'email_domain']
@@ -621,7 +638,11 @@ def update_notification_prefs():
     """
     import json
     inst = Institution.query.get_or_404(g.institution_id)
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
 
     current = inst.notifications()
     for key in Institution.NOTIFICATION_DEFAULTS:
@@ -1246,7 +1267,11 @@ def schedule_session():
     from app.models.academic import SectionSubject, Section, SectionStudent
     from app.models.subject import Subject
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     title       = (data.get('title') or '').strip()
     section_ids = data.get('section_ids')
     if not section_ids:
@@ -1394,7 +1419,11 @@ def bulk_schedule_sessions():
     from app.models.academic import SectionSubject, Section, SectionStudent
     from app.models.subject import Subject
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     section_id    = data.get('section_id', '').strip()
     subject_id    = data.get('subject_id', '').strip()
     instr_id      = data.get('instructor_id', '').strip() or None
@@ -1674,7 +1703,11 @@ def update_session(session_id):
             'error': f'Only scheduled sessions can be edited (this one is {session.status}).'
         }), 400
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
 
     if data.get('status') == 'cancelled':
         session.status = 'cancelled'
@@ -1854,7 +1887,11 @@ def update_ai_policy():
     """
     import json as _json
     from app.models.ai_usage import AIPolicy
-    data   = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     policy = AIPolicy.get_or_create(g.institution_id, updated_by=g.user_id)
 
     bool_fields = ['ai_enabled_global', 'ai_enabled_students',

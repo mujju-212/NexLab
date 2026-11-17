@@ -321,7 +321,13 @@ def create_user():
     }
     Never requires OTP — this is a trusted, admin-initiated creation.
     """
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    for _sf in ('email', 'full_name', 'role', 'department_id', 'location'):
+        _sv = data.get(_sf)
+        if _sv is not None and not isinstance(_sv, str):
+            return jsonify({'error': f'{_sf} must be a string'}), 400
     email      = (data.get('email') or '').lower().strip()
     full_name  = (data.get('full_name') or '').strip()
     role       = (data.get('role') or '').strip()
@@ -348,11 +354,40 @@ def create_user():
         if blocked:
             return jsonify(blocked), 409
 
-    # Never fall back to a shared, hardcoded password — generate a random
-    # one-time credential the admin distributes, instead.
-    admin_password = (data.get('password') or '').strip()
-    temp_password_generated = not admin_password
-    temp_password = admin_password or uuid.uuid4().hex[:10]
+    # Never fall back to a shared, hardcoded password — generate a strong CSPRNG
+    # one-time credential or enforce complexity on an admin-supplied password.
+    import re as _re, secrets as _secrets, string as _string
+    raw_password = data.get('password')
+    if raw_password is not None and not isinstance(raw_password, str):
+        return jsonify({'error': 'password must be a string'}), 400
+    admin_password = (raw_password or '').strip()
+    if admin_password:
+        if len(admin_password) < 8 or not (
+            _re.search(r'[A-Z]', admin_password)
+            and _re.search(r'[a-z]', admin_password)
+            and _re.search(r'\d', admin_password)
+        ):
+            return jsonify({'error': 'Password must be at least 8 characters and contain an uppercase letter, a lowercase letter, and a number'}), 400
+        temp_password_generated = False
+        temp_password = admin_password
+    else:
+        temp_password_generated = True
+        _alphabet = _string.ascii_letters + _string.digits + '!@#$%'
+        while True:
+            _cand = ''.join(_secrets.choice(_alphabet) for _ in range(16))
+            if any(c.isupper() for c in _cand) and any(c.islower() for c in _cand) and any(c.isdigit() for c in _cand):
+                temp_password = _cand
+                break
+
+    raw_section_id = data.get('section_id')
+    if raw_section_id is not None and not isinstance(raw_section_id, str):
+        return jsonify({'error': 'section_id must be a string'}), 400
+    section_id = (raw_section_id or '').strip() or None
+    sec = None
+    if section_id and role == 'student':
+        sec = Section.query.filter_by(id=section_id, institution_id=g.institution_id).first()
+        if not sec:
+            return jsonify({'error': 'Section not found in this institution'}), 404
 
     user = User(
         institution_id=g.institution_id,
@@ -375,12 +410,9 @@ def create_user():
     db.session.add(user)
     db.session.flush()
 
-    # Assign section if provided for student
-    section_id = data.get('section_id')
-    if section_id and role == 'student':
-        sec = Section.query.filter_by(id=section_id, institution_id=g.institution_id).first()
-        if sec:
-            db.session.add(SectionStudent(student_id=user.id, section_id=section_id))
+    # Assign section if provided for student (already tenant-validated above)
+    if sec:
+        db.session.add(SectionStudent(student_id=user.id, section_id=sec.id))
 
     db.session.commit()
     _write_audit(g.user_id, g.institution_id, 'create_user', 'user', user.id,
@@ -399,21 +431,40 @@ def update_user(user_id):
               staff_id, department_id, year_of_study, semester, section_id.
     """
     user = User.query.filter_by(id=user_id, institution_id=g.institution_id).first_or_404()
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
 
     editable = ['full_name', 'first_name', 'last_name', 'phone', 'location', 'roll_number',
-                'staff_id', 'department_id', 'year_of_study', 'semester']
+                'staff_id', 'year_of_study', 'semester']
     changed = []
     for field in editable:
         if field in data:
             val = data[field]
-            if val == '' and field in ('department_id', 'year_of_study', 'semester'):
+            if val == '' and field in ('year_of_study', 'semester'):
                 val = None
             setattr(user, field, val)
             changed.append(field)
 
+    if 'department_id' in data:
+        raw_dept = data['department_id']
+        if raw_dept is None or (isinstance(raw_dept, str) and not raw_dept.strip()):
+            user.department_id = None
+        elif not isinstance(raw_dept, str):
+            return jsonify({'error': 'department_id must be a string'}), 400
+        else:
+            dept_obj = Department.query.filter_by(
+                id=raw_dept, institution_id=g.institution_id
+            ).first()
+            if not dept_obj:
+                return jsonify({'error': 'Selected department was not found.'}), 404
+            user.department_id = dept_obj.id
+        changed.append('department_id')
+
     # Email update with uniqueness validation
     if 'email' in data and data['email']:
+        if not isinstance(data['email'], str):
+            return jsonify({'error': 'email must be a string'}), 400
         new_email = data['email'].strip().lower()
         if new_email != user.email.lower():
             existing = User.query.filter(User.email.ilike(new_email), User.id != user_id).first()
@@ -426,6 +477,8 @@ def update_user(user_id):
     if 'section_id' in data and user.role == 'student':
         new_sec_id = data['section_id']
         if new_sec_id:
+            if not isinstance(new_sec_id, str):
+                return jsonify({'error': 'section_id must be a string'}), 400
             sec = Section.query.filter_by(id=new_sec_id, institution_id=g.institution_id).first()
             if not sec:
                 return jsonify({'error': 'Selected section was not found.'}), 404
@@ -446,7 +499,7 @@ def update_user(user_id):
                  detail=f"Updated fields: {', '.join(changed)}")
 
     # Build enriched user representation for frontend instant state sync
-    dept = Department.query.get(user.department_id) if user.department_id else None
+    dept = Department.query.filter_by(id=user.department_id, institution_id=g.institution_id).first() if user.department_id else None
     resp_user = user.to_dict()
     resp_user['department_name'] = dept.name if dept else '—'
 
@@ -477,10 +530,18 @@ def change_user_role(user_id):
     user = User.query.filter_by(id=user_id, institution_id=g.institution_id).first_or_404()
     if user.role == 'platform_admin':
         return jsonify({'error': 'Cannot modify role of a platform_admin account'}), 403
-    new_role = (request.get_json(silent=True) or {}).get('role')
+    _role_data = request.get_json(silent=True)
+    if not isinstance(_role_data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    new_role = _role_data.get('role')
 
     if new_role not in ALLOWED_ROLES:
         return jsonify({'error': f'role must be one of {ALLOWED_ROLES}'}), 400
+
+    if new_role == 'student' and user.role != 'student':
+        quota_err = student_headroom(g.institution_id, adding=1)
+        if quota_err:
+            return jsonify(quota_err), 403
 
     old_role = user.role
     user.role = new_role
@@ -574,8 +635,16 @@ def bulk_upload_users():
         d.code: d.id for d in Department.query.filter_by(institution_id=g.institution_id).all() if d.code
     }
 
-    content = file.read().decode('utf-8', errors='replace')
-    reader = csv.DictReader(io.StringIO(content))
+    raw_bytes = file.read(2 * 1024 * 1024 + 1)
+    if len(raw_bytes) > 2 * 1024 * 1024:
+        return jsonify({'error': 'CSV file exceeds 2 MB maximum size'}), 413
+    content = raw_bytes.decode('utf-8', errors='replace')
+    rows_all = list(csv.DictReader(io.StringIO(content)))
+    if len(rows_all) > 500:
+        return jsonify({'error': 'CSV file exceeds maximum of 500 rows per upload'}), 400
+    reader = rows_all
+    import re as _re_bulk
+    _email_re = _re_bulk.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
     created, skipped, rejected, failed, created_creds = [], [], [], [], []
 
     # Plan cap is checked per row so a 500-row CSV fills the remaining seats
@@ -587,6 +656,9 @@ def bulk_upload_users():
     for idx, row in enumerate(reader, start=2):   # start=2 → row 1 is the header
         email = (row.get('email') or '').lower().strip()
         if not email:
+            continue
+        if not _email_re.match(email):
+            failed.append({'row': idx, 'email': email, 'error': 'Invalid email format'})
             continue
         if User.query.filter_by(email=email).first():
             skipped.append(email)
@@ -608,7 +680,13 @@ def bulk_upload_users():
             # Random per-user temp credential, not a shared default. Returned
             # once in the response so the admin can distribute it (and reset
             # any that leak via the per-user reset-password endpoint).
-            temp_password = uuid.uuid4().hex[:10]
+            import secrets as _secrets, string as _string
+            _alpha = _string.ascii_letters + _string.digits + '!@#$%'
+            while True:
+                _cand = ''.join(_secrets.choice(_alpha) for _ in range(16))
+                if any(c.isupper() for c in _cand) and any(c.islower() for c in _cand) and any(c.isdigit() for c in _cand):
+                    temp_password = _cand
+                    break
             user = User(
                 institution_id=g.institution_id,
                 email=email,
@@ -876,10 +954,13 @@ def academic_years():
             result.append(yd)
         return jsonify({'years': result}), 200
 
-    data = request.get_json() or {}
-    year_label = data.get('year_label', '').strip()
-    if not year_label:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    raw_yl = data.get('year_label', '')
+    if not isinstance(raw_yl, str) or not raw_yl.strip():
         return jsonify({'error': 'year_label is required'}), 400
+    year_label = raw_yl.strip()
 
     year = AcademicYear(
         institution_id=g.institution_id,
@@ -891,6 +972,15 @@ def academic_years():
 
     # Optional first batch creation
     if data.get('create_batch') and data.get('batch_name'):
+        if not isinstance(data.get('batch_name'), str) or not data['batch_name'].strip():
+            db.session.rollback()
+            return jsonify({'error': 'batch_name must be a non-empty string'}), 400
+        try:
+            total_sections = int(data.get('total_sections') or 1)
+            max_students = int(data.get('max_students') or 60)
+        except (ValueError, TypeError):
+            db.session.rollback()
+            return jsonify({'error': 'total_sections and max_students must be integers'}), 400
         batch = Batch(
             institution_id=g.institution_id,
             year_id=year.id,
@@ -901,14 +991,13 @@ def academic_years():
         db.session.flush()
 
         # Optional sections creation
-        total_sections = int(data.get('total_sections') or 1)
         for i in range(max(1, min(total_sections, 10))):
             sec_name = chr(ord('A') + i)
             sec = Section(
                 institution_id=g.institution_id,
                 batch_id=batch.id,
                 name=sec_name,
-                max_students=int(data.get('max_students') or 60),
+                max_students=max(1, min(max_students, 10000)),
                 is_active=True
             )
             db.session.add(sec)
@@ -927,7 +1016,11 @@ def academic_years():
 @require_role('institution_admin')
 def update_academic_year(year_id):
     year = AcademicYear.query.filter_by(id=year_id, institution_id=g.institution_id).first_or_404()
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     changed = []
     for field in ('year_label', 'is_active'):
         if field in data:
@@ -1011,7 +1104,11 @@ def batches():
         return jsonify({'batches': res}), 200
 
     from sqlalchemy.exc import IntegrityError
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     year_id = (data.get('year_id') or '').strip()
     name = (data.get('name') or '').strip()
     if not year_id or not name:
@@ -1069,12 +1166,39 @@ def batches():
 @require_role('institution_admin')
 def update_batch(batch_id):
     batch = Batch.query.filter_by(id=batch_id, institution_id=g.institution_id).first_or_404()
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     changed = []
-    for field in ('name', 'program', 'year_id', 'department_id'):
+    for field in ('name', 'program'):
         if field in data:
             setattr(batch, field, data[field])
             changed.append(field)
+    if 'year_id' in data:
+        raw_year = data['year_id']
+        if raw_year is None or (isinstance(raw_year, str) and not raw_year.strip()):
+            return jsonify({'error': 'year_id cannot be empty.'}), 400
+        year_obj = AcademicYear.query.filter_by(
+            id=raw_year, institution_id=g.institution_id
+        ).first()
+        if not year_obj:
+            return jsonify({'error': 'Selected academic year was not found.'}), 404
+        batch.year_id = year_obj.id
+        changed.append('year_id')
+    if 'department_id' in data:
+        raw_dept = data['department_id']
+        if raw_dept is None or (isinstance(raw_dept, str) and not raw_dept.strip()):
+            batch.department_id = None
+        else:
+            dept_obj = Department.query.filter_by(
+                id=raw_dept, institution_id=g.institution_id
+            ).first()
+            if not dept_obj:
+                return jsonify({'error': 'Selected department was not found.'}), 404
+            batch.department_id = dept_obj.id
+        changed.append('department_id')
     db.session.commit()
     _write_audit(g.user_id, g.institution_id, 'update_batch', 'batch', batch_id,
                  f"Updated {batch.name} ({', '.join(changed) or 'no change'})")
@@ -1188,7 +1312,11 @@ def sections():
         return jsonify({'sections': result}), 200
 
     from sqlalchemy.exc import IntegrityError
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     batch_id = (data.get('batch_id') or '').strip()
     sec_name = (data.get('name') or '').strip()
     if not batch_id or not sec_name:
@@ -1234,7 +1362,11 @@ def sections():
 def enroll_students(section_id):
     """Enroll students into a section"""
     section = _own_section(section_id)
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     student_ids = data.get('student_ids', [])
 
     # Only students of this institution may be enrolled.
@@ -1306,7 +1438,11 @@ def transfer_students(section_id):
     Skips students already in the destination instead of erroring.
     """
     src  = _own_section(section_id)
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     dest_id = data.get('to_section_id')
     student_ids = data.get('student_ids', [])
 
@@ -1363,7 +1499,15 @@ def subjects():
     if request.content_type and 'multipart/form-data' in request.content_type:
         data = request.form.to_dict()
     else:
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Request body must be a JSON object'}), 400
+    if data.get('env_profile_id') not in (None, ''):
+        return jsonify({'error': 'Custom environment selection is retired; the execution service uses its standard runtime and does not consume profile images.'}), 409
+    raw_name = data.get('name')
+    if not isinstance(raw_name, str) or not raw_name.strip():
+        return jsonify({'error': 'Subject name is required'}), 400
+    data['name'] = raw_name.strip()
     # Custom icon: multipart file overrides any URL/preset
     icon_upload = request.files.get('icon_file') if request.files else None
     if icon_upload and icon_upload.filename:
@@ -1375,8 +1519,12 @@ def subjects():
     elif data.get('icon_url'):
         data['icon'] = data['icon_url']
 
-    if data.get('env_profile_id') not in (None, ''):
-        return jsonify({'error': 'Custom environment selection is retired; the execution service uses its standard runtime and does not consume profile images.'}), 409
+    dept_id = data.get('department_id')
+    if dept_id is not None and dept_id != '':
+        if not isinstance(dept_id, str) or not Department.query.filter_by(id=dept_id, institution_id=g.institution_id).first():
+            return jsonify({'error': 'Department not found in your institution'}), 404
+    else:
+        dept_id = None
 
     subject = Subject(
         institution_id=g.institution_id,
@@ -1385,7 +1533,7 @@ def subjects():
         description=data.get('description'),
         icon=data.get('icon', 'datastruct'),
         color=data.get('color', '#7c3aed'),
-        department_id=data.get('department_id'),
+        department_id=dept_id,
         subject_type=data.get('subject_type', 'Theory'),
         is_active=data.get('is_active', True),
         env_profile_id=data.get('env_profile_id'),
@@ -1398,7 +1546,7 @@ def subjects():
                  + (f" ({subject.code})" if subject.code else ''))
     sd = subject.to_dict()
     if subject.department_id:
-        d = Department.query.filter_by(id=subject.department_id).first()
+        d = Department.query.filter_by(id=subject.department_id, institution_id=g.institution_id).first()
         sd['department_name'] = d.name if d else None
     return jsonify({'subject': sd}), 201
 
@@ -1410,7 +1558,11 @@ def update_subject(subject_id):
     if request.content_type and 'multipart/form-data' in request.content_type:
         data = request.form.to_dict()
     else:
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(silent=True)
+        if data is None:
+            data = {}
+        elif not isinstance(data, dict):
+            return jsonify({'error': 'Request body must be a JSON object.'}), 400
     icon_upload = request.files.get('icon_file') if request.files else None
     if icon_upload and icon_upload.filename:
         try:
@@ -1422,6 +1574,28 @@ def update_subject(subject_id):
         data['icon'] = data['icon_url']
     if data.get('env_profile_id') not in (None, ''):
         return jsonify({'error': 'Custom environment selection is retired; the execution service uses its standard runtime and does not consume profile images.'}), 409
+    if 'department_id' in data:
+        raw_dept = data['department_id']
+        if raw_dept is None or raw_dept == '':
+            data['department_id'] = None
+        elif not isinstance(raw_dept, str) or not Department.query.filter_by(id=raw_dept, institution_id=g.institution_id).first():
+            return jsonify({'error': 'Department not found in your institution'}), 404
+    if 'name' in data:
+        if not isinstance(data['name'], str) or not data['name'].strip():
+            return jsonify({'error': 'Subject name must be a non-empty string'}), 400
+        data['name'] = data['name'].strip()
+    if 'is_active' in data and not isinstance(data['is_active'], bool):
+        return jsonify({'error': 'is_active must be a boolean'}), 400
+    if 'total_marks' in data and data['total_marks'] is not None:
+        if isinstance(data['total_marks'], bool):
+            return jsonify({'error': 'total_marks must be a non-negative integer'}), 400
+        try:
+            tm_val = int(data['total_marks'])
+            if tm_val < 0 or tm_val > 10000:
+                raise ValueError
+            data['total_marks'] = tm_val
+        except (TypeError, ValueError):
+            return jsonify({'error': 'total_marks must be an integer between 0 and 10000'}), 400
     changed = []
     for field in ('name', 'code', 'description', 'icon', 'color', 'department_id', 'subject_type', 'is_active', 'total_marks'):
         if field in data:
@@ -1432,7 +1606,7 @@ def update_subject(subject_id):
                  f"Updated {subject.name} ({', '.join(changed) or 'no change'})")
     sd = subject.to_dict()
     if subject.department_id:
-        d = Department.query.filter_by(id=subject.department_id).first()
+        d = Department.query.filter_by(id=subject.department_id, institution_id=g.institution_id).first()
         sd['department_name'] = d.name if d else None
     return jsonify({'subject': sd}), 200
 
@@ -1496,7 +1670,11 @@ def _own_instructor(user_id, field):
 @require_role('institution_admin')
 def assign_subject():
     """Assign a subject + instructor to a section."""
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     for field in ('section_id', 'subject_id', 'instructor_id'):
         if not data.get(field):
             return jsonify({'error': f'{field} is required'}), 400
@@ -1546,7 +1724,11 @@ def bulk_assign_subjects():
     Body: {section_ids: [...], subject_ids: [...], instructor_id: '...'}
     Existing (section, subject) pairs are skipped, not overwritten.
     """
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     section_ids = data.get('section_ids') or []
     subject_ids = data.get('subject_ids') or []
     if not section_ids or not subject_ids:
@@ -1613,7 +1795,11 @@ def copy_section_assignments():
 
     Body: {source_section_id: '...', target_section_ids: [...]}
     """
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     source_id      = data.get('source_section_id')
     target_ids     = data.get('target_section_ids') or []
     if not source_id or not target_ids:
@@ -1739,7 +1925,11 @@ def update_section_subject(ss_id):
     ss = SectionSubject.query.filter_by(
         id=ss_id, institution_id=g.institution_id
     ).first_or_404()
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
 
     try:
         if 'instructor_id' in data:
@@ -1796,6 +1986,7 @@ def delete_section_subject(ss_id):
 # ── Environment Profiles ───────────────────────────────────────────────────────
 
 @institution_bp.route('/environments', methods=['GET'])
+@require_role('institution_admin', 'instructor')
 @require_institution
 def list_environments():
     profiles = EnvironmentProfile.query.filter(
@@ -2699,19 +2890,23 @@ def export_audit_log():
     writer.writerow(['Timestamp (UTC)', 'User Name', 'User Email', 'User Role',
                      'Action', 'Module', 'Severity', 'IP Address', 'Details', 'Target Type', 'Target ID'])
 
+    def _csv_safe(v):
+        s = '' if v is None else str(v)
+        return ("'" + s) if s[:1] in ('=', '+', '-', '@', '\t', '\r') else s
+
     for l in logs:
         writer.writerow([
             l.created_at.strftime('%Y-%m-%d %H:%M:%S') if l.created_at else '',
-            l.actor.full_name if l.actor else 'Deleted user',
-            l.actor.email if l.actor else '',
-            l.actor.role if l.actor else '',
-            l.action,
-            l.module or 'System',
-            l.severity or 'low',
-            l.ip_address or '192.168.1.24',
-            l.detail or '',
-            l.target_type or '',
-            l.target_id or '',
+            _csv_safe(l.actor.full_name if l.actor else 'Deleted user'),
+            _csv_safe(l.actor.email if l.actor else ''),
+            _csv_safe(l.actor.role if l.actor else ''),
+            _csv_safe(l.action),
+            _csv_safe(l.module or 'System'),
+            _csv_safe(l.severity or 'low'),
+            _csv_safe(l.ip_address or '192.168.1.24'),
+            _csv_safe(l.detail or ''),
+            _csv_safe(l.target_type or ''),
+            _csv_safe(l.target_id or ''),
         ])
 
     response = make_response(output.getvalue())
@@ -3122,7 +3317,10 @@ def students_at_risk():
     bands_cfg = cfg.get('risk_bands', {})
     default_threshold = float(bands_cfg.get('watch', 30.0))
 
-    threshold = float(request.args.get('threshold', default_threshold))
+    try:
+        threshold = float(request.args.get('threshold', default_threshold))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'threshold must be a number'}), 400
     band_filter = request.args.get('band')  # 'critical', 'high', 'watch', etc.
     section_id = request.args.get('section_id')
     department_id = request.args.get('department_id')
@@ -3664,8 +3862,11 @@ def analytics_funnel():
     department_id = request.args.get('department_id') or request.args.get('dept')
     batch_id = request.args.get('batch_id') or request.args.get('batch')
     section_subject_id = request.args.get('section_subject_id')
-    pass_grade = float(request.args.get('pass_grade', 50.0))
-    mastery_th = float(request.args.get('mastery_threshold', 75.0))
+    try:
+        pass_grade = float(request.args.get('pass_grade', 50.0))
+        mastery_th = float(request.args.get('mastery_threshold', 75.0))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'pass_grade and mastery_threshold must be numbers'}), 400
 
     funnel_data = compute_student_funnel(
         institution_id=g.institution_id,
@@ -4855,7 +5056,11 @@ def analytics_config_endpoint():
     if request.method == 'GET':
         return jsonify({'config': get_analytics_config(iid)}), 200
 
-    payload = request.get_json() or {}
+    payload = request.get_json(silent=True)
+    if payload is None:
+        payload = {}
+    elif not isinstance(payload, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     try:
         updated = save_analytics_config(iid, payload)
         return jsonify({'message': 'Analytics configuration updated.', 'config': updated}), 200
@@ -5271,8 +5476,12 @@ def admin_cancel_session(session_id):
     if session.status in ('ended', 'cancelled'):
         return jsonify({'error': f'Session is already {session.status}'}), 409
 
-    data   = request.get_json() or {}
-    reason = (data.get('reason') or '').strip()
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    reason = (data.get('reason') or '').strip() if isinstance(data.get('reason'), str) else ''
     if not reason:
         return jsonify({'error': 'reason is required'}), 400
 
@@ -5325,7 +5534,11 @@ def admin_reschedule_session(session_id):
     if session.status == 'ended':
         return jsonify({'error': 'Ended sessions cannot be rescheduled'}), 409
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     new_time_str = data.get('scheduled_at')
     if not new_time_str:
         return jsonify({'error': 'scheduled_at is required (YYYY-MM-DDTHH:MM:SS)'}), 400
@@ -5372,7 +5585,9 @@ def bulk_user_action():
 
     Returns {processed, skipped, errors[]} so the UI can show a summary.
     """
-    data     = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
     user_ids = data.get('user_ids', [])
     action   = data.get('action', '')
 
@@ -5380,8 +5595,8 @@ def bulk_user_action():
                      'change_role', 'section_assign', 'delete')
     if action not in valid_actions:
         return jsonify({'error': f'action must be one of: {", ".join(valid_actions)}'}), 400
-    if not user_ids:
-        return jsonify({'error': 'user_ids is required'}), 400
+    if not isinstance(user_ids, list) or not user_ids or not all(isinstance(uid, str) for uid in user_ids):
+        return jsonify({'error': 'user_ids must be a non-empty list of user IDs'}), 400
 
     # Validate all IDs belong to this institution upfront
     users = User.query.filter(
@@ -5407,6 +5622,15 @@ def bulk_user_action():
             processed += 1
 
     elif action == 'activate':
+        inactive_students = [u for u in users if u.role == 'student' and not u.is_active]
+        if inactive_students:
+            q = student_quota(g.institution_id)
+            if q['remaining'] is not None and len(inactive_students) > q['remaining']:
+                return jsonify({
+                    'error': f"Activating {len(inactive_students)} student(s) exceeds your plan limit ({q['remaining']} seat(s) remaining).",
+                    'code': 'quota_exceeded',
+                    'quota': q,
+                }), 403
         for user in users:
             user.is_active = True
             processed += 1
@@ -5422,6 +5646,16 @@ def bulk_user_action():
         new_role = data.get('role')
         if new_role not in ('student', 'instructor'):
             return jsonify({'error': 'role must be "student" or "instructor"'}), 400
+        if new_role == 'student':
+            converting = [u for u in users if u.id != g.user_id and u.role != 'student']
+            if converting:
+                q = student_quota(g.institution_id)
+                if q['remaining'] is not None and len(converting) > q['remaining']:
+                    return jsonify({
+                        'error': f"Converting {len(converting)} user(s) to student exceeds your plan limit ({q['remaining']} seat(s) remaining).",
+                        'code': 'quota_exceeded',
+                        'quota': q,
+                    }), 403
         for user in users:
             if user.id == g.user_id:
                 skipped += 1; continue
@@ -5836,7 +6070,11 @@ def save_dashboard_filters():
     Body: any JSON object (date range, role filter, section filter, etc.).
     Serialised to the audit log `detail` column — no schema migration needed.
     """
-    filters = request.get_json(silent=True) or {}
+    filters = request.get_json(silent=True)
+    if filters is None:
+        filters = {}
+    elif not isinstance(filters, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     _write_audit(
         actor_id=g.user_id,
         institution_id=g.institution_id,
@@ -5904,7 +6142,11 @@ def update_profile():
     if not user:
         return jsonify({'error': 'User not found'}), 404
 
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
 
     if 'full_name' in data:
         full_name = (data['full_name'] or '').strip()
@@ -6275,7 +6517,11 @@ def update_notification_settings():
     if not inst:
         return jsonify({'error': 'Institution not found'}), 404
 
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     channels = data.get('channels', DEFAULT_NOTIFICATION_CHANNELS)
     categories = data.get('categories', DEFAULT_NOTIFICATION_CATEGORIES)
     if not isinstance(channels, dict) or not isinstance(categories, dict):
@@ -6319,7 +6565,11 @@ def update_notification_settings():
 @require_role('institution_admin')
 def send_test_notification():
     """Create a test in-app notice; external channels are not integrated."""
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     channel = str(data.get('channel') or '').lower()
     if channel != 'in_app':
         return jsonify({'error': f'{channel or "requested"} delivery is not connected yet. Only in-app notifications can be tested.'}), 501
@@ -6570,7 +6820,11 @@ def update_billing_plan():
     """
     Switch plan tier (starter, pro, enterprise) or billing cycle (monthly, yearly).
     """
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     new_plan = data.get('plan')
     new_cycle = data.get('billing_cycle')
 
@@ -6643,7 +6897,11 @@ def update_billing_info():
     """
     Update institution billing address, contact person, phone, and billing email.
     """
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     inst = Institution.query.get(g.institution_id)
     if not inst:
         return jsonify({'error': 'Institution not found'}), 404
@@ -6689,7 +6947,11 @@ def toggle_auto_renewal():
     """
     Toggle subscription auto-renewal status.
     """
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     inst = Institution.query.get(g.institution_id)
     if not inst:
         return jsonify({'error': 'Institution not found'}), 404
@@ -6728,7 +6990,11 @@ def add_payment_method():
     """
     from app.models.billing import PaymentMethod
 
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     # PCI hygiene: accept tokenized/masked last4 + brand directly; never require raw PAN
     ALLOWED_BRANDS = {'VISA', 'Mastercard', 'RuPay', 'Amex', 'Discover'}
     raw_last4 = str(data.get('last4') or '').strip()
@@ -7012,7 +7278,11 @@ def rate_faq(faq_id):
     from app.models.help import FAQArticle
 
     faq = FAQArticle.query.get_or_404(faq_id)
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     is_helpful = bool(data.get('helpful', True))
 
     if is_helpful:
@@ -7038,7 +7308,11 @@ def create_support_ticket():
     from app.models.help import SupportTicket
     import uuid
 
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     subject = (data.get('subject') or '').strip()
     message = (data.get('message') or '').strip()
     category = (data.get('category') or 'general').strip()
@@ -7103,7 +7377,11 @@ def list_support_tickets():
 def help_assistant():
     """Search published FAQ articles to answer institution admin help questions."""
     from app.models.help import FAQArticle
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     message = (data.get('message') or '').strip()
     if not message:
         return jsonify({'error': 'message is required'}), 400

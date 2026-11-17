@@ -30,7 +30,7 @@ def student_quota(institution_id: str) -> dict:
     plan = (inst.plan if inst and inst.plan else 'free').lower()
 
     used = User.query.filter_by(
-        institution_id=institution_id, role='student'
+        institution_id=institution_id, role='student', is_active=True
     ).count()
 
     limit = None

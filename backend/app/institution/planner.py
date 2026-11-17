@@ -115,8 +115,13 @@ def create_recurring_plan():
     """
     Create a new recurring plan and optionally generate lab sessions.
     """
-    data = request.get_json() or {}
-    name = (data.get('name') or '').strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    raw_name = data.get('name')
+    if not isinstance(raw_name, str) or not raw_name.strip():
+        return jsonify({'error': 'Plan Name is required'}), 400
+    name = raw_name.strip()
     if not name:
         return jsonify({'error': 'Plan Name is required'}), 400
 
@@ -155,6 +160,9 @@ def create_recurring_plan():
     department_id = data.get('department_id')
     batch_id = data.get('batch_id')
     academic_year_id = data.get('academic_year_id')
+    for _fn, _fv in (('department_id', department_id), ('batch_id', batch_id), ('academic_year_id', academic_year_id)):
+        if _fv is not None and not isinstance(_fv, str):
+            return jsonify({'error': f'{_fn} must be a string'}), 400
     if department_id and not Department.query.filter_by(id=department_id, institution_id=g.institution_id).first():
         return jsonify({'error': 'Selected department is not in this institution'}), 400
     batch = Batch.query.filter_by(id=batch_id, institution_id=g.institution_id).first() if batch_id else None
@@ -167,6 +175,11 @@ def create_recurring_plan():
         return jsonify({'error': 'Selected academic year is not in this institution'}), 400
     if batch and year and batch.year_id != year.id:
         return jsonify({'error': 'Selected batch does not belong to the selected academic year'}), 400
+    _instr_id = data.get('instructor_id')
+    if _instr_id:
+        from app.models.user import User as _PlanUser
+        if not isinstance(_instr_id, str) or not _PlanUser.query.filter_by(id=_instr_id, institution_id=g.institution_id, role='instructor').first():
+            return jsonify({'error': 'Selected instructor is not in this institution'}), 400
 
     plan = RecurringPlan(
         institution_id=g.institution_id,
@@ -220,7 +233,9 @@ def update_recurring_plan(plan_id):
     if not plan:
         return jsonify({'error': 'Plan not found'}), 404
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
 
     # Existing generated instances have no plan foreign key, so changing the
     # recurrence cannot be reconciled safely. Reject a changed schedule instead
@@ -276,18 +291,35 @@ def update_recurring_plan(plan_id):
         }), 409
 
     if 'name' in data:
+        if not isinstance(data['name'], str) or not data['name'].strip():
+            return jsonify({'error': 'name must be a non-empty string'}), 400
         plan.name = data['name'].strip()
     if 'description' in data:
+        if data['description'] is not None and not isinstance(data['description'], str):
+            return jsonify({'error': 'description must be a string'}), 400
         plan.description = data['description']
     if 'department_id' in data:
-        plan.department_id = data['department_id']
+        _did = data['department_id']
+        if _did and (not isinstance(_did, str) or not Department.query.filter_by(id=_did, institution_id=g.institution_id).first()):
+            return jsonify({'error': 'Selected department is not in this institution'}), 400
+        plan.department_id = _did or None
     if 'batch_id' in data:
-        plan.batch_id = data['batch_id']
+        _bid = data['batch_id']
+        if _bid and (not isinstance(_bid, str) or not Batch.query.filter_by(id=_bid, institution_id=g.institution_id).first()):
+            return jsonify({'error': 'Selected batch is not in this institution'}), 400
+        plan.batch_id = _bid or None
     if 'academic_year_id' in data:
-        plan.academic_year_id = data['academic_year_id']
+        _yid = data['academic_year_id']
+        if _yid and (not isinstance(_yid, str) or not AcademicYear.query.filter_by(id=_yid, institution_id=g.institution_id).first()):
+            return jsonify({'error': 'Selected academic year is not in this institution'}), 400
+        plan.academic_year_id = _yid or None
     if 'sections' in data:
+        if not isinstance(data['sections'], list) or not data['sections']:
+            return jsonify({'error': 'sections must be a non-empty list'}), 400
         plan.sections_json = json.dumps(data['sections'])
     if 'subjects' in data:
+        if not isinstance(data['subjects'], list) or not data['subjects']:
+            return jsonify({'error': 'subjects must be a non-empty list'}), 400
         plan.subjects_json = json.dumps(data['subjects'])
     if 'schedule_days' in data:
         plan.schedule_days_json = json.dumps(data['schedule_days'])
@@ -302,10 +334,24 @@ def update_recurring_plan(plan_id):
     if 'room' in data:
         plan.room = data['room']
     if 'instructor_id' in data:
-        plan.instructor_id = data['instructor_id']
+        _iid_val = data['instructor_id']
+        if _iid_val:
+            from app.models.user import User as _PlanUser
+            if not isinstance(_iid_val, str) or not _PlanUser.query.filter_by(id=_iid_val, institution_id=g.institution_id, role='instructor').first():
+                return jsonify({'error': 'Selected instructor is not in this institution'}), 400
+        plan.instructor_id = _iid_val or None
+    if plan.batch_id:
+        _b_chk = Batch.query.filter_by(id=plan.batch_id, institution_id=g.institution_id).first()
+        if _b_chk:
+            if plan.department_id and _b_chk.department_id != plan.department_id:
+                return jsonify({'error': 'Selected batch does not belong to the selected department'}), 400
+            if plan.academic_year_id and _b_chk.year_id != plan.academic_year_id:
+                return jsonify({'error': 'Selected batch does not belong to the selected academic year'}), 400
 
     prev_status = plan.status
     if 'status' in data:
+        if not isinstance(data['status'], str):
+            return jsonify({'error': 'status must be a string'}), 400
         new_status = data['status'].lower()
         if new_status in ('active', 'draft', 'paused'):
             plan.status = new_status
@@ -372,7 +418,11 @@ def trigger_generation(plan_id):
     if not plan:
         return jsonify({'error': 'Plan not found'}), 404
 
-    count = _generate_sessions_for_plan(plan)
+    try:
+        count = _generate_sessions_for_plan(plan)
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify({'error': str(exc)}), 400
     plan.sessions_generated_count = (plan.sessions_generated_count or 0) + count
     plan.status = 'active'
     db.session.commit()

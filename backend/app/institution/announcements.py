@@ -40,6 +40,34 @@ def _write_audit(user_id, institution_id, action, target_type, target_id, detail
     )
 
 
+
+_VALID_PRIORITIES = ('normal', 'important', 'urgent')
+_VALID_CATEGORIES = ('general', 'cancellation', 'schedule', 'exam', 'event')
+
+
+def _validate_attachment_url(url):
+    if url is None:
+        return None, None
+    s = str(url).strip()
+    if not s:
+        return None, None
+    if s.startswith('https://') or s.startswith('http://'):
+        return s, None
+    if s.startswith('/') and not s.startswith('//'):
+        return s, None
+    return None, 'attachment_url must use http://, https://, or a relative / path.'
+
+
+def _validate_scope_refs(iid, dept_id, batch_id, section_id):
+    if dept_id and not Department.query.filter_by(id=dept_id, institution_id=iid).first():
+        return 'Invalid department_id for this institution.'
+    if batch_id and not Batch.query.filter_by(id=batch_id, institution_id=iid).first():
+        return 'Invalid batch_id for this institution.'
+    if section_id and not Section.query.filter_by(id=section_id, institution_id=iid).first():
+        return 'Invalid section_id for this institution.'
+    return None
+
+
 def _resolve_target_users(institution_id, target, department_id=None, academic_year=None, batch_id=None, section_id=None):
     """Resolve an explicit audience without treating an empty custom scope as a broadcast."""
     query = User.query.filter_by(institution_id=institution_id, is_active=True)
@@ -58,7 +86,11 @@ def _resolve_target_users(institution_id, target, department_id=None, academic_y
     # later enforces. Department-only custom audiences may include all roles.
     academic_scopes = []
     if section_id:
-        academic_scopes.append({row.student_id for row in SectionStudent.query.filter_by(section_id=section_id).all()})
+        sec_obj = Section.query.filter_by(id=section_id, institution_id=institution_id).first()
+        academic_scopes.append(
+            {row.student_id for row in SectionStudent.query.filter_by(section_id=sec_obj.id).all()}
+            if sec_obj else set()
+        )
     if batch_id:
         batch_sections = [row.id for row in Section.query.filter_by(
             institution_id=institution_id, batch_id=batch_id).all()]
@@ -208,10 +240,17 @@ def create_announcement():
     Create announcement — either send immediately, save as draft, or schedule.
     """
     iid = g.institution_id
-    data = request.get_json() or {}
-
-    title = (data.get('title') or '').strip()
-    message = (data.get('message') or '').strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    raw_title = data.get('title')
+    raw_message = data.get('message')
+    if (raw_title is not None and not isinstance(raw_title, str)) or (
+        raw_message is not None and not isinstance(raw_message, str)
+    ):
+        return jsonify({'error': 'Title and message must be strings.'}), 400
+    title = (raw_title or '').strip()
+    message = (raw_message or '').strip()
     status = data.get('status') or getattr(g, '_announcement_default_status', 'sent')  # 'sent' | 'scheduled' | 'draft'
     priority = data.get('priority', 'normal')  # 'normal' | 'important' | 'urgent'
     category = data.get('category', 'general')  # 'general' | 'cancellation' | 'schedule' | 'exam' | 'event'
@@ -226,22 +265,35 @@ def create_announcement():
         return jsonify({'error': 'target must be all, students, instructors, or custom.'}), 400
 
     dept_id = data.get('department_id') or None
-    acad_year = data.get('academic_year')
-    if acad_year:
-        try:
-            acad_year = int(str(acad_year)[:4])
-        except ValueError:
-            acad_year = None
     batch_id = data.get('batch_id') or None
     section_id = data.get('section_id') or None
+    for _sf, _sv in (('department_id', dept_id), ('batch_id', batch_id), ('section_id', section_id)):
+        if _sv is not None and not isinstance(_sv, str):
+            return jsonify({'error': f'{_sf} must be a string.'}), 400
+    acad_year = data.get('academic_year')
+    if acad_year is not None and acad_year != '':
+        if isinstance(acad_year, bool) or not isinstance(acad_year, (int, str)):
+            return jsonify({'error': 'academic_year must be a 4-digit year.'}), 400
+        raw_year = str(acad_year).strip()
+        if len(raw_year) < 4 or not (raw_year[:4].isascii() and raw_year[:4].isdigit()) or (len(raw_year) > 4 and raw_year[4] not in ('-', '/')):
+            return jsonify({'error': 'academic_year must be a 4-digit year (e.g. 2026 or 2026-27).'}), 400
+        acad_year = int(raw_year[:4])
+    else:
+        acad_year = None
 
     if target == 'custom' and status in ('sent', 'scheduled') and not any((dept_id, acad_year, batch_id, section_id)):
         return jsonify({'error': 'Choose a department, academic year, batch, or section for a custom audience.'}), 400
     if target != 'custom' and any((dept_id, acad_year, batch_id, section_id)):
         return jsonify({'error': 'Use the custom audience option to apply department, year, batch, or section filters.'}), 400
 
+    scope_err = _validate_scope_refs(iid, dept_id, batch_id, section_id)
+    if scope_err:
+        return jsonify({'error': scope_err}), 400
+
     attachment_name = data.get('attachment_name') or None
-    attachment_url = data.get('attachment_url') or None
+    attachment_url, att_err = _validate_attachment_url(data.get('attachment_url'))
+    if att_err:
+        return jsonify({'error': att_err}), 400
     attachment_size = data.get('attachment_size') or None
 
     if not title:
@@ -391,35 +443,68 @@ def update_announcement(announcement_id):
     """
     iid = g.institution_id
     ann = Announcement.query.filter_by(id=announcement_id, institution_id=iid).first_or_404()
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
 
     if 'title' in data:
+        if not isinstance(data['title'], str) or not data['title'].strip():
+            return jsonify({'error': 'Title must be a non-empty string.'}), 400
         ann.title = data['title'].strip()
     if 'message' in data:
+        if not isinstance(data['message'], str):
+            return jsonify({'error': 'Message must be a string.'}), 400
         ann.message = data['message'].strip()
     if 'priority' in data:
+        if data['priority'] not in _VALID_PRIORITIES:
+            return jsonify({'error': 'priority must be normal, important, or urgent.'}), 400
         ann.priority = data['priority']
     if 'category' in data:
+        if data['category'] not in _VALID_CATEGORIES:
+            return jsonify({'error': 'category is not supported.'}), 400
         ann.category = data['category']
     if 'target' in data:
         if data['target'] not in ('all', 'students', 'instructors', 'custom'):
             return jsonify({'error': 'target must be all, students, instructors, or custom.'}), 400
         ann.target = data['target']
+    for _sc_f in ('department_id', 'batch_id', 'section_id'):
+        if _sc_f in data and data[_sc_f] is not None and not isinstance(data[_sc_f], str):
+            return jsonify({'error': f'{_sc_f} must be a string or null.'}), 400
     if 'department_id' in data:
         ann.department_id = data['department_id'] or None
     if 'academic_year' in data:
-        try:
-            ann.academic_year = int(str(data['academic_year'])[:4]) if data['academic_year'] else None
-        except (TypeError, ValueError):
+        raw_ay = data['academic_year']
+        if raw_ay is None or raw_ay == '':
+            ann.academic_year = None
+        elif isinstance(raw_ay, bool) or not isinstance(raw_ay, (int, str)):
             return jsonify({'error': 'academic_year must start with a four-digit year.'}), 400
+        else:
+            ay_s = str(raw_ay).strip()
+            if len(ay_s) >= 4 and ay_s[:4].isascii() and ay_s[:4].isdigit() and (len(ay_s) == 4 or ay_s[4] in ('-', '/')):
+                ann.academic_year = int(ay_s[:4])
+            else:
+                return jsonify({'error': 'academic_year must start with a four-digit year.'}), 400
     if 'batch_id' in data:
         ann.batch_id = data['batch_id'] or None
     if 'section_id' in data:
         ann.section_id = data['section_id'] or None
     if 'attachment_name' in data:
         ann.attachment_name = data['attachment_name'] or None
+    scope_err = _validate_scope_refs(
+        iid,
+        ann.department_id if 'department_id' in data else None,
+        ann.batch_id if 'batch_id' in data else None,
+        ann.section_id if 'section_id' in data else None,
+    )
+    if scope_err:
+        db.session.rollback()
+        return jsonify({'error': scope_err}), 400
     if 'attachment_url' in data:
-        ann.attachment_url = data['attachment_url'] or None
+        clean_url, att_err = _validate_attachment_url(data['attachment_url'])
+        if att_err:
+            db.session.rollback()
+            return jsonify({'error': att_err}), 400
+        ann.attachment_url = clean_url
     if 'attachment_size' in data:
         ann.attachment_size = data['attachment_size'] or None
 
@@ -433,6 +518,16 @@ def update_announcement(announcement_id):
         return jsonify({'error': 'Choose a department, academic year, batch, or section for a custom audience.'}), 400
     if ann.target != 'custom' and any((ann.department_id, ann.academic_year, ann.batch_id, ann.section_id)):
         return jsonify({'error': 'Use the custom audience option to apply department, year, batch, or section filters.'}), 400
+    if effective_status == 'scheduled' and 'send_at' in data:
+        send_at_raw = data.get('send_at')
+        if not send_at_raw or not isinstance(send_at_raw, str):
+            db.session.rollback()
+            return jsonify({'error': 'send_at datetime is required for scheduled announcements'}), 400
+        try:
+            ann.send_at = datetime.fromisoformat(send_at_raw.replace('Z', ''))
+        except (TypeError, ValueError):
+            db.session.rollback()
+            return jsonify({'error': 'Invalid send_at format, use ISO datetime'}), 400
     if new_status and new_status != ann.status:
         if new_status == 'sent':
             ann.status = 'sent'
@@ -462,9 +557,9 @@ def update_announcement(announcement_id):
             except Exception:
                 pass
         elif new_status == 'scheduled':
-            send_at_raw = data.get('send_at')
-            if send_at_raw:
-                ann.send_at = datetime.fromisoformat(str(send_at_raw).replace('Z', ''))
+            if not ann.send_at:
+                db.session.rollback()
+                return jsonify({'error': 'send_at datetime is required for scheduled announcements'}), 400
             ann.status = 'scheduled'
         elif new_status == 'draft':
             ann.status = 'draft'

@@ -4,7 +4,9 @@ Flask Blueprint exposing canonical Student 360, multi-scope rankings, scoped mas
 integrity confidence, struggle quadrant, error clustering, and intervention tracking.
 """
 from datetime import datetime
+import math
 from flask import Blueprint, request, jsonify, g
+from app.extensions import db
 from app.auth.utils import require_auth, require_role
 from app.analytics.scope import resolve_scope_entities
 from app.analytics.mastery import compute_scoped_mastery, get_concept_prerequisite_graph
@@ -131,11 +133,21 @@ def student_concept_prerequisites(student_id):
         return blocked
 
     subject_id = request.args.get('subject_id') or request.args.get('scope_id')
-    threshold = float(request.args.get('threshold', 50.0))
+    if subject_id and g.role != 'platform_admin':
+        from app.models.subject import Subject
+        if not Subject.query.filter_by(id=subject_id, institution_id=g.institution_id).first():
+            return jsonify({'error': 'Subject not found'}), 404
+    try:
+        threshold = float(request.args.get('threshold', 50.0))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'threshold must be a number'}), 400
+    if not math.isfinite(threshold):
+        return jsonify({'error': 'threshold must be a finite number'}), 400
     data = get_concept_prerequisite_graph(
         student_id=student_id,
         subject_id=subject_id,
-        mastery_threshold=threshold
+        mastery_threshold=threshold,
+        institution_id=g.institution_id if g.role != 'platform_admin' else None,
     )
     return jsonify(data), 200
 
@@ -211,7 +223,10 @@ def cohort_leaderboard():
     """
     scope_level = (request.args.get('scope_level', 'institution') or 'institution').lower()
     scope_id = request.args.get('scope_id')
-    limit = int(request.args.get('limit', 50))
+    try:
+        limit = min(max(1, int(request.args.get('limit', 50))), 500)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'limit must be an integer'}), 400
     limit = max(1, min(200, limit))
 
     # Student leaderboards are limited to the student's own institution and
@@ -272,7 +287,8 @@ def cohort_leaderboard():
     if student_ids:
         uq = User.query.filter(User.id.in_(student_ids))
         if g.role != 'platform_admin':
-            uq = uq.filter(User.institution_id == g.institution_id) if g.institution_id else uq.filter(db.literal(False))
+            from sqlalchemy import literal as _sa_literal
+            uq = uq.filter(User.institution_id == g.institution_id) if g.institution_id else uq.filter(_sa_literal(False))
         users_map = {u.id: u for u in uq.all()}
     else:
         users_map = {}
@@ -314,6 +330,25 @@ def experiment_ranks(experiment_id):
     """
     Returns experiment-level ranking ordered by assessment final grade.
     """
+    if g.role == 'student':
+        from app.models.experiment import Experiment
+        from app.models.academic import SectionStudent, SectionSubject
+        exp = Experiment.query.filter_by(id=experiment_id, institution_id=g.institution_id).first()
+        if not exp:
+            return jsonify({'error': 'Experiment not found'}), 404
+        if exp.subject_id:
+            enrolled = (
+                db.session.query(SectionSubject.id)
+                .join(SectionStudent, SectionStudent.section_id == SectionSubject.section_id)
+                .filter(
+                    SectionStudent.student_id == g.user_id,
+                    SectionSubject.subject_id == exp.subject_id,
+                    SectionSubject.institution_id == g.institution_id,
+                )
+                .first()
+            )
+            if not enrolled:
+                return jsonify({'error': 'Forbidden: not enrolled in this subject'}), 403
     results = compute_rank_for_scope(
         scope_level='experiment',
         scope_id=experiment_id,
@@ -358,6 +393,8 @@ def experiment_error_clusters(experiment_id):
         experiment_id=experiment_id,
         institution_id=g.institution_id,
     )
+    if isinstance(data, dict) and 'error' in data:
+        return jsonify(data), 404
     return jsonify(data), 200
 
 
@@ -384,7 +421,10 @@ def integrity_review_queue():
     """
     scope_level = request.args.get('scope_level', 'institution')
     scope_id = request.args.get('scope_id')
-    limit = int(request.args.get('limit', 50))
+    try:
+        limit = min(max(1, int(request.args.get('limit', 50))), 500)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'limit must be an integer'}), 400
 
     queue = get_integrity_review_queue(
         scope_level=scope_level,
@@ -408,7 +448,16 @@ def concept_dependencies():
     if blocked:
         return blocked
 
-    data = get_concept_prerequisite_graph(student_id=student_id, subject_id=subject_id)
+    if subject_id and g.role != 'platform_admin':
+        from app.models.subject import Subject
+        if not Subject.query.filter_by(id=subject_id, institution_id=g.institution_id).first():
+            return jsonify({'error': 'Subject not found'}), 404
+
+    data = get_concept_prerequisite_graph(
+        student_id=student_id,
+        subject_id=subject_id,
+        institution_id=g.institution_id if g.role != 'platform_admin' else None,
+    )
     return jsonify(data), 200
 
 
@@ -424,7 +473,10 @@ def manage_interventions():
     if request.method == 'GET':
         student_id = request.args.get('student_id')
         status = request.args.get('status')
-        limit = int(request.args.get('limit', 50))
+        try:
+            limit = min(max(1, int(request.args.get('limit', 50))), 500)
+        except (TypeError, ValueError):
+            return jsonify({'error': 'limit must be an integer'}), 400
 
         data = list_interventions(
             institution_id=g.institution_id,
@@ -436,7 +488,9 @@ def manage_interventions():
         return jsonify(data), 200
 
     # POST
-    payload = request.get_json() or {}
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({'error': 'JSON object body required'}), 400
     student_id = payload.get('student_id')
     action_type = payload.get('action_type')
     note = payload.get('note')
@@ -483,12 +537,23 @@ def update_intervention_status(intervention_id):
     """
     Updates the outcome of an intervention and records the post-intervention risk score.
     """
-    payload = request.get_json() or {}
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     outcome = payload.get('outcome')
     outcome_note = payload.get('outcome_note')
 
-    if not outcome:
-        return jsonify({'error': 'outcome is required'}), 400
+    if not isinstance(outcome, str) or outcome not in ('improved', 'no_change', 'worsened'):
+        return jsonify({'error': "outcome must be one of 'improved', 'no_change', 'worsened'"}), 400
+    if outcome_note is not None and not isinstance(outcome_note, str):
+        return jsonify({'error': 'outcome_note must be a string'}), 400
+    if g.role == 'instructor':
+        from app.models.intervention import Intervention
+        iv = Intervention.query.filter_by(id=intervention_id, institution_id=g.institution_id).first()
+        if not iv:
+            return jsonify({'error': 'Intervention not found'}), 404
+        if iv.created_by != g.user_id:
+            return jsonify({'error': 'Forbidden: you can only update your own interventions'}), 403
 
     updated = update_intervention_outcome(
         intervention_id=intervention_id,
@@ -521,6 +586,12 @@ def tenant_analytics_configuration():
     if g.role not in ('institution_admin', 'platform_admin'):
         return jsonify({'error': 'Forbidden: only institution_admin may alter configuration'}), 403
 
-    payload = request.get_json() or {}
-    updated = save_analytics_config(iid, payload)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    try:
+        updated = save_analytics_config(iid, payload)
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify({'error': str(exc)}), 400
     return jsonify(updated), 200

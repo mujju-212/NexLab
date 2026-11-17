@@ -47,12 +47,25 @@ def save_analytics_config(institution_id: str, data: dict) -> dict:
         cfg = AnalyticsConfig(institution_id=institution_id)
         db.session.add(cfg)
 
+    import math as _math
+
+    def _finite_float(raw, field_name):
+        if isinstance(raw, bool):
+            raise ValueError(f'{field_name} must be a finite number')
+        try:
+            v = float(raw)
+        except (TypeError, ValueError):
+            raise ValueError(f'{field_name} must be a finite number')
+        if not _math.isfinite(v):
+            raise ValueError(f'{field_name} must be a finite number')
+        return v
+
     # 1. Validate & normalize risk weights
     if 'risk_weights' in data and isinstance(data['risk_weights'], dict):
         raw_weights = data['risk_weights']
         sanitized = {}
         for k in DEFAULT_RISK_WEIGHTS.keys():
-            val = float(raw_weights.get(k, DEFAULT_RISK_WEIGHTS[k]))
+            val = _finite_float(raw_weights.get(k, DEFAULT_RISK_WEIGHTS[k]), f'risk_weights.{k}')
             sanitized[k] = max(0.0, val)
 
         total = sum(sanitized.values())
@@ -64,9 +77,9 @@ def save_analytics_config(institution_id: str, data: dict) -> dict:
     # 2. Validate risk bands
     if 'risk_bands' in data and isinstance(data['risk_bands'], dict):
         raw_bands = data['risk_bands']
-        crit = float(raw_bands.get('critical', DEFAULT_RISK_BANDS['critical']))
-        high = float(raw_bands.get('high', DEFAULT_RISK_BANDS['high']))
-        watch = float(raw_bands.get('watch', DEFAULT_RISK_BANDS['watch']))
+        crit = _finite_float(raw_bands.get('critical', DEFAULT_RISK_BANDS['critical']), 'risk_bands.critical')
+        high = _finite_float(raw_bands.get('high', DEFAULT_RISK_BANDS['high']), 'risk_bands.high')
+        watch = _finite_float(raw_bands.get('watch', DEFAULT_RISK_BANDS['watch']), 'risk_bands.watch')
 
         # Ensure monotonic order: critical >= high >= watch >= 0
         crit = max(0.0, min(100.0, crit))

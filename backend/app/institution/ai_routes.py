@@ -8,7 +8,7 @@ import io
 import random
 from datetime import datetime, timedelta
 from flask import Blueprint, request, jsonify, g, make_response
-from sqlalchemy import func, or_, desc, cast, Date as SADate
+from sqlalchemy import func, or_, desc, cast, case, Date as SADate
 from app.auth.utils import require_role
 from app.extensions import db
 from app.models.institution import Institution
@@ -320,17 +320,22 @@ def init_ai_routes(bp: Blueprint):
     @require_role('institution_admin')
     def update_ai_governance():
         iid = g.institution_id
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'error': 'JSON object body required.'}), 400
+        for _bk in ('ai_master_switch', 'allow_students', 'allow_instructors', 'content_safety_filter'):
+            if _bk in data and not isinstance(data[_bk], bool):
+                return jsonify({'error': f'{_bk} must be a boolean.'}), 400
         policy = AIPolicy.get_or_create(iid, updated_by=g.user_id)
 
         if 'ai_master_switch' in data:
-            policy.ai_enabled_global = bool(data['ai_master_switch'])
+            policy.ai_enabled_global = data['ai_master_switch']
         if 'allow_students' in data:
-            policy.ai_enabled_students = bool(data['allow_students'])
+            policy.ai_enabled_students = data['allow_students']
         if 'allow_instructors' in data:
-            policy.ai_enabled_instructors = bool(data['allow_instructors'])
+            policy.ai_enabled_instructors = data['allow_instructors']
         if 'content_safety_filter' in data:
-            policy.hard_stop = bool(data['content_safety_filter'])
+            policy.hard_stop = data['content_safety_filter']
 
         policy.updated_by = g.user_id
         policy.updated_at = datetime.utcnow()
@@ -566,16 +571,26 @@ def init_ai_routes(bp: Blueprint):
     @require_role('institution_admin')
     def update_user_quota(user_id):
         iid = g.institution_id
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Request body must be a JSON object.'}), 400
         quota_val = data.get('monthly_token_quota')
 
         if quota_val is None:
             return jsonify({'error': 'monthly_token_quota is required.'}), 400
 
+        if isinstance(quota_val, bool):
+            return jsonify({'error': 'monthly_token_quota must be an integer.'}), 400
         try:
             quota_val = int(quota_val)
-        except ValueError:
+        except (ValueError, TypeError):
             return jsonify({'error': 'monthly_token_quota must be an integer.'}), 400
+        if quota_val < 0 or quota_val > 100_000_000:
+            return jsonify({'error': 'monthly_token_quota must be between 0 and 100000000.'}), 400
+
+        target_user = User.query.filter_by(id=user_id, institution_id=iid).first()
+        if not target_user:
+            return jsonify({'error': 'User not found in this institution.'}), 404
 
         uq = AIUserQuota.query.filter_by(institution_id=iid, user_id=user_id).first()
         if not uq:
@@ -633,9 +648,21 @@ def init_ai_routes(bp: Blueprint):
     @require_role('institution_admin')
     def bulk_update_quotas():
         iid = g.institution_id
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Request body must be a JSON object.'}), 400
         role = data.get('role')
-        quota_val = int(data.get('monthly_token_quota', 100000))
+        _raw_qv = data.get('monthly_token_quota', 100000)
+        if isinstance(_raw_qv, bool):
+            return jsonify({'error': 'monthly_token_quota must be an integer.'}), 400
+        try:
+            quota_val = int(_raw_qv)
+        except (ValueError, TypeError):
+            return jsonify({'error': 'monthly_token_quota must be an integer.'}), 400
+        if quota_val < 0 or quota_val > 100_000_000:
+            return jsonify({'error': 'monthly_token_quota must be between 0 and 100000000.'}), 400
+        if role is not None and role not in ('all', 'student', 'instructor', 'institution_admin'):
+            return jsonify({'error': 'Invalid role filter.'}), 400
 
         users = User.query.filter_by(institution_id=iid)
         if role and role != 'all':
@@ -711,20 +738,37 @@ def init_ai_routes(bp: Blueprint):
     @require_role('institution_admin')
     def update_ai_feature(feature_id):
         iid = g.institution_id
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Request body must be a JSON object.'}), 400
         feat = AIFeatureConfig.query.filter_by(institution_id=iid, feature_id=feature_id).first()
 
         if not feat:
             return jsonify({'error': f'Feature {feature_id} not found.'}), 404
 
         if 'enabled' in data:
-            feat.enabled = bool(data['enabled'])
+            if not isinstance(data['enabled'], bool):
+                return jsonify({'error': 'enabled must be a boolean.'}), 400
+            feat.enabled = data['enabled']
         if 'available_roles' in data:
+            if not isinstance(data['available_roles'], list) or not all(isinstance(r, str) for r in data['available_roles']):
+                return jsonify({'error': 'available_roles must be a list of strings.'}), 400
             feat.available_roles = json.dumps(data['available_roles'])
         if 'default_model' in data:
-            feat.default_model = str(data['default_model'])
+            if not isinstance(data['default_model'], str) or not data['default_model'].strip():
+                return jsonify({'error': 'default_model must be a non-empty string.'}), 400
+            feat.default_model = data['default_model'].strip()
         if 'rate_limit_per_hour' in data:
-            feat.rate_limit_per_hour = int(data['rate_limit_per_hour'])
+            raw_rl = data['rate_limit_per_hour']
+            if isinstance(raw_rl, bool):
+                return jsonify({'error': 'rate_limit_per_hour must be a non-negative integer.'}), 400
+            try:
+                rl_val = int(raw_rl)
+            except (TypeError, ValueError):
+                return jsonify({'error': 'rate_limit_per_hour must be a non-negative integer.'}), 400
+            if rl_val < 0 or rl_val > 100000:
+                return jsonify({'error': 'rate_limit_per_hour must be between 0 and 100000.'}), 400
+            feat.rate_limit_per_hour = rl_val
 
         feat.updated_at = datetime.utcnow()
         db.session.commit()
@@ -837,7 +881,11 @@ def init_ai_routes(bp: Blueprint):
     @require_role('institution_admin')
     def update_security_retention():
         iid = g.institution_id
-        data = request.get_json(silent=True) or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or len(data) > 50:
+            return jsonify({'error': 'Retention policy must be a JSON object.'}), 400
+        if len(json.dumps(data)) > 16384:
+            return jsonify({'error': 'Retention policy payload too large.'}), 400
         comp = ComplianceSetting.query.filter_by(institution_id=iid).first()
         if not comp:
             comp = ComplianceSetting(institution_id=iid)
@@ -1014,14 +1062,18 @@ def init_ai_routes(bp: Blueprint):
         writer = csv.writer(output)
         writer.writerow(['ID', 'Timestamp', 'User ID', 'Role', 'Feature', 'Model', 'Total Tokens', 'Cost USD', 'Status'])
 
+        def _csv_safe(v):
+            s = '' if v is None else str(v)
+            return ("'" + s) if s[:1] in ('=', '+', '-', '@', '\t', '\r') else s
+
         for l in logs:
             writer.writerow([
-                l.id,
+                _csv_safe(l.id),
                 l.created_at.isoformat() if l.created_at else '',
-                l.user_id,
-                l.role,
-                l.feature,
-                l.model,
+                _csv_safe(l.user_id),
+                _csv_safe(l.role),
+                _csv_safe(l.feature),
+                _csv_safe(l.model),
                 l.total_tokens,
                 float(l.estimated_cost_usd or 0),
                 'Success' if l.success else 'Blocked'

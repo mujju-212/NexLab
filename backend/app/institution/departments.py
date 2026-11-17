@@ -9,7 +9,7 @@ Closes gaps identified in the earlier admin-capability audit:
 from flask import Blueprint, request, jsonify, g
 from app.auth.utils import require_role
 from app.extensions import db
-from app.models.academic import Department, Section, SectionStudent, SectionSubject
+from app.models.academic import Batch, Department, Section, SectionStudent, SectionSubject
 from app.models.user import User
 from app.institution.audit import write_audit
 
@@ -53,8 +53,16 @@ def list_departments():
 @departments_bp.route('/departments', methods=['POST'])
 @require_role('institution_admin')
 def create_department():
-    data = request.get_json() or {}
-    name = (data.get('name', '') or '').strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    raw_name = data.get('name', '')
+    if not isinstance(raw_name, str) or not raw_name.strip():
+        return jsonify({'error': 'name is required'}), 400
+    name = raw_name.strip()
+    raw_code = data.get('code')
+    if raw_code is not None and not isinstance(raw_code, str):
+        return jsonify({'error': 'code must be a string'}), 400
     if not name:
         return jsonify({'error': 'name is required'}), 400
 
@@ -64,7 +72,7 @@ def create_department():
     dept = Department(
         institution_id=g.institution_id,
         name=name,
-        code=(data.get('code') or '').strip().upper() or None,
+        code=(raw_code or '').strip().upper() or None,
         description=data.get('description', ''),
         color=data.get('color', '#7c3aed'),
         is_active=data.get('is_active', True),
@@ -88,8 +96,19 @@ def create_department():
 @require_role('institution_admin')
 def update_department(dept_id):
     dept = Department.query.filter_by(id=dept_id, institution_id=g.institution_id).first_or_404()
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     from sqlalchemy.exc import IntegrityError
+    if 'name' in data:
+        if not isinstance(data['name'], str) or not data['name'].strip():
+            return jsonify({'error': 'Department name must be a non-empty string'}), 400
+        data['name'] = data['name'].strip()
+    if 'is_active' in data and not isinstance(data['is_active'], bool):
+        return jsonify({'error': 'is_active must be a boolean'}), 400
+    for _sf in ('code', 'description', 'color'):
+        if _sf in data and data[_sf] is not None and not isinstance(data[_sf], str):
+            return jsonify({'error': f'{_sf} must be a string'}), 400
     for field in ('name', 'code', 'description', 'color', 'is_active'):
         if field in data:
             setattr(dept, field, data[field])
@@ -158,21 +177,56 @@ def update_section(section_id):
     Pass class_teacher_id: null to unassign.
     """
     section = Section.query.filter_by(id=section_id, institution_id=g.institution_id).first_or_404()
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
 
-    for field in ('name', 'section_code', 'max_students', 'is_active', 'batch_id'):
+    if 'name' in data:
+        if not isinstance(data['name'], str) or not data['name'].strip():
+            return jsonify({'error': 'Section name must be a non-empty string.'}), 400
+        data['name'] = data['name'].strip()
+    if 'section_code' in data and data['section_code'] is not None and not isinstance(data['section_code'], str):
+        return jsonify({'error': 'section_code must be a string.'}), 400
+    if 'is_active' in data and not isinstance(data['is_active'], bool):
+        return jsonify({'error': 'is_active must be a boolean.'}), 400
+    if 'max_students' in data and data['max_students'] is not None:
+        if isinstance(data['max_students'], bool):
+            return jsonify({'error': 'max_students must be a positive integer.'}), 400
+        try:
+            ms_val = int(data['max_students'])
+            if ms_val < 1 or ms_val > 10000:
+                raise ValueError
+            data['max_students'] = ms_val
+        except (TypeError, ValueError):
+            return jsonify({'error': 'max_students must be an integer between 1 and 10000.'}), 400
+    for field in ('name', 'section_code', 'max_students', 'is_active'):
         if field in data:
             setattr(section, field, data[field])
 
+    if 'batch_id' in data:
+        raw_batch = data['batch_id']
+        if not isinstance(raw_batch, str) or not raw_batch.strip():
+            return jsonify({'error': 'batch_id must be a non-empty string.'}), 400
+        batch = Batch.query.filter_by(
+            id=raw_batch, institution_id=g.institution_id
+        ).first()
+        if not batch:
+            return jsonify({'error': 'Selected batch was not found.'}), 404
+        section.batch_id = batch.id
+
     if 'class_teacher_id' in data:
         teacher_id = data['class_teacher_id']
-        if teacher_id:
+        if teacher_id is None or (isinstance(teacher_id, str) and not teacher_id.strip()):
+            section.class_teacher_id = None
+        elif not isinstance(teacher_id, str):
+            return jsonify({'error': 'class_teacher_id must be a string'}), 400
+        else:
             teacher = User.query.filter_by(
                 id=teacher_id, institution_id=g.institution_id, role='instructor'
             ).first()
             if not teacher:
                 return jsonify({'error': 'class_teacher_id must be an instructor in this institution'}), 400
-        section.class_teacher_id = teacher_id
+            section.class_teacher_id = teacher.id
 
     db.session.commit()
     write_audit(g.user_id, g.institution_id, 'update_section', 'section',
