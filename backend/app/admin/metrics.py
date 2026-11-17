@@ -9,7 +9,7 @@ helper recomputes history on demand.
 """
 from datetime import datetime, timedelta
 
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, request
 
 from app.auth.utils import require_role
 from app.extensions import db
@@ -126,8 +126,13 @@ def backfill_platform_metrics(days=30) -> dict:
 def read_snapshots():
     """?metric=dau&days=30 — read the snapshot series for one metric."""
     from sqlalchemy import text
-    metric = __import__('flask').request.args.get('metric', 'dau')
-    days = min(max(int(__import__('flask').request.args.get('days', 30)), 7), 365)
+    metric = request.args.get('metric', 'dau')
+    raw_days = request.args.get('days', '30')
+    try:
+        days = int(raw_days) if raw_days is not None and str(raw_days).strip() != '' else 30
+    except (TypeError, ValueError):
+        return jsonify({'error': 'days must be an integer between 7 and 365.'}), 400
+    days = min(max(days, 7), 365)
     since = (datetime.utcnow() - timedelta(days=days)).date().isoformat()
     rows = db.session.execute(text("""
         SELECT day, value FROM platform_metrics_daily
@@ -144,9 +149,21 @@ def read_snapshots():
 @require_role('platform_admin')
 def run_backfill():
     """Recompute snapshots on demand (audited)."""
-    from flask import request, g
+    from flask import g
     from app.models.academic import AuditLog
-    days = min(max(int((request.get_json() or {}).get('days', 30)), 1), 365)
+    body = request.get_json(silent=True)
+    if body is None:
+        body = {}
+    elif not isinstance(body, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    raw_days = body.get('days', 30)
+    if isinstance(raw_days, bool):
+        return jsonify({'error': 'days must be an integer between 1 and 365.'}), 400
+    try:
+        days = int(raw_days) if raw_days is not None and str(raw_days).strip() != '' else 30
+    except (TypeError, ValueError):
+        return jsonify({'error': 'days must be an integer between 1 and 365.'}), 400
+    days = min(max(days, 1), 365)
     res = backfill_platform_metrics(days)
     db.session.add(AuditLog(
         institution_id=None, actor_id=g.user_id, action='admin.metrics.backfill',

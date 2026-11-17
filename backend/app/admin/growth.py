@@ -305,11 +305,17 @@ def export_csv():
     """?report=users|activity — audited CSV stream."""
     report = request.args.get('report', 'users')
 
+    def _csv_safe(v):
+        if isinstance(v, str) and v and v[0] in ('=', '+', '-', '@', '\t', '\r'):
+            return "'" + v
+        return v
+
     def _csv(headers, rows):
         buf = io.StringIO()
         w = csv.writer(buf)
-        w.writerow(headers)
-        w.writerows(rows)
+        w.writerow([_csv_safe(c) for c in headers])
+        for row in rows:
+            w.writerow([_csv_safe(c) for c in row])
         db.session.add(AuditLog(
             institution_id=None, actor_id=g.user_id,
             action='admin.analytics.export', target_type='system', target_id=report,

@@ -52,7 +52,12 @@ def list_institutions():
 @admin_bp.route('/institutions', methods=['POST'])
 @require_role('platform_admin')
 def create_institution():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    for _field in ('name', 'code', 'contact_email', 'email_domain', 'address', 'admin_name'):
+        if _field in data and data[_field] is not None and not isinstance(data[_field], str):
+            return jsonify({'error': f'{_field} must be text.'}), 400
     name = (data.get('name') or '').strip()
     code = (data.get('code') or '').strip().upper()
     email = (data.get('contact_email') or '').strip().lower()
@@ -64,8 +69,9 @@ def create_institution():
         return jsonify({'error': 'Institution code must contain only letters, numbers, _ or - (max 20).'}), 400
     if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email):
         return jsonify({'error': 'A valid contact_email is required.'}), 400
-    if plan not in ('free', 'pro', 'enterprise'):
-        return jsonify({'error': 'plan must be free, pro, or enterprise.'}), 400
+    from app.admin.platform import PLAN_LIMITS
+    if not isinstance(plan, str) or plan not in PLAN_LIMITS:
+        return jsonify({'error': f"plan must be one of: {', '.join(PLAN_LIMITS)}."}), 400
     if Institution.query.filter_by(code=code).first():
         return jsonify({'error': 'Institution code already exists'}), 409
     if User.query.filter_by(email=email).first():
@@ -289,8 +295,14 @@ def get_institution(institution_id):
 def suspend_institution(institution_id):
     """Suspend a tenant; the auth guard enforces this for new and live sessions."""
     inst = Institution.query.get_or_404(institution_id)
-    data = request.get_json(silent=True) or {}
-    reason = (data.get('reason') or '').strip()
+    data = request.get_json(silent=True)
+    if data is not None and not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    data = data or {}
+    raw_reason = data.get('reason')
+    if raw_reason is not None and not isinstance(raw_reason, str):
+        return jsonify({'error': 'reason must be a string.'}), 400
+    reason = (raw_reason or '').strip()
     if not reason:
         return jsonify({'error': 'A suspension reason is required.'}), 400
     if inst.is_active:

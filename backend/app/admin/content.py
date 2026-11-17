@@ -12,6 +12,7 @@ bank health. Every mutation is audited; reads never are.
 """
 from datetime import datetime
 import json
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -63,6 +64,12 @@ def _validate_content_blocks(blocks):
         limit = 250_000 if field == 'html' else 120_000
         if not isinstance(value, str) or len(value) > limit:
             return f'Lesson block {index} {field} must be text up to {limit} characters.'
+        if kind == 'text' and value:
+            cleaned = re.sub(r'(?is)<(script|iframe|object|embed|style|link|meta|base)[^>]*>.*?</\1>', '', value)
+            cleaned = re.sub(r'(?is)<(script|iframe|object|embed|style|link|meta|base)[^>]*/?>', '', cleaned)
+            cleaned = re.sub(r'(?i)[\s/]on[a-z]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', '', cleaned)
+            cleaned = re.sub(r"""(?i)(href|src|action)\s*=\s*(["']?)\s*(?:javascript|vbscript|data):""", r'\1=\2#', cleaned)
+            data[field] = cleaned
         if kind in {'image', 'video', 'pdf', 'link'} and value.strip():
             parsed = urlparse(value.strip())
             is_local = value.startswith('/') and not value.startswith('//') and '..' not in value.split('/')
@@ -86,7 +93,7 @@ def _validate_exercise(exercise):
         if not (block.get('title') or '').strip():
             return f'Lesson block {index} needs a title before publishing.'
         field = _BLOCK_CONTENT_FIELDS[block['module_type']]
-        if not block['content_data'].get(field, '').strip():
+        if not block.get('content_data', {}).get(field, '').strip():
             return f'Lesson block {index} needs {field} content before publishing.'
     if kind in ('coding', 'reading') and not (exercise.description or '').strip():
         return 'Add a learner-facing description before publishing.'
@@ -196,8 +203,15 @@ def create_course():
     difficulty = data.get('difficulty', 'beginner')
     if difficulty not in {'beginner', 'intermediate', 'advanced'}:
         return jsonify({'error': 'difficulty must be beginner, intermediate, or advanced.'}), 400
-    if 'language' in data and data['language'] is not None and not data['language'].strip():
-        return jsonify({'error': 'language cannot be empty.'}), 400
+    raw_lang = data.get('language')
+    if raw_lang is not None:
+        language = raw_lang.strip()
+        if not language:
+            return jsonify({'error': 'language cannot be empty.'}), 400
+        if len(language) > 20:
+            return jsonify({'error': 'language must be at most 20 characters.'}), 400
+    else:
+        language = 'python'
     tags = data.get('tags', [])
     if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
         return jsonify({'error': 'tags must be an array of text values.'}), 400
@@ -205,15 +219,26 @@ def create_course():
         return jsonify({'error': 'is_published must be a boolean.'}), 400
     if data.get('is_published', False):
         return jsonify({'error': 'Create the course as a draft, add a complete exercise, then publish it.'}), 400
+    def _is_ascii_int(v, allow_neg=False):
+        if isinstance(v, bool):
+            return False
+        if isinstance(v, int):
+            return True if allow_neg else v >= 0
+        if isinstance(v, str):
+            s = v.strip()
+            if allow_neg and s.startswith('-'):
+                s = s[1:]
+            return bool(s) and s.isascii() and s.isdigit()
+        return False
     order_value = data.get('order_index', 0)
-    if isinstance(order_value, bool) or not str(order_value).isdigit():
-        return jsonify({'error': 'order_index must be a non-negative integer.'}), 400
+    if not _is_ascii_int(order_value, allow_neg=False) or int(order_value) > 2147483647:
+        return jsonify({'error': 'order_index must be an integer between 0 and 2147483647.'}), 400
     if PlatformCourse.query.filter_by(slug=slug).first():
         return jsonify({'error': 'Slug already exists.'}), 409
     course = PlatformCourse(
         slug=slug, title=title, description=data.get('description'),
-        difficulty=data.get('difficulty', 'beginner'), tags=data.get('tags') or [],
-        language=data.get('language', 'python'), order_index=int(data.get('order_index') or 0),
+        difficulty=difficulty, tags=data.get('tags') or [],
+        language=language, order_index=int(data.get('order_index') or 0),
         is_published=bool(data.get('is_published', False)),
     )
     from sqlalchemy.exc import IntegrityError
@@ -247,14 +272,21 @@ def update_course(course_id):
         return jsonify({'error': 'title cannot be empty.'}), 400
     if 'difficulty' in data and data['difficulty'] not in {'beginner', 'intermediate', 'advanced'}:
         return jsonify({'error': 'difficulty must be beginner, intermediate, or advanced.'}), 400
-    if 'language' in data and not data['language'].strip():
-        return jsonify({'error': 'language cannot be empty.'}), 400
+    if 'language' in data:
+        if not data['language'].strip():
+            return jsonify({'error': 'language cannot be empty.'}), 400
+        if len(data['language'].strip()) > 20:
+            return jsonify({'error': 'language must be at most 20 characters.'}), 400
     if 'tags' in data and data['tags'] is not None and (
         not isinstance(data['tags'], list) or not all(isinstance(tag, str) for tag in data['tags'])
     ):
         return jsonify({'error': 'tags must be an array of text values.'}), 400
-    if 'order_index' in data and data['order_index'] is not None and (
-        isinstance(data['order_index'], bool) or not str(data['order_index']).isdigit()
+    _ord = data.get('order_index')
+    if 'order_index' in data and _ord is not None and (
+        isinstance(_ord, bool) or not (
+            (isinstance(_ord, int) and _ord >= 0)
+            or (isinstance(_ord, str) and bool(_ord.strip()) and _ord.strip().isascii() and _ord.strip().isdigit())
+        )
     ):
         return jsonify({'error': 'order_index must be a non-negative integer.'}), 400
     if 'is_published' in data and not isinstance(data['is_published'], bool):
@@ -267,7 +299,10 @@ def update_course(course_id):
     if 'tags' in data and data['tags'] is not None:
         course.tags = data['tags']; changed.append('tags')
     if 'order_index' in data and data['order_index'] is not None:
-        course.order_index = int(data['order_index']); changed.append('order_index')
+        _ord_int = int(data['order_index'])
+        if _ord_int > 2147483647:
+            return jsonify({'error': 'order_index must be at most 2147483647.'}), 400
+        course.order_index = _ord_int; changed.append('order_index')
     if 'is_published' in data:
         if not isinstance(data['is_published'], bool):
             return jsonify({'error': 'is_published must be a boolean.'}), 400
@@ -360,7 +395,7 @@ def create_exercise(course_id):
         if field in data and data[field] is not None and not isinstance(data[field], str):
             return jsonify({'error': f'{field} must be text.'}), 400
     exercise_type = data.get('exercise_type') or 'coding'
-    if exercise_type not in _EXERCISE_TYPES:
+    if not isinstance(exercise_type, str) or exercise_type not in _EXERCISE_TYPES:
         return jsonify({'error': 'exercise_type must be coding, mcq, reading, or simulation.'}), 400
     difficulty = data.get('difficulty') or 'easy'
     if difficulty not in {'easy', 'medium', 'hard'}:
@@ -397,8 +432,13 @@ def create_exercise(course_id):
         return jsonify({'error': 'is_published must be a boolean.'}), 400
     for field in ('xp_reward', 'order_index'):
         value = data.get(field)
-        if field in data and value is not None and (isinstance(value, bool) or not str(value).lstrip('-').isdigit()):
-            return jsonify({'error': f'{field} must be an integer.'}), 400
+        if field in data and value is not None:
+            _s = value.strip() if isinstance(value, str) else ''
+            if _s.startswith('-'):
+                _s = _s[1:]
+            _ok = (isinstance(value, int) and not isinstance(value, bool)) or (isinstance(value, str) and bool(_s) and _s.isascii() and _s.isdigit())
+            if not _ok:
+                return jsonify({'error': f'{field} must be an integer.'}), 400
     try:
         xp_reward = int(data.get('xp_reward', 10))
         if data.get('order_index') is None:
@@ -410,8 +450,8 @@ def create_exercise(course_id):
         return jsonify({'error': 'xp_reward and order_index must be integers.'}), 400
     if not 0 <= xp_reward <= 10000:
         return jsonify({'error': 'xp_reward must be between 0 and 10000.'}), 400
-    if order_index < 0:
-        return jsonify({'error': 'order_index cannot be negative.'}), 400
+    if not 0 <= order_index <= 2147483647:
+        return jsonify({'error': 'order_index must be between 0 and 2147483647.'}), 400
     ex = PlatformExercise(
         course_id=course_id, title=title,
         order_index=order_index,
@@ -486,14 +526,19 @@ def update_exercise(exercise_id):
         not isinstance(data['starter_code'], dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in data['starter_code'].items())
     ):
         return jsonify({'error': 'starter_code must be an object of language-to-code text values.'}), 400
-    if 'mcq_answer' in data and data['mcq_answer'] not in (None, '', 'A', 'B', 'C', 'D', 'a', 'b', 'c', 'd'):
+    if 'mcq_answer' in data and (data['mcq_answer'] is not None and not isinstance(data['mcq_answer'], str) or data['mcq_answer'] not in (None, '', 'A', 'B', 'C', 'D', 'a', 'b', 'c', 'd')):
         return jsonify({'error': 'mcq_answer must be A, B, C, or D.'}), 400
     if 'is_published' in data and not isinstance(data['is_published'], bool):
         return jsonify({'error': 'is_published must be a boolean.'}), 400
     for field in ('xp_reward', 'order_index'):
         value = data.get(field)
-        if field in data and value is not None and (isinstance(value, bool) or not str(value).lstrip('-').isdigit()):
-            return jsonify({'error': f'{field} must be an integer.'}), 400
+        if field in data and value is not None:
+            _s = value.strip() if isinstance(value, str) else ''
+            if _s.startswith('-'):
+                _s = _s[1:]
+            _ok = (isinstance(value, int) and not isinstance(value, bool)) or (isinstance(value, str) and bool(_s) and _s.isascii() and _s.isdigit())
+            if not _ok:
+                return jsonify({'error': f'{field} must be an integer.'}), 400
     changed = []
     for field in ('title', 'description', 'hint_text', 'exercise_type', 'difficulty',
                   'starter_code', 'allowed_languages', 'test_cases', 'content_blocks',
@@ -512,8 +557,8 @@ def update_exercise(exercise_id):
                 return jsonify({'error': f'{field} must be an integer.'}), 400
             if field == 'xp_reward' and not 0 <= value <= 10000:
                 return jsonify({'error': 'xp_reward must be between 0 and 10000.'}), 400
-            if field == 'order_index' and value < 0:
-                return jsonify({'error': 'order_index cannot be negative.'}), 400
+            if field == 'order_index' and not 0 <= value <= 2147483647:
+                return jsonify({'error': 'order_index must be between 0 and 2147483647.'}), 400
             setattr(ex, field, value); changed.append(field)
     if 'is_published' in data:
         if not isinstance(data['is_published'], bool):
@@ -618,7 +663,7 @@ def problem_bank_health():
         return jsonify({'error': 'filter must be all, no_tests, disabled, or zero_solves.'}), 400
     try:
         try:
-            page = max(1, int(request.args.get('page', 1) or 1))
+            page = min(max(1, int(request.args.get('page', 1) or 1)), 10000)
         except (TypeError, ValueError):
             page = 1
         try:

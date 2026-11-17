@@ -27,6 +27,7 @@ def _safe_int(raw, default: int, lo: int, hi: int) -> int:
 _NUMERIC_CONFIG_LIMITS = {
     'groq_daily_limit': 1_000_000,
     'platform_user_daily_ai_calls': 1_000_000,
+    'platform_user_daily_tokens': 10_000_000,
     'max_students_free': 10_000_000,
     'max_students_pro': 10_000_000,
     'max_students_enterprise': 10_000_000,
@@ -88,7 +89,7 @@ def update_plan(iid):
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be an object.'}), 400
     new_plan = data.get('plan')
-    if new_plan not in PLAN_LIMITS:
+    if not isinstance(new_plan, str) or new_plan not in PLAN_LIMITS:
         return jsonify({'error': f'Invalid plan. Choose from: {list(PLAN_LIMITS)}'}), 400
     if 'billing_email' in data:
         email = data['billing_email']

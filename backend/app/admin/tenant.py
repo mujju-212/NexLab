@@ -22,6 +22,7 @@ from app.models.ai_usage import AIUsageLog
 from app.models.submission import CodeAttempt
 from app.models.practice import PracticeSubmission
 from app.models.platform_content import PlatformProgress
+from app.admin.users import _dir_row, _filter_status, _bounded_int
 
 admin_tenant_bp = Blueprint('admin_tenant', __name__)
 
@@ -63,7 +64,6 @@ def institution_users(iid):
     if err:
         return err
 
-    from app.admin.users import _dir_row, _filter_status, _bounded_int
     q_txt = (request.args.get('q') or '').strip()
     role = request.args.get('role') or None
     status = (request.args.get('status') or '').strip() or None

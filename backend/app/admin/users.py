@@ -107,7 +107,13 @@ def _filter_status(query, status):
 @require_role('platform_admin')
 def create_user():
     """Create a non-platform-admin account with a one-time password."""
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    for _sf in ('email', 'full_name', 'role', 'institution_id', 'password'):
+        _sv = data.get(_sf)
+        if _sv is not None and not isinstance(_sv, str):
+            return jsonify({'error': f'{_sf} must be a string.'}), 400
     email = (data.get('email') or '').strip().lower()
     full_name = (data.get('full_name') or '').strip()
     role = (data.get('role') or '').strip()
@@ -412,8 +418,13 @@ def update_user(user_id):
     user, err = _user_or_404(user_id)
     if err:
         return err
-    data = request.get_json() or {}
-    new_name = (data.get('full_name') or '').strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    raw_name = data.get('full_name')
+    if raw_name is not None and not isinstance(raw_name, str):
+        return jsonify({'error': 'full_name must be a string.'}), 400
+    new_name = (raw_name or '').strip()
     if not new_name:
         return jsonify({'error': 'full_name is required.'}), 400
     old = user.full_name
@@ -439,15 +450,23 @@ def suspend_user(user_id):
         return jsonify({'error': 'Platform admin accounts cannot be suspended '
                                  'from this endpoint (two-admin rule).'}), 403
 
-    data = request.get_json() or {}
-    reason = (data.get('reason') or '').strip()
-    if not reason:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    raw_reason = data.get('reason')
+    if not isinstance(raw_reason, str) or not raw_reason.strip():
         return jsonify({'error': 'A suspension reason is required.'}), 400
-    until_raw = (data.get('until') or '').strip() or None
+    reason = raw_reason.strip()
+    raw_until = data.get('until')
+    if raw_until is not None and not isinstance(raw_until, str):
+        return jsonify({'error': 'Invalid `until` (ISO-8601 string expected).'}), 400
+    until_raw = (raw_until or '').strip() or None
     until = None
     if until_raw:
         try:
-            until = datetime.fromisoformat(until_raw.replace('Z', ''))
+            from datetime import timezone as _tz
+            _parsed_until = datetime.fromisoformat(until_raw.replace('Z', '+00:00'))
+            until = _parsed_until.astimezone(_tz.utc).replace(tzinfo=None) if _parsed_until.tzinfo else _parsed_until
         except ValueError:
             return jsonify({'error': 'Invalid `until` (ISO-8601 expected).'}), 400
 

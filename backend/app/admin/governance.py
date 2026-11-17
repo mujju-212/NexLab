@@ -82,7 +82,7 @@ def _audit(action, detail, target_type, target_id, severity='medium'):
         institution_id=None, actor_id=g.user_id, action=action,
         target_type=target_type, target_id=target_id, detail=detail,
         module='Platform Governance', severity=severity,
-        ip_address=request.headers.get('X-Forwarded-For', request.remote_addr or ''),
+        ip_address=request.remote_addr or '',
     ))
 
 
@@ -130,7 +130,7 @@ def create_user_change_request():
     reason = data.get('reason')
     if not isinstance(user_id, str) or not user_id:
         return jsonify({'error': 'user_id is required.'}), 400
-    if to_role not in _MANAGED_ROLES:
+    if not isinstance(to_role, str) or to_role not in _MANAGED_ROLES:
         return jsonify({'error': 'to_role must be institution_admin, instructor, or student. Platform-admin grants are excluded.'}), 400
     if not isinstance(reason, str) or not 20 <= len(reason.strip()) <= 1000:
         return jsonify({'error': 'reason must be between 20 and 1000 characters.'}), 400
@@ -250,9 +250,13 @@ def impersonate(user_id):
     if target.role == 'platform_admin':
         return jsonify({'error': 'Platform admin accounts cannot be impersonated.'}), 403
 
-    reason = ((request.get_json() or {}).get('reason') or '').strip()
-    if not reason:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    raw_reason = data.get('reason')
+    if not isinstance(raw_reason, str) or not raw_reason.strip():
         return jsonify({'error': 'An impersonation reason is required.'}), 400
+    reason = raw_reason.strip()
 
     active = ImpersonationSession.query.filter_by(
         admin_id=g.user_id, ended_at=None, revoked=False).first()
@@ -306,7 +310,12 @@ def end_impersonation():
     # admin path: end by session_id
     if claims.get('role') != 'platform_admin':
         return jsonify({'error': 'Insufficient permissions'}), 403
-    sid = (request.get_json(silent=True) or {}).get('session_id')
+    _body = request.get_json(silent=True)
+    if _body is not None and not isinstance(_body, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    sid = (_body or {}).get('session_id')
+    if sid is not None and not isinstance(sid, str):
+        return jsonify({'error': 'session_id must be a string.'}), 400
     sess = ImpersonationSession.query.get(sid) if sid else ImpersonationSession.query.filter_by(
         admin_id=g.user_id, ended_at=None, revoked=False).first()
     if not sess:
@@ -376,7 +385,14 @@ def create_export(user_id):
     user = User.query.get(user_id)
     if not user:
         return jsonify({'error': 'User not found.'}), 404
-    kind = (request.get_json() or {}).get('kind', 'gdpr')
+    raw_body = request.get_json(silent=True)
+    if raw_body is None:
+        data = {}
+    elif isinstance(raw_body, dict):
+        data = raw_body
+    else:
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    kind = data.get('kind', 'gdpr')
     if kind != 'gdpr':
         return jsonify({'error': "kind must be 'gdpr'."}), 400
 
@@ -404,13 +420,21 @@ def create_export(user_id):
         _audit('admin.user.export', f'GDPR export generated for {user.email}',
                'user', user.id, severity='medium')
     except Exception as exc:
+        _uid = user_id
+        _kind = kind
+        _actor = g.user_id
         db.session.rollback()
         from flask import current_app
-        current_app.logger.warning('[governance] GDPR export failed for %s: %s', user.email, exc)
-        job = DataExportJob.query.get(job.id) or job
-        job.status = 'failed'
-        _audit('admin.user.export', f'GDPR export FAILED for {user.email}: {exc}',
-               'user', user.id, severity='high')
+        current_app.logger.warning('[governance] GDPR export failed for %s: %s', _uid, exc)
+        job = DataExportJob(
+            user_id=_uid,
+            requested_by=_actor,
+            kind=_kind,
+            status='failed',
+        )
+        db.session.add(job)
+        _audit('admin.user.export', f'GDPR export FAILED for user {_uid}: {exc}',
+               'user', _uid, severity='high')
     db.session.commit()
     return jsonify({'job': job.to_dict()}), 201
 
@@ -454,13 +478,20 @@ def download_export(job_id):
 def jobs_monitor():
     from app.jobs import scheduler
     from sqlalchemy import text
+    from datetime import timezone
+    def _iso_utc(dt):
+        if not dt:
+            return None
+        if dt.tzinfo is not None:
+            return dt.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z')
+        return dt.isoformat() + 'Z'
     jobs = []
     try:
         for j in scheduler.get_jobs():
             jobs.append({
                 'id': j.id,
                 'trigger': str(j.trigger),
-                'next_run': j.next_run_time.isoformat() + 'Z' if getattr(j, 'next_run_time', None) else None,
+                'next_run': _iso_utc(getattr(j, 'next_run_time', None)),
             })
     except Exception as exc:
         from flask import current_app
@@ -475,7 +506,7 @@ def jobs_monitor():
         'metric_snapshots': [{
             'metric': r[0],
             'last_day': r[1].isoformat() if r[1] else None,
-            'last_computed': r[2].isoformat() + 'Z' if r[2] else None,
+            'last_computed': _iso_utc(r[2]),
         } for r in snap],
     }), 200
 
@@ -499,14 +530,21 @@ def audit_csv():
     w = csv.writer(buf)
     w.writerow(['id', 'created_at', 'actor', 'action', 'severity', 'module',
                 'institution_id', 'target_type', 'target_id', 'detail', 'ip'])
+    def _csv_safe(v):
+        if isinstance(v, str) and v and v[0] in ('=', '+', '-', '@', '\t', '\r'):
+            return "'" + v
+        return v
+
     for l in logs:
-        w.writerow([l.id,
-                    l.created_at.isoformat() if l.created_at else '',
-                    l.actor.full_name if l.actor else l.actor_id,
-                    l.action, l.severity, l.module or '',
-                    l.institution_id or 'platform', l.target_type or '', l.target_id or '',
-                    (l.detail or '').replace('\n', ' '),
-                    l.ip_address or ''])
+        w.writerow([_csv_safe(c) for c in [
+            l.id,
+            l.created_at.isoformat() if l.created_at else '',
+            l.actor.full_name if l.actor else l.actor_id,
+            l.action, l.severity, l.module or '',
+            l.institution_id or 'platform', l.target_type or '', l.target_id or '',
+            (l.detail or '').replace('\n', ' '),
+            l.ip_address or '',
+        ]])
     _audit('admin.audit.export', f'Audit CSV export: {len(logs)} rows ({days}d)',
            'system', 'audit_logs', severity='medium')
     db.session.commit()
