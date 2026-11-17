@@ -54,6 +54,20 @@ def create_app(config_name=None):
         except Exception:
             pass
 
+    try:
+        proxy_hops = int(os.environ.get('TRUST_PROXY_COUNT', '0') or '0')
+    except (TypeError, ValueError):
+        proxy_hops = 0
+    if proxy_hops > 0:
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        app.wsgi_app = ProxyFix(
+            app.wsgi_app,
+            x_for=proxy_hops,
+            x_proto=proxy_hops,
+            x_host=proxy_hops,
+            x_prefix=proxy_hops,
+        )
+
     migrate.init_app(app, db)
     jwt.init_app(app)
     if config_name == 'production' and not app.testing:
@@ -87,13 +101,23 @@ def create_app(config_name=None):
             g.request_id = uuid.uuid4().hex
         g.req_start_ns = time.perf_counter_ns()
 
+    @app.before_request
+    def enforce_json_object_body():
+        if request.method in ('POST', 'PUT', 'PATCH', 'DELETE') and request.is_json:
+            raw = request.get_data(cache=True)
+            if raw and raw.strip():
+                parsed = request.get_json(silent=True)
+                if not isinstance(parsed, dict):
+                    from flask import jsonify
+                    return jsonify({'error': 'Request body must be a JSON object.'}), 400
+
     @app.after_request
     def add_cors_headers(response):
         origin = request.headers.get('Origin')
         if origin and origin in allowed_origins:
             response.headers['Access-Control-Allow-Origin'] = origin
             response.headers['Access-Control-Allow-Credentials'] = 'true'
-            response.headers['Vary'] = 'Origin'
+            response.vary.add('Origin')
             response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, X-Requested-With, Accept, X-Request-ID'
             response.headers['Access-Control-Expose-Headers'] = 'X-Request-ID'
             response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, OPTIONS, PATCH'
@@ -113,10 +137,24 @@ def create_app(config_name=None):
             'Permissions-Policy',
             'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()'
         )
+        if (
+            not request.path.startswith('/api/instructor/simulations/')
+            and not request.path.startswith('/lab_records/')
+            and not request.path.startswith('/api/uploads/')
+        ):
+            response.headers.setdefault(
+                'Content-Security-Policy',
+                "default-src 'none'; frame-ancestors 'none'",
+            )
+        else:
+            response.headers.setdefault(
+                'Content-Security-Policy',
+                "default-src 'self' 'unsafe-inline' blob: data:; frame-ancestors 'self'",
+            )
         if request.path.startswith('/api/auth/'):
             response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
             response.headers['Pragma'] = 'no-cache'
-        is_https = request.is_secure or request.headers.get('X-Forwarded-Proto', '').split(',')[0].strip() == 'https'
+        is_https = bool(request.is_secure)
         if not app.debug and not app.testing and config_name == 'production' and is_https:
             response.headers.setdefault('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
 
@@ -344,7 +382,7 @@ def create_app(config_name=None):
             'version': '1.0.0',
             'health_check': '/health',
             'api_base': '/api',
-            'frontend_url': 'http://localhost:3000'
+            'frontend_url': app.config.get('FRONTEND_URL', 'http://localhost:3000')
         }, 200
 
     @app.route('/health')
@@ -395,10 +433,8 @@ def create_app(config_name=None):
     # ── Local lab record PDF serving (dev mode — no Cloudinary) ──────────
     @app.route('/lab_records/<path:filename>')
     def serve_lab_record(filename):
-        from flask import send_from_directory, abort
+        from flask import send_from_directory
         lab_dir = _os.path.join(_os.path.dirname(_os.path.dirname(__file__)), 'lab_records')
-        if not _os.path.exists(_os.path.join(lab_dir, filename)):
-            abort(404)
         return send_from_directory(lab_dir, filename, mimetype='application/pdf')
 
     # ── JWT error callbacks (return 401 instead of 422 so client intercepts auth errors) ──

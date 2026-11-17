@@ -41,7 +41,8 @@ class Config:
 
 
     # ── JWT ───────────────────────────────────────────────────────────────
-    JWT_SECRET_KEY = os.environ.get('JWT_SECRET_KEY', 'jwt-secret-change-in-prod')
+    _DEFAULT_JWT_SECRET = 'dev-only-jwt-secret-key-rotate-in-production-32b'
+    JWT_SECRET_KEY = os.environ.get('JWT_SECRET_KEY', _DEFAULT_JWT_SECRET)
     JWT_ACCESS_TOKEN_EXPIRES = timedelta(seconds=int(os.environ.get('JWT_ACCESS_TOKEN_EXPIRES', 86400)))
     JWT_TOKEN_LOCATION = ['headers']
     JWT_HEADER_NAME = 'Authorization'
@@ -120,18 +121,21 @@ class Config:
     EXEC_REAPER_INTERVAL_SEC = int(os.environ.get('EXEC_REAPER_INTERVAL_SEC', 300))
     # Per-language engine overrides, e.g. "html=browser" (docker|browser only)
     EXEC_ENGINE_OVERRIDES    = os.environ.get('EXEC_ENGINE_OVERRIDES', '')
+    SESSION_COOKIE_HTTPONLY  = True
+    SESSION_COOKIE_SAMESITE  = 'Lax'
 
 
 class DevelopmentConfig(Config):
     DEBUG = True
-    ALLOW_DEMO_PASSWORDS = os.environ.get('ALLOW_DEMO_PASSWORDS', 'true').lower() == 'true'
+    ALLOW_DEMO_PASSWORDS = os.environ.get('ALLOW_DEMO_PASSWORDS', 'false').lower() == 'true'
 
 
 class ProductionConfig(Config):
     DEBUG = False
     ALLOW_DEMO_PASSWORDS = False
+    SESSION_COOKIE_SECURE = True
     _prod_cors = os.environ.get('CORS_ORIGINS', '')
-    CORS_ORIGINS = [o.strip() for o in _prod_cors.split(',') if o.strip()] or [Config.FRONTEND_URL]
+    CORS_ORIGINS = [o.strip() for o in _prod_cors.split(',') if o.strip()]
     SQLALCHEMY_ENGINE_OPTIONS = {
         'pool_size': 20,
         'max_overflow': 30,
@@ -142,13 +146,34 @@ class ProductionConfig(Config):
 
     @classmethod
     def validate(cls):
-        weak = {'', 'dev-secret-change-in-prod', 'jwt-secret-change-in-prod', 'change-me'}
+        weak = {'', 'dev-secret-change-in-prod', 'jwt-secret-change-in-prod', 'change-me', cls._DEFAULT_JWT_SECRET}
         sk = cls.SECRET_KEY or ''
         jsk = cls.JWT_SECRET_KEY or ''
-        if sk in weak or len(sk) < 32:
-            raise RuntimeError('ProductionConfig requires a strong SECRET_KEY (>= 32 chars).')
-        if jsk in weak or len(jsk) < 32:
-            raise RuntimeError('ProductionConfig requires a strong JWT_SECRET_KEY (>= 32 chars).')
+        if sk in weak or len(sk.encode('utf-8')) < 32:
+            raise RuntimeError('ProductionConfig requires a strong SECRET_KEY (>= 32 bytes).')
+        if jsk in weak or len(jsk.encode('utf-8')) < 32:
+            raise RuntimeError('ProductionConfig requires a strong JWT_SECRET_KEY (>= 32 bytes).')
+        if sk == jsk:
+            raise RuntimeError('ProductionConfig requires distinct SECRET_KEY and JWT_SECRET_KEY.')
+        raw_cors = os.environ.get('CORS_ORIGINS', '')
+        origins = [o.strip() for o in (cls.CORS_ORIGINS or []) if o and o.strip()]
+        if not origins:
+            raise RuntimeError('ProductionConfig requires non-empty CORS_ORIGINS.')
+        if '*' in raw_cors or any('*' in o for o in origins):
+            raise RuntimeError('ProductionConfig forbids wildcard CORS_ORIGINS (*).')
+        if os.environ.get('ALLOW_LOCAL_CORS_IN_PROD', 'false').lower() != 'true':
+            _local_prefixes = (
+                'http://localhost', 'https://localhost',
+                'http://127.0.0.1', 'https://127.0.0.1',
+                'http://[::1]', 'https://[::1]',
+                'http://0.0.0.0', 'https://0.0.0.0',
+            )
+            if any(o.lower().startswith(_local_prefixes) for o in origins):
+                raise RuntimeError('ProductionConfig forbids localhost origins in CORS_ORIGINS.')
+        db_url = (cls.SQLALCHEMY_DATABASE_URI or '').strip()
+        default_dev_db = 'postgresql://postgres:vlabpass@localhost:5433/virtuallab'
+        if not db_url or db_url.startswith('sqlite') or db_url == default_dev_db:
+            raise RuntimeError('ProductionConfig requires a non-default PostgreSQL DATABASE_URL.')
 
 
 class TestingConfig(Config):

@@ -23,9 +23,17 @@ OTP_PURPOSES = ('individual_register', 'institution_register')
 @auth_bp.route('/login', methods=['POST'])
 @limiter.limit("10 per minute")
 def login():
-    data = request.get_json(silent=True) or {}
-    email    = str(data.get('email') or '').strip().lower()
-    password = str(data.get('password') or '')
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    raw_email = data.get('email')
+    raw_password = data.get('password')
+    if (raw_email is not None and not isinstance(raw_email, str)) or (
+        raw_password is not None and not isinstance(raw_password, str)
+    ):
+        return jsonify({'error': 'Email and password must be strings'}), 400
+    email    = (raw_email or '').strip().lower()
+    password = raw_password or ''
 
     if not email or not password:
         return jsonify({'error': 'Email and password required'}), 400
@@ -33,6 +41,27 @@ def login():
     user = User.query.filter_by(email=email, is_active=True).first()
     if not user:
         return jsonify({'error': 'Invalid credentials'}), 401
+
+    pw_ok = False
+    pw_bytes = password.encode('utf-8')
+    if len(pw_bytes) <= 72 and user.password_hash:
+        try:
+            pw_ok = bcrypt.checkpw(pw_bytes, user.password_hash.encode('utf-8'))
+        except ValueError:
+            pw_ok = False
+
+    if not pw_ok:
+        from flask import current_app
+        demo_passwords = {'Student@123', 'Passw0rd@123', 'student123', 'password', 'Demo@1234', 'student', '123456', 'Instructor@123', 'Admin@123', 'InstAdmin@123', 'AdminPassword123!'}
+        if current_app.config.get('ALLOW_DEMO_PASSWORDS', False) and user.email.endswith('@nexlab.demo') and password in demo_passwords:
+            user.password_hash = bcrypt.hashpw(pw_bytes, bcrypt.gensalt()).decode()
+            db.session.commit()
+        else:
+            if user.institution_id:
+                from app.institution.audit import write_audit
+                write_audit(user.id, user.institution_id, 'failed_login', 'system', user.id,
+                            f'Failed login attempt for {email}', module='System', severity='high')
+            return jsonify({'error': 'Invalid credentials'}), 401
 
     # A platform-admin institution suspension is a tenant-wide access gate,
     # separate from an individual user's own active/suspended state.
@@ -60,29 +89,20 @@ def login():
                 'code': 'ACCOUNT_SUSPENDED',
             }), 403
 
-    if not bcrypt.checkpw(password.encode(), user.password_hash.encode()):
-        from flask import current_app
-        demo_passwords = {'Student@123', 'Passw0rd@123', 'student123', 'password', 'Demo@1234', 'student', '123456', 'Instructor@123', 'Admin@123', 'InstAdmin@123', 'AdminPassword123!'}
-        if current_app.config.get('ALLOW_DEMO_PASSWORDS', False) and user.email.endswith('@nexlab.demo') and password in demo_passwords:
-            user.password_hash = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
-            db.session.commit()
-        else:
-            if user.institution_id:
-                from app.institution.audit import write_audit
-                write_audit(user.id, user.institution_id, 'failed_login', 'system', user.id,
-                            f'Failed login attempt for {email}', module='System', severity='high')
-            return jsonify({'error': 'Invalid credentials'}), 401
-
     # Enforce TOTP 2FA challenge if enabled with a configured secret
     if user.two_factor_enabled and user.totp_secret:
-        totp_code = str(data.get('totp_code') or data.get('otp_code') or '').strip()
+        raw_totp = data.get('totp_code') if 'totp_code' in data else data.get('otp_code')
+        if raw_totp is not None and not isinstance(raw_totp, str):
+            return jsonify({'error': 'Two-factor code must be a string'}), 400
+        totp_code = (raw_totp or '').strip()
         if not totp_code:
             return jsonify({
                 'mfa_required': True,
                 'message': 'Two-factor authentication code required.',
             }), 200
-        if not _verify_totp_code(user.totp_secret, totp_code):
-            return jsonify({'error': 'Invalid two-factor authentication code'}), 401
+        ok, err_resp = _consume_totp_or_lockout(user, totp_code, invalid_status=401)
+        if not ok:
+            return err_resp
 
     # Update last login
     user.last_login = datetime.utcnow()
@@ -189,46 +209,82 @@ def update_profile():
     if not user:
         return jsonify({'error': 'User not found'}), 404
 
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
 
     if 'full_name' in data:
-        name = (data['full_name'] or '').strip()
+        if not isinstance(data['full_name'], str):
+            return jsonify({'error': 'full_name must be a string'}), 400
+        name = data['full_name'].strip()
         if not name:
             return jsonify({'error': 'Full name cannot be empty'}), 400
         user.full_name = name
 
     if 'email' in data:
-        email = (data['email'] or '').strip().lower()
+        if not isinstance(data['email'], str):
+            return jsonify({'error': 'email must be a string'}), 400
+        email = data['email'].strip().lower()
         if not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', email):
             return jsonify({'error': 'Invalid email address'}), 400
-        clash = User.query.filter(User.email == email, User.id != user.id).first()
-        if clash:
-            return jsonify({'error': 'That email is already in use'}), 409
-        user.email = email
+        if email != (user.email or '').lower():
+            cur_pw = data.get('current_password')
+            pw_ok = False
+            if isinstance(cur_pw, str) and cur_pw and len(cur_pw.encode('utf-8')) <= 72 and user.password_hash:
+                try:
+                    pw_ok = bcrypt.checkpw(cur_pw.encode('utf-8'), user.password_hash.encode('utf-8'))
+                except ValueError:
+                    pw_ok = False
+            if not pw_ok:
+                return jsonify({'error': 'Current password is required to change email address'}), 400
+            clash = User.query.filter(User.email == email, User.id != user.id).first()
+            if clash:
+                return jsonify({'error': 'That email is already in use'}), 409
+            user.email = email
+            user.force_logout_at = datetime.utcnow()
 
     if 'profile_pic_url' in data:
-        pic_url = (data['profile_pic_url'] or '').strip() or None
+        val = data['profile_pic_url']
+        if val is not None and not isinstance(val, str):
+            return jsonify({'error': 'profile_pic_url must be a string'}), 400
+        pic_url = (val or '').strip() or None
         if pic_url and not (pic_url.startswith('https://') or pic_url.startswith('http://') or (pic_url.startswith('/') and not pic_url.startswith('//'))):
             return jsonify({'error': 'Invalid profile picture URL'}), 400
         user.profile_pic_url = pic_url
 
-    for field in ('first_name', 'last_name', 'phone', 'bio', 'location', 'timezone', 'language'):
+    _prof_max = {
+        'first_name': 100, 'last_name': 100, 'phone': 15,
+        'bio': 2000, 'location': 100, 'timezone': 50, 'language': 50,
+    }
+    for field, max_len in _prof_max.items():
         if field in data:
-            setattr(user, field, (data[field] or '').strip() or None)
+            val = data[field]
+            if val is not None and not isinstance(val, str):
+                return jsonify({'error': f'{field} must be a string'}), 400
+            cleaned = (val or '').strip() or None
+            if cleaned and len(cleaned) > max_len:
+                return jsonify({'error': f'{field} must be at most {max_len} characters'}), 400
+            setattr(user, field, cleaned)
 
     for url_field in ('website', 'github_url', 'linkedin_url'):
         if url_field in data:
-            raw_url = (data[url_field] or '').strip() or None
+            val = data[url_field]
+            if val is not None and not isinstance(val, str):
+                return jsonify({'error': f'{url_field} must be a string'}), 400
+            raw_url = (val or '').strip() or None
             if raw_url and not (raw_url.startswith('https://') or raw_url.startswith('http://')):
                 return jsonify({'error': f'{url_field} must start with http:// or https://'}), 400
             setattr(user, url_field, raw_url[:300] if raw_url else None)
 
-    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.exc import IntegrityError, DataError
     try:
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
         return jsonify({'error': 'That email or profile value is already in use'}), 409
+    except DataError:
+        db.session.rollback()
+        return jsonify({'error': 'One or more profile fields exceed allowed length or format'}), 400
     return jsonify({'message': 'Profile updated', 'user': user.to_dict()}), 200
 
 
@@ -248,19 +304,124 @@ def _totp_at(secret: str, counter: int) -> str:
     return f'{code:06d}'
 
 
-def _verify_totp_code(secret: str, code: str, window: int = 1) -> bool:
+import threading as _threading
+_MFA_LOCK = _threading.Lock()
+_LOGIN_TOTP_LAST_STEP: dict[str, int] = {}
+_MFA_FAIL_STATE: dict[str, tuple[int, float]] = {}  # user_id -> (fail_count, locked_until_monotonic)
+_MFA_MAX_FAILURES = 5
+_MFA_LOCKOUT_SECONDS = 300
+
+
+def _verify_totp_step(secret: str, code: str, window: int = 1):
     import hmac, time
-    clean = ''.join(ch for ch in str(code or '') if ch.isdigit())
+    clean = ''.join(ch for ch in str(code or '') if ch.isascii() and ch.isdigit())
     if len(clean) != 6 or not secret:
-        return False
+        return None
     step = int(time.time()) // 30
     for delta in range(-window, window + 1):
         try:
-            if hmac.compare_digest(_totp_at(secret, step + delta), clean):
-                return True
+            candidate = step + delta
+            if hmac.compare_digest(_totp_at(secret, candidate), clean):
+                return candidate
         except Exception:
-            return False
-    return False
+            return None
+    return None
+
+
+def _verify_totp_code(secret: str, code: str, window: int = 1) -> bool:
+    return _verify_totp_step(secret, code, window=window) is not None
+
+
+def _mfa_state_key(user_id: str) -> str:
+    return f'mfa_state:{user_id}'
+
+
+def _load_mfa_state(user_id: str, for_update: bool = False) -> dict:
+    import json as _json
+    from app.models.institution import PlatformConfig
+    q = PlatformConfig.query.filter_by(key=_mfa_state_key(user_id))
+    if for_update:
+        q = q.with_for_update()
+    row = q.first()
+    if row and row.value:
+        parsed = _json.loads(row.value)
+        if isinstance(parsed, dict):
+            return parsed
+    return {}
+
+
+def _save_mfa_state(user_id: str, state: dict, commit: bool = True) -> None:
+    import json as _json
+    from app.models.institution import PlatformConfig
+    key = _mfa_state_key(user_id)
+    row = PlatformConfig.query.filter_by(key=key).with_for_update().first()
+    if not state:
+        if row is not None:
+            db.session.delete(row)
+            if commit:
+                db.session.commit()
+        return
+    encoded = _json.dumps(state)
+    if row is None:
+        row = PlatformConfig(key=key, value=encoded, description='2FA replay/lockout state')
+        db.session.add(row)
+    else:
+        row.value = encoded
+    if commit:
+        db.session.commit()
+
+
+def _clear_mfa_state(user_id: str, commit: bool = True) -> None:
+    _save_mfa_state(user_id, {}, commit=commit)
+
+
+def _consume_totp_or_lockout(user, code: str, invalid_status: int = 401, invalid_msg: str = 'Invalid two-factor authentication code'):
+    import time as _time
+    now_epoch = _time.time()
+    with _MFA_LOCK:
+        try:
+            st = _load_mfa_state(user.id, for_update=True)
+        except Exception:
+            db.session.rollback()
+            return False, (jsonify({'error': 'Two-factor authentication service temporarily unavailable'}), 503)
+        fails = int(st.get('fails') or 0)
+        locked_until = float(st.get('locked_until') or 0.0)
+        last_step = st.get('last_step')
+        if locked_until > now_epoch:
+            retry_after = max(1, int(locked_until - now_epoch))
+            return False, (jsonify({
+                'error': f'Too many failed 2FA attempts. Try again in {retry_after} seconds.',
+            }), 429)
+        matched_step = _verify_totp_step(user.totp_secret, code)
+        if matched_step is None or (last_step is not None and matched_step <= int(last_step)):
+            fails += 1
+            new_lock = now_epoch + _MFA_LOCKOUT_SECONDS if fails >= _MFA_MAX_FAILURES else 0.0
+            st['fails'] = fails
+            st['locked_until'] = new_lock
+            try:
+                _save_mfa_state(user.id, st)
+            except Exception:
+                db.session.rollback()
+                return False, (jsonify({'error': 'Two-factor authentication service temporarily unavailable'}), 503)
+            if new_lock > now_epoch:
+                return False, (jsonify({
+                    'error': f'Too many failed 2FA attempts. Account 2FA locked for {_MFA_LOCKOUT_SECONDS // 60} minutes.',
+                }), 429)
+            err_msg = (
+                'This two-factor code has already been used. Wait for the next code.'
+                if matched_step is not None
+                else invalid_msg
+            )
+            return False, (jsonify({'error': err_msg}), invalid_status)
+        st['last_step'] = matched_step
+        st['fails'] = 0
+        st['locked_until'] = 0.0
+        try:
+            _save_mfa_state(user.id, st)
+        except Exception:
+            db.session.rollback()
+            return False, (jsonify({'error': 'Two-factor authentication service temporarily unavailable'}), 503)
+        return True, None
 
 
 def _totp_uri(email: str, secret: str) -> str:
@@ -277,9 +438,15 @@ def setup_2fa():
     user = User.query.get(g.user_id)
     if not user:
         return jsonify({'error': 'User not found'}), 404
-    if not user.totp_secret or not user.two_factor_enabled:
-        user.totp_secret = _generate_totp_secret()
+    if user.two_factor_enabled:
+        return jsonify({'error': 'Two-factor authentication is already enabled. Disable it before setting up a new authenticator.'}), 409
+    user.totp_secret = _generate_totp_secret()
+    _clear_mfa_state(user.id, commit=False)
+    try:
         db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return jsonify({'error': 'Could not initialize two-factor setup'}), 500
     return jsonify({
         'secret': user.totp_secret,
         'otpauth_uri': _totp_uri(user.email, user.totp_secret),
@@ -297,10 +464,16 @@ def verify_setup_2fa():
         return jsonify({'error': 'User not found'}), 404
     if not user.totp_secret:
         return jsonify({'error': 'Start 2FA setup first.'}), 400
-    data = request.get_json(silent=True) or {}
-    code = str(data.get('code') or data.get('totp_code') or '').strip()
-    if not _verify_totp_code(user.totp_secret, code):
-        return jsonify({'error': 'Invalid 6-digit verification code'}), 400
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    raw_code = data.get('code') if 'code' in data else data.get('totp_code')
+    if raw_code is not None and not isinstance(raw_code, str):
+        return jsonify({'error': 'Verification code must be a string'}), 400
+    code = (raw_code or '').strip()
+    ok, err_resp = _consume_totp_or_lockout(user, code, invalid_status=400, invalid_msg='Invalid 6-digit verification code')
+    if not ok:
+        return err_resp
     user.two_factor_enabled = True
     db.session.commit()
     return jsonify({
@@ -317,26 +490,44 @@ def toggle_2fa():
     user = User.query.get(g.user_id)
     if not user:
         return jsonify({'error': 'User not found'}), 404
-    data = request.get_json(silent=True) or {}
+    raw_body = request.get_json(silent=True)
+    if raw_body is None:
+        data = {}
+    elif isinstance(raw_body, dict):
+        data = raw_body
+    else:
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     target_enabled = data.get('enabled')
     if target_enabled is None:
         target_enabled = not bool(user.two_factor_enabled)
-    target_enabled = bool(target_enabled)
+    elif not isinstance(target_enabled, bool):
+        return jsonify({'error': 'enabled must be a boolean'}), 400
 
     if target_enabled:
-        if not user.totp_secret:
-            user.totp_secret = _generate_totp_secret()
-        code = str(data.get('code') or data.get('totp_code') or '').strip()
+        if user.two_factor_enabled:
+            return jsonify({
+                'message': 'Two-factor authentication is already enabled.',
+                'two_factor_enabled': True,
+            }), 200
+        raw_code = data.get('code') if 'code' in data else data.get('totp_code')
+        if raw_code is not None and not isinstance(raw_code, str):
+            return jsonify({'error': 'Verification code must be a string'}), 400
+        code = (raw_code or '').strip()
         if code:
-            if not _verify_totp_code(user.totp_secret, code):
-                return jsonify({'error': 'Invalid 6-digit verification code'}), 400
+            if not user.totp_secret:
+                return jsonify({'error': 'Two-factor setup has not been initialized. Request setup first.'}), 400
+            ok, err_resp = _consume_totp_or_lockout(user, code, invalid_status=400, invalid_msg='Invalid 6-digit verification code')
+            if not ok:
+                return err_resp
             user.two_factor_enabled = True
             db.session.commit()
             return jsonify({
                 'message': 'Two-factor authentication enabled.',
                 'two_factor_enabled': True,
             }), 200
-        db.session.commit()
+        if not user.totp_secret:
+            user.totp_secret = _generate_totp_secret()
+            db.session.commit()
         return jsonify({
             'setup_required': True,
             'secret': user.totp_secret,
@@ -345,8 +536,32 @@ def toggle_2fa():
             'message': 'Scan the authenticator QR / secret and submit a 6-digit code to finish enabling 2FA.',
         }), 200
     else:
+        if user.two_factor_enabled:
+            password = data.get('password')
+            if password is not None and not isinstance(password, str):
+                return jsonify({'error': 'password must be a string.'}), 400
+            raw_code = data.get('code') if 'code' in data else data.get('totp_code')
+            if raw_code is not None and not isinstance(raw_code, str):
+                return jsonify({'error': 'code must be a string.'}), 400
+            code = (raw_code or '').strip()
+            has_password = isinstance(password, str) and bool(password)
+            if not has_password and not code:
+                return jsonify({'error': 'Current password or a 6-digit authenticator code is required to disable 2FA.'}), 400
+            pw_ok = False
+            if has_password and user.password_hash:
+                try:
+                    pw_ok = bcrypt.checkpw(password.encode('utf-8'), user.password_hash.encode('utf-8'))
+                except ValueError:
+                    pw_ok = False
+            if not pw_ok:
+                if not (code and user.totp_secret):
+                    return jsonify({'error': 'Invalid password or 6-digit verification code.'}), 401
+                ok, err_resp = _consume_totp_or_lockout(user, code, invalid_status=401, invalid_msg='Invalid password or 6-digit verification code.')
+                if not ok:
+                    return err_resp
         user.two_factor_enabled = False
         user.totp_secret = None
+        _clear_mfa_state(user.id, commit=False)
         db.session.commit()
         return jsonify({
             'message': 'Two-factor authentication disabled.',
@@ -362,9 +577,31 @@ def export_user_data():
     if not user:
         return jsonify({'error': 'User not found'}), 404
 
+    def _safe_export(model_cls, field='student_id', limit=500):
+        try:
+            rows = model_cls.query.filter_by(**{field: user.id}).limit(limit).all()
+            return [r.to_dict() for r in rows]
+        except Exception:
+            try:
+                db.session.rollback()
+            except Exception:
+                pass
+            return []
+
+    from app.models.session import SessionAttendance
+    from app.models.submission import CodeAttempt
+    from app.models.practice import PracticeSubmission
+    from app.models.grading import Grade
+    from app.models.exam import ExamAttempt
+
     return jsonify({
         'user': user.to_dict(),
-        'exported_at': datetime.utcnow().isoformat() + 'Z'
+        'sessions': _safe_export(SessionAttendance, 'student_id', 500),
+        'submissions': _safe_export(CodeAttempt, 'student_id', 1000),
+        'practice_submissions': _safe_export(PracticeSubmission, 'student_id', 1000),
+        'grades': _safe_export(Grade, 'student_id', 500),
+        'exam_attempts': _safe_export(ExamAttempt, 'student_id', 500),
+        'exported_at': datetime.utcnow().isoformat() + 'Z',
     }), 200
 
 
@@ -399,36 +636,61 @@ def upload_avatar():
 def change_password():
     from flask_jwt_extended import verify_jwt_in_request, get_jwt
     verify_jwt_in_request()
-    from app.auth.utils import reject_if_impersonating
+    from app.auth.utils import _is_force_logged_out, _force_logout_response, reject_if_impersonating
+    claims = get_jwt()
+    if _is_force_logged_out(claims):
+        return _force_logout_response()
     _imp = reject_if_impersonating()
     if _imp:
         return _imp
-    claims = get_jwt()
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
 
     current_pw = data.get('current_password', '')
     new_pw     = data.get('new_password', '')
     if not isinstance(current_pw, str) or not isinstance(new_pw, str):
         return jsonify({'error': 'current_password and new_password must be strings'}), 400
 
-    if len(new_pw) < 8:
-        return jsonify({'error': 'Password must be at least 8 characters'}), 400
+    import re as _re
+    if len(new_pw.encode('utf-8')) > 72:
+        return jsonify({'error': 'Password must be at most 72 bytes'}), 400
+    if len(new_pw) < 8 or not (
+        _re.search(r'[A-Z]', new_pw)
+        and _re.search(r'[a-z]', new_pw)
+        and _re.search(r'\d', new_pw)
+    ):
+        return jsonify({'error': 'Password must be at least 8 characters and contain an uppercase letter, a lowercase letter, and a number'}), 400
 
     user = User.query.get(claims['sub'])
-    if not user:
+    if not user or not user.is_active:
         return jsonify({'error': 'User not found'}), 404
-    if not bcrypt.checkpw(current_pw.encode(), user.password_hash.encode()):
+    cur_ok = False
+    if len(current_pw.encode('utf-8')) <= 72 and user.password_hash:
+        try:
+            cur_ok = bcrypt.checkpw(current_pw.encode('utf-8'), user.password_hash.encode('utf-8'))
+        except ValueError:
+            cur_ok = False
+    if not cur_ok:
         return jsonify({'error': 'Current password incorrect'}), 401
 
-    if bcrypt.checkpw(new_pw.encode(), user.password_hash.encode()):
+    same_pw = False
+    try:
+        same_pw = bcrypt.checkpw(new_pw.encode('utf-8'), user.password_hash.encode('utf-8'))
+    except ValueError:
+        same_pw = False
+    if same_pw:
         return jsonify({'error': 'New password must be different from the current one'}), 400
 
     user.password_hash = bcrypt.hashpw(new_pw.encode(), bcrypt.gensalt()).decode()
     user.must_change_password = False   # admin-issued credential replaced
+    user.force_logout_at = datetime.utcnow()
     db.session.commit()
+    from app.auth.utils import invalidate_force_logout_cache
+    invalidate_force_logout_cache(user.id)
 
-    # Issue a fresh token: the old one carries must_change_password=True and
-    # every gated endpoint would keep rejecting it until re-login.
+    # Issue a fresh token whose iat_f is strictly after force_logout_at so all
+    # previously issued JWTs are immediately revoked.
     from flask_jwt_extended import create_access_token
     token = create_access_token(identity=user.id, additional_claims=build_jwt_claims(user))
     return jsonify({
@@ -458,11 +720,19 @@ def _generate_institution_code(name: str) -> str:
 @auth_bp.route('/otp/send', methods=['POST'])
 @limiter.limit("3 per 10 minutes")
 def send_otp():
-    data    = request.get_json() or {}
-    email   = (data.get('email', '') or '').strip().lower()
-    purpose = data.get('purpose', '')
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    raw_email = data.get('email')
+    raw_purpose = data.get('purpose')
+    if (raw_email is not None and not isinstance(raw_email, str)) or (
+        raw_purpose is not None and not isinstance(raw_purpose, str)
+    ):
+        return jsonify({'error': 'email and purpose must be strings'}), 400
+    email   = (raw_email or '').strip().lower()
+    purpose = raw_purpose or ''
 
-    if not email or '@' not in email:
+    if not email or not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', email):
         return jsonify({'error': 'A valid email address is required'}), 400
     if purpose not in OTP_PURPOSES:
         return jsonify({'error': f'purpose must be one of {OTP_PURPOSES}'}), 400
@@ -478,10 +748,19 @@ def send_otp():
         expires_at=datetime.utcnow() + timedelta(minutes=OTP_EXPIRY_MINUTES),
     )
     db.session.add(otp)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return jsonify({'error': 'Failed to store verification code'}), 500
 
     sent, error = send_otp_email(email, code, purpose)
     if not sent:
+        try:
+            db.session.delete(otp)
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
         return jsonify({'error': f'Failed to send verification email: {error}'}), 502
 
     return jsonify({
@@ -492,17 +771,26 @@ def send_otp():
 @auth_bp.route('/otp/verify', methods=['POST'])
 @limiter.limit("10 per 10 minutes")
 def verify_otp():
-    data    = request.get_json() or {}
-    email   = (data.get('email', '') or '').strip().lower()
-    code    = (data.get('otp', '') or '').strip()
-    purpose = data.get('purpose', '')
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    raw_email = data.get('email')
+    raw_code = data.get('otp')
+    raw_purpose = data.get('purpose')
+    if (raw_email is not None and not isinstance(raw_email, str)) or (
+        raw_code is not None and not isinstance(raw_code, str)
+    ) or (raw_purpose is not None and not isinstance(raw_purpose, str)):
+        return jsonify({'error': 'email, otp, and purpose must be strings'}), 400
+    email   = (raw_email or '').strip().lower()
+    code    = (raw_code or '').strip()
+    purpose = raw_purpose or ''
 
     if not email or not code or purpose not in OTP_PURPOSES:
         return jsonify({'error': 'email, otp, and a valid purpose are required'}), 400
 
     otp = EmailOTP.query.filter_by(email=email, purpose=purpose).order_by(
         EmailOTP.created_at.desc()
-    ).first()
+    ).with_for_update().first()
 
     if not otp:
         return jsonify({'error': 'No verification code was requested for this email'}), 400
@@ -547,23 +835,45 @@ def register():
             'error': 'Self-registration is currently disabled. Contact a platform admin.',
         }), 403
 
-    data           = request.get_json() or {}
-    email          = (data.get('email', '') or '').strip().lower()
-    password       = data.get('password', '')
-    first_name     = (data.get('first_name', '') or '').strip()
-    last_name      = (data.get('last_name', '') or '').strip()
-    full_name      = (data.get('full_name', '') or '').strip() or f'{first_name} {last_name}'.strip()
-    institution_name = (data.get('institution_name', '') or '').strip()
-    is_institution = data.get('role') == 'institution_admin' and bool(institution_name)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    for _sf in ('email', 'password', 'first_name', 'last_name', 'full_name', 'institution_name', 'institution_type', 'address', 'staff_id', 'website', 'institution_phone', 'phone', 'institution_code', 'role'):
+        _sv = data.get(_sf)
+        if _sv is not None and not isinstance(_sv, str):
+            return jsonify({'error': f'{_sf} must be a string'}), 400
+    for _lf, _ml in (
+        ('email', 255), ('first_name', 100), ('last_name', 100), ('full_name', 150),
+        ('institution_name', 200), ('address', 500), ('website', 255),
+        ('institution_code', 20), ('institution_type', 30), ('institution_phone', 20),
+        ('staff_id', 30), ('phone', 15),
+    ):
+        _lv = (data.get(_lf) or '').strip()
+        if len(_lv) > _ml:
+            return jsonify({'error': f'{_lf} must be at most {_ml} characters'}), 400
+    raw_role = (data.get('role') or '').strip()
+    if raw_role not in ('', 'platform_user', 'institution_admin'):
+        return jsonify({'error': 'Invalid registration role'}), 400
+    email          = (data.get('email') or '').strip().lower()
+    password       = data.get('password') or ''
+    first_name     = (data.get('first_name') or '').strip()
+    last_name      = (data.get('last_name') or '').strip()
+    full_name      = (data.get('full_name') or '').strip() or f'{first_name} {last_name}'.strip()
+    institution_name = (data.get('institution_name') or '').strip()
+    if raw_role == 'institution_admin' and not institution_name:
+        return jsonify({'error': 'institution_name is required for institution registration'}), 400
+    is_institution = raw_role == 'institution_admin'
     purpose        = 'institution_register' if is_institution else 'individual_register'
 
     # ── Basic validation ────────────────────────────────────────────────────
     if not email or not password or not full_name:
         return jsonify({'error': 'full_name, email, and password are required'}), 400
-    if '@' not in email:
+    if not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', email):
         return jsonify({'error': 'Invalid email address'}), 400
     if len(password) < 8:
         return jsonify({'error': 'Password must be at least 8 characters'}), 400
+    if len(password.encode('utf-8')) > 72:
+        return jsonify({'error': 'Password must be at most 72 bytes'}), 400
     if not (re.search(r'[A-Z]', password) and re.search(r'[a-z]', password) and re.search(r'\d', password)):
         return jsonify({'error': 'Password must contain an uppercase letter, a lowercase letter, and a number'}), 400
     if User.query.filter_by(email=email).first():
@@ -699,8 +1009,13 @@ def logout():
 @limiter.limit("3 per 15 minutes")
 def forgot_password():
     """Enumeration-safe password reset request: records audit + admin notification."""
-    data = request.get_json(silent=True) or {}
-    email = str(data.get('email') or '').strip().lower()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    raw_email = data.get('email')
+    if raw_email is not None and not isinstance(raw_email, str):
+        return jsonify({'error': 'A valid email address is required.'}), 400
+    email = (raw_email or '').strip().lower()
     if not email or not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', email):
         return jsonify({'error': 'A valid email address is required.'}), 400
 

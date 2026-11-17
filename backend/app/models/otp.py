@@ -40,7 +40,12 @@ class EmailOTP(db.Model):
         return bcrypt.hashpw(code.encode(), bcrypt.gensalt()).decode()
 
     def check_code(self, code: str) -> bool:
-        return bcrypt.checkpw(code.encode(), self.code_hash.encode())
+        if not isinstance(code, str) or len(code.encode('utf-8')) > 72:
+            return False
+        try:
+            return bcrypt.checkpw(code.encode('utf-8'), self.code_hash.encode('utf-8'))
+        except ValueError:
+            return False
 
     @property
     def is_expired(self) -> bool:

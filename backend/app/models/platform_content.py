@@ -28,8 +28,8 @@ class PlatformCourse(db.Model):
     exercises   = db.relationship('PlatformExercise', backref='course',
                                   order_by='PlatformExercise.order_index', lazy='dynamic')
 
-    def to_dict(self, with_stats=False):
-        exs = self.exercises.all()
+    def to_dict(self, with_stats=False, published_only=True):
+        exs = self.exercises.filter_by(is_published=True).all() if published_only else self.exercises.all()
         calc_xp = sum(e.xp_reward or 0 for e in exs)
         d = {
             'id':           self.id,

@@ -7,9 +7,9 @@ from flask_jwt_extended import verify_jwt_in_request, get_jwt
 # enough to change the password and read their own identity. Everything else
 # returns 403 PASSWORD_CHANGE_REQUIRED.
 _PASSWORD_GATE_EXEMPT = (
-    '/auth/change-password',
-    '/auth/me',
-    '/auth/logout',
+    '/api/auth/change-password',
+    '/api/auth/me',
+    '/api/auth/logout',
 )
 
 
@@ -21,7 +21,7 @@ def _password_change_block(claims: dict):
     if not claims.get('must_change_password'):
         return None
     path = (request.path or '').rstrip('/')
-    if any(path.endswith(exempt) for exempt in _PASSWORD_GATE_EXEMPT):
+    if path in _PASSWORD_GATE_EXEMPT:
         return None
     return jsonify({
         'error': 'You must change your password before continuing.',
@@ -63,35 +63,21 @@ def _is_force_logged_out(claims: dict) -> bool:
     if not iat or not uid:
         return True
 
-    now_mono = _time.monotonic()
     from app.extensions import db
-    cached = _FORCE_LOGOUT_CACHE.get(uid)
-    if cached and cached[0] > now_mono:
-        force_dt, user_exists, suspended, user_active, institution_id = cached[1:]
-    else:
-        from app.extensions import db
-        from app.models.user import User
-        row = db.session.query(
-            User.id, User.force_logout_at, User.status, User.suspended_until,
-            User.is_active, User.institution_id,
-        ).filter_by(id=uid).first()
-        if not row:
-            _FORCE_LOGOUT_CACHE[uid] = (now_mono + 30.0, None, False, False, None, None)
-            return True
-        force_dt = row[1]
-        suspended = (row[2] == 'suspended') and (
-            row[3] is None or row[3] > datetime.utcnow())
-        user_active = bool(row[4])
-        institution_id = row[5]
-        if len(_FORCE_LOGOUT_CACHE) > 2000:
-            expired_keys = [k for k, v in _FORCE_LOGOUT_CACHE.items() if v[0] <= now_mono]
-            for k in expired_keys:
-                _FORCE_LOGOUT_CACHE.pop(k, None)
-            if len(_FORCE_LOGOUT_CACHE) > 2000:
-                _FORCE_LOGOUT_CACHE.clear()
-        _FORCE_LOGOUT_CACHE[uid] = (
-            now_mono + 30.0, force_dt, True, suspended, user_active, institution_id)
-        user_exists = True
+    from app.models.user import User
+    row = db.session.query(
+        User.id, User.force_logout_at, User.status, User.suspended_until,
+        User.is_active, User.institution_id, User.role,
+    ).filter_by(id=uid).first()
+    if not row:
+        return True
+    force_dt = row[1]
+    suspended = (row[2] == 'suspended') and (
+        row[3] is None or row[3] > datetime.utcnow())
+    user_active = bool(row[4])
+    institution_id = row[5]
+    g._db_role = row[6]
+    user_exists = True
 
     if not user_exists or not user_active or suspended:
         return True
@@ -136,7 +122,7 @@ def _impersonation_write_block(claims):
     if not claims.get('imp') or request.method in ('GET', 'HEAD', 'OPTIONS'):
         return None
     path = (request.path or '').rstrip('/')
-    if path.endswith('/admin/impersonation/end'):
+    if path == '/api/admin/impersonation/end':
         return None
     return jsonify({
         'error': 'Read-only mode: this action is not available while impersonating.',
@@ -167,7 +153,7 @@ def require_auth(f):
             return blocked
         g.user_id        = claims['sub']
         g.institution_id = claims.get('institution_id')
-        g.role           = claims.get('role')
+        g.role           = getattr(g, '_db_role', None) or claims.get('role')
         return f(*args, **kwargs)
     return decorated
 
@@ -186,14 +172,16 @@ def require_role(*roles):
             blocked = _password_change_block(claims)
             if blocked:
                 return blocked
-            if claims.get('role') not in roles:
+            token_role = claims.get('role')
+            db_role = getattr(g, '_db_role', None)
+            if token_role not in roles or db_role not in roles:
                 return jsonify({'error': 'Insufficient permissions'}), 403
             blocked = _impersonation_write_block(claims)
             if blocked:
                 return blocked
             g.user_id        = claims['sub']
             g.institution_id = claims.get('institution_id')
-            g.role           = claims.get('role')
+            g.role           = db_role
             return f(*args, **kwargs)
         return decorated
     return decorator
@@ -219,7 +207,7 @@ def require_institution(f):
             return blocked
         g.user_id        = claims['sub']
         g.institution_id = claims['institution_id']
-        g.role           = claims.get('role')
+        g.role           = getattr(g, '_db_role', None) or claims.get('role')
         return f(*args, **kwargs)
     return decorated
 

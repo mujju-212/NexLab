@@ -138,6 +138,7 @@ class PlatformConfig(db.Model):
         # Free-tier AI meter (platform-direct users, no institution):
         # daily AI calls per user, enforced by _check_quota in ai/routes.py.
         'platform_user_daily_ai_calls': '10',
+        'platform_user_daily_tokens':   '50000',
     }
 
     def to_dict(self):
