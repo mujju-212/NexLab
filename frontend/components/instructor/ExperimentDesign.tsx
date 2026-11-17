@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmDialog } from '@/components/ui/confirm';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Plus, Trash2, Save, GripVertical, Loader2, Flag, Lock, ShieldCheck,
@@ -89,7 +90,7 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
   };
 
   const removeCheckpoint = async (cp: Checkpoint) => {
-    if (!confirm(`Delete checkpoint "${cp.title}"?`)) return;
+    if (!(await confirmDialog({ title: 'Delete checkpoint?', message: `Delete checkpoint "${cp.title}"?`, confirmLabel: 'Delete', danger: true }))) return;
     try { await experienceService.deleteCheckpoint(experimentId, cp.id); loadAll(); }
     catch { onToast('Failed to delete.'); }
   };

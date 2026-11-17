@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmDialog } from '@/components/ui/confirm';
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -69,7 +70,7 @@ export default function InstructorExamsPage() {
   };
 
   const removeExam = async (e: Exam) => {
-    if (!window.confirm(`Delete "${e.title}"? This removes all its questions and attempts.`)) return;
+    if (!(await confirmDialog({ title: `Delete "${e.title}"?`, message: 'This removes all its questions and attempts.', confirmLabel: 'Delete', danger: true }))) return;
     setBusyId(e.id);
     try {
       await examService.deleteExam(e.id);

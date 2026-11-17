@@ -6,6 +6,7 @@
  * cards, tabbed body (Overview / Submissions / Screen & Activity / Code), and
  * an identical slide-in chat room popup matching the live conductor chat system.
  */
+import { confirmDialog } from '@/components/ui/confirm';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import {
@@ -226,7 +227,7 @@ export default function StudentDetailPage() {
   };
 
   const forceSubmit = async () => {
-    if (!confirm(`Force submit ${data?.student.full_name}?`)) return;
+    if (!(await confirmDialog({ title: 'Force submit student?', message: `Force submit ${data?.student.full_name}?`, confirmLabel: 'Force submit', danger: true }))) return;
     setBusy('force');
     try {
       await experienceService.forceSubmit(sessionId, studentId);

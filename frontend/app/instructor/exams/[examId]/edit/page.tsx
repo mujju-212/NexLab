@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmDialog } from '@/components/ui/confirm';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -181,7 +182,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
   };
 
   const deleteQuestion = async (qid: string) => {
-    if (!examId || !window.confirm('Delete this question?')) return;
+    if (!examId || !(await confirmDialog({ title: 'Delete question?', message: 'This question will be removed from the exam.', confirmLabel: 'Delete', danger: true }))) return;
     try {
       await examService.deleteQuestion(qid);
       await load(examId);
