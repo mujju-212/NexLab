@@ -39,11 +39,11 @@ from app.models import (
 )
 
 
-def _compute_totp(secret_b32: str, step: int = 30) -> str:
+def _compute_totp(secret_b32: str, step: int = 30, ts: float | None = None) -> str:
     padded = secret_b32.strip().upper()
     padded += "=" * ((8 - len(padded) % 8) % 8)
     key = base64.b32decode(padded, casefold=True)
-    counter = int(time.time() // step)
+    counter = int((time.time() if ts is None else ts) // step)
     msg = struct.pack(">Q", counter)
     digest = hmac.new(key, msg, hashlib.sha1).digest()
     offset = digest[-1] & 0x0F
@@ -85,6 +85,10 @@ def _cleanup_fixture_data(inst_ids: list[str], user_ids: list[str]) -> None:
         AcademicYear.query.filter(AcademicYear.institution_id.in_(inst_ids)).delete(synchronize_session=False)
         Subject.query.filter(Subject.institution_id.in_(inst_ids)).delete(synchronize_session=False)
     if user_ids:
+        from app.models.institution import PlatformConfig
+        PlatformConfig.query.filter(
+            PlatformConfig.key.in_([f"mfa_state:{uid}" for uid in user_ids])
+        ).delete(synchronize_session=False)
         User.query.filter(User.id.in_(user_ids)).delete(synchronize_session=False)
     if inst_ids:
         Department.query.filter(Department.institution_id.in_(inst_ids)).delete(synchronize_session=False)
@@ -255,15 +259,59 @@ def test_totp_2fa_full_lifecycle(app_ctx, tenant_env):
     bad_login = _login(client, tenant_env["instr_a_email"], tenant_env["password"], totp_code="000000")
     assert bad_login.status_code == 401
 
-    # 6. Login with valid TOTP -> 200 + token
-    good_login = _login(client, tenant_env["instr_a_email"], tenant_env["password"], totp_code=_compute_totp(secret))
+    # 5b. Replaying the same TOTP step used in verify-setup -> 401
+    replay_login = _login(client, tenant_env["instr_a_email"], tenant_env["password"], totp_code=valid_code)
+    assert replay_login.status_code == 401
+
+    # 6. Login with next-window valid TOTP -> 200 + token
+    from unittest.mock import patch as _patch
+    t_next = time.time() + 30
+    with _patch("time.time", return_value=t_next):
+        good_login = _login(client, tenant_env["instr_a_email"], tenant_env["password"], totp_code=_compute_totp(secret, ts=t_next))
     assert good_login.status_code == 200
     assert "token" in good_login.get_json()
 
-    # 7. Disable 2FA via toggle
-    dis_res = client.post("/api/auth/2fa/toggle", json={"enabled": False}, headers=headers)
-    assert dis_res.status_code == 200
-    assert dis_res.get_json()["two_factor_enabled"] is False
+    # 6b. Calling /2fa/setup while already enabled -> 409 (no active secret leak)
+    dup_setup = client.post("/api/auth/2fa/setup", headers=headers)
+    assert dup_setup.status_code == 409
+    assert "secret" not in dup_setup.get_json()
+
+    # 7a. Disable 2FA without password or TOTP code -> 400
+    dis_missing = client.post("/api/auth/2fa/toggle", json={"enabled": False}, headers=headers)
+    assert dis_missing.status_code == 400
+
+    # 7b. Disable 2FA with wrong password -> 401
+    dis_bad_pw = client.post(
+        "/api/auth/2fa/toggle",
+        json={"enabled": False, "password": "WrongPassword!999"},
+        headers=headers,
+    )
+    assert dis_bad_pw.status_code == 401
+
+    # 7c. Disable 2FA with next-window valid TOTP code -> 200
+    t_dis = t_next + 30
+    with _patch("time.time", return_value=t_dis):
+        dis_totp = client.post(
+            "/api/auth/2fa/toggle",
+            json={"enabled": False, "code": _compute_totp(secret, ts=t_dis)},
+            headers=headers,
+        )
+    assert dis_totp.status_code == 200
+    assert dis_totp.get_json()["two_factor_enabled"] is False
+
+    # 7d. Re-enable and disable using current password -> 200
+    setup2 = client.post("/api/auth/2fa/setup", headers=headers)
+    assert setup2.status_code == 200
+    sec2 = setup2.get_json()["secret"]
+    ver2 = client.post("/api/auth/2fa/verify-setup", json={"code": _compute_totp(sec2)}, headers=headers)
+    assert ver2.status_code == 200
+    dis_pw = client.post(
+        "/api/auth/2fa/toggle",
+        json={"enabled": False, "password": tenant_env["password"]},
+        headers=headers,
+    )
+    assert dis_pw.status_code == 200
+    assert dis_pw.get_json()["two_factor_enabled"] is False
 
 
 def test_forgot_password_enumeration_safe_and_admin_notified(app_ctx, tenant_env):
