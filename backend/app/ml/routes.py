@@ -45,12 +45,16 @@ def focus_score():
         }
     }
     """
-    data       = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     signals    = data.get('signals', {})
     session_id = data.get('session_id')
 
-    if not signals:
+    if not isinstance(signals, dict) or not signals:
         return jsonify({'error': 'signals required'}), 400
+    if session_id is not None and not isinstance(session_id, str):
+        return jsonify({'error': 'session_id must be a string'}), 400
 
     # Auto-resolve session_id if not explicitly provided
     if not session_id:
@@ -74,8 +78,29 @@ def focus_score():
                 if active_s:
                     session_id = active_s.id
 
-    score  = predict_focus_score(signals)
-    alerts = get_alerts(signals, score)
+    # Validate session tenancy, enrollment, and feature flag before ML inference
+    if session_id:
+        from app.models.session import LabSession as _MlLS
+        from app.models.academic import SectionSubject as _MlSS, SectionStudent as _MlSSt
+        _ml_sess = _MlLS.query.filter_by(id=session_id).first()
+        if not _ml_sess or _ml_sess.status != 'active' or not _require_tenant_match(_ml_sess.institution_id):
+            return jsonify({'error': 'Active session not found'}), 404
+        if g.role == 'student':
+            _ml_ss = _MlSS.query.get(_ml_sess.section_subject_id)
+            if not _ml_ss or not _MlSSt.query.filter_by(
+                section_id=_ml_ss.section_id, student_id=g.user_id
+            ).first():
+                return jsonify({'error': 'Not enrolled in this session'}), 403
+        elif g.role not in ('instructor', 'institution_admin', 'platform_admin'):
+            return jsonify({'error': 'Access denied'}), 403
+        if _ml_sess.focus_ml_enabled is False:
+            return jsonify({'error': 'Focus scoring is disabled for this session'}), 403
+
+    try:
+        score  = float(predict_focus_score(signals))
+        alerts = get_alerts(signals, score)
+    except (ValueError, TypeError):
+        return jsonify({'error': 'signals must contain numeric values'}), 400
 
     # Persist to DB when session is identified
     if session_id:
@@ -143,13 +168,14 @@ def session_focus(session_id):
 # ── 2. Knowledge Tracing ──────────────────────────────────────────────────────
 
 @ml_bp.route('/update-mastery', methods=['POST'])
-@require_auth
+@require_role('instructor', 'institution_admin', 'platform_admin')
 def update_mastery():
     """
     Update concept mastery after a student submits an experiment.
-    Called internally by submission endpoint after grading.
+    Restricted to instructor/admin roles to prevent student mastery forgery.
 
     Body: {
+        student_id?: str,
         concept_tags: ['loops', 'recursion', ...],
         result: {
             passed: bool,
@@ -160,12 +186,40 @@ def update_mastery():
         }
     }
     """
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    target_student_id = data.get('student_id') or g.user_id
+    if not isinstance(target_student_id, str) or not target_student_id.strip():
+        return jsonify({'error': 'student_id must be a string'}), 400
+    eff_inst = g.institution_id
+    if target_student_id != g.user_id:
+        from app.models.user import User
+        target_user = User.query.get_or_404(target_student_id)
+        if not _require_tenant_match(target_user.institution_id):
+            return jsonify({'error': 'Student not found'}), 404
+        eff_inst = target_user.institution_id if (g.role == 'platform_admin' and not g.institution_id) else g.institution_id
+    concept_tags = data.get('concept_tags', [])
+    result_payload = data.get('result', {})
+    if not isinstance(concept_tags, list) or not isinstance(result_payload, dict):
+        return jsonify({'error': 'concept_tags must be a list and result must be an object'}), 400
+    if not all(isinstance(t, str) and t.strip() for t in concept_tags):
+        return jsonify({'error': 'concept_tags must contain non-empty strings'}), 400
+    try:
+        cleaned_result = {
+            'passed': bool(result_payload.get('passed', False)),
+            'score_pct': float(result_payload.get('score_pct', 0.0)),
+            'attempt_count': int(result_payload.get('attempt_count', 1)),
+            'hints_used': int(result_payload.get('hints_used', 0)),
+            'difficulty': int(result_payload.get('difficulty', 1)),
+        }
+    except (ValueError, TypeError):
+        return jsonify({'error': 'result fields must have valid numeric values'}), 400
     result = update_concept_mastery(
-        student_id=g.user_id,
-        institution_id=g.institution_id,
-        concept_tags=data.get('concept_tags', []),
-        result=data.get('result', {})
+        student_id=target_student_id,
+        institution_id=eff_inst,
+        concept_tags=concept_tags,
+        result=cleaned_result
     )
     return jsonify({'updated_concepts': result}), 200
 
@@ -193,7 +247,10 @@ def mastery_map(student_id):
 @require_auth
 def my_weak_concepts():
     """Get current student's weak concepts (< 50% mastery)"""
-    threshold = float(request.args.get('threshold', 50.0))
+    try:
+        threshold = float(request.args.get('threshold', 50.0))
+    except (ValueError, TypeError):
+        return jsonify({'error': 'threshold must be a number'}), 400
     weak = get_weak_concepts(g.user_id, threshold)
     return jsonify({'weak_concepts': weak}), 200
 
@@ -210,9 +267,13 @@ def compute_rank():
     """
     from app.models.academic import SectionSubject
     from app.models.user import User
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     student_id = data.get('student_id')
     section_subject_id = data.get('section_subject_id')
+    if not isinstance(student_id, str) or not isinstance(section_subject_id, str):
+        return jsonify({'error': 'student_id and section_subject_id must be strings'}), 400
     ss = SectionSubject.query.get_or_404(section_subject_id)
     student = User.query.get_or_404(student_id)
     if not _require_tenant_match(ss.institution_id) or not _require_tenant_match(student.institution_id):
@@ -234,8 +295,12 @@ def compute_rank_batch():
     Called by background job after session ends.
     """
     from app.models.academic import SectionStudent, SectionSubject
-    data              = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     section_subject_id = data.get('section_subject_id')
+    if not isinstance(section_subject_id, str) or not section_subject_id.strip():
+        return jsonify({'error': 'section_subject_id must be a string'}), 400
 
     ss = SectionSubject.query.get_or_404(section_subject_id)
     if not _require_tenant_match(ss.institution_id):
@@ -270,9 +335,13 @@ def plagiarism_check():
     """
     from app.models.session import LabSession
     from app.models.experiment import Experiment
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     session_id = data.get('session_id')
     experiment_id = data.get('experiment_id')
+    if not isinstance(session_id, str) or not isinstance(experiment_id, str):
+        return jsonify({'error': 'session_id and experiment_id must be strings'}), 400
     sess = LabSession.query.get_or_404(session_id)
     exp = Experiment.query.get_or_404(experiment_id)
     if not _require_tenant_match(sess.institution_id) or not _require_tenant_match(exp.institution_id):
@@ -293,10 +362,12 @@ def compare_code():
     Compare exactly two code strings on demand.
     Returns difflib + TF-IDF similarity and a verdict.
     """
-    data   = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     code_a = data.get('code_a', '')
     code_b = data.get('code_b', '')
-    if not code_a or not code_b:
+    if not isinstance(code_a, str) or not isinstance(code_b, str) or not code_a or not code_b:
         return jsonify({'error': 'code_a and code_b required'}), 400
     result = check_two_codes(code_a, code_b)
     return jsonify(result), 200
@@ -312,12 +383,16 @@ def code_quality():
     Python: full radon analysis (LOC, cyclomatic complexity, MI).
     Other languages: basic LOC metrics.
     """
-    data     = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     code     = data.get('code', '')
     language = data.get('language', 'python')
 
-    if not code:
+    if not isinstance(code, str) or not code:
         return jsonify({'error': 'code required'}), 400
+    if not isinstance(language, str):
+        return jsonify({'error': 'language must be a string'}), 400
 
     metrics = analyze_code_quality(code, language)
     score   = quality_to_score(metrics)

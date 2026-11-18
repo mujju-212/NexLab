@@ -138,20 +138,67 @@ def extract_multi_format_chunks(file_path: str, filename: str, file_id: str) -> 
     return chunks, max(1, len(pages_text)), doc_type
 
 
+
+def _filter_visible_documents_query(q, institution_id, user_id, role):
+    """Enforce tenant + scope_type visibility so private user/course/section docs never leak."""
+    r = (role or '').lower().strip()
+    if r in ('platform_admin', 'admin'):
+        return q
+    if r == 'institution_admin':
+        if institution_id:
+            return q.filter(or_(
+                InstitutionDocument.uploaded_by == user_id,
+                (InstitutionDocument.institution_id == institution_id) & (InstitutionDocument.scope_type != 'user'),
+            ))
+        return q.filter(InstitutionDocument.uploaded_by == user_id)
+    if not institution_id:
+        return q.filter(InstitutionDocument.uploaded_by == user_id)
+
+    from app.models.academic import SectionStudent, SectionSubject
+    allowed_sec_ids = set()
+    allowed_subj_ids = set()
+    if r == 'instructor':
+        rows = SectionSubject.query.filter(
+            SectionSubject.institution_id == institution_id,
+            or_(SectionSubject.instructor_id == user_id, SectionSubject.co_instructor_id == user_id),
+        ).all()
+        allowed_sec_ids = {row.section_id for row in rows if row.section_id}
+        allowed_subj_ids = {row.subject_id for row in rows if row.subject_id}
+    elif r == 'student':
+        sec_rows = SectionStudent.query.filter_by(student_id=user_id).all()
+        allowed_sec_ids = {row.section_id for row in sec_rows if row.section_id}
+        if allowed_sec_ids:
+            ss_rows = SectionSubject.query.filter(
+                SectionSubject.institution_id == institution_id,
+                SectionSubject.section_id.in_(list(allowed_sec_ids)),
+            ).all()
+            allowed_subj_ids = {row.subject_id for row in ss_rows if row.subject_id}
+
+    conds = [
+        InstitutionDocument.uploaded_by == user_id,
+        (InstitutionDocument.institution_id == institution_id) & (InstitutionDocument.scope_type == 'institution'),
+    ]
+    if allowed_subj_ids:
+        conds.append(
+            (InstitutionDocument.institution_id == institution_id)
+            & (InstitutionDocument.scope_type == 'course')
+            & (InstitutionDocument.scope_id.in_(list(allowed_subj_ids)))
+        )
+    if allowed_sec_ids:
+        conds.append(
+            (InstitutionDocument.institution_id == institution_id)
+            & (InstitutionDocument.scope_type == 'section')
+            & (InstitutionDocument.scope_id.in_(list(allowed_sec_ids)))
+        )
+    return q.filter(or_(*conds))
+
+
 def vector_search_scoped_documents(institution_id, user_id, role, query, doc_id=None, top_k=4):
     """Semantic RAG retrieval over DocumentChunk embeddings (pgvector or JSON-list cosine)."""
     if not query or not query.strip():
         return []
 
-    q = InstitutionDocument.query
-    if role != 'platform_admin':
-        if institution_id:
-            q = q.filter(or_(
-                InstitutionDocument.institution_id == institution_id,
-                InstitutionDocument.uploaded_by == user_id,
-            ))
-        else:
-            q = q.filter(InstitutionDocument.uploaded_by == user_id)
+    q = _filter_visible_documents_query(InstitutionDocument.query, institution_id, user_id, role)
     if doc_id:
         q = q.filter(InstitutionDocument.id == doc_id)
     docs = q.all()
@@ -206,15 +253,7 @@ def search_scoped_documents(institution_id: str, user_id: str, role: str,
     if not query or not query.strip():
         return []
 
-    q = InstitutionDocument.query
-    if role != 'platform_admin':
-        if institution_id:
-            q = q.filter(or_(
-                InstitutionDocument.institution_id == institution_id,
-                InstitutionDocument.uploaded_by == user_id,
-            ))
-        else:
-            q = q.filter(InstitutionDocument.uploaded_by == user_id)
+    q = _filter_visible_documents_query(InstitutionDocument.query, institution_id, user_id, role)
     if doc_id:
         q = q.filter(InstitutionDocument.id == doc_id)
 
@@ -802,7 +841,7 @@ def run_harness_turn(prompt: str, institution_id: str, user_id: str, role: str,
     rag_chunks = []
     p_lower = effective_prompt.lower()
     if doc_id or any(k in p_lower for k in ('pdf', 'document', 'syllabus', 'manual', 'handout', 'uploaded', 'policy', 'notes')):
-        rag_chunks = search_scoped_documents(institution_id, user_id, role_key, effective_prompt, doc_id=doc_id, top_k=4)
+        rag_chunks = search_scoped_documents(institution_id, user_id, raw_role, effective_prompt, doc_id=doc_id, top_k=4)
         if rag_chunks:
             tool_calls.append({'tool': 'search_uploaded_documents', 'args': {'query': effective_prompt, 'doc_id': doc_id}, 'result': rag_chunks})
             sources.extend([

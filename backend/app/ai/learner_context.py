@@ -51,12 +51,20 @@ def _learner_snapshot(user) -> str:
     wrongs = (PracticeSubmission.query
               .filter_by(student_id=user.id, is_run=False)
               .order_by(PracticeSubmission.submitted_at.desc()).limit(30).all())
+    wrong_problem_ids = list({
+        s.problem_id for s in wrongs
+        if s.status not in ('Accepted',) and s.problem_id
+    })
+    problems_by_id = (
+        {p.id: p for p in Problem.query.filter(Problem.id.in_(wrong_problem_ids)).all()}
+        if wrong_problem_ids else {}
+    )
     mistakes, seen = [], set()
     for s in wrongs:
         if s.status in ('Accepted',) or s.problem_id in seen:
             continue
         seen.add(s.problem_id)
-        p = Problem.query.get(s.problem_id)
+        p = problems_by_id.get(s.problem_id)
         if p:
             mistakes.append(f"{p.title} ({p.difficulty}, {p.nexlab_topic})")
         if len(mistakes) == 3:
@@ -88,6 +96,8 @@ def _instructor_snapshot(user) -> str:
     from datetime import timezone
 
     iid = user.institution_id
+    if not iid:
+        return f"TEACHING CONTEXT — {user.full_name}:\n- No institution assigned"
     exps = Experiment.query.filter_by(institution_id=iid, instructor_id=user.id).count()
     week_ago = datetime.utcnow() - timedelta(days=7)
     sessions_w = LabSession.query.filter(
@@ -96,10 +106,50 @@ def _instructor_snapshot(user) -> str:
     from app.models.user import User
     students = User.query.filter_by(institution_id=iid, role='student').count()
     flags = PlagiarismFlag.query.filter(
+        PlagiarismFlag.institution_id == iid,
         PlagiarismFlag.detected_at >= week_ago).count() if hasattr(PlagiarismFlag, 'detected_at') else 0
     return (f"TEACHING CONTEXT — {user.full_name}:\n"
             f"- {exps} experiments authored · {sessions_w} sessions scheduled in the last 7 days\n"
             f"- {students} students in the institution · {flags} plagiarism flags this week")
+
+
+def _institution_admin_snapshot(user) -> str:
+    from sqlalchemy import func
+    from app.models.user import User
+    from app.models.session import LabSession
+    from app.models.feedback import PlagiarismFlag
+    from app.models.ai_usage import AIUsageLog
+
+    iid = user.institution_id
+    if not iid:
+        return f"INSTITUTION CONTEXT — {user.full_name} (Institution Admin):\n- No institution assigned"
+
+    week_ago = datetime.utcnow() - timedelta(days=7)
+    total_users = User.query.filter_by(institution_id=iid).count()
+    students = User.query.filter_by(institution_id=iid, role='student').count()
+    instructors = User.query.filter_by(institution_id=iid, role='instructor').count()
+    active_sessions = LabSession.query.filter(
+        LabSession.institution_id == iid,
+        LabSession.status == 'active',
+    ).count()
+    recent_flags = PlagiarismFlag.query.filter(
+        PlagiarismFlag.institution_id == iid,
+        PlagiarismFlag.detected_at >= week_ago,
+    ).count() if hasattr(PlagiarismFlag, 'detected_at') else 0
+    ai_tokens_7d = (
+        db.session.query(func.coalesce(func.sum(AIUsageLog.total_tokens), 0))
+        .filter(
+            AIUsageLog.institution_id == iid,
+            AIUsageLog.created_at >= week_ago,
+        )
+        .scalar()
+    )
+    return (
+        f"INSTITUTION CONTEXT — {user.full_name} (Institution Admin):\n"
+        f"- {total_users} users ({students} students, {instructors} instructors)\n"
+        f"- {active_sessions} active sessions · {recent_flags} plagiarism flags in the last 7 days\n"
+        f"- {int(ai_tokens_7d or 0):,} AI tokens used in the last 7 days"
+    )
 
 
 def _admin_snapshot(user) -> str:
@@ -152,6 +202,8 @@ def build_role_context(user) -> str:
             return block
         if role == 'instructor':
             return _instructor_snapshot(user)
+        if role == 'institution_admin':
+            return _institution_admin_snapshot(user)
         if role in ('admin', 'platform_admin'):
             return _admin_snapshot(user)
     except Exception as exc:

@@ -15,15 +15,82 @@ import logging
 
 _log = logging.getLogger(__name__)
 
+import time as _time
+from collections import deque as _deque
+
 # Cache of latest screenshots: (session_id, student_id) -> {'full_name': str, 'frame': str, 'timestamp': str}
 _LATEST_SCREENSHOTS = {}
 # Active socket memberships: sid -> (session_id, user_id, role, full_name)
 _ACTIVE_SOCKETS = {}
+# Server-side last heartbeat timestamp: (session_id, student_id) -> float (monotonic/epoch seconds)
+_LAST_HEARTBEAT = {}
+# Per-(user_id, event_name) sliding-window timestamps for Socket.IO rate limiting
+_SOCKET_RATE_BUCKETS = {}
+# Max high-severity proctor events that receive inline base64 screenshot evidence per (session_id, student_id)
+_MAX_SCREENSHOT_EVIDENCE_PER_SESSION = 3
+
+
+def _allow_socket_event(user_id: str, event_name: str, max_calls: int, window_sec: float) -> bool:
+    if not user_id:
+        return False
+    now = _time.monotonic()
+    key = (user_id, event_name)
+    if len(_SOCKET_RATE_BUCKETS) > 5000:
+        _SOCKET_RATE_BUCKETS.clear()
+    bucket = _SOCKET_RATE_BUCKETS.get(key)
+    if bucket is None:
+        bucket = _deque()
+        _SOCKET_RATE_BUCKETS[key] = bucket
+    cutoff = now - window_sec
+    while bucket and bucket[0] < cutoff:
+        bucket.popleft()
+    if len(bucket) >= max_calls:
+        return False
+    bucket.append(now)
+    return True
+
+
+def _get_live_socket_user():
+    """Return fresh DB-verified socket user dict, or None if revoked/deactivated/suspended."""
+    from flask import session as sock_session
+    user = sock_session.get('user')
+    if not user or not user.get('user_id'):
+        return None
+    try:
+        from app.models.user import User
+        from app.models.institution import Institution
+        u = User.query.get(user['user_id'])
+        if not u or not u.is_active or getattr(u, 'must_change_password', False):
+            return None
+        if getattr(u, 'status', None) == 'suspended':
+            sup_until = getattr(u, 'suspended_until', None)
+            if sup_until is None or sup_until > datetime.utcnow():
+                return None
+        conn_ts = user.get('connected_at')
+        if conn_ts is not None and getattr(u, 'force_logout_at', None):
+            if u.force_logout_at > datetime.utcfromtimestamp(float(conn_ts)):
+                return None
+        if u.institution_id:
+            inst = Institution.query.get(u.institution_id)
+            if not inst or not inst.is_active:
+                return None
+        user['role'] = u.role
+        user['institution_id'] = u.institution_id
+        user['full_name'] = u.full_name or user.get('full_name')
+        sock_session['user'] = user
+        return user
+    except Exception as exc:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        _log.warning('[sockets] _get_live_socket_user failed: %s', exc)
+        return None
 
 
 def _persist_proctor_event(institution_id: str, session_id: str, student_id: str,
-                            event_type: str, payload: dict, severity: str) -> None:
-    """Write one ProctorEvent row.  Fail-open — logging failure never blocks the relay."""
+                            event_type: str, payload: dict, severity: str) -> bool:
+    """Write one ProctorEvent row. Returns True on commit success, False on rollback."""
     try:
         from app.models.proctor_event import ProctorEvent
         if not institution_id:
@@ -41,7 +108,13 @@ def _persist_proctor_event(institution_id: str, session_id: str, student_id: str
         if severity in ('high', 'critical') and not payload.get('evidence_screenshot'):
             cached_shot = _LATEST_SCREENSHOTS.get((session_id, student_id))
             if cached_shot and cached_shot.get('frame'):
-                payload['evidence_screenshot'] = cached_shot['frame']
+                existing_high = ProctorEvent.query.filter(
+                    ProctorEvent.session_id == session_id,
+                    ProctorEvent.student_id == student_id,
+                    ProctorEvent.severity.in_(['high', 'critical']),
+                ).count()
+                if existing_high < _MAX_SCREENSHOT_EVIDENCE_PER_SESSION:
+                    payload['evidence_screenshot'] = cached_shot['frame']
 
         row = ProctorEvent(
             institution_id = institution_id,
@@ -53,26 +126,29 @@ def _persist_proctor_event(institution_id: str, session_id: str, student_id: str
         )
         db.session.add(row)
         db.session.commit()
+        return True
     except Exception as exc:
-        _log.warning('[sockets] proctor_event persist failed (non-fatal): %s', exc)
+        _log.warning('[sockets] proctor_event persist failed: %s', exc)
         try:
             db.session.rollback()
         except Exception:
             pass
+        return False
 
 
-def _get_session_or_none(session_id):
+def _get_session_or_none(session_id, require_active=False):
     """
-    Resolve a LabSession for socket handlers, enforcing tenancy:
-    the session must exist, belong to the caller's institution.
+    Resolve a LabSession for socket handlers, enforcing tenancy (and optionally
+    sess.status == 'active').
     """
     if not session_id:
         return None
-    from flask import session as sock_session
-    user = sock_session.get('user') or {}
+    user = _get_live_socket_user() or {}
     try:
         sess = LabSession.query.get(session_id)
         if not sess:
+            return None
+        if require_active and sess.status != 'active':
             return None
         inst_id = user.get('institution_id')
         if not inst_id and user.get('user_id'):
@@ -92,6 +168,25 @@ def _get_session_or_none(session_id):
             pass
         _log.warning('[sockets] _get_session_or_none failed: %s', exc)
         return None
+
+
+
+def _is_enrolled_student(sess, user_id) -> bool:
+    if not sess or not user_id:
+        return False
+    try:
+        from app.models.academic import SectionSubject, SectionStudent
+        ss = SectionSubject.query.get(sess.section_subject_id)
+        return bool(ss and SectionStudent.query.filter_by(
+            section_id=ss.section_id, student_id=user_id
+        ).first())
+    except Exception as exc:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        _log.warning('[sockets] _is_enrolled_student failed: %s', exc)
+        return False
 
 
 def _is_same_tenant_student(student_id, user) -> bool:
@@ -116,12 +211,60 @@ def _is_same_tenant_student(student_id, user) -> bool:
         return False
 
 
+def _is_assigned_instructor(sess, user) -> bool:
+    if not sess or not user:
+        return False
+    role = user.get('role')
+    if role in ('platform_admin', 'institution_admin'):
+        return True
+    if role != 'instructor':
+        return False
+    uid = user.get('user_id')
+    if not uid:
+        return False
+    if getattr(sess, 'instructor_id', None) == uid:
+        return True
+    try:
+        from app.models.academic import SectionSubject
+        ss = SectionSubject.query.get(sess.section_subject_id)
+        return bool(ss and uid in (ss.instructor_id, ss.co_instructor_id))
+    except Exception as exc:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        _log.warning('[sockets] _is_assigned_instructor failed: %s', exc)
+        return False
+
+
+def _safe_float(val, default=0.0):
+    import math
+    if isinstance(val, bool):
+        return default
+    try:
+        num = float(val)
+        return num if math.isfinite(num) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_int(val, default=0) -> int:
+    if isinstance(val, bool):
+        return default
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
 def _cap_elapsed(raw) -> int:
     """
     Heartbeat elapsed_seconds sanity cap. A well-behaved client sends ~30s;
     anything above 90s is treated as clock skew / tampering and clamped so
     presence time can't be inflated by a modified client.
     """
+    if isinstance(raw, bool):
+        return 0
     try:
         val = int(raw)
     except (TypeError, ValueError):
@@ -133,17 +276,39 @@ def get_user_from_token(token):
     """Extract user claims from JWT token passed in Socket.io auth"""
     try:
         decoded = decode_token(token)
+        if decoded.get('type', 'access') != 'access':
+            return None
+        if decoded.get('must_change_password'):
+            return None
         # Honor admin force-logout: reject tokens issued before force_logout_at
         from app.auth.utils import _is_force_logged_out
         if _is_force_logged_out(decoded):
             return None
+        from app.models.user import User
+        from app.models.institution import Institution
+        u = User.query.get(decoded['sub'])
+        if not u or not u.is_active or getattr(u, 'must_change_password', False):
+            return None
+        if getattr(u, 'status', None) == 'suspended':
+            sup_until = getattr(u, 'suspended_until', None)
+            if sup_until is None or sup_until > datetime.utcnow():
+                return None
+        if u.institution_id:
+            inst = Institution.query.get(u.institution_id)
+            if not inst or not inst.is_active:
+                return None
         return {
-            'user_id': decoded['sub'],
-            'institution_id': decoded.get('institution_id'),
-            'role': decoded.get('role'),
-            'full_name': decoded.get('full_name'),
+            'user_id': u.id,
+            'institution_id': u.institution_id,
+            'role': u.role,
+            'full_name': u.full_name or decoded.get('full_name'),
+            'connected_at': float(decoded.get('iat_f') or decoded.get('iat') or _time.time()),
         }
     except Exception:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
         return None
 
 
@@ -151,7 +316,9 @@ def get_user_from_token(token):
 
 @socketio.on('connect')
 def handle_connect(auth):
-    token = auth.get('token') if auth else None
+    if auth is not None and not isinstance(auth, dict):
+        return False
+    token = auth.get('token') if isinstance(auth, dict) else None
     if not token:
         return False   # reject connection
 
@@ -198,6 +365,7 @@ def handle_disconnect():
                 db.session.rollback()
             except Exception:
                 pass
+            return
         emit('student_left', {
             'student_id': user_id,
             'full_name': full_name,
@@ -210,8 +378,9 @@ def handle_disconnect():
 @socketio.on('join_session')
 def handle_join_session(data):
     """Student or instructor joins a session room"""
-    from flask import session as sock_session
-    user = sock_session.get('user')
+    if not isinstance(data, dict):
+        return
+    user = _get_live_socket_user()
     if not user:
         return
 
@@ -224,7 +393,10 @@ def handle_join_session(data):
         emit('session_error', {'error': 'Session not found, not active, or not in your institution'})
         return
 
-    if role in ('instructor', 'institution_admin'):
+    if role in ('instructor', 'institution_admin', 'platform_admin'):
+        if not _is_assigned_instructor(sess, user):
+            emit('session_error', {'error': 'Not assigned to this session.'})
+            return
         # Instructor joins instructor room
         join_room(f"session_{session_id}_instructor")
         emit('joined', {'room': 'instructor', 'session_id': session_id})
@@ -238,55 +410,57 @@ def handle_join_session(data):
                     'timestamp':  shot.get('timestamp', ''),
                 })
     else:
-        # Enrollment check: only students enrolled in the session's section
-        # may join (and get attendance). Prevents a student from another
-        # section (or a shared login) silently joining someone else's class.
-        from app.models.academic import SectionSubject, SectionStudent
-        ss = SectionSubject.query.get(sess.section_subject_id)
-        enrolled = ss and SectionStudent.query.filter_by(
-            section_id=ss.section_id, student_id=user['user_id']).first()
-        if not enrolled:
+        if not _is_enrolled_student(sess, user['user_id']):
             emit('session_error', {'error': 'You are not enrolled in this session.'})
             return
 
-        # Track active socket for disconnect cleanup
-        sid = getattr(request, 'sid', None)
-        if sid:
-            _ACTIVE_SOCKETS[sid] = (session_id, user['user_id'], role, user.get('full_name', ''))
+        attendance_status = 'present'
+        if sess.status == 'active':
+            # Update attendance record BEFORE registering socket or joining rooms
+            try:
+                attendance = SessionAttendance.query.filter_by(
+                    session_id=session_id, student_id=user['user_id']
+                ).first()
+                if not attendance:
+                    attendance = SessionAttendance(
+                        session_id=session_id,
+                        student_id=user['user_id'],
+                        status='present',
+                        total_time_seconds=0,
+                        reconnect_count=0,
+                    )
+                    db.session.add(attendance)
+                else:
+                    if attendance.status == 'absent':
+                        attendance.status = 'present'
+                if not attendance.joined_at:
+                    attendance.joined_at = datetime.utcnow()
+                else:
+                    attendance.reconnect_count = (attendance.reconnect_count or 0) + 1
+                attendance_status = attendance.status
+                db.session.commit()
+            except Exception as exc:
+                db.session.rollback()
+                _log.warning('[sockets] join_session attendance commit failed: %s', exc)
+                emit('session_error', {'error': 'Could not join session.'})
+                return
 
-        # Student joins student room
+            # Track active socket and join rooms only after attendance commits
+            sid = getattr(request, 'sid', None)
+            if sid:
+                _ACTIVE_SOCKETS[sid] = (session_id, user['user_id'], role, user.get('full_name', ''))
+
         join_room(f"session_{session_id}_students")
         join_room(f"student_{user['user_id']}")  # private room for targeted messages
 
-        # Update attendance record — create if missing (e.g. student added after session started)
-        attendance = SessionAttendance.query.filter_by(
-            session_id=session_id, student_id=user['user_id']
-        ).first()
-        if not attendance:
-            attendance = SessionAttendance(
-                session_id=session_id,
-                student_id=user['user_id'],
-                status='present',
-                total_time_seconds=0,
-                reconnect_count=0,
-            )
-            db.session.add(attendance)
-        else:
-            if attendance.status == 'absent':
-                attendance.status = 'present'
-        if not attendance.joined_at:
-            attendance.joined_at = datetime.utcnow()
-        else:
-            attendance.reconnect_count = (attendance.reconnect_count or 0) + 1
-        db.session.commit()
-
-        # Notify instructor
-        emit('student_joined', {
-            'student_id': user['user_id'],
-            'full_name': user['full_name'],
-            'status': attendance.status,
-            'timestamp': datetime.utcnow().isoformat(),
-        }, room=f"session_{session_id}_instructor")
+        if sess.status == 'active':
+            # Notify instructor
+            emit('student_joined', {
+                'student_id': user['user_id'],
+                'full_name': user['full_name'],
+                'status': attendance_status,
+                'timestamp': datetime.utcnow().isoformat(),
+            }, room=f"session_{session_id}_instructor")
 
         emit('joined', {'room': 'student', 'session_id': session_id})
 
@@ -317,7 +491,10 @@ def handle_join_session(data):
                     'timestamp': fs.recorded_at.isoformat() if fs.recorded_at else None,
                 }
 
-            msgs = (_Chat.query.filter_by(session_id=session_id)
+            msgs = (_Chat.query.filter(
+                        _Chat.session_id == session_id,
+                        db.or_(_Chat.to_id.is_(None), _Chat.to_id == user['user_id']),
+                    )
                     .order_by(_Chat.at.desc()).limit(25).all())[::-1]
             chat = []
             for m in msgs:
@@ -343,30 +520,30 @@ def handle_join_session(data):
                 'force_submit':      force_payload,
                 'chat':              chat,
             })
-        except Exception as exc:   # never block the join itself
+        except Exception as exc:   # never block the join itself; do not touch expired ORM state
             try:
                 db.session.rollback()
             except Exception:
                 pass
             _log.warning('[sockets] session_state snapshot failed: %s', exc)
-            emit('session_state', {'session_id': session_id, 'status': sess.status,
-                                   'ended': sess.status == 'ended'})
 
 
 @socketio.on('leave_session')
 def handle_leave_session(data):
-    from flask import session as sock_session
-    user = sock_session.get('user')
+    user = _get_live_socket_user()
     if not user or not isinstance(data, dict):
         return
 
     session_id = data.get('session_id')
 
     sid = getattr(request, 'sid', None)
-    if sid:
-        _ACTIVE_SOCKETS.pop(sid, None)
 
     if user['role'] == 'student':
+        sess = _get_session_or_none(session_id)
+        if not sess or not _is_enrolled_student(sess, user['user_id']):
+            return
+        if sid:
+            _ACTIVE_SOCKETS.pop(sid, None)
         leave_room(f"session_{session_id}_students")
         try:
             if session_id:
@@ -382,6 +559,7 @@ def handle_leave_session(data):
                 db.session.rollback()
             except Exception:
                 pass
+            return
 
         # Notify instructor
         emit('student_left', {
@@ -389,6 +567,10 @@ def handle_leave_session(data):
             'full_name': user.get('full_name', ''),
             'timestamp': datetime.utcnow().isoformat(),
         }, room=f"session_{session_id}_instructor")
+    elif user['role'] in ('instructor', 'institution_admin', 'platform_admin') and isinstance(session_id, str) and session_id:
+        if sid:
+            _ACTIVE_SOCKETS.pop(sid, None)
+        leave_room(f"session_{session_id}_instructor")
 
 
 
@@ -400,8 +582,7 @@ def handle_heartbeat(data):
     _finalize_attendance can correctly grade presence (requires >= 1800s).
     Frontend sends: {session_id, elapsed_seconds}  (elapsed since last heartbeat)
     """
-    from flask import session as sock_session
-    user = sock_session.get('user')
+    user = _get_live_socket_user()
     if not user or user['role'] != 'student':
         return
 
@@ -411,8 +592,23 @@ def handle_heartbeat(data):
     elapsed       = _cap_elapsed(data.get('elapsed_seconds', 30))
 
     # Tenancy: only accumulate time on a live session in the caller's institution.
-    if not _get_session_or_none(session_id):
+    sess = _get_session_or_none(session_id, require_active=True)
+    if not sess or not _is_enrolled_student(sess, user['user_id']):
         return
+
+    now_mono = _time.monotonic()
+    hb_key = (session_id, user['user_id'])
+    if len(_LAST_HEARTBEAT) > 5000:
+        _LAST_HEARTBEAT.clear()
+    last_ts = _LAST_HEARTBEAT.get(hb_key)
+    if last_ts is not None:
+        wall_delta = max(0, int(now_mono - last_ts))
+        if wall_delta < 5:
+            return
+        elapsed = min(elapsed, wall_delta)
+    else:
+        elapsed = min(elapsed, 35)
+    _LAST_HEARTBEAT[hb_key] = now_mono
 
     try:
         attendance = SessionAttendance.query.filter_by(
@@ -433,8 +629,7 @@ def handle_heartbeat(data):
 @socketio.on('poll_vote')
 def handle_poll_vote(data):
     """Student votes on an open poll; server tallies and relays to both rooms."""
-    from flask import session as sock_session
-    user = sock_session.get('user')
+    user = _get_live_socket_user()
     if not user or user['role'] != 'student':
         return
 
@@ -443,14 +638,23 @@ def handle_poll_vote(data):
     from app.models.enhancements import SessionPoll
     poll_id = data.get('poll_id')
     option_idx = data.get('option_idx')
-    poll = SessionPoll.query.get(poll_id)
+    if not isinstance(poll_id, str) or not poll_id:
+        return
+    try:
+        poll = SessionPoll.query.filter_by(id=poll_id).with_for_update().first()
+    except Exception as exc:
+        db.session.rollback()
+        _log.warning('[sockets] poll lookup failed: %s', exc)
+        return
     if not poll or not poll.is_open:
         return
 
-    sess = _get_session_or_none(poll.session_id)
-    if not sess:
+    sess = _get_session_or_none(poll.session_id, require_active=True)
+    if not sess or not _is_enrolled_student(sess, user['user_id']):
         return
 
+    if isinstance(option_idx, bool):
+        return
     try:
         option_idx = int(option_idx)
     except (TypeError, ValueError):
@@ -480,31 +684,47 @@ def handle_poll_vote(data):
 @socketio.on('checkpoint_passed')
 def handle_checkpoint(data):
     """Student passed a checkpoint — persist to CheckpointProgress and relay to instructor"""
-    from flask import session as sock_session
-    user = sock_session.get('user')
+    if not isinstance(data, dict):
+        return
+    user = _get_live_socket_user()
     if not user or user.get('role') != 'student':
         return
 
     session_id      = data.get('session_id')
-    if not _get_session_or_none(session_id):
+    sess = _get_session_or_none(session_id, require_active=True)
+    if not sess or not _is_enrolled_student(sess, user['user_id']):
         return
     checkpoint_num  = data.get('checkpoint_number')
-    test_cases_done = data.get('test_cases_passed', 0)
+    if isinstance(checkpoint_num, bool):
+        return
+    test_cases_done = max(0, _safe_int(data.get('test_cases_passed', 0), 0))
     checkpoint_id   = data.get('checkpoint_id')   # optional — direct CP id
 
-    # Resolve checkpoint_id from checkpoint_number if frontend omitted checkpoint_id
-    if not checkpoint_id and session_id and checkpoint_num is not None:
+    from app.models.conductor import Checkpoint
+    if checkpoint_id is not None:
+        if not isinstance(checkpoint_id, str) or not checkpoint_id:
+            return
         try:
-            from app.models.conductor import Checkpoint
-            sess_obj = LabSession.query.get(session_id)
-            if sess_obj and sess_obj.experiment_id:
+            cp_exists = Checkpoint.query.filter_by(
+                id=checkpoint_id, experiment_id=sess.experiment_id
+            ).first()
+        except Exception as exc:
+            db.session.rollback()
+            _log.warning('[sockets] checkpoint validation failed: %s', exc)
+            return
+        if not cp_exists:
+            return
+    elif session_id and checkpoint_num is not None:
+        try:
+            cp_num_int = int(checkpoint_num)
+            if sess.experiment_id:
                 cp_row = Checkpoint.query.filter_by(
-                    experiment_id=sess_obj.experiment_id,
-                    order=int(checkpoint_num),
+                    experiment_id=sess.experiment_id,
+                    order=cp_num_int,
                 ).first()
                 if not cp_row:
-                    cps_all = Checkpoint.query.filter_by(experiment_id=sess_obj.experiment_id).order_by(Checkpoint.order.asc()).all()
-                    idx_cp = max(0, int(checkpoint_num) - 1)
+                    cps_all = Checkpoint.query.filter_by(experiment_id=sess.experiment_id).order_by(Checkpoint.order.asc()).all()
+                    idx_cp = max(0, cp_num_int - 1)
                     if idx_cp < len(cps_all):
                         cp_row = cps_all[idx_cp]
                 if cp_row:
@@ -512,6 +732,7 @@ def handle_checkpoint(data):
         except Exception as exc:
             db.session.rollback()
             _log.warning('[sockets] checkpoint lookup failed: %s', exc)
+            return
 
     # Persist to CheckpointProgress (D-S1 Hybrid model)
     if checkpoint_id and session_id:
@@ -538,6 +759,7 @@ def handle_checkpoint(data):
         except Exception as exc:
             db.session.rollback()
             _log.warning('[sockets] checkpoint progress commit failed: %s', exc)
+            return
 
     emit('student_checkpoint_update', {
         'student_id':       user['user_id'],
@@ -559,23 +781,30 @@ def handle_focus_update(data):
     focus scores or integrity alerts for themselves or classmates — the
     student-side path is `behavioral_signals` (server-scored) instead.
     """
-    from flask import session as sock_session
-    user = sock_session.get('user')
-    if not user or user['role'] not in ('instructor', 'institution_admin'):
+    if not isinstance(data, dict):
+        return
+    user = _get_live_socket_user()
+    if not user or user['role'] not in ('instructor', 'institution_admin', 'platform_admin'):
         return
 
     session_id  = data.get('session_id')
-    if not _get_session_or_none(session_id):
+    sess = _get_session_or_none(session_id, require_active=True)
+    if not sess or not _is_assigned_instructor(sess, user):
         return
     student_id  = data.get('student_id')
-    focus_score = data.get('focus_score')
+    if not _is_enrolled_student(sess, student_id):
+        return
+    raw_score = data.get('focus_score')
+    focus_score = _safe_float(raw_score, default=None) if raw_score is not None else None
+    if focus_score is not None:
+        focus_score = max(0.0, min(100.0, focus_score))
 
     # Check alert thresholds and add flags
     alerts = []
-    signals = data.get('signals', {})
-    if signals.get('tab_switches', 0) >= 3:
+    signals = data.get('signals') if isinstance(data.get('signals'), dict) else {}
+    if _safe_int(signals.get('tab_switches', 0), 0) >= 3:
         alerts.append('tab_switch_excessive')
-    if signals.get('face_present_pct', 1.0) < 0.3:
+    if _safe_float(signals.get('face_present_pct', 1.0), 1.0) < 0.3:
         alerts.append('face_not_detected')
     if signals.get('large_paste_detected', False):
         alerts.append('large_paste')
@@ -595,15 +824,18 @@ def handle_focus_update(data):
 @socketio.on('instructor_broadcast')
 def handle_broadcast(data):
     """Instructor sends message to all students. Auth: instructor/admin only."""
-    from flask import session as sock_session
-    user = sock_session.get('user')
-    if not user or user['role'] not in ('instructor', 'institution_admin'):
+    if not isinstance(data, dict):
+        return
+    user = _get_live_socket_user()
+    if not user or user['role'] not in ('instructor', 'institution_admin', 'platform_admin'):
         return
 
     session_id = data.get('session_id')
-    if not _get_session_or_none(session_id):
+    sess = _get_session_or_none(session_id, require_active=True)
+    if not sess or not _is_assigned_instructor(sess, user):
         return
-    message    = (data.get('message') or '').strip()
+    raw_message = data.get('message')
+    message = raw_message.strip()[:4000] if isinstance(raw_message, str) else ''
     if not message:
         return
 
@@ -619,6 +851,7 @@ def handle_broadcast(data):
     except Exception as exc:
         _log.warning('[sockets] broadcast chat persist failed: %s', exc)
         db.session.rollback()
+        return
 
     emit('instructor_message', {
         'message':   message,
@@ -634,16 +867,19 @@ def handle_private_message(data):
     Auth: instructor/admin only — a student must not be able to spoof
     'instructor' DMs into another student's private room.
     """
-    from flask import session as sock_session
-    user = sock_session.get('user')
-    if not user or user['role'] not in ('instructor', 'institution_admin'):
+    if not isinstance(data, dict):
+        return
+    user = _get_live_socket_user()
+    if not user or user['role'] not in ('instructor', 'institution_admin', 'platform_admin'):
         return
 
     session_id = data.get('session_id')
     student_id = data.get('student_id')
-    if not _get_session_or_none(session_id) or not _is_same_tenant_student(student_id, user):
+    sess = _get_session_or_none(session_id, require_active=True)
+    if not sess or not _is_assigned_instructor(sess, user) or not _is_enrolled_student(sess, student_id):
         return
-    message    = (data.get('message') or '').strip()
+    raw_message = data.get('message')
+    message = raw_message.strip()[:4000] if isinstance(raw_message, str) else ''
     if not message:
         return
 
@@ -659,6 +895,7 @@ def handle_private_message(data):
     except Exception as exc:
         _log.warning('[sockets] private chat persist failed: %s', exc)
         db.session.rollback()
+        return
 
     emit('private_message', {
         'message':   message,
@@ -669,17 +906,21 @@ def handle_private_message(data):
 @socketio.on('session_extended')
 def handle_session_extended(data):
     """Instructor extends session time. Auth: instructor/admin only."""
-    from flask import session as sock_session
-    user = sock_session.get('user')
-    if not user or user['role'] not in ('instructor', 'institution_admin'):
+    if not isinstance(data, dict):
+        return
+    user = _get_live_socket_user()
+    if not user or user['role'] not in ('instructor', 'institution_admin', 'platform_admin'):
         return
 
     session_id     = data.get('session_id')
-    sess = _get_session_or_none(session_id)
-    if not sess:
+    sess = _get_session_or_none(session_id, require_active=True)
+    if not sess or not _is_assigned_instructor(sess, user):
+        return
+    raw_added = data.get('added_minutes')
+    if isinstance(raw_added, bool):
         return
     try:
-        added_minutes = int(data.get('added_minutes') or 0)
+        added_minutes = int(raw_added or 0)
     except (TypeError, ValueError):
         return
     if added_minutes <= 0 or added_minutes > 240:
@@ -690,6 +931,7 @@ def handle_session_extended(data):
     except Exception as exc:
         _log.warning('[sockets] session_extended persist failed: %s', exc)
         db.session.rollback()
+        return
     emit('session_time_extended', {
         'added_minutes': added_minutes,
         'duration_minutes': sess.duration_minutes,
@@ -701,24 +943,28 @@ def handle_session_extended(data):
 def handle_force_submit(data):
     """Force one student to submit. Auth: instructor/admin only — this is a
     destructive classroom action a student must never be able to trigger."""
-    from flask import session as sock_session
-    user = sock_session.get('user')
-    if not user or user['role'] not in ('instructor', 'institution_admin'):
+    if not isinstance(data, dict):
+        return
+    user = _get_live_socket_user()
+    if not user or user['role'] not in ('instructor', 'institution_admin', 'platform_admin'):
         return
 
     session_id = data.get('session_id')
     student_id = data.get('student_id')
-    if not _get_session_or_none(session_id) or not _is_same_tenant_student(student_id, user):
+    sess = _get_session_or_none(session_id, require_active=True)
+    if not sess or not _is_assigned_instructor(sess, user) or not _is_enrolled_student(sess, student_id):
         return
-    reason = data.get('reason', 'Session ended by instructor')
-    _persist_proctor_event(
-        institution_id=user.get('institution_id', ''),
+    raw_reason = data.get('reason')
+    reason = raw_reason.strip()[:500] if isinstance(raw_reason, str) and raw_reason.strip() else 'Session ended by instructor'
+    if not _persist_proctor_event(
+        institution_id=sess.institution_id or user.get('institution_id', ''),
         session_id=session_id,
         student_id=student_id,
         event_type='force_submit',
         payload={'reason': reason, 'by': user.get('user_id')},
         severity='high',
-    )
+    ):
+        return
     emit('force_submission', {
         'reason':    reason,
         'timestamp': datetime.utcnow().isoformat(),
@@ -732,28 +978,33 @@ def handle_tab_switch(data):
     """Student switched tab — Page Visibility API detected it.
     Frontend sends: {session_id, count}
     """
-    from flask import session as sock_session
-    user = sock_session.get('user')
+    if not isinstance(data, dict):
+        return
+    user = _get_live_socket_user()
     if not user or user['role'] != 'student':
+        return
+    if not _allow_socket_event(user['user_id'], 'tab_switch', 20, 60.0):
         return
 
     session_id   = data.get('session_id')
-    switch_count = data.get('count', 1)
+    switch_count = max(1, _safe_int(data.get('count', 1), 1))
     severity     = 'high' if switch_count >= 3 else 'medium'
 
     # Tenancy: a forged/foreign session_id must not poison integrity analytics.
-    if not _get_session_or_none(session_id):
+    sess = _get_session_or_none(session_id, require_active=True)
+    if not sess or not _is_enrolled_student(sess, user['user_id']):
         return
 
     # Persist event for analytics
-    _persist_proctor_event(
+    if not _persist_proctor_event(
         institution_id = user.get('institution_id', ''),
         session_id     = session_id,
         student_id     = user['user_id'],
         event_type     = 'tab_switch',
         payload        = {'count': switch_count},
         severity       = severity,
-    )
+    ):
+        return
 
     emit('proctor_alert', {
         'type':        'tab_switch',
@@ -771,26 +1022,31 @@ def handle_fullscreen_exit(data):
     """Student exited fullscreen during lockdown mode.
     Frontend sends: {session_id}
     """
-    from flask import session as sock_session
-    user = sock_session.get('user')
+    if not isinstance(data, dict):
+        return
+    user = _get_live_socket_user()
     if not user or user['role'] != 'student':
+        return
+    if not _allow_socket_event(user['user_id'], 'fullscreen_exit', 15, 60.0):
         return
 
     session_id = data.get('session_id')
 
     # Tenancy: a forged/foreign session_id must not poison integrity analytics.
-    if not _get_session_or_none(session_id):
+    sess = _get_session_or_none(session_id, require_active=True)
+    if not sess or not _is_enrolled_student(sess, user['user_id']):
         return
 
     # Persist event for analytics
-    _persist_proctor_event(
+    if not _persist_proctor_event(
         institution_id = user.get('institution_id', ''),
         session_id     = session_id,
         student_id     = user['user_id'],
         event_type     = 'fullscreen_exit',
         payload        = {},
         severity       = 'high',
-    )
+    ):
+        return
 
     emit('proctor_alert', {
         'type':       'fullscreen_exit',
@@ -818,14 +1074,16 @@ def handle_request_screenshare(data):
     remain the fallback if declined).
     Frontend sends: {session_id, student_id}
     """
-    from flask import session as sock_session
-    user = sock_session.get('user')
-    if not user or user['role'] not in ('instructor', 'institution_admin'):
+    if not isinstance(data, dict):
+        return
+    user = _get_live_socket_user()
+    if not user or user['role'] not in ('instructor', 'institution_admin', 'platform_admin'):
         return
 
     session_id = data.get('session_id')
     student_id = data.get('student_id')
-    if not student_id or not _get_session_or_none(session_id) or not _is_same_tenant_student(student_id, user):
+    sess = _get_session_or_none(session_id, require_active=True)
+    if not student_id or not sess or not _is_assigned_instructor(sess, user) or not _is_enrolled_student(sess, student_id):
         return
 
     emit('screenshare_request', {
@@ -843,13 +1101,15 @@ def handle_screenshare_response(data):
     Relayed to the instructor room — the instructor client then starts the
     LiveKit screen-share session (accepted) or stays on the screenshot grid.
     """
-    from flask import session as sock_session
-    user = sock_session.get('user')
+    if not isinstance(data, dict):
+        return
+    user = _get_live_socket_user()
     if not user or user['role'] != 'student':
         return
 
     session_id = data.get('session_id')
-    if not _get_session_or_none(session_id):
+    sess = _get_session_or_none(session_id, require_active=True)
+    if not sess or not _is_enrolled_student(sess, user['user_id']):
         return
     accepted = bool(data.get('accepted'))
 
@@ -868,26 +1128,31 @@ def handle_screen_share_stopped(data):
     Frontend: Jitsi IFrame API 'screenSharingStatusChanged' event.
     Sends: {session_id}
     """
-    from flask import session as sock_session
-    user = sock_session.get('user')
+    if not isinstance(data, dict):
+        return
+    user = _get_live_socket_user()
     if not user or user['role'] != 'student':
+        return
+    if not _allow_socket_event(user['user_id'], 'screen_share_stopped', 10, 60.0):
         return
 
     session_id = data.get('session_id')
 
     # Tenancy: a forged/foreign session_id must not poison integrity analytics.
-    if not _get_session_or_none(session_id):
+    sess = _get_session_or_none(session_id, require_active=True)
+    if not sess or not _is_enrolled_student(sess, user['user_id']):
         return
 
     # Persist event for analytics
-    _persist_proctor_event(
+    if not _persist_proctor_event(
         institution_id = user.get('institution_id', ''),
         session_id     = session_id,
         student_id     = user['user_id'],
         event_type     = 'screen_share_stop',
         payload        = {},
         severity       = 'high',
-    )
+    ):
+        return
 
     emit('proctor_alert', {
         'type':       'screen_share_stopped',
@@ -916,15 +1181,56 @@ def handle_screenshot_frame(data):
     persisted to the database.  The instructor page stores the latest frame per
     student in React state and renders a thumbnail grid.
     """
-    from flask import session as sock_session
-    user = sock_session.get('user')
+    if not isinstance(data, dict):
+        return
+    user = _get_live_socket_user()
     if not user or user['role'] != 'student':
+        return
+    if not _allow_socket_event(user['user_id'], 'screenshot_frame', 6, 60.0):
         return
 
     session_id = data.get('session_id')
-    if not _get_session_or_none(session_id):
+    sess = _get_session_or_none(session_id, require_active=True)
+    if not sess or not _is_enrolled_student(sess, user['user_id']):
         return
-    frame      = data.get('frame', '')
+    frame = data.get('frame')
+    _allowed_img = ('data:image/jpeg;base64,', 'data:image/png;base64,', 'data:image/webp;base64,')
+    if not isinstance(frame, str) or not frame.startswith(_allowed_img) or len(frame) > 512 * 1024:
+        return
+
+    # If any recent high-severity ProctorEvent occurred within the last 60s, attach screenshot evidence BEFORE caching/emitting
+    try:
+        from app.models.proctor_event import ProctorEvent
+        from datetime import timedelta
+        all_high_events = ProctorEvent.query.filter(
+            ProctorEvent.session_id == session_id,
+            ProctorEvent.student_id == user['user_id'],
+            ProctorEvent.severity.in_(['high', 'critical']),
+        ).all()
+        attached = sum(
+            1 for pe in all_high_events
+            if isinstance(pe.payload, dict) and pe.payload.get('evidence_screenshot')
+        )
+        cutoff_dt = datetime.utcnow() - timedelta(seconds=60)
+        modified = False
+        for pe in all_high_events:
+            if attached >= _MAX_SCREENSHOT_EVIDENCE_PER_SESSION:
+                break
+            if pe.recorded_at and pe.recorded_at < cutoff_dt:
+                continue
+            p_load = dict(pe.payload or {})
+            if p_load.get('evidence_screenshot'):
+                continue
+            p_load['evidence_screenshot'] = frame
+            pe.payload = p_load
+            attached += 1
+            modified = True
+        if modified:
+            db.session.commit()
+    except Exception as exc:
+        db.session.rollback()
+        _log.warning('[sockets] screenshot evidence attach failed: %s', exc)
+        return
 
     ts = datetime.utcnow().isoformat()
     if len(_LATEST_SCREENSHOTS) >= 500:
@@ -939,27 +1245,6 @@ def handle_screenshot_frame(data):
         'timestamp': ts,
     }
 
-    # If any recent high-severity ProctorEvent occurred within the last 60s, attach screenshot evidence
-    if frame:
-        try:
-            from app.models.proctor_event import ProctorEvent
-            from datetime import timedelta
-            recent_events = ProctorEvent.query.filter(
-                ProctorEvent.session_id == session_id,
-                ProctorEvent.student_id == user['user_id'],
-                ProctorEvent.recorded_at >= datetime.utcnow() - timedelta(seconds=60),
-                ProctorEvent.severity.in_(['high', 'critical']),
-            ).all()
-            for pe in recent_events:
-                p_load = dict(pe.payload or {})
-                if not p_load.get('evidence_screenshot'):
-                    p_load['evidence_screenshot'] = frame
-                    pe.payload = p_load
-            db.session.commit()
-        except Exception as exc:
-            db.session.rollback()
-            _log.warning('[sockets] screenshot evidence attach failed: %s', exc)
-
     emit('student_screenshot', {
         'student_id': user['user_id'],
         'full_name':  user.get('full_name', ''),
@@ -973,27 +1258,33 @@ def handle_lockdown_violation(data):
     """Student tried a blocked action (copy/paste/right-click/dev-tools).
     Frontend sends: {session_id, action}  e.g. action='copy', 'paste', 'devtools'
     """
-    from flask import session as sock_session
-    user = sock_session.get('user')
+    if not isinstance(data, dict):
+        return
+    user = _get_live_socket_user()
     if not user or user['role'] != 'student':
+        return
+    if not _allow_socket_event(user['user_id'], 'lockdown_violation', 20, 60.0):
         return
 
     session_id = data.get('session_id')
-    action     = data.get('action', 'unknown')
+    raw_action = data.get('action')
+    action     = raw_action.strip()[:64] if isinstance(raw_action, str) and raw_action.strip() else 'unknown'
 
     # Tenancy: a forged/foreign session_id must not poison integrity analytics.
-    if not _get_session_or_none(session_id):
+    sess = _get_session_or_none(session_id, require_active=True)
+    if not sess or not _is_enrolled_student(sess, user['user_id']):
         return
 
     # Persist event for analytics
-    _persist_proctor_event(
+    if not _persist_proctor_event(
         institution_id = user.get('institution_id', ''),
         session_id     = session_id,
         student_id     = user['user_id'],
         event_type     = 'lockdown_violation',
         payload        = {'action': action},
         severity       = 'medium',
-    )
+    ):
+        return
 
     emit('proctor_alert', {
         'type':       'lockdown_violation',
@@ -1021,9 +1312,12 @@ def handle_behavioral_signals(data):
         window_focus_ratio
     }
     """
-    from flask import session as sock_session
-    user = sock_session.get('user')
+    if not isinstance(data, dict):
+        return
+    user = _get_live_socket_user()
     if not user or user['role'] != 'student':
+        return
+    if not _allow_socket_event(user['user_id'], 'behavioral_signals', 6, 60.0):
         return
 
     session_id = data.get('session_id')
@@ -1056,17 +1350,19 @@ def handle_behavioral_signals(data):
             _log.warning('[sockets] behavioral_signals active session lookup failed: %s', exc)
 
     # Enforce Focus ML monitoring toggle AFTER resolving session_id
-    sess_for_focus = _get_session_or_none(session_id)
-    if sess_for_focus is not None and not sess_for_focus.focus_ml_enabled:
+    sess_for_focus = _get_session_or_none(session_id, require_active=True)
+    if not sess_for_focus or not _is_enrolled_student(sess_for_focus, user['user_id']):
+        return
+    if not sess_for_focus.focus_ml_enabled:
         return
 
     signals = {
-        'tab_switches_per_min': data.get('tab_switches_per_min', 0),
-        'idle_seconds':         data.get('idle_seconds', 0),
-        'typing_speed_wpm':     data.get('typing_speed_wpm', 0),
-        'backspace_ratio':      data.get('backspace_ratio', 0),
-        'copy_paste_count':     data.get('copy_paste_count', 0),
-        'window_focus_ratio':   data.get('window_focus_ratio', 1.0),
+        'tab_switches_per_min': max(0.0, _safe_float(data.get('tab_switches_per_min', 0), 0.0)),
+        'idle_seconds':         max(0.0, _safe_float(data.get('idle_seconds', 0), 0.0)),
+        'typing_speed_wpm':     max(0.0, _safe_float(data.get('typing_speed_wpm', 0), 0.0)),
+        'backspace_ratio':      max(0.0, min(1.0, _safe_float(data.get('backspace_ratio', 0), 0.0))),
+        'copy_paste_count':     max(0, _safe_int(data.get('copy_paste_count', 0), 0)),
+        'window_focus_ratio':   max(0.0, min(1.0, _safe_float(data.get('window_focus_ratio', 1.0), 1.0))),
     }
 
     # Score via ML model
@@ -1110,6 +1406,7 @@ def handle_behavioral_signals(data):
                 db.session.rollback()
             except Exception:
                 pass
+            return
 
     # Build alerts list
     alerts = []
@@ -1144,29 +1441,44 @@ def handle_ai_harness_message(data):
     Emits `ai:tool_start`, `ai:tool_result`, `ai:confirm_action`, `ai:token`, and `ai:done`
     to the caller's personal room (`user_<user_id>`).
     """
-    from flask import session as sock_session
-    user = sock_session.get('user')
+    if not isinstance(data, dict):
+        emit('ai:error', {'error': 'Invalid payload'})
+        return
+    user = _get_live_socket_user()
     if not user or not user.get('user_id'):
         emit('ai:error', {'error': 'Authentication required'})
         return
+    if not _allow_socket_event(user['user_id'], 'ai:message', 15, 60.0):
+        emit('ai:error', {'error': 'Too many AI requests. Please wait a moment.'})
+        return
 
-    prompt = ((data or {}).get('prompt') or '').strip()
+    raw_prompt = data.get('prompt')
+    prompt = raw_prompt.strip() if isinstance(raw_prompt, str) else ''
     if not prompt:
         emit('ai:error', {'error': 'prompt is required'})
+        return
+    if len(prompt) > 8000:
+        emit('ai:error', {'error': 'prompt exceeds maximum length of 8000 characters'})
         return
 
     uid = user['user_id']
     iid = user.get('institution_id')
     role = user.get('role') or 'student'
-    mode = 'chat' if role in ('student', 'platform_user') else ((data or {}).get('mode') or 'chat')
-    session_id = (data or {}).get('session_id')
-    page_context = (data or {}).get('page_context') if isinstance((data or {}).get('page_context'), dict) else {}
+    raw_mode = data.get('mode') or 'chat'
+    mode = 'chat' if role in ('student', 'platform_user') else (raw_mode if raw_mode in ('chat', 'agent') else 'chat')
+    raw_sid = data.get('session_id')
+    session_id = raw_sid if isinstance(raw_sid, str) and raw_sid.strip() else None
+    page_context = data.get('page_context') if isinstance(data.get('page_context'), dict) else {}
 
     g.user_id = uid
     g.institution_id = iid
     g.role = role
 
     try:
+        from app.ai.routes import _check_quota, _safe_increment_quota
+        if not _check_quota(iid):
+            emit('ai:error', {'error': 'AI quota exceeded for your institution'})
+            return
         from app.ai.harness import run_harness_turn
         res = run_harness_turn(
             prompt=prompt,
@@ -1177,6 +1489,7 @@ def handle_ai_harness_message(data):
             page_context=page_context,
             session_id=session_id,
         )
+        _safe_increment_quota(iid)
         emit('ai:response', res)
     except Exception as exc:
         try:

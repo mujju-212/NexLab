@@ -1813,7 +1813,9 @@ def autonomous_add_experiment_content_or_html(
     ss_rows = _instructor_section_subjects()
     subj_ids = list({ss.subject_id for ss in ss_rows if ss.subject_id})
     exp_q = Experiment.query.filter_by(institution_id=iid)
-    if subj_ids and getattr(g, 'role', '') == 'instructor':
+    if getattr(g, 'role', '') == 'instructor':
+        if not subj_ids:
+            raise AgentToolError('No subjects assigned to your instructor account.')
         exp_q = exp_q.filter(Experiment.subject_id.in_(subj_ids))
     if experiment_title:
         exp_q = exp_q.filter(Experiment.title.ilike(f"%{experiment_title.strip()}%"))
@@ -1930,6 +1932,8 @@ def build_complete_exam(
             subj = s
             break
     if not subj:
+        if getattr(g, 'role', '') == 'instructor':
+            raise AgentToolError('No assigned subject matched to attach this exam.')
         subj = Subject.query.filter_by(institution_id=iid).first()
     if not subj:
         raise AgentToolError('No subject found to attach this exam.')
@@ -2025,7 +2029,9 @@ def autonomous_bulk_autograde(experiment_title: str = None, publish_immediately:
     ss_rows = _instructor_section_subjects()
     subj_ids = list({ss.subject_id for ss in ss_rows if ss.subject_id})
     exp_q = Experiment.query.filter(Experiment.institution_id == g.institution_id)
-    if subj_ids and getattr(g, 'role', '') == 'instructor':
+    if getattr(g, 'role', '') == 'instructor':
+        if not subj_ids:
+            raise AgentToolError('No subjects assigned to your instructor account.')
         exp_q = exp_q.filter(Experiment.subject_id.in_(subj_ids))
     if experiment_title:
         exp_q = exp_q.filter(Experiment.title.ilike(f"%{experiment_title.strip()}%"))
@@ -2088,7 +2094,16 @@ def autonomous_live_session_conductor(
     ss_rows = _instructor_section_subjects()
     ss_ids = [ss.id for ss in ss_rows]
 
-    sess = LabSession.query.get(session_id) if session_id else None
+    sess = None
+    if session_id:
+        sq = LabSession.query.filter_by(id=session_id, institution_id=g.institution_id)
+        if getattr(g, 'role', '') == 'instructor':
+            if not ss_ids:
+                raise AgentToolError('No lab sessions assigned to your instructor account.')
+            sq = sq.filter(LabSession.section_subject_id.in_(ss_ids))
+        sess = sq.first()
+        if not sess:
+            raise AgentToolError('Lab session not found or access denied.')
     if not sess and ss_ids:
         sess = LabSession.query.filter(
             LabSession.section_subject_id.in_(ss_ids),
@@ -2172,20 +2187,29 @@ def autonomous_grant_extension_or_intervention(
             User.email.ilike(f"%{student_name.strip()}%"),
         )
     )
+    if getattr(g, 'role', '') == 'instructor':
+        allowed_sids = _instructor_allowed_student_ids()
+        if not allowed_sids:
+            raise AgentToolError('No students assigned to your instructor account.')
+        q = q.filter(User.id.in_(list(allowed_sids)))
     stu = q.first()
     if not stu:
         raise AgentToolError(f"No student matching '{student_name}' found.")
 
     r_type = (record_type or 'intervention').lower().strip()
     if r_type == 'extension':
+        exp_q = Experiment.query.filter(Experiment.institution_id == g.institution_id)
+        if getattr(g, 'role', '') == 'instructor':
+            _ss_rows = _instructor_section_subjects()
+            _subj_ids = list({ss.subject_id for ss in _ss_rows if ss.subject_id})
+            if not _subj_ids:
+                raise AgentToolError('No subjects assigned to your instructor account.')
+            exp_q = exp_q.filter(Experiment.subject_id.in_(_subj_ids))
         exp = None
         if experiment_title:
-            exp = Experiment.query.filter(
-                Experiment.institution_id == g.institution_id,
-                Experiment.title.ilike(f"%{experiment_title.strip()}%")
-            ).first()
+            exp = exp_q.filter(Experiment.title.ilike(f"%{experiment_title.strip()}%")).first()
         if not exp:
-            exp = Experiment.query.filter_by(institution_id=g.institution_id).order_by(Experiment.created_at.desc()).first()
+            exp = exp_q.order_by(Experiment.created_at.desc()).first()
         if not exp:
             raise AgentToolError('No experiment found to attach the extension.')
 
@@ -2366,6 +2390,8 @@ def instructor_get_common_errors(experiment_title: str = None, limit: int = 15, 
     """Cluster recent compiler/runtime errors and failed test cases across student submissions."""
     ss_rows = _instructor_section_subjects()
     subj_ids = list({ss.subject_id for ss in ss_rows if ss.subject_id})
+    if getattr(g, 'role', '') == 'instructor' and not subj_ids:
+        return {'error_clusters': [], 'total_failures': 0}
     exp_q = Experiment.query.filter(Experiment.institution_id == g.institution_id)
     if subj_ids:
         exp_q = exp_q.filter(Experiment.subject_id.in_(subj_ids))
@@ -2435,6 +2461,8 @@ def instructor_query_submissions_and_plagiarism(experiment_title: str = None, **
     subj_ids = list({ss.subject_id for ss in ss_rows if ss.subject_id})
     allowed_sids = _instructor_allowed_student_ids()
 
+    if getattr(g, 'role', '') == 'instructor' and (not subj_ids or not allowed_sids):
+        return {'experiments': [], 'plagiarism_flags': []}
     exp_q = Experiment.query.filter(Experiment.institution_id == g.institution_id)
     if subj_ids:
         exp_q = exp_q.filter(Experiment.subject_id.in_(subj_ids))
@@ -2491,7 +2519,9 @@ def instructor_get_student_360(student_name_or_roll: str = None, **_):
             User.email.ilike(f"%{student_name_or_roll.strip()}%"),
         )
     )
-    if allowed_sids and getattr(g, 'role', '') == 'instructor':
+    if getattr(g, 'role', '') == 'instructor':
+        if not allowed_sids:
+            return {'found': False, 'message': 'No students assigned to your instructor account.'}
         q = q.filter(User.id.in_(list(allowed_sids)))
     stu = q.first()
     if not stu:
@@ -2538,7 +2568,12 @@ def instructor_get_live_session_telemetry(session_id: str = None, **_):
 
     sess = None
     if session_id:
-        sess = LabSession.query.filter_by(id=session_id, institution_id=g.institution_id).first()
+        sq = LabSession.query.filter_by(id=session_id, institution_id=g.institution_id)
+        if getattr(g, 'role', '') == 'instructor':
+            if not ss_ids:
+                return {'found': False, 'message': 'No sessions assigned to your instructor account.'}
+            sq = sq.filter(LabSession.section_subject_id.in_(ss_ids))
+        sess = sq.first()
     if not sess and ss_ids:
         sess = LabSession.query.filter(
             LabSession.section_subject_id.in_(ss_ids),
@@ -2776,7 +2811,8 @@ def autonomous_campus_setup(
                     email=email_val,
                     full_name=q_in if '@' not in q_in else q_in.split('@')[0].replace('.', ' ').title(),
                     role='instructor',
-                    password_hash=generate_password_hash('NexLab@2026'),
+                    password_hash=generate_password_hash(''.join(__import__('secrets').choice(__import__('string').ascii_letters + __import__('string').digits) for _ in range(16)) + 'A9!'),
+                must_change_password=True,
                     is_active=True,
                 )
                 db.session.add(instr)
@@ -3258,7 +3294,10 @@ def autonomous_manage_user_and_governance(
     if not dept:
         dept = Department.query.filter_by(institution_id=iid).first()
 
+    import secrets as _rt_sec
     u = User.query.filter_by(email=u_email).first()
+    if u and u.institution_id != iid:
+        raise AgentToolError('An account with this email already exists.')
     if not u:
         u = User(
             institution_id=iid,
@@ -3267,7 +3306,8 @@ def autonomous_manage_user_and_governance(
             full_name=u_name,
             role=u_role,
             roll_number=roll_number,
-            password_hash=generate_password_hash('NexLab@2026'),
+            password_hash=generate_password_hash(_rt_sec.token_urlsafe(12)),
+            must_change_password=True,
             is_active=True,
         )
         db.session.add(u)
@@ -3689,7 +3729,8 @@ def autonomous_onboard_institution(
             email=adm_email,
             full_name=f"{inst.name} Administrator",
             role='institution_admin',
-            password_hash=generate_password_hash('NexLab@2026'),
+            password_hash=generate_password_hash(__import__('secrets').token_urlsafe(12)),
+            must_change_password=True,
             is_active=True,
         )
         db.session.add(adm_user)
@@ -4132,8 +4173,10 @@ def get_tools_for_role(role: str) -> dict:
         return INSTRUCTOR_TOOLS
     if r == 'admin':
         return PLATFORM_ADMIN_TOOLS
+    if r != 'institution_admin':
+        return STUDENT_TOOLS
 
-    # Default: institution_admin (includes autonomous campus setup, entity creation, assignment/enrollment,
+    # institution_admin (includes autonomous campus setup, entity creation, assignment/enrollment,
     # recurring scheduling, user/quota management, announcement broadcast, experiment builder, 7-domain analytics, and reports)
     merged = {}
     for k, (fn, desc, _m) in ADMIN_LEGACY_TOOLS.items():
@@ -4222,11 +4265,49 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
     if not action:
         raise AgentToolError('Missing action type in payload')
 
+    def _check_exp_access(eid):
+        exp_obj = Experiment.query.filter_by(id=eid, institution_id=institution_id).first()
+        if not exp_obj:
+            raise AgentToolError('Experiment not found in your institution.')
+        if role == 'instructor' and exp_obj.instructor_id != user_id:
+            assigned = SectionSubject.query.filter(
+                SectionSubject.institution_id == institution_id,
+                SectionSubject.subject_id == exp_obj.subject_id,
+                db.or_(SectionSubject.instructor_id == user_id, SectionSubject.co_instructor_id == user_id),
+            ).first()
+            if not assigned:
+                raise AgentToolError('Not assigned to this experiment.')
+        return exp_obj
+
+    def _check_sess_access(sid):
+        sess_obj = LabSession.query.filter_by(id=sid, institution_id=institution_id).first()
+        if not sess_obj:
+            raise AgentToolError('Session not found in your institution.')
+        if role == 'instructor':
+            assigned = SectionSubject.query.filter(
+                SectionSubject.id == sess_obj.section_subject_id,
+                SectionSubject.institution_id == institution_id,
+                db.or_(SectionSubject.instructor_id == user_id, SectionSubject.co_instructor_id == user_id),
+            ).first() if sess_obj.section_subject_id else None
+            if not assigned:
+                raise AgentToolError('Not assigned to this session.')
+        return sess_obj
+
     # ── INSTRUCTOR CONFIRMED ACTIONS (Phase 3) ────────────────────────────────
     if action == 'instructor_create_experiment':
         if role not in ('instructor', 'institution_admin'):
             raise AgentToolError('Only instructors or institution admins can create experiments.')
         subj_id = action_payload.get('subject_id')
+        if not subj_id or not Subject.query.filter_by(id=subj_id, institution_id=institution_id).first():
+            raise AgentToolError('Subject not found in your institution.')
+        if role == 'instructor':
+            _assigned_subj = SectionSubject.query.filter(
+                SectionSubject.institution_id == institution_id,
+                SectionSubject.subject_id == subj_id,
+                or_(SectionSubject.instructor_id == user_id, SectionSubject.co_instructor_id == user_id),
+            ).first()
+            if not _assigned_subj:
+                raise AgentToolError('You are not assigned to this subject.')
         exp_num = int(action_payload.get('exp_number') or (Experiment.query.filter_by(subject_id=subj_id).count() + 1))
         title_str = action_payload.get('title') or 'New Experiment'
         aim_str = (action_payload.get('aim') or f"Hands-on implementation and verification of {title_str}.").strip()
@@ -4336,6 +4417,7 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
         if role not in ('instructor', 'institution_admin'):
             raise AgentToolError('Unauthorized')
         exp_id = action_payload.get('experiment_id')
+        _check_exp_access(exp_id)
         cases = action_payload.get('test_cases') or []
         created_cnt = 0
         for tc in cases:
@@ -4359,6 +4441,7 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
         if role not in ('instructor', 'institution_admin'):
             raise AgentToolError('Unauthorized')
         exp_id = action_payload.get('experiment_id')
+        _check_exp_access(exp_id)
         mod_count = ContentModule.query.filter_by(experiment_id=exp_id).count()
         mod = ContentModule(
             experiment_id=exp_id,
@@ -4390,6 +4473,7 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
         if role not in ('instructor', 'institution_admin'):
             raise AgentToolError('Unauthorized')
         exp_id = action_payload.get('experiment_id')
+        _check_exp_access(exp_id)
         cps = action_payload.get('checkpoints') or []
         for cp in cps:
             row = Checkpoint(
@@ -4411,9 +4495,7 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
     if action == 'instructor_live_session_control':
         if role not in ('instructor', 'institution_admin'):
             raise AgentToolError('Unauthorized')
-        sess = LabSession.query.get(action_payload.get('session_id'))
-        if not sess:
-            raise AgentToolError('Session not found.')
+        sess = _check_sess_access(action_payload.get('session_id'))
         cmd = action_payload.get('command') or 'switch_mode'
         if cmd == 'start_session':
             sess.status = 'active'
@@ -4465,8 +4547,12 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
         if role not in ('instructor', 'institution_admin'):
             raise AgentToolError('Unauthorized')
         exp_id = action_payload.get('experiment_id')
+        _check_exp_access(exp_id)
         publish = bool(action_payload.get('publish_immediately', False))
-        attempts = CodeAttempt.query.filter_by(experiment_id=exp_id).order_by(CodeAttempt.submitted_at.asc()).all()
+        attempts = CodeAttempt.query.join(User, User.id == CodeAttempt.student_id).filter(
+            CodeAttempt.experiment_id == exp_id,
+            User.institution_id == institution_id,
+        ).order_by(CodeAttempt.submitted_at.asc()).all()
         best_by_student = {}
         for att in attempts:
             pct = (float(att.test_cases_passed or 0) / max(int(att.test_cases_total or 1), 1)) * 100.0
@@ -4496,6 +4582,14 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
     if action == 'instructor_grant_extension':
         if role not in ('instructor', 'institution_admin'):
             raise AgentToolError('Unauthorized')
+        _check_exp_access(action_payload.get('experiment_id'))
+        _stu_id = action_payload.get('student_id')
+        if not User.query.filter_by(id=_stu_id, institution_id=institution_id).first():
+            raise AgentToolError('Student not found in your institution.')
+        if role == 'instructor':
+            _allowed_sids = _instructor_allowed_student_ids()
+            if _stu_id not in _allowed_sids:
+                raise AgentToolError('Student is not enrolled in your assigned sections.')
         ext = Extension(
             institution_id=institution_id,
             student_id=action_payload.get('student_id'),
@@ -4515,6 +4609,13 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
     if action == 'instructor_log_intervention':
         if role not in ('instructor', 'institution_admin'):
             raise AgentToolError('Unauthorized')
+        _stu_id = action_payload.get('student_id')
+        if not User.query.filter_by(id=_stu_id, institution_id=institution_id).first():
+            raise AgentToolError('Student not found in your institution.')
+        if role == 'instructor':
+            _allowed_sids = _instructor_allowed_student_ids()
+            if _stu_id not in _allowed_sids:
+                raise AgentToolError('Student is not enrolled in your assigned sections.')
         iv = Intervention(
             institution_id=institution_id,
             student_id=action_payload.get('student_id'),
@@ -4548,13 +4649,19 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
         if role != 'institution_admin':
             raise AgentToolError('Unauthorized')
         yr_id = action_payload.get('year_id')
-        if not yr_id:
+        if yr_id:
+            if not AcademicYear.query.filter_by(id=yr_id, institution_id=institution_id).first():
+                raise AgentToolError('Academic year not found in your institution.')
+        else:
             yr = AcademicYear.query.filter_by(institution_id=institution_id).first()
             if not yr:
                 yr = AcademicYear(institution_id=institution_id, year_label='2026-2027', is_active=True)
                 db.session.add(yr)
                 db.session.flush()
             yr_id = yr.id
+        _dep_id = action_payload.get('department_id')
+        if _dep_id and not Department.query.filter_by(id=_dep_id, institution_id=institution_id).first():
+            raise AgentToolError('Department not found in your institution.')
         b = Batch(
             institution_id=institution_id,
             year_id=yr_id,
@@ -4570,6 +4677,9 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
     if action == 'admin_create_subject':
         if role != 'institution_admin':
             raise AgentToolError('Unauthorized')
+        _sdep_id = action_payload.get('department_id')
+        if _sdep_id and not Department.query.filter_by(id=_sdep_id, institution_id=institution_id).first():
+            raise AgentToolError('Department not found in your institution.')
         code = action_payload.get('code') or 'CS101'
         if Subject.query.filter_by(institution_id=institution_id, code=code).first():
             code = f"{code}-{str(uuid.uuid4())[:4].upper()}"
@@ -4588,7 +4698,14 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
         if role != 'institution_admin':
             raise AgentToolError('Unauthorized')
         sec_id = action_payload.get('section_id')
+        if not sec_id or not Section.query.filter_by(id=sec_id, institution_id=institution_id).first():
+            raise AgentToolError('Section not found in your institution.')
         sids = action_payload.get('student_ids') or []
+        if not isinstance(sids, list):
+            raise AgentToolError('student_ids must be a list.')
+        valid_stu_ids = {u.id for u in User.query.filter(User.id.in_(set(sids)), User.institution_id == institution_id).all()} if sids else set()
+        if set(sids) - valid_stu_ids:
+            raise AgentToolError('One or more students do not belong to your institution.')
         added = 0
         for sid in sids:
             if not SectionStudent.query.filter_by(section_id=sec_id, student_id=sid).first():
@@ -4645,7 +4762,8 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
                 email=adm_email,
                 full_name=f"{inst.name} Admin",
                 role='institution_admin',
-                password_hash=generate_password_hash('NexLab@2026'),
+                password_hash=generate_password_hash(__import__('secrets').token_urlsafe(12)),
+                must_change_password=True,
                 is_active=True,
             )
             db.session.add(adm_user)

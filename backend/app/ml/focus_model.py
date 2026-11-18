@@ -72,7 +72,7 @@ def predict_focus_score(signals: dict) -> float:
         # prob_focused = probability of class 0
         proba = model.predict_proba([features])[0]
         prob_focused = proba[0]
-        return round(prob_focused * 100, 1)
+        return float(round(prob_focused * 100, 1))
     else:
         return _rule_based_score(signals)
 

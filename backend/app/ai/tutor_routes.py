@@ -22,12 +22,24 @@ def get_profile():
 @require_role('student', 'platform_user')
 def update_profile():
     from app.ai.learner_context import save_learning_goal
-    data = request.get_json() or {}
-    mem = save_learning_goal(
-        g.user_id,
-        goal=data.get('goal'),
-        preferred_language=data.get('preferred_language'),
-    )
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    goal = data.get('goal')
+    pref_lang = data.get('preferred_language')
+    if goal is not None and (not isinstance(goal, str) or len(goal) > 500):
+        return jsonify({'error': 'goal must be a string up to 500 characters.'}), 400
+    if pref_lang is not None and (not isinstance(pref_lang, str) or len(pref_lang) > 40):
+        return jsonify({'error': 'preferred_language must be a string up to 40 characters.'}), 400
+    try:
+        mem = save_learning_goal(
+            g.user_id,
+            goal=goal,
+            preferred_language=pref_lang,
+        )
+    except Exception:
+        db.session.rollback()
+        return jsonify({'error': 'Could not update tutor profile.'}), 500
     return jsonify({'profile': mem.to_dict()}), 200
 
 

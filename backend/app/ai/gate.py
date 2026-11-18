@@ -53,6 +53,7 @@ class AIQuotaExceeded(Exception):
 # ── platform-default daily quota (requests, for legacy _check_quota compat) ─
 # Gate uses token counts; this value is only a fallback if platform config missing.
 _DEFAULT_PLATFORM_DAILY_TOKENS = 2_000_000   # 2M tokens / institution / day
+_DEFAULT_PLATFORM_USER_DAILY_TOKENS = 50_000 # 50k tokens / individual platform_user / day
 
 
 def _platform_daily_tokens() -> int:
@@ -76,6 +77,49 @@ def _platform_daily_tokens() -> int:
             pass
         log.warning('[ai.gate] platform daily limit read failed: %s', exc)
     return _DEFAULT_PLATFORM_DAILY_TOKENS
+
+
+def _platform_user_daily_tokens() -> int:
+    """Read platform_user_daily_tokens from PlatformConfig for individual accounts."""
+    try:
+        from app.models.institution import PlatformConfig
+        raw = PlatformConfig.get('platform_user_daily_tokens')
+        if raw is not None and str(raw).strip() != '':
+            val = int(raw)
+            if val > 0:
+                return val
+    except Exception as exc:
+        from app.extensions import db
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        log.warning('[ai.gate] platform_user_daily_tokens read failed: %s', exc)
+    return _DEFAULT_PLATFORM_USER_DAILY_TOKENS
+
+
+def _user_tokens_today(user_id: str) -> int:
+    """Sum total_tokens from AIUsageLog for an individual (institution_id=None) user today (UTC day)."""
+    from app.models.ai_usage import AIUsageLog
+    from app.extensions import db
+    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    try:
+        row = (db.session.query(func.coalesce(func.sum(AIUsageLog.total_tokens), 0))
+               .filter(
+                   AIUsageLog.institution_id.is_(None),
+                   AIUsageLog.user_id == user_id,
+                   AIUsageLog.created_at >= today_start,
+                   AIUsageLog.success == True,
+               )
+               .scalar())
+        return int(row or 0)
+    except Exception as exc:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        log.warning('[ai.gate] _user_tokens_today failed: %s', exc)
+        return 0
 
 
 def _tokens_used_today(institution_id: str) -> int:
@@ -174,15 +218,12 @@ def _log_usage(institution_id, user_id, role, feature, model, provider,
             success            = success,
             section_subject_id = section_subject_id,
         )
-        db.session.add(log_row)
-        db.session.commit()
+        from sqlalchemy.orm import Session
+        with Session(db.engine) as log_session:
+            log_session.add(log_row)
+            log_session.commit()
     except Exception as exc:
         log.warning('[ai.gate] usage log write failed (non-fatal): %s', exc)
-        try:
-            from app.extensions import db
-            db.session.rollback()
-        except Exception:
-            pass
 
 
 def guarded_ai_call(
@@ -309,6 +350,15 @@ def guarded_ai_call(
                 else:
                     log.warning('[ai.gate] student %s over per-student quota (%d/%d) — warn-only',
                                 user_id, student_used, policy.per_student_daily_quota)
+    elif user_id and user_role not in ('platform_admin', 'admin'):
+        individual_quota = _platform_user_daily_tokens()
+        user_used = _user_tokens_today(user_id)
+        if individual_quota and user_used >= individual_quota:
+            raise AIQuotaExceeded(
+                reason=f'Daily AI token limit ({individual_quota:,}) reached for your account.',
+                quota=individual_quota,
+                used=user_used,
+            )
 
     # ── 4. AI call ────────────────────────────────────────────────────────
     from app.ai.groq_client import groq_chat

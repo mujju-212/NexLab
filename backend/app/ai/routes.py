@@ -10,6 +10,7 @@ All AI calls go through guarded_ai_call() (app.ai.gate) which enforces:
 """
 import time
 from flask import Blueprint, request, jsonify, current_app, g
+from werkzeug.utils import secure_filename
 from app.auth.utils import require_auth, require_role
 from app.extensions import db, limiter
 from app.models.grading import HintLog, VivaSession, VivaAnswer
@@ -36,7 +37,9 @@ HINT_MAX_DEDUCTION = 15.0
 @limiter.limit("4 per 3 minutes")   # enforce 3-min cooldown between hints
 def get_hint():
     """Progressive 3-level hint system"""
-    data           = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
     experiment_id  = data.get('experiment_id')
     session_id     = data.get('session_id')
     hint_level     = data.get('hint_level', 1)       # 1 | 2 | 3
@@ -44,9 +47,12 @@ def get_hint():
     error          = data.get('error', '')
     language       = data.get('language', 'python')
 
-    if not experiment_id:
+    if not isinstance(experiment_id, str) or not experiment_id.strip():
         return jsonify({'error': 'experiment_id required'}), 400
-    if hint_level not in (1, 2, 3):
+    for _sf, _sv in (('code', code), ('error', error), ('language', language)):
+        if _sv is not None and not isinstance(_sv, str):
+            return jsonify({'error': f'{_sf} must be a string'}), 400
+    if isinstance(hint_level, bool) or hint_level not in (1, 2, 3):
         return jsonify({'error': 'hint_level must be 1, 2, or 3'}), 400
     blocked = _require_institution_account()
     if blocked:
@@ -63,8 +69,10 @@ def get_hint():
     ).count()
 
     # ── Build prompt (Zampirolli paper design) ─────────────────────────────
-    experiment = Experiment.query.get(experiment_id)
-    exp_title  = experiment.title if experiment else 'this experiment'
+    experiment = Experiment.query.filter_by(id=experiment_id, institution_id=g.institution_id).first()
+    if not experiment:
+        return jsonify({'error': 'Experiment not found'}), 404
+    exp_title  = experiment.title
 
     level_instructions = {
         1: "Give a very vague directional hint only. Do not mention the code at all. Point to the general concept area.",
@@ -142,13 +150,30 @@ STRICT RULES:
 
 
 @ai_bp.route('/chat', methods=['POST'])
+@limiter.limit("30 per minute")
 @require_auth
 def help_chat():
     """Multi-turn AI help chat"""
-    data          = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
     experiment_id = data.get('experiment_id')
     messages      = data.get('messages', [])   # conversation history (last 5)
+    if not isinstance(messages, list):
+        return jsonify({'error': 'messages must be a list.'}), 400
+    sanitized_messages = []
+    for _m in messages[-10:]:
+        if not isinstance(_m, dict):
+            return jsonify({'error': 'Each message must be an object with role and content.'}), 400
+        _m_role = _m.get('role')
+        _m_content = _m.get('content')
+        if _m_role not in ('user', 'assistant') or not isinstance(_m_content, str):
+            return jsonify({'error': "Each message must have role 'user' or 'assistant' and string content."}), 400
+        sanitized_messages.append({'role': _m_role, 'content': _m_content[:4000]})
     language      = data.get('language', 'python')
+    if not isinstance(language, str) or not language.strip():
+        return jsonify({'error': 'language must be a non-empty string.'}), 400
+    language = language.strip()[:40]
 
     blocked = _require_institution_account()
     if blocked:
@@ -157,7 +182,10 @@ def help_chat():
     if not _check_quota(g.institution_id):
         return jsonify({'error': 'Daily AI assistance limit reached.'}), 429
 
-    experiment = Experiment.query.get(experiment_id) if experiment_id else None
+    experiment = (
+        Experiment.query.filter_by(id=experiment_id, institution_id=g.institution_id).first()
+        if isinstance(experiment_id, str) and experiment_id else None
+    )
     exp_title  = experiment.title if experiment else 'the experiment'
     concepts   = ', '.join(experiment.concept_tags or []) if experiment else 'programming'
 
@@ -167,7 +195,7 @@ Help them understand concepts — do not give direct answers or complete code.
 Be encouraging. Use simple language. Ask guiding questions."""
 
     groq_messages = [{'role': 'system', 'content': system_prompt}]
-    groq_messages.extend(messages[-10:])   # last 10 messages for context
+    groq_messages.extend(sanitized_messages)   # last 10 sanitized messages for context
 
     try:
         response, _, _, _ = guarded_ai_call(
@@ -191,15 +219,51 @@ Be encouraging. Use simple language. Ask guiding questions."""
 
 
 @ai_bp.route('/viva/generate', methods=['POST'])
+@limiter.limit("20 per minute")
 @require_auth
 @require_role('instructor', 'institution_admin')
 def generate_viva():
     """Generate viva questions specific to student's submitted code"""
-    data          = request.get_json()
-    student_id    = data.get('student_id')
-    experiment_id = data.get('experiment_id')
-    code          = data.get('code', '')
-    grade_id      = data.get('grade_id')
+    blocked = _require_institution_account()
+    if blocked:
+        return blocked
+    if g.institution_id and not _check_quota(g.institution_id):
+        return jsonify({'error': 'Daily AI quota reached for your institution.'}), 429
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
+    raw_student_id = data.get('student_id')
+    raw_experiment_id = data.get('experiment_id')
+    raw_grade_id = data.get('grade_id')
+    raw_code = data.get('code', '')
+    student_id    = raw_student_id.strip() if isinstance(raw_student_id, str) else ''
+    experiment_id = raw_experiment_id.strip() if isinstance(raw_experiment_id, str) else ''
+    grade_id      = raw_grade_id.strip() if isinstance(raw_grade_id, str) and raw_grade_id.strip() else None
+    code          = raw_code if isinstance(raw_code, str) else ''
+    if not student_id or not experiment_id:
+        return jsonify({'error': 'student_id and experiment_id are required'}), 400
+    from app.models.experiment import Experiment as _ExpModel
+    exp = _ExpModel.query.filter_by(id=experiment_id, institution_id=g.institution_id).first()
+    if not exp:
+        return jsonify({'error': 'Experiment not found'}), 404
+    if g.role == 'instructor' and exp.instructor_id != g.user_id:
+        from app.models.academic import SectionSubject
+        assigned = SectionSubject.query.filter(
+            SectionSubject.institution_id == g.institution_id,
+            SectionSubject.subject_id == exp.subject_id,
+            db.or_(SectionSubject.instructor_id == g.user_id, SectionSubject.co_instructor_id == g.user_id),
+        ).first()
+        if not assigned:
+            return jsonify({'error': 'Access denied: not assigned to this experiment'}), 403
+    from app.models.user import User as _UserModel
+    student = _UserModel.query.filter_by(id=student_id, institution_id=g.institution_id).first()
+    if not student:
+        return jsonify({'error': 'Student not found in your institution'}), 404
+    if grade_id:
+        from app.models.grading import Grade as _GradeModel
+        grade = _GradeModel.query.filter_by(id=grade_id, student_id=student_id, experiment_id=experiment_id).first()
+        if not grade:
+            return jsonify({'error': 'Grade record does not match student and experiment'}), 400
 
     system_prompt = """You are an examiner conducting a technical viva.
 Generate exactly 4 short-answer questions about this student's code.
@@ -251,39 +315,136 @@ Requirements:
         status='active',
         started_at=datetime.utcnow()
     )
-    db.session.add(viva)
-    db.session.commit()
+    try:
+        db.session.add(viva)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return jsonify({'error': 'Failed to create viva session'}), 500
 
     return jsonify({'viva_session_id': viva.id, 'questions': questions}), 200
 
 
 @ai_bp.route('/viva/evaluate', methods=['POST'])
 @require_auth
+@limiter.limit("30 per minute")
 def evaluate_viva_answer():
     """Evaluate a student's viva answer"""
-    data            = request.get_json()
-    viva_session_id = data.get('viva_session_id')
+    import json, math, re
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    raw_viva_id     = data.get('viva_session_id')
+    viva_session_id = raw_viva_id.strip() if isinstance(raw_viva_id, str) else ''
     question_index  = data.get('question_index', 0)
-    question_text   = data.get('question')
-    answer_text     = data.get('answer', '')
-    code            = data.get('code', '')
+    raw_question    = data.get('question')
+    raw_answer      = data.get('answer', '')
+    raw_code        = data.get('code', '')
+
+    if not viva_session_id:
+        return jsonify({'error': 'viva_session_id is required'}), 400
+    if isinstance(question_index, bool):
+        return jsonify({'error': 'question_index must be a non-negative integer'}), 400
+    try:
+        question_index = int(question_index)
+        if question_index < 0:
+            raise ValueError()
+    except (TypeError, ValueError):
+        return jsonify({'error': 'question_index must be a non-negative integer'}), 400
+    if raw_question is not None and not isinstance(raw_question, str):
+        return jsonify({'error': 'question must be a string'}), 400
+    if not isinstance(raw_answer, str) or not raw_answer.strip():
+        return jsonify({'error': 'answer must be a non-empty string'}), 400
+    if raw_code is not None and not isinstance(raw_code, str):
+        return jsonify({'error': 'code must be a string'}), 400
+    answer_text = raw_answer.strip()[:4000]
+    code = (raw_code or '')[:4000]
 
     blocked = _require_institution_account()
     if blocked:
         return blocked
 
+    if g.institution_id and not _check_quota(g.institution_id):
+        return jsonify({'error': 'Daily AI quota reached for your institution.'}), 429
+
+    viva = VivaSession.query.filter_by(id=viva_session_id).first()
+    if not viva:
+        return jsonify({'error': 'Viva session not found'}), 404
+
+    if g.role in ('student', 'platform_user'):
+        if viva.student_id != g.user_id:
+            return jsonify({'error': 'Access denied'}), 403
+        # Prefer authoritative stored code attempt over client-supplied code
+        from app.models.submission import CodeAttempt as _VivaCA
+        _latest_ca = _VivaCA.query.filter_by(
+            student_id=viva.student_id, experiment_id=viva.experiment_id
+        ).order_by(_VivaCA.submitted_at.desc()).first()
+        if _latest_ca and _latest_ca.files:
+            if isinstance(_latest_ca.files, dict):
+                _stored_code = '\n\n'.join(
+                    f'# {fname}\n{content}' for fname, content in _latest_ca.files.items()
+                    if isinstance(content, str)
+                )
+            elif isinstance(_latest_ca.files, list):
+                _stored_code = '\n\n'.join(
+                    str(item.get('content', '')) for item in _latest_ca.files
+                    if isinstance(item, dict) and item.get('content')
+                )
+            else:
+                _stored_code = str(_latest_ca.files)
+            if _stored_code.strip():
+                code = _stored_code[:4000]
+    elif g.role != 'platform_admin':
+        _exp = Experiment.query.get(viva.experiment_id)
+        if not _exp or not g.institution_id or _exp.institution_id != g.institution_id:
+            return jsonify({'error': 'Viva session not found'}), 404
+        if g.role == 'instructor' and _exp.instructor_id != g.user_id:
+            from app.models.academic import SectionSubject as _EVSS
+            _assigned = _EVSS.query.filter(
+                _EVSS.institution_id == g.institution_id,
+                _EVSS.subject_id == _exp.subject_id,
+                db.or_(_EVSS.instructor_id == g.user_id, _EVSS.co_instructor_id == g.user_id),
+            ).first()
+            if not _assigned:
+                return jsonify({'error': 'Access denied'}), 403
+
+    if viva.status == 'completed':
+        return jsonify({'error': 'Viva already completed'}), 400
+    if viva.status not in ('active', 'pending'):
+        return jsonify({'error': f'Viva session is not evaluable (status: {viva.status})'}), 400
+
+    # Resolve question_text authoritatively from server-stored viva.questions
+    stored_questions = viva.questions if isinstance(viva.questions, list) else []
+    if stored_questions:
+        if question_index >= len(stored_questions):
+            return jsonify({'error': 'question_index out of range'}), 400
+        q_item = stored_questions[question_index]
+        question_text = q_item.get('question', str(q_item)) if isinstance(q_item, dict) else str(q_item)
+    else:
+        question_text = (raw_question or '').strip()[:2000]
+        if not question_text:
+            return jsonify({'error': 'question is required'}), 400
+
+    existing_ans = VivaAnswer.query.filter_by(
+        viva_session_id=viva_session_id,
+        question_index=question_index,
+    ).first()
+    if existing_ans:
+        return jsonify({'error': 'This viva question has already been evaluated'}), 409
+
     system_prompt = """You are evaluating a student's viva answer.
 Return ONLY valid JSON: {"score": <0-10>, "feedback": "<one sentence>"}
 Score guidelines: 9-10=excellent, 7-8=good, 5-6=partial, 3-4=weak, 0-2=incorrect"""
 
-    user_message = f"Code: {code[:1000]}\nQuestion: {question_text}\nAnswer: {answer_text}"
+    user_message = f"Code: {str(code)[:1000]}\nQuestion: {question_text}\nAnswer: {answer_text}"
 
     eval_messages = [
         {'role': 'system', 'content': system_prompt},
         {'role': 'user',   'content': user_message},
     ]
     try:
-        response, _, _, _ = guarded_ai_call(
+        response, _, is_fallback, _ = guarded_ai_call(
             'viva_evaluate',
             institution_id=g.institution_id,
             user_id=g.user_id,
@@ -299,12 +460,23 @@ Score guidelines: 9-10=excellent, 7-8=good, 5-6=partial, 3-4=weak, 0-2=incorrect
     except AIQuotaExceeded as e:
         return jsonify({'error': e.reason, 'quota': e.quota, 'used': e.used}), 429
 
-    import json, re
+    if is_fallback or not response:
+        return jsonify({'error': 'AI evaluation is temporarily unavailable. Please try again.'}), 503
+
     try:
-        json_match = re.search(r'\{.*\}', response, re.DOTALL)
-        result     = json.loads(json_match.group()) if json_match else {'score': 5, 'feedback': 'Evaluated'}
-    except Exception:
-        result = {'score': 5, 'feedback': 'Could not evaluate automatically'}
+        json_match = re.search(r'\{.*?\}', response, re.DOTALL)
+        raw_result = json.loads(json_match.group()) if json_match else None
+        if not isinstance(raw_result, dict) or 'score' not in raw_result:
+            raise ValueError('Missing score object')
+        raw_score = float(raw_result['score'])
+        if not math.isfinite(raw_score):
+            raise ValueError('Non-finite score')
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return jsonify({'error': 'AI returned an invalid evaluation response. Please retry.'}), 502
+
+    clamped_score = round(max(0.0, min(10.0, raw_score)), 2)
+    feedback = str(raw_result.get('feedback') or '').strip()
+    result = {'score': clamped_score, 'feedback': feedback}
 
     # Store answer
     answer = VivaAnswer(
@@ -312,8 +484,8 @@ Score guidelines: 9-10=excellent, 7-8=good, 5-6=partial, 3-4=weak, 0-2=incorrect
         question_index=question_index,
         question_text=question_text,
         answer_text=answer_text,
-        score=result.get('score', 5),
-        ai_feedback=result.get('feedback', ''),
+        score=clamped_score,
+        ai_feedback=feedback,
         submitted_at=datetime.utcnow()
     )
     db.session.add(answer)
@@ -333,8 +505,18 @@ def finish_viva(viva_session_id):
     viva = VivaSession.query.filter_by(id=viva_session_id).first_or_404()
     from app.models.experiment import Experiment as _ExpModel
     _exp = _ExpModel.query.get(viva.experiment_id)
-    if g.role != 'platform_admin' and (not _exp or not g.institution_id or _exp.institution_id != g.institution_id):
-        return jsonify({'error': 'Viva session not found'}), 404
+    if g.role != 'platform_admin':
+        if not _exp or not g.institution_id or _exp.institution_id != g.institution_id:
+            return jsonify({'error': 'Viva session not found'}), 404
+        if g.role == 'instructor' and _exp.instructor_id != g.user_id:
+            from app.models.academic import SectionSubject
+            assigned = SectionSubject.query.filter(
+                SectionSubject.institution_id == g.institution_id,
+                SectionSubject.subject_id == _exp.subject_id,
+                db.or_(SectionSubject.instructor_id == g.user_id, SectionSubject.co_instructor_id == g.user_id),
+            ).first()
+            if not assigned:
+                return jsonify({'error': 'Access denied: not assigned to this experiment'}), 403
 
     if viva.status == 'completed':
         return jsonify({'error': 'Viva already completed'}), 400
@@ -357,7 +539,7 @@ def finish_viva(viva_session_id):
         from app.models.grading import Grade as GradeModel
         from app.models.experiment import Experiment as ExpModel
         grade = GradeModel.query.get(viva.grade_id)
-        if grade and not grade.is_locked:
+        if grade and not grade.is_locked and grade.student_id == viva.student_id and grade.experiment_id == viva.experiment_id:
             grade.viva_grade = total_score_pct
             exp = ExpModel.query.get(viva.experiment_id)
             if exp:
@@ -369,7 +551,11 @@ def finish_viva(viva_session_id):
                 }
                 grade.calculate_final(rubric)
 
-    db.session.commit()
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return jsonify({'error': 'Failed to finalize viva session'}), 500
 
     return jsonify({
         'viva_session_id': viva_session_id,
@@ -392,6 +578,15 @@ def get_viva_session(viva_session_id):
         _exp = _ExpModel.query.get(viva.experiment_id)
         if not _exp or not g.institution_id or _exp.institution_id != g.institution_id:
             return jsonify({'error': 'Viva session not found'}), 404
+        if g.role == 'instructor' and _exp.instructor_id != g.user_id:
+            from app.models.academic import SectionSubject as _GVSS
+            _assigned = _GVSS.query.filter(
+                _GVSS.institution_id == g.institution_id,
+                _GVSS.subject_id == _exp.subject_id,
+                db.or_(_GVSS.instructor_id == g.user_id, _GVSS.co_instructor_id == g.user_id),
+            ).first()
+            if not _assigned:
+                return jsonify({'error': 'Access denied'}), 403
     answers = VivaAnswer.query.filter_by(
         viva_session_id=viva_session_id
     ).order_by(VivaAnswer.question_index).all()
@@ -482,7 +677,12 @@ def code_assist():
     blocked = _require_institution_account()
     if blocked:
         return blocked
-    data     = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    for _sf in ('mode', 'code', 'language', 'error', 'stdout', 'question'):
+        if data.get(_sf) is not None and not isinstance(data.get(_sf), str):
+            return jsonify({'error': f'{_sf} must be a string.'}), 400
     mode     = (data.get('mode') or 'hint').strip().lower()
     code     = (data.get('code') or '').strip()
     language = (data.get('language') or 'python').strip()
@@ -690,10 +890,17 @@ def explain_topic():
     blocked = _require_institution_account()
     if blocked:
         return blocked
-    data = request.get_json(silent=True) or {}
-    topic = (data.get('topic') or '').strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    raw_topic = data.get('topic')
+    if raw_topic is not None and not isinstance(raw_topic, str):
+        return jsonify({'error': 'topic must be a string.'}), 400
+    topic = (raw_topic or '').strip()
     if not topic:
         return jsonify({'error': 'Provide a topic to explain.'}), 400
+    if not _check_quota(g.institution_id):
+        return jsonify({'error': 'Daily AI assistance limit reached.'}), 429
 
     system_prompt = (
         "You are a knowledgeable lab tutor. Explain the given topic as if "
@@ -732,6 +939,8 @@ def explain_topic():
 
     if not text:
         text = "I'm temporarily unavailable. Please try again in a moment."
+    else:
+        _safe_increment_quota(g.institution_id)
 
     return jsonify({
         'explanation': text,
@@ -756,8 +965,13 @@ def agent_query():
     synthesise), persists the AIAgentRun, and returns the result.
     """
     import json
-    data   = request.get_json(silent=True) or {}
-    prompt = (data.get('prompt') or '').strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    raw_prompt = data.get('prompt')
+    if raw_prompt is not None and not isinstance(raw_prompt, str):
+        return jsonify({'error': 'prompt must be a string.'}), 400
+    prompt = (raw_prompt or '').strip()
 
     if not prompt:
         return jsonify({'error': 'prompt is required'}), 400
@@ -811,8 +1025,11 @@ def agent_runs():
     """
     from app.models.ai_usage import AIAgentRun
 
-    page     = int(request.args.get('page', 1))
-    per_page = min(int(request.args.get('per_page', 20)), 100)
+    try:
+        page     = min(max(1, int(request.args.get('page', 1))), 10000)
+        per_page = min(max(1, int(request.args.get('per_page', 20))), 100)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'page and per_page must be integers'}), 400
 
     q = AIAgentRun.query.filter_by(institution_id=g.institution_id)
     total = q.count()
@@ -966,9 +1183,17 @@ def list_chat_sessions():
 def create_chat_session():
     """Create a new AI Harness conversation thread for any authenticated role."""
     from app.models.admin_copilot import AdminChatSession
-    data = request.get_json(silent=True) or {}
-    title = (data.get('title') or '').strip() or 'New Conversation'
+    data = request.get_json(silent=True)
+    if data is not None and not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    data = data or {}
+    raw_title = data.get('title')
+    if raw_title is not None and not isinstance(raw_title, str):
+        return jsonify({'error': 'title must be a string.'}), 400
+    title = (raw_title or '').strip() or 'New Conversation'
     mode = data.get('mode') or 'chat'
+    if not isinstance(mode, str) or mode not in ('chat', 'agent'):
+        return jsonify({'error': "mode must be 'chat' or 'agent'."}), 400
     page_context = data.get('page_context') if isinstance(data.get('page_context'), dict) else {}
     from app.models.user import User
     current_user = User.query.get(g.user_id)
@@ -1021,8 +1246,12 @@ def update_chat_session(session_id):
     if not session:
         return jsonify({'error': 'Session not found'}), 404
 
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
     if 'title' in data:
+        if data['title'] is not None and not isinstance(data['title'], str):
+            return jsonify({'error': 'title must be a string.'}), 400
         session.title = (data['title'] or '').strip()[:255] or session.title
     if 'is_pinned' in data:
         session.is_pinned = bool(data['is_pinned'])
@@ -1073,9 +1302,16 @@ def send_chat_message():
     from app.ai.gate import AIDisabled as AgentAIDisabled, AIQuotaExceeded as AgentQuotaExceeded
     from app.models.ai_usage import AIAgentRun
 
-    data = request.get_json(silent=True) or {}
-    prompt = (data.get('prompt') or '').strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    raw_prompt = data.get('prompt')
+    if raw_prompt is not None and not isinstance(raw_prompt, str):
+        return jsonify({'error': 'prompt must be a string.'}), 400
+    prompt = (raw_prompt or '').strip()
     mode = data.get('mode') or 'chat'
+    if not isinstance(mode, str) or mode not in ('chat', 'agent'):
+        return jsonify({'error': "mode must be 'chat' or 'agent'."}), 400
     doc_id = data.get('doc_id')
     web_search = bool(data.get('web_search', False))
     session_id = data.get('session_id')
@@ -1162,7 +1398,7 @@ def send_chat_message():
         db.session.rollback()
         import logging
         logging.getLogger(__name__).error("AI Harness turn execution error: %s", exc, exc_info=True)
-        return jsonify({'error': f'AI Assistant error: {str(exc)}'}), 500
+        return jsonify({'error': 'AI Assistant encountered an internal error.'}), 500
 
 
     # Record Assistant Message
@@ -1241,18 +1477,36 @@ def execute_chat_action():
     """
     Executes a confirmed pending_action for authorized roles (institution_admin, instructor, admin).
     """
-    from app.ai.role_tools import execute_role_action
-    from app.models.admin_copilot import AdminChatMessage
+    from app.ai.role_tools import execute_role_action, AgentToolError
+    from app.models.admin_copilot import AdminChatMessage, AdminChatSession
 
     if g.role in ('student', 'platform_user'):
         return jsonify({'error': 'Students and platform learners cannot execute administrative write actions.'}), 403
 
-    data = request.get_json(silent=True) or {}
-    action_payload = data.get('action_payload')
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
     message_id = data.get('message_id')
+    if not isinstance(message_id, str) or not message_id.strip():
+        return jsonify({'error': 'message_id referencing a pending action is required'}), 400
 
-    if not action_payload or not isinstance(action_payload, dict):
-        return jsonify({'error': 'action_payload object is required'}), 400
+    msg = (
+        AdminChatMessage.query.join(
+            AdminChatSession, AdminChatMessage.session_id == AdminChatSession.id
+        )
+        .filter(
+            AdminChatMessage.id == message_id,
+            AdminChatSession.user_id == g.user_id,
+        )
+        .with_for_update()
+        .first()
+    )
+    if not msg or not isinstance(msg.pending_action, dict):
+        return jsonify({'error': 'Pending action not found or already executed'}), 404
+
+    action_payload = dict(msg.pending_action)
+    msg.pending_action = None
+    db.session.flush()
 
     try:
         result = execute_role_action(
@@ -1261,26 +1515,18 @@ def execute_chat_action():
             user_id=g.user_id,
             role='admin' if g.role == 'platform_admin' else g.role,
         )
-
-        if message_id:
-            from app.models.admin_copilot import AdminChatSession
-            mq = AdminChatMessage.query.join(
-                AdminChatSession, AdminChatMessage.session_id == AdminChatSession.id
-            ).filter(AdminChatMessage.id == message_id)
-            if g.role != 'platform_admin':
-                mq = mq.filter(AdminChatSession.user_id == g.user_id)
-            msg = mq.first()
-            if msg:
-                msg.pending_action = None
-                db.session.commit()
+        db.session.commit()
 
         return jsonify({
             'success': True,
             'result': result,
         }), 200
-    except Exception as exc:
+    except AgentToolError as exc:
         db.session.rollback()
         return jsonify({'error': str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        return jsonify({'error': 'Action execution failed'}), 500
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1294,14 +1540,14 @@ def list_documents():
     """List uploaded RAG documents visible to the authenticated user."""
     from app.models.admin_copilot import InstitutionDocument
     from sqlalchemy import or_
+    from app.ai.harness import _filter_visible_documents_query
     q = InstitutionDocument.query
-    if g.institution_id:
-        q = q.filter(or_(
-            InstitutionDocument.institution_id == g.institution_id,
-            InstitutionDocument.uploaded_by == g.user_id,
-        ))
+    if g.role == 'platform_admin':
+        inst_filter = (request.args.get('institution_id') or '').strip()
+        if inst_filter:
+            q = q.filter(InstitutionDocument.institution_id == inst_filter)
     else:
-        q = q.filter(InstitutionDocument.uploaded_by == g.user_id)
+        q = _filter_visible_documents_query(q, g.institution_id, g.user_id, g.role)
     docs = q.order_by(InstitutionDocument.created_at.desc()).all()
     return jsonify({'documents': [d.to_dict() for d in docs]}), 200
 
@@ -1333,26 +1579,12 @@ def upload_document():
             'error': f"Unsupported file format. Supported formats: {', '.join(SUPPORTED_RAG_EXTENSIONS)}"
         }), 400
 
-    upload_dir = os.path.join(current_app.root_path, '..', 'uploads', 'institution_docs')
-    os.makedirs(upload_dir, exist_ok=True)
-
-    file_id = str(uuid.uuid4())
-    stored_name = f"{file_id}_{orig_filename}"
-    file_path = os.path.join(upload_dir, stored_name)
-    file.save(file_path)
-    file_size = os.path.getsize(file_path)
-
-    try:
-        chunks, page_count, doc_type = extract_multi_format_chunks(file_path, orig_filename, file_id)
-    except Exception as exc:
-        current_app.logger.warning("[harness.rag] parsing error for %s: %s", orig_filename, exc)
-        return jsonify({'error': f'Failed to parse document: {str(exc)}'}), 400
-
     raw_scope_type = (request.form.get('scope_type') or '').strip()
     scope_type = raw_scope_type or ('institution' if g.role == 'institution_admin' else 'user')
     if scope_type not in ('institution', 'course', 'section', 'user'):
         return jsonify({'error': 'Invalid scope_type'}), 400
     raw_scope_id = (request.form.get('scope_id') or '').strip() or None
+    target_inst_id = g.institution_id
     if scope_type == 'user':
         scope_id = g.user_id
     elif scope_type == 'institution':
@@ -1364,22 +1596,70 @@ def upload_document():
             scope_id = g.institution_id
         else:
             scope_id = raw_scope_id or g.institution_id
+            target_inst_id = scope_id
     elif scope_type == 'course':
+        if g.role not in ('platform_admin', 'institution_admin', 'instructor'):
+            return jsonify({'error': 'Only instructors and administrators can upload course-scoped documents'}), 403
         from app.models.subject import Subject as _SubjModel
         subj = _SubjModel.query.get(raw_scope_id) if raw_scope_id else None
         if not subj or (g.role != 'platform_admin' and subj.institution_id != g.institution_id):
             return jsonify({'error': 'Invalid course scope'}), 403
+        if g.role == 'instructor':
+            from app.models.academic import SectionSubject as _SSModel
+            _assigned = _SSModel.query.filter(
+                _SSModel.institution_id == g.institution_id,
+                _SSModel.subject_id == subj.id,
+                db.or_(_SSModel.instructor_id == g.user_id, _SSModel.co_instructor_id == g.user_id),
+            ).first()
+            if not _assigned:
+                return jsonify({'error': 'Forbidden: not assigned to this course'}), 403
         scope_id = subj.id
+        target_inst_id = subj.institution_id
     else:  # section
+        if g.role not in ('platform_admin', 'institution_admin', 'instructor'):
+            return jsonify({'error': 'Only instructors and administrators can upload section-scoped documents'}), 403
         from app.models.academic import Section as _SecModel
         sec = _SecModel.query.get(raw_scope_id) if raw_scope_id else None
         if not sec or (g.role != 'platform_admin' and sec.institution_id != g.institution_id):
             return jsonify({'error': 'Invalid section scope'}), 403
+        if g.role == 'instructor':
+            from app.models.academic import SectionSubject as _SSModel
+            _assigned = _SSModel.query.filter(
+                _SSModel.institution_id == g.institution_id,
+                _SSModel.section_id == sec.id,
+                db.or_(_SSModel.instructor_id == g.user_id, _SSModel.co_instructor_id == g.user_id),
+            ).first()
+            if not _assigned:
+                return jsonify({'error': 'Forbidden: not assigned to this section'}), 403
         scope_id = sec.id
+        target_inst_id = sec.institution_id
+
+    upload_dir = os.path.join(current_app.root_path, '..', 'uploads', 'institution_docs')
+    os.makedirs(upload_dir, exist_ok=True)
+
+    file_id = str(uuid.uuid4())
+    stored_name = f"{file_id}_{orig_filename}"
+    file_path = os.path.join(upload_dir, stored_name)
+    file.save(file_path)
+    file_size = os.path.getsize(file_path)
+
+    def _cleanup_upload():
+        try:
+            if os.path.exists(file_path):
+                os.remove(file_path)
+        except OSError:
+            pass
+
+    try:
+        chunks, page_count, doc_type = extract_multi_format_chunks(file_path, orig_filename, file_id)
+    except Exception as exc:
+        _cleanup_upload()
+        current_app.logger.warning("[harness.rag] parsing error for %s: %s", orig_filename, exc)
+        return jsonify({'error': 'Failed to parse document.'}), 400
 
     doc = InstitutionDocument(
         id=file_id,
-        institution_id=g.institution_id,
+        institution_id=target_inst_id,
         uploaded_by=g.user_id,
         scope_type=scope_type,
         scope_id=scope_id,
@@ -1391,8 +1671,14 @@ def upload_document():
         chunks=chunks,
         status='indexed',
     )
-    db.session.add(doc)
-    db.session.commit()
+    try:
+        db.session.add(doc)
+        db.session.commit()
+    except Exception as exc:
+        db.session.rollback()
+        _cleanup_upload()
+        current_app.logger.error("[harness.rag] failed to persist document %s: %s", orig_filename, exc)
+        return jsonify({'error': 'Failed to save uploaded document.'}), 500
 
     # Index chunk embeddings for semantic retrieval (never blocks upload).
     try:
@@ -1403,7 +1689,7 @@ def upload_document():
         for i, (c, vec) in enumerate(zip(chunks, vectors)):
             row = DocumentChunk(
                 document_id=doc.id,
-                institution_id=g.institution_id,
+                institution_id=target_inst_id,
                 scope_type=scope_type,
                 scope_id=scope_id,
                 chunk_index=i,
@@ -1415,6 +1701,7 @@ def upload_document():
             db.session.add(row)
         db.session.commit()
     except Exception as exc:
+        db.session.rollback()
         current_app.logger.warning("[harness.rag] chunk embedding skipped for %s: %s", orig_filename, exc)
 
     if g.institution_id and g.role == 'institution_admin':
@@ -1441,10 +1728,15 @@ def delete_document(doc_id):
     from app.models.admin_copilot import InstitutionDocument
 
     q = InstitutionDocument.query.filter_by(id=doc_id)
-    if g.role != 'institution_admin':
+    if g.role == 'platform_admin':
+        pass
+    elif g.role == 'institution_admin' and g.institution_id:
+        q = q.filter(
+            InstitutionDocument.institution_id == g.institution_id,
+            db.or_(InstitutionDocument.uploaded_by == g.user_id, InstitutionDocument.scope_type != 'user'),
+        )
+    else:
         q = q.filter_by(uploaded_by=g.user_id)
-    elif g.institution_id:
-        q = q.filter_by(institution_id=g.institution_id)
     doc = q.first()
     if not doc:
         return jsonify({'error': 'Document not found or permission denied'}), 404
@@ -1460,10 +1752,14 @@ def delete_document(doc_id):
         DocumentChunk.query.filter_by(document_id=doc_id).delete()
         db.session.commit()
     except Exception:
-        pass
+        db.session.rollback()
 
-    db.session.delete(doc)
-    db.session.commit()
+    try:
+        db.session.delete(doc)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return jsonify({'error': 'Failed to delete document'}), 500
     return jsonify({'success': True, 'deleted_id': doc_id}), 200
 
 
@@ -1497,7 +1793,8 @@ def download_generated_document(doc_id):
         'txt': 'text/plain',
     }
     mimetype = mime_map.get(doc.format, 'application/octet-stream')
-    dl_name = f"{doc.title.replace(' ', '_')}.{doc.format}"
+    safe_title = secure_filename((doc.title or 'document').replace(' ', '_')) or 'document'
+    dl_name = f"{safe_title}.{doc.format}"
 
     if doc.file_path and os.path.exists(doc.file_path):
         return send_file(doc.file_path, mimetype=mimetype, as_attachment=True, download_name=dl_name)

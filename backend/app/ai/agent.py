@@ -97,7 +97,8 @@ def search_document_chunks(institution_id: str, query: str, doc_id: str = None, 
     if not query or not query.strip():
         return []
 
-    q = InstitutionDocument.query.filter_by(institution_id=institution_id)
+    from app.ai.harness import _filter_visible_documents_query
+    q = _filter_visible_documents_query(InstitutionDocument.query, institution_id, None, 'institution_admin')
     if doc_id:
         q = q.filter_by(id=doc_id)
     docs = q.all()
@@ -1224,6 +1225,13 @@ def execute_copilot_action(action_payload: dict, institution_id: str, user_id: s
 
         sched_dt = datetime.fromisoformat(sched_dt_str.replace('Z', ''))
 
+        if not Section.query.filter_by(id=section_id, institution_id=institution_id).first():
+            raise AgentToolError('Section not found in your institution')
+        if not Subject.query.filter_by(id=subject_id, institution_id=institution_id).first():
+            raise AgentToolError('Subject not found in your institution')
+        if instr_id and not User.query.filter_by(id=instr_id, institution_id=institution_id).first():
+            raise AgentToolError('Instructor not found in your institution')
+
         # Find or create SectionSubject
         ss = SectionSubject.query.filter_by(
             institution_id=institution_id,
@@ -1287,11 +1295,18 @@ def execute_copilot_action(action_payload: dict, institution_id: str, user_id: s
         email = action_payload.get('email')
         full_name = action_payload.get('full_name')
         role = action_payload.get('role', 'student')
+        if role not in ('student', 'instructor', 'institution_admin'):
+            raise AgentToolError('Invalid role for institution user creation')
         dept_id = action_payload.get('department_id')
+        if dept_id and not Department.query.filter_by(id=dept_id, institution_id=institution_id).first():
+            raise AgentToolError('Department not found in your institution')
+        if email and User.query.filter_by(email=str(email).strip().lower()).first():
+            raise AgentToolError('An account with this email already exists')
         roll_no = action_payload.get('roll_number')
         staff_id = action_payload.get('staff_id')
 
-        temp_password = uuid.uuid4().hex[:10]
+        import secrets as _sec
+        temp_password = _sec.token_urlsafe(12)
         hashed = bcrypt.hashpw(temp_password.encode(), bcrypt.gensalt()).decode()
 
         u = User(
@@ -1327,7 +1342,10 @@ def execute_copilot_action(action_payload: dict, institution_id: str, user_id: s
         if action_payload.get('is_active') is not None:
             u.is_active = bool(action_payload.get('is_active'))
         if action_payload.get('role'):
-            u.role = action_payload.get('role')
+            new_r = action_payload.get('role')
+            if new_r not in ('student', 'instructor', 'institution_admin'):
+                raise AgentToolError('Invalid role assignment')
+            u.role = new_r
 
         temp_pw = None
         if action_payload.get('reset_password'):
@@ -1346,6 +1364,9 @@ def execute_copilot_action(action_payload: dict, institution_id: str, user_id: s
         target_uid = action_payload.get('user_id')
         d_tokens = action_payload.get('daily_tokens')
         m_tokens = action_payload.get('monthly_tokens')
+
+        if not User.query.filter_by(id=target_uid, institution_id=institution_id).first():
+            raise AgentToolError('User not found in your institution')
 
         quota = AIUserQuota.query.filter_by(user_id=target_uid).first()
         if not quota:
@@ -1384,6 +1405,9 @@ def execute_copilot_action(action_payload: dict, institution_id: str, user_id: s
         s_name = action_payload.get('name')
         max_s = action_payload.get('max_students', 60)
 
+        if not Batch.query.filter_by(id=b_id, institution_id=institution_id).first():
+            raise AgentToolError('Batch not found in your institution')
+
         sec = Section(
             institution_id=institution_id,
             batch_id=b_id,
@@ -1401,6 +1425,13 @@ def execute_copilot_action(action_payload: dict, institution_id: str, user_id: s
         sec_id = action_payload.get('section_id')
         subj_id = action_payload.get('subject_id')
         instr_id = action_payload.get('instructor_id')
+
+        if not Section.query.filter_by(id=sec_id, institution_id=institution_id).first():
+            raise AgentToolError('Section not found in your institution')
+        if not Subject.query.filter_by(id=subj_id, institution_id=institution_id).first():
+            raise AgentToolError('Subject not found in your institution')
+        if instr_id and not User.query.filter_by(id=instr_id, institution_id=institution_id).first():
+            raise AgentToolError('Instructor not found in your institution')
 
         existing = SectionSubject.query.filter_by(
             institution_id=institution_id, section_id=sec_id, subject_id=subj_id
@@ -1469,7 +1500,7 @@ Rules:
 - Never invent tool names or argument names.
 - In 'chat' mode: Use query tools to answer the user's questions:
   * For counts, rosters, or lists of users, students, instructors, or admins: ALWAYS call search_users_directory(role='instructor' | 'student' | 'all'). NEVER return tool: null without querying first.
-  * For lab sessions, timetable, or scheduling info: ALWAYS call query_lab_sessions.
+  * For lab sessions, timetable, or scheduling info: ALWAYS call query_sessions.
   * For instructor workloads or specific faculty: call query_instructor_schedule.
   * For departments, batches, sections: call query_academic_structure.
 - In 'agent' mode: When the user asks to schedule a session, create a user, update status, create a department, or broadcast an announcement, call the corresponding action tool to generate a structured proposal card.
@@ -1721,8 +1752,8 @@ def run_copilot(prompt: str, institution_id: str, user_id: str, role: str,
                 log.warning('Fallback user search failed: %s', exc)
         elif any(w in p_lower for w in ('session', 'lab', 'timetable', 'schedule')):
             try:
-                res = tool_query_lab_sessions(date_str='all')
-                tool_calls.append({'tool': 'query_lab_sessions', 'args': {'date_str': 'all'}, 'result': res})
+                res = tool_query_sessions(date_str='all')
+                tool_calls.append({'tool': 'query_sessions', 'args': {'date_str': 'all'}, 'result': res})
             except Exception as exc:
                 log.warning('Fallback lab session search failed: %s', exc)
 
