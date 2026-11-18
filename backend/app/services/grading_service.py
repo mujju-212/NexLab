@@ -161,8 +161,9 @@ def sync_student_experiment_grade(
                 numeric = float(value)
             except (TypeError, ValueError):
                 raise TypeError(f'{key} must be a number between 0 and 100.')
-            if numeric < 0 or numeric > 100:
-                raise TypeError(f'{key} must be between 0 and 100.')
+            import math as _math
+            if not _math.isfinite(numeric) or numeric < 0 or numeric > 100:
+                raise TypeError(f'{key} must be a finite number between 0 and 100.')
             setattr(grade, attr, round(numeric, 2))
 
     # 4c. "Graded" ticks. {component: bool}. Ticking a component includes its
@@ -179,9 +180,16 @@ def sync_student_experiment_grade(
 
     # 5. Manual overrides
     if manual_grade is not None:
-        if isinstance(manual_grade, (dict, list)):
-            raise TypeError('manual_grade must be a number between 0 and 100.')
-        grade.manual_grade = max(0.0, min(100.0, float(manual_grade)))
+        import math as _math
+        if isinstance(manual_grade, (dict, list, bool)):
+            raise TypeError('manual_grade must be a finite number between 0 and 100.')
+        try:
+            mg_val = float(manual_grade)
+        except (TypeError, ValueError):
+            raise TypeError('manual_grade must be a finite number between 0 and 100.')
+        if not _math.isfinite(mg_val) or mg_val < 0 or mg_val > 100:
+            raise TypeError('manual_grade must be a finite number between 0 and 100.')
+        grade.manual_grade = mg_val
     if manual_feedback is not None:
         grade.manual_feedback = manual_feedback
     if graded_by is not None:

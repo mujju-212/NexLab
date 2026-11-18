@@ -35,10 +35,29 @@ def _parse_dt(raw):
     return datetime.fromisoformat(s).replace(tzinfo=None)
 
 
+def _instructor_exam_subject_ids():
+    from app.models.academic import SectionSubject
+    return {
+        row[0] for row in db.session.query(SectionSubject.subject_id).filter(
+            SectionSubject.institution_id == g.institution_id,
+            db.or_(
+                SectionSubject.instructor_id == g.user_id,
+                SectionSubject.co_instructor_id == g.user_id,
+            ),
+        ).all() if row[0]
+    }
+
+
 def _exam_or_404(exam_id):
-    return Exam.query.filter_by(
+    from flask import abort
+    exam = Exam.query.filter_by(
         id=exam_id, institution_id=g.institution_id
     ).first_or_404()
+    if g.role == 'instructor' and exam.created_by != g.user_id:
+        subj_ids = _instructor_exam_subject_ids()
+        if not exam.subject_id or exam.subject_id not in subj_ids:
+            abort(403, description='Forbidden: not assigned to this exam subject.')
+    return exam
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -54,11 +73,14 @@ def _grade_weight(value):
     """
     if value is None or value == '':
         return 0.0
+    import math as _math
+    if isinstance(value, bool):
+        raise ValueError('grade_weight must be a number between 0 and 1 (a fraction of the subject total).')
     try:
         w = float(value)
     except (TypeError, ValueError):
         raise ValueError('grade_weight must be a number between 0 and 1 (a fraction of the subject total).')
-    if w < 0 or w > 1:
+    if not _math.isfinite(w) or w < 0 or w > 1:
         raise ValueError(
             'grade_weight must be between 0 and 1 - it is a fraction of the subject '
             'total (0.25 means 25%%); got %s.' % w)
@@ -69,6 +91,12 @@ def _grade_weight(value):
 def list_exams():
     """List all exams for the institution (optionally filtered by subject_id)."""
     q = Exam.query.filter_by(institution_id=g.institution_id)
+    if g.role == 'instructor':
+        my_subj_ids = _instructor_exam_subject_ids()
+        if my_subj_ids:
+            q = q.filter(db.or_(Exam.created_by == g.user_id, Exam.subject_id.in_(my_subj_ids)))
+        else:
+            q = q.filter(Exam.created_by == g.user_id)
     subject_id = request.args.get('subject_id')
     if subject_id:
         q = q.filter_by(subject_id=subject_id)
@@ -110,12 +138,30 @@ def create_exam():
     subj = Subject.query.filter_by(id=subject_id, institution_id=g.institution_id).first()
     if not subj:
         return jsonify({'error': 'Subject not found for this institution.'}), 404
+    if g.role == 'instructor' and subject_id not in _instructor_exam_subject_ids():
+        return jsonify({'error': 'Forbidden: you are not assigned to this subject.'}), 403
 
     exam_type = data.get('exam_type') or 'mcq'
     if exam_type not in ('mcq', 'coding', 'mixed'):
         return jsonify({'error': 'exam_type must be mcq, coding, or mixed.'}), 400
 
+    def _bounded_int(raw, default, lo, hi, field_name):
+        val = default if raw is None else raw
+        if isinstance(val, bool):
+            raise ValueError(f'{field_name} must be an integer.')
+        try:
+            iv = int(val)
+        except (TypeError, ValueError):
+            raise ValueError(f'{field_name} must be an integer.')
+        if iv < lo or iv > hi:
+            raise ValueError(f'{field_name} must be between {lo} and {hi}.')
+        return iv
+
     try:
+        dur = _bounded_int(data.get('duration_minutes'), 30, 1, 600, 'duration_minutes')
+        max_att = _bounded_int(data.get('max_attempts'), 1, 1, 50, 'max_attempts')
+        pass_th = _bounded_int(data.get('pass_threshold'), 40, 0, 100, 'pass_threshold')
+        max_viol = _bounded_int(data.get('max_violations'), 0, 0, 100, 'max_violations')
         exam = Exam(
             institution_id=g.institution_id,
             subject_id=subject_id,
@@ -123,15 +169,15 @@ def create_exam():
             title=title,
             description=data.get('description'),
             exam_type=exam_type,
-            duration_minutes=int(data.get('duration_minutes') or 30),
-            max_attempts=int(data.get('max_attempts') or 1),
-            pass_threshold=int(data.get('pass_threshold') if data.get('pass_threshold') is not None else 40),
+            duration_minutes=dur,
+            max_attempts=max_att,
+            pass_threshold=pass_th,
             shuffle_questions=bool(data.get('shuffle_questions', True)),
             is_published=False,
             grade_weight=_grade_weight(data.get('grade_weight')),
             proctor_focus_enabled=bool(data.get('proctor_focus_enabled', False)),
             proctor_lockdown_enabled=bool(data.get('proctor_lockdown_enabled', False)),
-            max_violations=max(0, int(data.get('max_violations') or 0)),
+            max_violations=max_viol,
         )
     except ValueError as exc:
         return jsonify({'error': str(exc)}), 400
@@ -180,11 +226,33 @@ def update_exam(exam_id):
             setattr(exam, f, data[f])
     if 'exam_type' in data and exam.exam_type not in ('mcq', 'coding', 'mixed'):
         return jsonify({'error': 'exam_type must be mcq, coding, or mixed.'}), 400
+    _int_bounds = {
+        'duration_minutes': (1, 600),
+        'max_attempts': (1, 50),
+        'pass_threshold': (0, 100),
+    }
     for f in int_fields:
         if f in data and data[f] is not None:
-            setattr(exam, f, int(data[f]))
+            if isinstance(data[f], bool):
+                return jsonify({'error': f'{f} must be an integer.'}), 400
+            try:
+                iv = int(data[f])
+            except (TypeError, ValueError):
+                return jsonify({'error': f'{f} must be an integer.'}), 400
+            lo, hi = _int_bounds.get(f, (0, 10000))
+            if iv < lo or iv > hi:
+                return jsonify({'error': f'{f} must be between {lo} and {hi}.'}), 400
+            setattr(exam, f, iv)
     if 'max_violations' in data and data['max_violations'] is not None:
-        exam.max_violations = max(0, int(data['max_violations']))
+        if isinstance(data['max_violations'], bool):
+            return jsonify({'error': 'max_violations must be an integer.'}), 400
+        try:
+            mv = int(data['max_violations'])
+        except (TypeError, ValueError):
+            return jsonify({'error': 'max_violations must be an integer.'}), 400
+        if mv < 0 or mv > 100:
+            return jsonify({'error': 'max_violations must be between 0 and 100.'}), 400
+        exam.max_violations = mv
     for f in bool_fields:
         if f in data:
             setattr(exam, f, bool(data[f]))
@@ -244,8 +312,16 @@ def _apply_question_fields(q, data):
     if 'prompt' in data:
         q.prompt = data['prompt']
     if 'points' in data and data['points'] is not None:
-        q.points = float(data['points'])
+        import math as _math
+        if isinstance(data['points'], bool):
+            raise ValueError('points must be a finite non-negative number.')
+        pts = float(data['points'])
+        if not _math.isfinite(pts) or pts < 0 or pts > 10000:
+            raise ValueError('points must be a finite number between 0 and 10000.')
+        q.points = pts
     if 'display_order' in data and data['display_order'] is not None:
+        if isinstance(data['display_order'], bool):
+            raise ValueError('display_order must be an integer.')
         q.display_order = int(data['display_order'])
     if 'explanation' in data:
         q.explanation = data['explanation']
@@ -272,24 +348,38 @@ def _apply_question_fields(q, data):
 def add_question(exam_id):
     """Add a question to an exam. Appends at the end by default."""
     exam = _exam_or_404(exam_id)
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
     qtype = data.get('question_type') or 'mcq'
     if qtype not in ('mcq', 'coding'):
         return jsonify({'error': 'question_type must be mcq or coding.'}), 400
-    prompt = (data.get('prompt') or '').strip()
+    raw_prompt = data.get('prompt')
+    prompt = raw_prompt.strip() if isinstance(raw_prompt, str) else ''
     if not prompt:
         return jsonify({'error': 'prompt is required.'}), 400
 
     max_order = db.session.query(func.max(ExamQuestion.display_order))\
         .filter_by(exam_id=exam.id).scalar() or 0
 
-    q = ExamQuestion(
-        exam_id=exam.id,
-        question_type=qtype,
-        display_order=int(data.get('display_order') if data.get('display_order') is not None else max_order + 1),
-        points=float(data.get('points') if data.get('points') is not None else 1.0),
-    )
-    _apply_question_fields(q, data)
+    try:
+        raw_order = data.get('display_order')
+        if isinstance(raw_order, bool):
+            raise ValueError('display_order must be an integer.')
+        order_val = int(raw_order) if raw_order is not None else max_order + 1
+        raw_pts = data.get('points')
+        if isinstance(raw_pts, bool):
+            raise ValueError('points must be a number.')
+        pts_val = float(raw_pts) if raw_pts is not None else 1.0
+        q = ExamQuestion(
+            exam_id=exam.id,
+            question_type=qtype,
+            display_order=order_val,
+            points=pts_val,
+        )
+        _apply_question_fields(q, data)
+    except (ValueError, TypeError) as exc:
+        return jsonify({'error': str(exc)}), 400
     db.session.add(q)
     db.session.commit()
     return jsonify({'question': q.to_dict(instructor=True)}), 201
@@ -301,10 +391,16 @@ def update_question(qid):
     """Update a question (verify it belongs to this institution)."""
     q = ExamQuestion.query.get_or_404(qid)
     _exam_or_404(q.exam_id)   # institution scoping
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
     if 'question_type' in data and data['question_type'] not in ('mcq', 'coding'):
         return jsonify({'error': 'question_type must be mcq or coding.'}), 400
-    _apply_question_fields(q, data)
+    try:
+        _apply_question_fields(q, data)
+    except (ValueError, TypeError) as exc:
+        db.session.rollback()
+        return jsonify({'error': str(exc)}), 400
     db.session.commit()
     return jsonify({'question': q.to_dict(instructor=True)}), 200
 

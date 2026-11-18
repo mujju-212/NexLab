@@ -46,9 +46,9 @@ def list_content(exp_id):
     A NULL page_id (legacy blocks, or blocks added before pages) lands in a
     synthetic "default" page with id None so the studio can still render them.
     """
-    exp = Experiment.query.filter_by(
-        id=exp_id, institution_id=g.institution_id
-    ).first_or_404()
+    exp, err = _require_experiment_access(exp_id)
+    if err:
+        return err
 
     pages = ContentPage.query.filter_by(experiment_id=exp.id)\
         .order_by(ContentPage.display_order, ContentPage.created_at).all()
@@ -126,9 +126,9 @@ def add_content_module(exp_id):
 
     NOTE: module_type is a VARCHAR(10) column — keep new type names ≤10 chars.
     """
-    exp = Experiment.query.filter_by(
-        id=exp_id, institution_id=g.institution_id
-    ).first_or_404()
+    exp, err = _require_experiment_access(exp_id)
+    if err:
+        return err
 
     data = request.get_json() or {}
     module_type = data.get('module_type')
@@ -142,9 +142,14 @@ def add_content_module(exp_id):
         func.max(ContentModule.display_order)
     ).filter_by(experiment_id=exp_id).scalar() or 0
 
+    page_id = data.get('page_id')
+    if page_id is not None:
+        if not isinstance(page_id, str) or not ContentPage.query.filter_by(id=page_id, experiment_id=exp_id).first():
+            return jsonify({'error': 'Page not found for this experiment.'}), 404
+
     module = ContentModule(
         experiment_id=exp_id,
-        page_id=data.get('page_id'),
+        page_id=page_id,
         module_type=module_type,
         title=data.get('title', f'Module {max_order + 1}'),
         content_data=data.get('content_data', {}),
@@ -171,7 +176,7 @@ def add_content_module(exp_id):
                 corr = item.get('correct_answer')
                 if corr is None and 'correct_index' in item:
                     idx = item['correct_index']
-                    if isinstance(idx, int) and idx >= 0:
+                    if isinstance(idx, int) and not isinstance(idx, bool) and 0 <= idx < len(letters):
                         corr = letters[idx]
                 if isinstance(corr, int):
                     corr = letters[corr] if 0 <= corr < 26 else None
@@ -213,11 +218,21 @@ def add_content_module(exp_id):
 
 
 def _require_experiment_access(exp_id):
-    """Verify experiment belongs to caller's institution (and instructor owns it when instructor)."""
+    """Verify experiment belongs to caller's institution (and instructor owns or teaches it)."""
     exp = Experiment.query.filter_by(id=exp_id, institution_id=g.institution_id).first_or_404()
-    if g.role == 'instructor' and exp.instructor_id and exp.instructor_id != g.user_id:
+    if g.role == 'instructor' and exp.instructor_id != g.user_id:
         from app.models.academic import SectionSubject
-        assigned = SectionSubject.query.filter_by(subject_id=exp.subject_id, instructor_id=g.user_id).first()
+        assigned = (
+            SectionSubject.query.filter(
+                SectionSubject.institution_id == g.institution_id,
+                SectionSubject.subject_id == exp.subject_id,
+                db.or_(
+                    SectionSubject.instructor_id == g.user_id,
+                    SectionSubject.co_instructor_id == g.user_id,
+                ),
+            ).first()
+            if exp.subject_id else None
+        )
         if not assigned:
             return None, (jsonify({'error': 'Access denied: not assigned to this experiment'}), 403)
     return exp, None
@@ -308,9 +323,9 @@ def republish_experiment(exp_id):
     snapshot until the instructor republishes. This copies draft -> published and
     clears the 'unpublished changes' flag.
     """
-    exp = Experiment.query.filter_by(
-        id=exp_id, institution_id=g.institution_id
-    ).first_or_404()
+    exp, err = _require_experiment_access(exp_id)
+    if err:
+        return err
     publish_experiment_content(exp)
     return jsonify({'experiment': exp.to_dict()}), 200
 
@@ -323,9 +338,9 @@ def republish_experiment(exp_id):
 @require_role('instructor', 'institution_admin')
 def list_pages(exp_id):
     """List all pages for an experiment, ordered."""
-    exp = Experiment.query.filter_by(
-        id=exp_id, institution_id=g.institution_id
-    ).first_or_404()
+    exp, err = _require_experiment_access(exp_id)
+    if err:
+        return err
 
     pages = ContentPage.query.filter_by(experiment_id=exp.id)\
         .order_by(ContentPage.display_order, ContentPage.created_at).all()
@@ -340,9 +355,9 @@ def list_pages(exp_id):
 @require_role('instructor', 'institution_admin')
 def add_page(exp_id):
     """Add a new page to an experiment."""
-    exp = Experiment.query.filter_by(
-        id=exp_id, institution_id=g.institution_id
-    ).first_or_404()
+    exp, err = _require_experiment_access(exp_id)
+    if err:
+        return err
 
     data = request.get_json() or {}
     title = data.get('title', 'New Page')
@@ -430,17 +445,22 @@ def generate_viva_questions(exp_id):
     }
     Returns: [{"question", "expected_answer", "topics", "difficulty"}, ...]
     """
-    exp = Experiment.query.filter_by(
-        id=exp_id, institution_id=g.institution_id
-    ).first_or_404()
+    exp, err = _require_experiment_access(exp_id)
+    if err:
+        return err
 
     data = request.get_json() or {}
     source = data.get('source')
     if source not in ('topics', 'content'):
         return jsonify({'error': 'source must be "topics" or "content"'}), 400
 
-    count = int(data.get('count', 5))
-    count = max(1, min(10, count))
+    try:
+        raw_count = data.get('count', 5)
+        if isinstance(raw_count, bool):
+            raise ValueError('bool')
+        count = max(1, min(10, int(raw_count)))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'count must be an integer between 1 and 10'}), 400
     difficulty = data.get('difficulty')  # 1..4 or None
 
     # Validate topics if source == 'topics'
@@ -691,9 +711,9 @@ def extract_text_for_ai(exp_id):
     Response: { "text": "...", "chars": N, "source": "pdf"|"md"|"url" }
     """
     # ── Verify experiment belongs to this instructor's institution ──
-    Experiment.query.filter_by(
-        id=exp_id, institution_id=g.institution_id
-    ).first_or_404()
+    _, err = _require_experiment_access(exp_id)
+    if err:
+        return err
 
     MAX_CHARS = 12_000  # ≈3000 tokens — enough context for the AI prompt
 
@@ -843,9 +863,9 @@ def generate_ai_content(exp_id):
       viva_questions?: [{ question, expected_answer }]
     }
     """
-    exp = Experiment.query.filter_by(
-        id=exp_id, institution_id=g.institution_id
-    ).first_or_404()
+    exp, err = _require_experiment_access(exp_id)
+    if err:
+        return err
 
     body = request.get_json() or {}
     source = body.get('source')
@@ -876,8 +896,14 @@ def generate_ai_content(exp_id):
         generate = ['notes', 'code', 'quiz', 'viva', 'assignment']
 
     language = str(body.get('language', 'python'))[:40]
-    count_quiz = max(1, min(10, int(body.get('count_quiz', 5))))
-    count_viva = max(1, min(10, int(body.get('count_viva', 5))))
+    try:
+        rq, rv = body.get('count_quiz', 5), body.get('count_viva', 5)
+        if isinstance(rq, bool) or isinstance(rv, bool):
+            raise ValueError('bool')
+        count_quiz = max(1, min(10, int(rq)))
+        count_viva = max(1, min(10, int(rv)))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'count_quiz and count_viva must be integers'}), 400
 
     # ── Build source content ──
     if source == 'text':
@@ -1227,11 +1253,40 @@ def update_quiz_config(module_id):
         if key in data:
             cfg[key] = data[key]
 
-    # Validate
-    if cfg.get('pass_threshold', 70) < 0 or cfg.get('pass_threshold', 70) > 100:
-        return jsonify({'error': 'pass_threshold must be 0–100'}), 400
-    if cfg.get('max_attempts', 3) < 1:
-        return jsonify({'error': 'max_attempts must be >= 1'}), 400
+    # Validate numeric fields strictly (reject bool, non-numeric, NaN/Inf)
+    import math as _math
+    _pt_raw = cfg.get('pass_threshold', 70)
+    if isinstance(_pt_raw, bool):
+        return jsonify({'error': 'pass_threshold must be a finite number 0–100'}), 400
+    try:
+        _pt = float(_pt_raw)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'pass_threshold must be a finite number 0–100'}), 400
+    if not _math.isfinite(_pt) or _pt < 0 or _pt > 100:
+        return jsonify({'error': 'pass_threshold must be a finite number 0–100'}), 400
+    cfg['pass_threshold'] = _pt
+
+    _ma_raw = cfg.get('max_attempts', 3)
+    if isinstance(_ma_raw, bool):
+        return jsonify({'error': 'max_attempts must be an integer >= 1'}), 400
+    try:
+        _ma = int(_ma_raw)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'max_attempts must be an integer >= 1'}), 400
+    if _ma < 1 or _ma > 100:
+        return jsonify({'error': 'max_attempts must be between 1 and 100'}), 400
+    cfg['max_attempts'] = _ma
+
+    for _opt_k, _lo, _hi in (('cooldown_minutes', 0, 1440), ('time_limit_minutes', 0, 600)):
+        if _opt_k in cfg and cfg[_opt_k] is not None:
+            if isinstance(cfg[_opt_k], bool):
+                return jsonify({'error': f'{_opt_k} must be a finite number'}), 400
+            try:
+                _ov = float(cfg[_opt_k])
+            except (TypeError, ValueError):
+                return jsonify({'error': f'{_opt_k} must be a finite number'}), 400
+            if not _math.isfinite(_ov) or _ov < _lo or _ov > _hi:
+                return jsonify({'error': f'{_opt_k} must be between {_lo} and {_hi}'}), 400
 
     module.content_data = cfg
     db.session.commit()

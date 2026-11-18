@@ -147,9 +147,10 @@ def get_attendance_filter_tree():
 @require_role('instructor', 'institution_admin')
 def get_attendance(session_id):
     """Full attendance list for a session with student names, focus scores, and enrolled section students."""
-    session = LabSession.query.filter_by(
-        id=session_id, institution_id=g.institution_id
-    ).first_or_404()
+    from app.instructor.routes import _require_instructor_session
+    session = _require_instructor_session(session_id)
+    if not session:
+        return jsonify({'error': 'Session not found.'}), 404
 
     attendances = SessionAttendance.query.filter_by(session_id=session_id).all()
     att_by_student = {a.student_id: a for a in attendances}
@@ -227,9 +228,12 @@ def override_attendance(session_id, student_id):
     Body: {"status": "present" | "absent" | "late" | "partial",
            "reason": "Internet disconnected"}
     """
-    LabSession.query.filter_by(
-        id=session_id, institution_id=g.institution_id
-    ).first_or_404()
+    from app.instructor.routes import _require_instructor_session
+    _ov_sess = _require_instructor_session(session_id)
+    if not _ov_sess:
+        return jsonify({'error': 'Session not found.'}), 404
+    if not User.query.filter_by(id=student_id, institution_id=g.institution_id).first():
+        return jsonify({'error': 'Student not found in your institution.'}), 404
 
     data   = request.get_json() or {}
     status = data.get('status')
@@ -268,9 +272,10 @@ def override_attendance(session_id, student_id):
 @require_role('instructor', 'institution_admin')
 def export_attendance(session_id):
     """Download attendance as CSV with focus scores."""
-    sess = LabSession.query.filter_by(
-        id=session_id, institution_id=g.institution_id
-    ).first_or_404()
+    from app.instructor.routes import _require_instructor_session
+    sess = _require_instructor_session(session_id)
+    if not sess:
+        return jsonify({'error': 'Session not found.'}), 404
 
     attendances = SessionAttendance.query.filter_by(session_id=session_id).all()
     att_by_student = {a.student_id: a for a in attendances}
@@ -343,9 +348,10 @@ def export_attendance(session_id):
 @require_role('instructor', 'institution_admin')
 def attendance_summary(session_id):
     """Quick count of each status for a session."""
-    session = LabSession.query.filter_by(
-        id=session_id, institution_id=g.institution_id
-    ).first_or_404()
+    from app.instructor.routes import _require_instructor_session
+    session = _require_instructor_session(session_id)
+    if not session:
+        return jsonify({'error': 'Session not found.'}), 404
 
     attendances = SessionAttendance.query.filter_by(session_id=session_id).all()
     att_by_student = {a.student_id: a for a in attendances}
@@ -517,6 +523,10 @@ def get_student_attendance_history(student_id):
             LabSession.id.in_(existing_sess_ids) if existing_sess_ids else False,
         )
     )
+    if g.role != 'institution_admin':
+        if not my_ss_ids:
+            return jsonify({'sessions': [], 'summary': {'total': 0, 'present': 0, 'late': 0, 'absent': 0}}), 200
+        query = query.filter(LabSession.section_subject_id.in_(my_ss_ids))
     sessions = query.order_by(LabSession.scheduled_at.desc()).all()
 
     # Metadata lookups

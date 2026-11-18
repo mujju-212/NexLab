@@ -51,14 +51,8 @@ def _my_exp_ids():
 
 
 def _require_my_session(session_id):
-    sess = LabSession.query.get(session_id)
-    if not sess:
-        return None
-    ss = SectionSubject.query.filter_by(
-        id=sess.section_subject_id, instructor_id=g.user_id).first()
-    if not ss:
-        return None
-    return sess
+    from app.instructor.routes import _require_instructor_session
+    return _require_instructor_session(session_id)
 
 
 
@@ -70,8 +64,9 @@ def _require_my_session(session_id):
 @features_bp.route('/experiments/<exp_id>/checkpoints', methods=['GET'])
 @require_role('instructor', 'institution_admin')
 def list_checkpoints(exp_id):
-    exp = Experiment.query.get(exp_id)
-    if not exp or exp.instructor_id != g.user_id:
+    from app.instructor.routes import _require_instructor_experiment
+    exp = _require_instructor_experiment(exp_id)
+    if not exp:
         return jsonify({'error': 'Experiment not found.'}), 404
     cps = Checkpoint.query.filter_by(experiment_id=exp_id).order_by(Checkpoint.order).all()
     return jsonify({'checkpoints': [cp.to_dict() for cp in cps]}), 200
@@ -80,12 +75,21 @@ def list_checkpoints(exp_id):
 @features_bp.route('/experiments/<exp_id>/checkpoints', methods=['POST'])
 @require_role('instructor', 'institution_admin')
 def create_checkpoint(exp_id):
-    exp = Experiment.query.get(exp_id)
-    if not exp or exp.instructor_id != g.user_id:
+    from app.instructor.routes import _require_instructor_experiment
+    from app.models.experiment import ContentPage
+    exp = _require_instructor_experiment(exp_id)
+    if not exp:
         return jsonify({'error': 'Experiment not found.'}), 404
 
     data = request.get_json() or {}
-    title = (data.get('title') or '').strip()
+    raw_title = data.get('title')
+    if raw_title is not None and not isinstance(raw_title, str):
+        return jsonify({'error': 'Checkpoint title must be a string.'}), 400
+    title = (raw_title or '').strip()
+    _pid = data.get('page_id')
+    if _pid is not None:
+        if not isinstance(_pid, str) or not ContentPage.query.filter_by(id=_pid, experiment_id=exp_id).first():
+            return jsonify({'error': 'page_id does not belong to this experiment.'}), 404
     if not title:
         return jsonify({'error': 'Checkpoint title is required.'}), 400
 
@@ -120,26 +124,47 @@ def create_checkpoint(exp_id):
 @features_bp.route('/experiments/<exp_id>/checkpoints/<cp_id>', methods=['PATCH'])
 @require_role('instructor', 'institution_admin')
 def patch_checkpoint(exp_id, cp_id):
-    cp = Checkpoint.query.get(cp_id)
-    if not cp or cp.experiment_id != exp_id:
+    from app.instructor.routes import _require_instructor_experiment
+    from app.models.experiment import ContentPage
+    if not _require_instructor_experiment(exp_id):
+        return jsonify({'error': 'Experiment not found.'}), 404
+    cp = Checkpoint.query.filter_by(id=cp_id, experiment_id=exp_id).first()
+    if not cp:
         return jsonify({'error': 'Checkpoint not found.'}), 404
-    if cp.experiment.instructor_id != g.user_id:
-        return jsonify({'error': 'Not your experiment.'}), 403
 
     data = request.get_json() or {}
-    if 'title' in data and data['title']:
+    if 'title' in data and data['title'] is not None:
+        if not isinstance(data['title'], str) or not data['title'].strip():
+            return jsonify({'error': 'title must be a non-empty string.'}), 400
         cp.title = data['title'].strip()
     if 'description' in data:
+        if data['description'] is not None and not isinstance(data['description'], str):
+            return jsonify({'error': 'description must be a string.'}), 400
         cp.description = data['description']
     if 'order' in data:
-        cp.order = int(data['order'])
+        if isinstance(data['order'], bool):
+            return jsonify({'error': 'order must be an integer.'}), 400
+        try:
+            cp.order = int(data['order'])
+        except (TypeError, ValueError):
+            return jsonify({'error': 'order must be an integer.'}), 400
     if 'weight' in data:
-        cp.weight = int(data['weight'])
+        if isinstance(data['weight'], bool):
+            return jsonify({'error': 'weight must be an integer.'}), 400
+        try:
+            cp.weight = int(data['weight'])
+        except (TypeError, ValueError):
+            return jsonify({'error': 'weight must be an integer.'}), 400
     if 'is_gated' in data:
         cp.is_gated = bool(data['is_gated'])
     if 'page_id' in data:
-        cp.page_id = data['page_id']
+        _pid = data['page_id']
+        if _pid is not None and (not isinstance(_pid, str) or not ContentPage.query.filter_by(id=_pid, experiment_id=exp_id).first()):
+            return jsonify({'error': 'page_id does not belong to this experiment.'}), 404
+        cp.page_id = _pid
     if 'test_case_ids' in data:
+        if not isinstance(data['test_case_ids'], list):
+            return jsonify({'error': 'test_case_ids must be a list.'}), 400
         tc_ids = [str(t) for t in data['test_case_ids']]
         valid_ids = {tc.id for tc in TestCase.query.filter(
             TestCase.experiment_id == exp_id).all()}
@@ -154,11 +179,12 @@ def patch_checkpoint(exp_id, cp_id):
 @features_bp.route('/experiments/<exp_id>/checkpoints/<cp_id>', methods=['DELETE'])
 @require_role('instructor', 'institution_admin')
 def delete_checkpoint(exp_id, cp_id):
-    cp = Checkpoint.query.get(cp_id)
-    if not cp or cp.experiment_id != exp_id:
+    from app.instructor.routes import _require_instructor_experiment
+    if not _require_instructor_experiment(exp_id):
+        return jsonify({'error': 'Experiment not found.'}), 404
+    cp = Checkpoint.query.filter_by(id=cp_id, experiment_id=exp_id).first()
+    if not cp:
         return jsonify({'error': 'Checkpoint not found.'}), 404
-    if cp.experiment.instructor_id != g.user_id:
-        return jsonify({'error': 'Not your experiment.'}), 403
     CheckpointProgress.query.filter_by(checkpoint_id=cp_id).delete()
     db.session.delete(cp)
     db.session.commit()
@@ -176,8 +202,9 @@ def suggest_checkpoints(exp_id):
     instructor accepts per-row or all (D9). Returns draft checkpoint objects
     with title/description/suggested test_case_ids.
     """
-    exp = Experiment.query.get(exp_id)
-    if not exp or exp.instructor_id != g.user_id:
+    from app.instructor.routes import _require_instructor_experiment
+    exp = _require_instructor_experiment(exp_id)
+    if not exp:
         return jsonify({'error': 'Experiment not found.'}), 404
 
     from app.ai.groq_client import groq_single
@@ -190,7 +217,14 @@ def suggest_checkpoints(exp_id):
         for tc in tcs
     ) or '(no test cases yet)'
 
-    count = int((request.get_json() or {}).get('count', 3))
+    raw_cnt = (request.get_json(silent=True) or {}).get('count', 3)
+    if isinstance(raw_cnt, bool):
+        return jsonify({'error': 'count must be an integer between 1 and 10.'}), 400
+    try:
+        count = int(raw_cnt)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'count must be an integer between 1 and 10.'}), 400
+    count = max(1, min(10, count))
 
     prompt = f"""You are designing SPARK checkpoints for a programming lab.
 Suggest {count} sequential checkpoints a student should pass, in order of difficulty.
@@ -237,43 +271,64 @@ Test cases available:
 # Experiment rubric / type / proctor defaults (PATCH)
 # ══════════════════════════════════════════════════════════════════════════════
 
+def _parse_int_field(raw, field_name):
+    if isinstance(raw, bool):
+        raise ValueError(f'{field_name} must be an integer.')
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f'{field_name} must be an integer.')
+
+
 @features_bp.route('/experiments/<exp_id>/rubric', methods=['PATCH'])
 @require_role('instructor', 'institution_admin')
 def patch_experiment_extras(exp_id):
-    exp = Experiment.query.get(exp_id)
-    if not exp or exp.instructor_id != g.user_id:
+    exp = Experiment.query.filter_by(id=exp_id, institution_id=g.institution_id).first()
+    if not exp or (g.role != 'institution_admin' and exp.instructor_id != g.user_id):
         return jsonify({'error': 'Experiment not found.'}), 404
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return jsonify({'error': 'JSON body must be an object.'}), 400
 
-    if 'rubric' in data:
-        r = data['rubric']
-        exp.rubric_test_cases   = int(r.get('test_cases', exp.rubric_test_cases))
-        exp.rubric_lab_report   = int(r.get('lab_report', exp.rubric_lab_report))
-        exp.rubric_code_quality = int(r.get('code_quality', exp.rubric_code_quality))
-        exp.rubric_viva         = int(r.get('viva', exp.rubric_viva))
-        exp.rubric_quiz         = int(r.get('quiz', exp.rubric_quiz or 0))
+    try:
+        if 'rubric' in data:
+            r = data['rubric']
+            if not isinstance(r, dict):
+                return jsonify({'error': 'rubric must be an object.'}), 400
+            exp.rubric_test_cases   = _parse_int_field(r.get('test_cases', exp.rubric_test_cases), 'test_cases')
+            exp.rubric_lab_report   = _parse_int_field(r.get('lab_report', exp.rubric_lab_report), 'lab_report')
+            exp.rubric_code_quality = _parse_int_field(r.get('code_quality', exp.rubric_code_quality), 'code_quality')
+            exp.rubric_viva         = _parse_int_field(r.get('viva', exp.rubric_viva), 'viva')
+            exp.rubric_quiz         = _parse_int_field(r.get('quiz', exp.rubric_quiz or 0), 'quiz')
 
-    if 'experiment_type' in data:
-        t = data['experiment_type']
-        if t not in ('coding', 'quiz_only', 'mixed', 'reading'):
-            return jsonify({'error': 'Invalid experiment type.'}), 400
-        exp.experiment_type = t
+        if 'experiment_type' in data:
+            t = data['experiment_type']
+            if t not in ('coding', 'quiz_only', 'mixed', 'reading'):
+                return jsonify({'error': 'Invalid experiment type.'}), 400
+            exp.experiment_type = t
 
-    if 'proctor_defaults' in data:
-        allowed = {'lockdown_fullscreen', 'block_copy_paste', 'block_tab_switch',
-                   'plagiarism_scan', 'focus_ml', 'webcam_required'}
-        exp.proctor_defaults = {
-            k: bool(v) for k, v in data['proctor_defaults'].items() if k in allowed
-        }
+        if 'proctor_defaults' in data:
+            if not isinstance(data['proctor_defaults'], dict):
+                return jsonify({'error': 'proctor_defaults must be an object.'}), 400
+            allowed = {'lockdown_fullscreen', 'block_copy_paste', 'block_tab_switch',
+                       'plagiarism_scan', 'focus_ml', 'webcam_required'}
+            exp.proctor_defaults = {
+                k: bool(v) for k, v in data['proctor_defaults'].items() if k in allowed
+            }
 
-    if 'ranking_visible' in data:
-        exp.ranking_visible = bool(data['ranking_visible'])
+        if 'ranking_visible' in data:
+            exp.ranking_visible = bool(data['ranking_visible'])
 
-    if 'weightage' in data:
-        exp.weightage = int(data['weightage'])
-    if 'grade_scale' in data:
-        exp.grade_scale = int(data['grade_scale'])
+        if 'weightage' in data:
+            exp.weightage = _parse_int_field(data['weightage'], 'weightage')
+        if 'grade_scale' in data:
+            exp.grade_scale = _parse_int_field(data['grade_scale'], 'grade_scale')
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify({'error': str(exc)}), 400
 
     errors = exp.validate()
     if errors:
@@ -310,14 +365,35 @@ def bulk_grading():
       {mode:'batch', experiment_id, session_id?, grades:[{student_id, manual_grade?,
         viva_grade?, quality_grade?, hint_deduction?, feedback?}]} — save all in one txn
     """
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
     mode = data.get('mode', 'batch')
     experiment_id = data.get('experiment_id')
     session_id = data.get('session_id')
 
-    exp = Experiment.query.get(experiment_id)
-    if not exp or exp.instructor_id != g.user_id:
+    exp = Experiment.query.filter_by(id=experiment_id, institution_id=g.institution_id).first()
+    if not exp:
         return jsonify({'error': 'Experiment not found.'}), 404
+    if session_id is not None:
+        from app.instructor.routes import _require_instructor_session
+        if not isinstance(session_id, str):
+            return jsonify({'error': 'session_id must be a string.'}), 400
+        _bg_sess = _require_instructor_session(session_id)
+        if not _bg_sess or _bg_sess.experiment_id != exp.id:
+            return jsonify({'error': 'Session not found for this experiment.'}), 404
+    if g.role != 'institution_admin' and exp.instructor_id != g.user_id:
+        from app.models.academic import SectionSubject
+        assigned = (
+            SectionSubject.query.filter(
+                SectionSubject.institution_id == g.institution_id,
+                SectionSubject.subject_id == exp.subject_id,
+                db.or_(SectionSubject.instructor_id == g.user_id, SectionSubject.co_instructor_id == g.user_id),
+            ).first()
+            if exp.subject_id else None
+        )
+        if not assigned:
+            return jsonify({'error': 'Access denied: not assigned to this experiment.'}), 403
 
     rubric = {
         'test_cases':   exp.rubric_test_cases or 0,
@@ -339,9 +415,12 @@ def bulk_grading():
 
     if mode == 'auto':
         # Find all final submissions for the experiment/session
-        q = CodeAttempt.query.filter(
+        q = CodeAttempt.query.join(
+            User, User.id == CodeAttempt.student_id
+        ).filter(
             CodeAttempt.experiment_id == experiment_id,
             CodeAttempt.is_final_submission == True,
+            User.institution_id == g.institution_id,
         )
         if session_id:
             q = q.filter(CodeAttempt.session_id == session_id)
@@ -363,33 +442,72 @@ def bulk_grading():
         return jsonify({'updated': updated, 'count': len(updated)}), 200
 
     # batch manual
-    grades_in = data.get('grades') or []
-    updated = []
+    grades_in = data.get('grades', [])
+    if not isinstance(grades_in, list):
+        return jsonify({'error': 'grades must be a list.'}), 400
+    req_sids = []
     for entry in grades_in:
+        if not isinstance(entry, dict):
+            return jsonify({'error': 'Each grade entry must be a JSON object.'}), 400
         sid = entry.get('student_id')
-        if not sid:
-            continue
-        gr = _get_grade(sid)
-        if gr.is_locked:
-            continue
-        if 'auto_grade' in entry:
-            gr.auto_grade = float(entry['auto_grade'])
-        if 'manual_grade' in entry:
-            gr.manual_grade = float(entry['manual_grade'])
-        if 'viva_grade' in entry:
-            gr.viva_grade = float(entry['viva_grade'])
-        if 'quality_grade' in entry:
-            gr.code_quality_grade = float(entry['quality_grade'])
-        if 'hint_deduction' in entry:
-            gr.hint_deduction = float(entry['hint_deduction'])
-        if 'feedback' in entry:
-            gr.manual_feedback = entry['feedback']
-        if 'quiz_grade' in entry:
-            gr.quiz_grade = float(entry['quiz_grade'])
-        if not gr.graded_at:
-            gr.graded_at = datetime.utcnow()
-        gr.calculate_final(rubric)
-        updated.append({'student_id': sid, 'final_grade': gr.final_grade})
+        if sid is not None and not isinstance(sid, str):
+            return jsonify({'error': 'student_id must be a string.'}), 400
+        if sid:
+            req_sids.append(sid)
+    valid_sids = set()
+    if req_sids:
+        valid_sids = {
+            u.id for u in User.query.filter(
+                User.id.in_(set(req_sids)),
+                User.institution_id == g.institution_id,
+            ).all()
+        }
+        foreign_sids = set(req_sids) - valid_sids
+        if foreign_sids:
+            return jsonify({'error': 'One or more students do not belong to your institution.'}), 404
+
+    def _parse_grade_num(val, field_name):
+        import math as _math
+        if isinstance(val, bool):
+            raise ValueError(f'{field_name} must be numeric')
+        num = float(val)
+        if not _math.isfinite(num) or num < 0 or num > 100:
+            raise ValueError(f'{field_name} must be between 0 and 100')
+        return num
+
+    updated = []
+    try:
+        for entry in grades_in:
+            sid = entry.get('student_id')
+            if not sid:
+                continue
+            gr = _get_grade(sid)
+            if gr.is_locked:
+                continue
+            if 'auto_grade' in entry and entry['auto_grade'] is not None:
+                gr.auto_grade = _parse_grade_num(entry['auto_grade'], 'auto_grade')
+            if 'manual_grade' in entry and entry['manual_grade'] is not None:
+                gr.manual_grade = _parse_grade_num(entry['manual_grade'], 'manual_grade')
+            if 'viva_grade' in entry and entry['viva_grade'] is not None:
+                gr.viva_grade = _parse_grade_num(entry['viva_grade'], 'viva_grade')
+            if 'quality_grade' in entry and entry['quality_grade'] is not None:
+                gr.code_quality_grade = _parse_grade_num(entry['quality_grade'], 'quality_grade')
+            if 'hint_deduction' in entry and entry['hint_deduction'] is not None:
+                gr.hint_deduction = _parse_grade_num(entry['hint_deduction'], 'hint_deduction')
+            if 'feedback' in entry:
+                fb = entry['feedback']
+                if fb is not None and not isinstance(fb, str):
+                    raise ValueError('feedback must be a string')
+                gr.manual_feedback = fb
+            if 'quiz_grade' in entry and entry['quiz_grade'] is not None:
+                gr.quiz_grade = _parse_grade_num(entry['quiz_grade'], 'quiz_grade')
+            if not gr.graded_at:
+                gr.graded_at = datetime.utcnow()
+            gr.calculate_final(rubric)
+            updated.append({'student_id': sid, 'final_grade': gr.final_grade})
+    except (TypeError, ValueError) as exc:
+        db.session.rollback()
+        return jsonify({'error': f'Invalid grade value: {exc}'}), 400
     db.session.commit()
     return jsonify({'updated': updated, 'count': len(updated)}), 200
 
@@ -430,8 +548,9 @@ def grades_recompute():
     if not experiment_id:
         return jsonify({'error': 'Provide a session_id or experiment_id.'}), 400
 
-    exp = Experiment.query.get(experiment_id)
-    if not exp or exp.instructor_id != g.user_id:
+    from app.instructor.routes import _require_instructor_experiment
+    exp = _require_instructor_experiment(experiment_id)
+    if not exp:
         return jsonify({'error': 'Experiment not found.'}), 404
 
     rubric = {
@@ -646,13 +765,14 @@ def quiz_question_analytics(module_id):
     ContentProgress.score was the only quiz signal; per-question answers are
     now stored on every submit.
     """
-    from app.models.experiment import ContentProgress
+    from app.models.experiment import ContentModule, ContentProgress, QuizQuestion
 
     module = ContentModule.query.get(module_id)
     if not module:
         return jsonify({'error': 'Quiz module not found.'}), 404
-    exp = Experiment.query.get(module.experiment_id)
-    if not exp or exp.instructor_id != g.user_id:
+    from app.instructor.routes import _require_instructor_experiment
+    exp = _require_instructor_experiment(module.experiment_id)
+    if not exp:
         return jsonify({'error': 'That quiz is not in one of your experiments.'}), 403
 
     questions = QuizQuestion.query.filter_by(module_id=module_id).order_by(

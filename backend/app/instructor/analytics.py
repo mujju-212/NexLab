@@ -610,10 +610,28 @@ def student_trajectory(student_id):
     if not my_ss_ids:
         return jsonify({'error': 'No sections assigned'}), 403
 
-    # Verify student belongs to one of our sections
-    student = User.query.filter_by(id=student_id, role='student').first()
+    # Verify student belongs to our institution and one of our assigned sections
+    student = User.query.filter_by(
+        id=student_id, role='student', institution_id=g.institution_id
+    ).first()
     if not student:
         return jsonify({'error': 'Student not found'}), 404
+    if g.role != 'institution_admin':
+        my_sec_ids = [
+            row[0] for row in db.session.query(SectionSubject.section_id).filter(
+                SectionSubject.id.in_(my_ss_ids),
+                SectionSubject.institution_id == g.institution_id,
+            ).all()
+        ]
+        enrolled = (
+            SectionStudent.query.filter(
+                SectionStudent.student_id == student_id,
+                SectionStudent.section_id.in_(my_sec_ids),
+            ).first()
+            if my_sec_ids else None
+        )
+        if not enrolled:
+            return jsonify({'error': 'Student not found in your assigned sections'}), 403
 
     # Grades over time — batch session lookups (was N+1)
     grades = Grade.query.filter_by(student_id=student_id).order_by(Grade.created_at).all()

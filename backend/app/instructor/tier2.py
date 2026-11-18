@@ -248,9 +248,27 @@ def ai_feedback_draft():
         return jsonify({'error': 'Experiment not found.'}), 404
     if g.role == 'instructor' and exp.instructor_id != g.user_id:
         return jsonify({'error': 'That experiment is not yours.'}), 403
-    student = User.query.get(student_id)
+    student = User.query.filter_by(id=student_id, institution_id=g.institution_id).first()
     if not student:
         return jsonify({'error': 'Student not found.'}), 404
+    if g.role == 'instructor':
+        from app.models.academic import SectionStudent, SectionSubject
+        my_sec_ids = [
+            row[0] for row in db.session.query(SectionSubject.section_id).filter(
+                SectionSubject.institution_id == g.institution_id,
+                db.or_(SectionSubject.instructor_id == g.user_id, SectionSubject.co_instructor_id == g.user_id),
+            ).all()
+        ]
+        enrolled = (
+            SectionStudent.query.filter(
+                SectionStudent.student_id == student_id,
+                SectionStudent.section_id.in_(my_sec_ids),
+            ).first()
+            if my_sec_ids else None
+        )
+        has_attempt = CodeAttempt.query.filter_by(student_id=student_id, experiment_id=experiment_id).first()
+        if not enrolled and not has_attempt:
+            return jsonify({'error': 'Student not found in your assigned sections.'}), 403
 
     attempts = CodeAttempt.query.filter_by(
         student_id=student_id, experiment_id=experiment_id).order_by(
@@ -395,10 +413,15 @@ def curve_grades():
     value = data.get('value')
     if mode not in ('add', 'factor'):
         return jsonify({'error': "mode must be 'add' or 'factor'"}), 400
+    import math as _math
+    if isinstance(value, bool):
+        return jsonify({'error': 'value must be a finite number'}), 400
     try:
         value = float(value)
     except (TypeError, ValueError):
-        return jsonify({'error': 'value must be a number'}), 400
+        return jsonify({'error': 'value must be a finite number'}), 400
+    if not _math.isfinite(value):
+        return jsonify({'error': 'value must be a finite number'}), 400
     if mode == 'add' and abs(value) > 50:
         return jsonify({'error': 'add curve capped at ±50'}), 400
     if mode == 'factor' and not (0.5 <= value <= 2.0):
@@ -485,8 +508,8 @@ def moderation_lock():
 def random_student(session_id):
     """Pick a random student who has actually joined the live session."""
     import random
-    sess = LabSession.query.filter_by(
-        id=session_id, institution_id=g.institution_id).first()
+    from app.instructor.routes import _require_instructor_session
+    sess = _require_instructor_session(session_id)
     if not sess:
         return jsonify({'error': 'Session not found.'}), 404
     joined = SessionAttendance.query.filter(
@@ -523,8 +546,8 @@ def create_poll(session_id):
     if len(options) > 6:
         return jsonify({'error': 'max 6 options'}), 400
 
-    sess = LabSession.query.filter_by(
-        id=session_id, institution_id=g.institution_id).first()
+    from app.instructor.routes import _require_instructor_session
+    sess = _require_instructor_session(session_id)
     if not sess:
         return jsonify({'error': 'Session not found.'}), 404
 
@@ -549,6 +572,9 @@ def create_poll(session_id):
 @require_role('instructor', 'institution_admin')
 def close_poll(session_id, poll_id):
     from app.extensions import socketio
+    from app.instructor.routes import _require_instructor_session
+    if not _require_instructor_session(session_id):
+        return jsonify({'error': 'Session not found.'}), 404
     poll = SessionPoll.query.filter_by(id=poll_id, session_id=session_id).first()
     if not poll:
         return jsonify({'error': 'Poll not found.'}), 404
@@ -563,6 +589,9 @@ def close_poll(session_id, poll_id):
 @tier2_bp.route('/sessions/<session_id>/poll/<poll_id>', methods=['GET'])
 @require_role('instructor', 'institution_admin')
 def poll_results(session_id, poll_id):
+    from app.instructor.routes import _require_instructor_session
+    if not _require_instructor_session(session_id):
+        return jsonify({'error': 'Session not found.'}), 404
     poll = SessionPoll.query.filter_by(id=poll_id, session_id=session_id).first()
     if not poll:
         return jsonify({'error': 'Poll not found.'}), 404

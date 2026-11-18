@@ -395,15 +395,40 @@ def launch_page(session_id):
     if not sess:
         return jsonify({'error': 'Session not found or not assigned to you.'}), 404
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
     page_id = data.get('page_id')
-    timer_sec = data.get('timer_sec')   # optional int
+    if not isinstance(page_id, str) or not page_id.strip():
+        return jsonify({'error': 'page_id is required.'}), 400
+    raw_timer = data.get('timer_sec')
+    timer_sec = None
+    if raw_timer is not None:
+        if isinstance(raw_timer, bool):
+            return jsonify({'error': 'timer_sec must be an integer between 0 and 14400.'}), 400
+        try:
+            timer_sec = int(raw_timer)
+        except (TypeError, ValueError):
+            return jsonify({'error': 'timer_sec must be an integer between 0 and 14400.'}), 400
+        if timer_sec < 0 or timer_sec > 14400:
+            return jsonify({'error': 'timer_sec must be between 0 and 14400.'}), 400
 
     page = ContentPage.query.get(page_id)
     if not page:
         return jsonify({'error': 'Page not found.'}), 404
+    page_exp = Experiment.query.filter_by(id=page.experiment_id, institution_id=g.institution_id).first()
+    if not page_exp:
+        return jsonify({'error': 'Page not found.'}), 404
     if sess.experiment_id and page.experiment_id != sess.experiment_id:
         return jsonify({'error': 'Page does not belong to this session\'s experiment.'}), 400
+    if not sess.experiment_id and g.role == 'instructor' and page_exp.instructor_id != g.user_id:
+        _ss_ok = SectionSubject.query.filter(
+            SectionSubject.institution_id == g.institution_id,
+            SectionSubject.subject_id == page_exp.subject_id,
+            db.or_(SectionSubject.instructor_id == g.user_id, SectionSubject.co_instructor_id == g.user_id),
+        ).first() if page_exp.subject_id else None
+        if not _ss_ok:
+            return jsonify({'error': 'Access denied for this content page.'}), 403
 
     lps = _get_or_create_live_state(session_id, g.user_id)
     lps.current_page_id = page_id
@@ -521,11 +546,18 @@ def force_submit(session_id):
     if not sess:
         return jsonify({'error': 'Session not found or not assigned to you.'}), 404
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
     student_id = data.get('student_id')
+    if student_id is not None and not isinstance(student_id, str):
+        return jsonify({'error': 'student_id must be a string.'}), 400
     # A force-submit is not the end of the session; saying it is confuses the
     # student about whether they can keep working.
-    reason = data.get('reason') or 'The instructor submitted your work'
+    raw_reason = data.get('reason')
+    reason = raw_reason if isinstance(raw_reason, str) and raw_reason.strip() else 'The instructor submitted your work'
 
     payload = {'reason': reason, 'timestamp': datetime.utcnow().isoformat()}
 
@@ -536,6 +568,11 @@ def force_submit(session_id):
     ss = SectionSubject.query.get(sess.section_subject_id)
     targets = []
     if student_id:
+        stu = User.query.filter_by(id=student_id, institution_id=g.institution_id).first()
+        if not stu:
+            return jsonify({'error': 'Student not found.'}), 404
+        if not ss or not SectionStudent.query.filter_by(section_id=ss.section_id, student_id=student_id).first():
+            return jsonify({'error': 'Student is not enrolled in this session.'}), 403
         targets = [student_id]
     elif ss:
         targets = [e.student_id for e in
@@ -575,9 +612,13 @@ def broadcast(session_id):
     if not sess:
         return jsonify({'error': 'Session not found or not assigned to you.'}), 404
 
-    message = (request.get_json() or {}).get('message', '').strip()
-    if not message:
-        return jsonify({'error': 'Message is empty.'}), 400
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'JSON body must be an object.'}), 400
+    raw_message = data.get('message')
+    if not isinstance(raw_message, str) or not raw_message.strip():
+        return jsonify({'error': 'Message must be a non-empty string.'}), 400
+    message = raw_message.strip()
 
     chat = ChatMessage(session_id=session_id, from_id=g.user_id, to_id=None, text=message)
     db.session.add(chat)
@@ -627,11 +668,26 @@ def checkpoint_override(session_id, checkpoint_id):
     if not sess:
         return jsonify({'error': 'Session not found or not assigned to you.'}), 404
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
     student_id = data.get('student_id')
     status = data.get('status')   # manual_pass | manual_fail
+    if not isinstance(student_id, str) or not student_id.strip():
+        return jsonify({'error': 'student_id is required.'}), 400
     if status not in ('manual_pass', 'manual_fail'):
         return jsonify({'error': 'Status must be manual_pass or manual_fail.'}), 400
+
+    stu = User.query.filter_by(id=student_id, institution_id=g.institution_id).first()
+    if not stu:
+        return jsonify({'error': 'Student not found.'}), 404
+    from app.models.academic import SectionSubject as _CoSS, SectionStudent as _CoSSt
+    _co_ss = _CoSS.query.get(sess.section_subject_id)
+    if not _co_ss or not _CoSSt.query.filter_by(section_id=_co_ss.section_id, student_id=student_id).first():
+        return jsonify({'error': 'Student is not enrolled in this session.'}), 403
+    cp_obj = Checkpoint.query.get(checkpoint_id)
+    if not cp_obj or (sess.experiment_id and cp_obj.experiment_id != sess.experiment_id):
+        return jsonify({'error': 'Checkpoint not found for this session.'}), 404
 
     progress = CheckpointProgress.query.filter_by(
         session_id=session_id, student_id=student_id, checkpoint_id=checkpoint_id).first()
@@ -672,6 +728,10 @@ def get_chat(session_id):
         enrolled = SectionStudent.query.filter_by(section_id=ss.section_id, student_id=g.user_id).first() if ss else None
         if not enrolled:
             return jsonify({'error': 'You are not enrolled in this session.'}), 403
+    elif g.role == 'instructor':
+        from app.instructor.routes import _require_instructor_session
+        if not _require_instructor_session(session_id):
+            return jsonify({'error': 'Session not found.'}), 404
     since = request.args.get('since')
     q = ChatMessage.query.filter_by(session_id=session_id)
     if g.role == 'student':
@@ -731,6 +791,9 @@ def send_chat(session_id):
         ).first() if ss_obj else None
         if not enrolled:
             return jsonify({'error': 'You are not enrolled in this session.'}), 403
+    elif role == 'instructor':
+        if not _require_my_session(session_id):
+            return jsonify({'error': 'Forbidden: not assigned to this session.'}), 403
 
     if role == 'student':
         # If student specified a target (direct chat with instructor), resolve instructor ID
@@ -740,8 +803,18 @@ def send_chat(session_id):
         else:
             to_id = None
     else:
-        # Instructor can broadcast (to_id is None) or target a student
-        to_id = to_id or None
+        # Instructor can broadcast (to_id is None) or target an enrolled student in this tenant
+        if to_id:
+            if not isinstance(to_id, str):
+                return jsonify({'error': 'Invalid recipient id.'}), 400
+            _target_u = User.query.filter_by(id=to_id, institution_id=g.institution_id).first()
+            if not _target_u:
+                return jsonify({'error': 'Recipient not found in this institution.'}), 404
+            _ss_chat = SectionSubject.query.get(sess.section_subject_id)
+            if _ss_chat and not SectionStudent.query.filter_by(section_id=_ss_chat.section_id, student_id=to_id).first():
+                return jsonify({'error': 'Recipient is not enrolled in this session.'}), 403
+        else:
+            to_id = None
 
     chat = ChatMessage(session_id=session_id, from_id=g.user_id, to_id=to_id, text=text)
     db.session.add(chat)
@@ -752,7 +825,7 @@ def send_chat(session_id):
     payload['from_name'] = sender.full_name if sender else ''
     # Include the recipient's name for 1:1 DMs so the UI can label the thread.
     if to_id:
-        recipient = User.query.get(to_id)
+        recipient = User.query.filter_by(id=to_id, institution_id=g.institution_id).first()
         payload['to_name'] = recipient.full_name if recipient else ''
 
     if not to_id:
@@ -810,9 +883,13 @@ def student_detail(session_id, student_id):
     if not sess:
         return jsonify({'error': 'Session not found or not assigned to you.'}), 404
 
-    stu = User.query.get(student_id)
+    stu = User.query.filter_by(id=student_id, institution_id=g.institution_id).first()
     if not stu:
         return jsonify({'error': 'Student not found.'}), 404
+    from app.models.academic import SectionSubject as _SdSS, SectionStudent as _SdSSt
+    _sd_ss = _SdSS.query.get(sess.section_subject_id)
+    if _sd_ss and not _SdSSt.query.filter_by(section_id=_sd_ss.section_id, student_id=student_id).first():
+        return jsonify({'error': 'Student is not enrolled in this session.'}), 403
 
     exp_id = sess.experiment_id
     from app.models.knowledge import FocusScore

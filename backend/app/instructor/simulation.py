@@ -54,9 +54,10 @@ def get_simulation_prompt(exp_id):
     ChatGPT/Claude to get a simulation HTML that fits the platform's
     iframe panel (600×400, self-contained, no external deps).
     """
-    exp = Experiment.query.filter_by(
-        id=exp_id, institution_id=g.institution_id
-    ).first_or_404()
+    from app.instructor.routes import _require_instructor_experiment
+    exp = _require_instructor_experiment(exp_id)
+    if not exp:
+        return jsonify({'error': 'Experiment not found'}), 404
 
     prompt = f"""You are creating a standalone educational simulation for a virtual lab platform.
 
@@ -100,9 +101,10 @@ def upload_simulation(exp_id):
     Accepts: single .html file OR .zip archive.
     The zip must contain index.html at root.
     """
-    exp = Experiment.query.filter_by(
-        id=exp_id, institution_id=g.institution_id
-    ).first_or_404()
+    from app.instructor.routes import _require_instructor_experiment
+    exp = _require_instructor_experiment(exp_id)
+    if not exp:
+        return jsonify({'error': 'Experiment not found'}), 404
 
     if 'file' not in request.files:
         return jsonify({'error': 'No file provided'}), 400
@@ -166,6 +168,8 @@ def upload_simulation(exp_id):
         entry = 'index.html'
         files_extracted = os.listdir(sim_dir)
     else:
+        if ext != 'html':
+            return jsonify({'error': 'Single-file simulation upload must be an .html file (use .zip for multi-asset bundles).'}), 400
         # Single HTML file — save as index.html always
         file.save(os.path.join(sim_dir, 'index.html'))
         entry  = 'index.html'
@@ -192,7 +196,9 @@ def upload_simulation(exp_id):
 @require_role('instructor', 'institution_admin')
 def preview_simulation(exp_id):
     """Serve the simulation's index.html for instructor preview."""
-    Experiment.query.filter_by(id=exp_id, institution_id=g.institution_id).first_or_404()
+    from app.instructor.routes import _require_instructor_experiment
+    if not _require_instructor_experiment(exp_id):
+        return jsonify({'error': 'Experiment not found'}), 404
     sim_dir = _sim_dir(exp_id)
     if not os.path.exists(os.path.join(sim_dir, 'index.html')):
         return jsonify({'error': 'No simulation uploaded for this experiment'}), 404
@@ -223,9 +229,10 @@ def serve_simulation_asset(exp_id, filename):
 @require_role('instructor', 'institution_admin')
 def simulation_info(exp_id):
     """Get simulation status for an experiment."""
-    exp     = Experiment.query.filter_by(
-        id=exp_id, institution_id=g.institution_id
-    ).first_or_404()
+    from app.instructor.routes import _require_instructor_experiment
+    exp = _require_instructor_experiment(exp_id)
+    if not exp:
+        return jsonify({'error': 'Experiment not found'}), 404
     sim_dir = _sim_dir(exp_id)
     has_sim = os.path.exists(os.path.join(sim_dir, 'index.html'))
 
@@ -241,9 +248,10 @@ def simulation_info(exp_id):
 @require_role('instructor', 'institution_admin')
 def delete_simulation(exp_id):
     """Remove uploaded simulation."""
-    exp     = Experiment.query.filter_by(
-        id=exp_id, institution_id=g.institution_id
-    ).first_or_404()
+    from app.instructor.routes import _require_instructor_experiment
+    exp = _require_instructor_experiment(exp_id)
+    if not exp:
+        return jsonify({'error': 'Experiment not found'}), 404
     sim_dir = _sim_dir(exp_id)
 
     _clear_dir(sim_dir)
