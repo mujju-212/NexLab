@@ -3236,8 +3236,8 @@ export const institutionService = {
     return data;
   },
 
-  async toggle2FA(): Promise<{ message: string; two_factor_enabled: boolean }> {
-    const { data } = await apiClient.post<{ message: string; two_factor_enabled: boolean }>('/institution/profile/2fa/toggle');
+  async toggle2FA(payload?: { enabled?: boolean; code?: string; password?: string }): Promise<{ message: string; two_factor_enabled: boolean }> {
+    const { data } = await apiClient.post<{ message: string; two_factor_enabled: boolean }>('/institution/profile/2fa/toggle', payload ?? {});
     return data;
   },
 

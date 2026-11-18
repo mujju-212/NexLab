@@ -1,4 +1,10 @@
 'use client';
+const safeUrl = (value: string): string => {
+  const url = (value || '').trim();
+  if (!url) return '';
+  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) return url;
+  return /^https?:\/\//i.test(url) ? url : '';
+};
 
 import { useEffect, useState, useMemo, useRef } from 'react';
 import Link from 'next/link';
@@ -1182,13 +1188,13 @@ export default function AnnouncementsPage() {
               </div>
             </div>
 
-            {detailModalItem.attachment_name && (
+            {detailModalItem.attachment_name && safeUrl(detailModalItem.attachment_url || '') && (
               <div>
                 <p style={{ fontSize: 12.5, fontWeight: 700, color: '#374151', margin: '0 0 6px' }}>Attachment</p>
                 <a
-                  href={detailModalItem.attachment_url || '#'}
+                  href={safeUrl(detailModalItem.attachment_url || '')}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className={styles.mockAttachment}
                   style={{ textDecoration: 'none' }}
                 >

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import {
   ClipboardCheck, CheckCircle2, History, Save, X,
@@ -262,6 +263,7 @@ function Sparkline({ values, color = '#7c3aed', width = 120, height = 28 }: { va
 }
 
 export default function GradingPage() {
+  const router = useRouter();
   const [toast, setToast] = useState<string | null>(null);
 
   // ── 5-Level Cascading Filter States ──────────────────────────────────────────
@@ -329,6 +331,7 @@ export default function GradingPage() {
   const [savingRubric, setSavingRubric] = useState<boolean>(false);
   const [showImportModal, setShowImportModal] = useState<boolean>(false);
   const [importCsvText, setImportCsvText] = useState<string>('');
+  const [importingCsv, setImportingCsv] = useState<boolean>(false);
 
   const toast3 = (msg: string) => {
     setToast(msg);
@@ -482,11 +485,11 @@ export default function GradingPage() {
       return {
         ...exp,
         rubric: {
-          test_cases: exp.rubric?.test_cases || 40,
-          lab_report: exp.rubric?.lab_report || 20,
-          code_quality: exp.rubric?.code_quality || 15,
-          viva: exp.rubric?.viva || 15,
-          quiz: exp.rubric?.quiz || 10,
+          test_cases: exp.rubric?.test_cases ?? 40,
+          lab_report: exp.rubric?.lab_report ?? 20,
+          code_quality: exp.rubric?.code_quality ?? 15,
+          viva: exp.rubric?.viva ?? 15,
+          quiz: exp.rubric?.quiz ?? 10,
         },
       };
     }
@@ -555,7 +558,7 @@ export default function GradingPage() {
         return {
           student_id: stu.student_id,
           full_name: stu.full_name,
-          email: stu.email || `${stu.full_name.toLowerCase().replace(/\s+/g, '.')}@nexlab.demo`,
+          email: stu.email || '',
           roll_number: stu.roll_number || stu.student_id.slice(0, 10).toUpperCase(),
           status,
           score: scoreVal,
@@ -577,7 +580,7 @@ export default function GradingPage() {
       return {
         student_id: sub.student_id,
         full_name: sub.full_name,
-        email: sub.email || `${sub.full_name.toLowerCase().replace(/\s+/g, '.')}@nexlab.demo`,
+        email: sub.email || '',
         roll_number: sub.roll_number || sub.student_id.slice(0, 10).toUpperCase(),
         status,
         score: sub.final_grade ?? sub.auto_grade ?? 0,
@@ -630,7 +633,7 @@ export default function GradingPage() {
 
     const keys: Array<keyof typeof rubric> = ['test_cases', 'lab_report', 'code_quality', 'viva', 'quiz'];
     keys.forEach(key => {
-      const weight = rubric[key] || 0;
+      const weight = rubric[key] ?? 0;
       const raw = componentScores[key];
       if (raw != null && raw !== '' && !isNaN(parseFloat(raw))) {
         totalScore += (parseFloat(raw) / 100) * weight;
@@ -802,8 +805,8 @@ export default function GradingPage() {
 
   // Selected subject details
   const currentSubjectObj = availableSubjects.find(s => s.subject_id === selectedSubject);
-  const subjectName = currentSubjectObj?.subject_name || 'Data Structures & Algorithms';
-  const subjectCode = currentSubjectObj?.subject_code || 'CS102';
+  const subjectName = currentSubjectObj?.subject_name || '';
+  const subjectCode = currentSubjectObj?.subject_code || '';
 
   // Overall class average calculation
   const classAvg = useMemo(() => {
@@ -851,7 +854,7 @@ export default function GradingPage() {
             <button
               type="button"
               className={hub.actionBtnSolid}
-              onClick={() => window.location.href = '/instructor/experiments/new'}
+              onClick={() => router.push('/instructor/experiments/new')}
             >
               + Create Assessment
             </button>
@@ -902,7 +905,7 @@ export default function GradingPage() {
               value={selectedBatch}
               onChange={e => { setSelectedBatch(e.target.value); setSelectedSection('all'); }}
             >
-              <option value="all">All Batches ({availableBatches.length || 4})</option>
+              <option value="all">All Batches ({availableBatches.length})</option>
               {availableBatches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
           </div>
@@ -914,7 +917,7 @@ export default function GradingPage() {
               value={selectedSection}
               onChange={e => setSelectedSection(e.target.value)}
             >
-              <option value="all">All Sections ({availableSections.length || 15})</option>
+              <option value="all">All Sections ({availableSections.length})</option>
               {availableSections.map(s => (
                 <option key={s.section_id} value={s.section_id}>
                   Section {s.section_name}{s.batch_name ? ` (${s.batch_name})` : ''}
@@ -1036,9 +1039,9 @@ export default function GradingPage() {
         {activeNavTab === 'assessments' && (
           <AssessmentsView
             experiments={subjectExperiments}
-            publishedCount={gradeSummaryData?.subject?.published_count ?? 1}
-            draftCount={gradeSummaryData?.subject?.draft_count ?? 2}
-            totalStudents={counts.total || 200}
+            publishedCount={gradeSummaryData?.subject?.published_count ?? 0}
+            draftCount={gradeSummaryData?.subject?.draft_count ?? 0}
+            totalStudents={counts.total}
             statusTab={assessmentStatusTab}
             onSelectStatusTab={setAssessmentStatusTab}
             searchQuery={assessmentSearch}
@@ -1047,7 +1050,7 @@ export default function GradingPage() {
               setSelectedAssessment(expId);
               setActiveNavTab('students');
             }}
-            onCreateAssessment={() => window.location.href = '/instructor/experiments/create'}
+            onCreateAssessment={() => router.push('/instructor/experiments/new')}
           />
         )}
 
@@ -1078,7 +1081,7 @@ export default function GradingPage() {
           <AnalyticsView
             stats={gradeSummaryData?.stats}
             classAvg={classAvg}
-            totalStudents={counts.total || 245}
+            totalStudents={counts.total}
             onExportCSV={handleExportCSV}
           />
         )}
@@ -1157,7 +1160,7 @@ export default function GradingPage() {
                       max={100}
                       style={{ width: 72, padding: '6px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, textAlign: 'right' }}
                       value={editingRubric[item.key as keyof typeof editingRubric]}
-                      onChange={e => setEditingRubric(prev => ({ ...prev, [item.key]: Number(e.target.value) || 0 }))}
+                      onChange={e => setEditingRubric(prev => ({ ...prev, [item.key]: Math.max(0, Math.min(100, Number(e.target.value) || 0)) }))}
                     />
                   </div>
                 ))}
@@ -1192,9 +1195,20 @@ export default function GradingPage() {
                   <X size={18} />
                 </button>
               </div>
-              <p style={{ fontSize: 12.5, color: '#64748b', marginBottom: 12 }}>
-                Paste CSV data (Columns: roll_number, student_name, grade, feedback) or choose a file:
+              <p style={{ fontSize: 12.5, color: '#64748b', marginBottom: 10 }}>
+                Paste CSV data (Columns: roll_number, grade, feedback) or choose a CSV file:
               </p>
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                style={{ marginBottom: 10, fontSize: 12, color: '#334155' }}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const text = await file.text();
+                  setImportCsvText(text);
+                }}
+              />
               <textarea
                 style={{ width: '100%', height: 110, border: '1px solid #cbd5e1', borderRadius: 8, padding: 10, fontSize: 12, fontFamily: 'monospace', outline: 'none' }}
                 placeholder="roll_number,grade,feedback&#10;NDU2024012,85,Excellent logic"
@@ -1202,19 +1216,88 @@ export default function GradingPage() {
                 onChange={e => setImportCsvText(e.target.value)}
               />
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
-                <button type="button" className={hub.outlineBtn} onClick={() => setShowImportModal(false)}>
+                <button type="button" className={hub.outlineBtn} disabled={importingCsv} onClick={() => setShowImportModal(false)}>
                   Cancel
                 </button>
                 <button
                   type="button"
                   className={hub.actionBtnSolid}
-                  onClick={() => {
-                    toast3('Grades imported and validated successfully.');
-                    setShowImportModal(false);
-                    setImportCsvText('');
+                  disabled={importingCsv || !importCsvText.trim()}
+                  onClick={async () => {
+                    if (!effectiveExpId) {
+                      toast3('Select an assessment before importing grades.');
+                      return;
+                    }
+                    const lines = importCsvText
+                      .split(/\r?\n/)
+                      .map(l => l.trim())
+                      .filter(Boolean);
+                    if (lines.length === 0) {
+                      toast3('Please paste or select CSV rows to import.');
+                      return;
+                    }
+                    const headerCols = lines[0].split(',').map(c => c.trim().toLowerCase());
+                    const hasHeader = headerCols.includes('roll_number') || headerCols.includes('grade') || headerCols.includes('student_id');
+                    const dataLines = hasHeader ? lines.slice(1) : lines;
+                    const rollIdx = hasHeader && headerCols.includes('roll_number') ? headerCols.indexOf('roll_number') : 0;
+                    const gradeIdx = hasHeader && headerCols.includes('grade')
+                      ? headerCols.indexOf('grade')
+                      : (hasHeader && headerCols.includes('student_name') ? 2 : 1);
+                    const feedbackIdx = hasHeader && headerCols.includes('feedback') ? headerCols.indexOf('feedback') : gradeIdx + 1;
+
+                    const byRoll = new Map<string, string>();
+                    const byId = new Map<string, string>();
+                    unifiedStudents.forEach(s => {
+                      if (s.roll_number) byRoll.set(s.roll_number.trim().toLowerCase(), s.student_id);
+                      if (s.student_id) byId.set(s.student_id.trim().toLowerCase(), s.student_id);
+                    });
+
+                    const gradesPayload: Array<{ student_id: string; manual_grade: number; feedback?: string }> = [];
+                    let unmatched = 0;
+                    for (const line of dataLines) {
+                      const cols = line.split(',').map(c => c.trim());
+                      const key = (cols[rollIdx] || '').toLowerCase();
+                      const studentId = byRoll.get(key) || byId.get(key);
+                      const score = Number(cols[gradeIdx]);
+                      if (!studentId || !Number.isFinite(score) || score < 0 || score > 100) {
+                        unmatched += 1;
+                        continue;
+                      }
+                      const fb = cols.slice(feedbackIdx).join(',').trim();
+                      gradesPayload.push({
+                        student_id: studentId,
+                        manual_grade: score,
+                        ...(fb ? { feedback: fb } : {}),
+                      });
+                    }
+                    if (gradesPayload.length === 0) {
+                      toast3('No matching students with valid grades (0–100) found in CSV.');
+                      return;
+                    }
+                    setImportingCsv(true);
+                    try {
+                      await experienceService.bulkGrade({
+                        mode: 'batch',
+                        experiment_id: effectiveExpId,
+                        grades: gradesPayload,
+                      });
+                      await Promise.all([refetchSubmissions(), refetchSummary()]);
+                      toast3(
+                        unmatched > 0
+                          ? `Imported ${gradesPayload.length} grades (${unmatched} row(s) skipped).`
+                          : `Imported ${gradesPayload.length} grades successfully.`
+                      );
+                      setShowImportModal(false);
+                      setImportCsvText('');
+                    } catch (err: unknown) {
+                      const msg = err instanceof Error ? err.message : 'Failed to import grades.';
+                      toast3(msg);
+                    } finally {
+                      setImportingCsv(false);
+                    }
                   }}
                 >
-                  Import Data
+                  {importingCsv ? 'Importing…' : 'Import Data'}
                 </button>
               </div>
             </div>

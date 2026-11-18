@@ -1,4 +1,10 @@
 'use client';
+const safeUrl = (value: string): string => {
+  const url = (value || '').trim();
+  if (!url) return '';
+  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) return url;
+  return /^https?:\/\//i.test(url) ? url : '';
+};
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -443,8 +449,8 @@ export default function ExerciseWorkspace({
                 <button type="button" onClick={openInlineFullscreen} className={styles.openExternalBtn}>
                   <Maximize2 size={14} /> Open Fullscreen
                 </button>
-              ) : exercise.simulation_path ? (
-                <a href={exercise.simulation_path} target="_blank" rel="noopener noreferrer" className={styles.openExternalBtn}>
+              ) : safeUrl(exercise.simulation_path || '') ? (
+                <a href={safeUrl(exercise.simulation_path || '')} target="_blank" rel="noopener noreferrer" className={styles.openExternalBtn}>
                   <Maximize2 size={14} /> Open Fullscreen
                 </a>
               ) : null}
@@ -463,7 +469,7 @@ export default function ExerciseWorkspace({
               ref={simulationFrameRef}
               {...(hasInlineSimulation
                 ? { srcDoc: inlineSimulationHtml as string, sandbox: 'allow-scripts' }
-                : { src: exercise.simulation_path })}
+                : { src: safeUrl(exercise.simulation_path || '') || undefined, sandbox: 'allow-scripts allow-forms allow-popups allow-modals' })}
               title={exercise.title}
               className={styles.simulationIframe}
               allow="fullscreen"

@@ -151,6 +151,15 @@ export const authService = {
     return data.user;
   },
 
+  async uploadAvatar(file: File): Promise<{ profile_pic_url: string; user: AuthUser }> {
+    const formData = new FormData();
+    formData.append('file', file);
+    const { data } = await apiClient.post<{ profile_pic_url: string; user: AuthUser }>('/auth/me/avatar', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return data;
+  },
+
   async setup2FA(): Promise<TwoFactorSetupResponse> {
     const { data } = await apiClient.post<TwoFactorSetupResponse>('/auth/2fa/setup');
     return data;
@@ -164,7 +173,7 @@ export const authService = {
     return data;
   },
 
-  async toggle2FA(payload?: { enabled?: boolean; code?: string }): Promise<TwoFactorToggleResponse> {
+  async toggle2FA(payload?: { enabled?: boolean; code?: string; password?: string }): Promise<TwoFactorToggleResponse> {
     const { data } = await apiClient.post<TwoFactorToggleResponse>('/auth/2fa/toggle', payload ?? {});
     return data;
   },

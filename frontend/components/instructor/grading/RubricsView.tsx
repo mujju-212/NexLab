@@ -34,6 +34,35 @@ interface RubricsViewProps {
   onCopyDefaults: () => void;
 }
 
+const clampPct = (raw: string): number => {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(100, Math.round(n)));
+};
+
+const COMPONENT_META: Record<string, { description: string; guidance: string }> = {
+  test_cases: {
+    description: 'Automated evaluation using public and hidden test cases executed in isolated environment.',
+    guidance: 'Configure public/hidden test split, pass thresholds, and runtime enforcement below.',
+  },
+  lab_report: {
+    description: 'Manual instructor review of submitted lab report, methodology, and conclusions.',
+    guidance: 'Evaluated during grading from the student lab report submission. Adjust the component weight on the left.',
+  },
+  code_quality: {
+    description: 'Static analysis, readability, modularity, and code style evaluation.',
+    guidance: 'Scored from code structure and style checks during review. Adjust the component weight on the left.',
+  },
+  viva: {
+    description: 'AI-assisted or live oral viva evaluation of conceptual understanding.',
+    guidance: 'Calculated from the student viva session score (0–10 scaled to this weight).',
+  },
+  quiz: {
+    description: 'Pre-lab and post-lab concept quiz score.',
+    guidance: 'Calculated from the student concept quiz results for this experiment.',
+  },
+};
+
 export default function RubricsView({
   editingRubric,
   setEditingRubric,
@@ -53,10 +82,10 @@ export default function RubricsView({
 }: RubricsViewProps) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const lastWeightsRef = useRef<Record<string, number>>({
-    test_cases: 60,
+    test_cases: 40,
     lab_report: 20,
-    code_quality: 10,
-    viva: 10,
+    code_quality: 15,
+    viva: 15,
     quiz: 10,
   });
   const totalWeight = editingRubric.test_cases + editingRubric.lab_report + editingRubric.code_quality + editingRubric.viva + editingRubric.quiz;
@@ -116,7 +145,7 @@ export default function RubricsView({
         <div className={hub.whiteCard}>
           <div className={hub.cardHeaderRow}>
             <div className={hub.cardHeading}>
-              Rubric Components (Total: 100%)
+              Rubric Components (Total: {totalWeight}%)
             </div>
             <button
               type="button"
@@ -181,7 +210,7 @@ export default function RubricsView({
                         className={hub.weightInput}
                         value={weightVal}
                         onChange={e => {
-                          const val = Number(e.target.value) || 0;
+                          const val = clampPct(e.target.value);
                           setEditingRubric(prev => ({ ...prev, [comp.key]: val }));
                         }}
                         onClick={e => e.stopPropagation()}
@@ -226,7 +255,7 @@ export default function RubricsView({
                   {selectedComponent.replace('_', ' ')}
                 </div>
                 <div className={hub.cardSubheading}>
-                  Automated evaluation using public and hidden test cases executed in isolated environment.
+                  {(COMPONENT_META[selectedComponent] ?? COMPONENT_META.test_cases).description}
                 </div>
               </div>
             </div>
@@ -235,73 +264,83 @@ export default function RubricsView({
             </span>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 10 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <label style={{ fontSize: 12, fontWeight: 650, color: '#334155' }}>
-                  Public test cases weight
-                </label>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <input
-                    type="number"
-                    className={hub.filterSelect}
-                    style={{ width: '100%' }}
-                    value={publicTestWeight}
-                    onChange={e => setPublicTestWeight(Number(e.target.value) || 0)}
-                  />
-                  <span style={{ fontSize: 13, fontWeight: 600, color: '#64748b' }}>%</span>
+          {selectedComponent === 'test_cases' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 10 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <label style={{ fontSize: 12, fontWeight: 650, color: '#334155' }}>
+                    Public test cases weight
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      className={hub.filterSelect}
+                      style={{ width: '100%' }}
+                      value={publicTestWeight}
+                      onChange={e => setPublicTestWeight(clampPct(e.target.value))}
+                    />
+                    <span style={{ fontSize: 13, fontWeight: 600, color: '#64748b' }}>%</span>
+                  </div>
+                  <span style={{ fontSize: 11, color: '#94a3b8' }}>Weight of visible sample test cases</span>
                 </div>
-                <span style={{ fontSize: 11, color: '#94a3b8' }}>Weight of visible sample test cases</span>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <label style={{ fontSize: 12, fontWeight: 650, color: '#334155' }}>
+                    Hidden test cases weight
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      className={hub.filterSelect}
+                      style={{ width: '100%' }}
+                      value={hiddenTestWeight}
+                      onChange={e => setHiddenTestWeight(clampPct(e.target.value))}
+                    />
+                    <span style={{ fontSize: 13, fontWeight: 600, color: '#64748b' }}>%</span>
+                  </div>
+                  <span style={{ fontSize: 11, color: '#94a3b8' }}>Weight of hidden evaluation test cases</span>
+                </div>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <label style={{ fontSize: 12, fontWeight: 650, color: '#334155' }}>
-                  Hidden test cases weight
+                  Pass/Fail criteria (optional)
                 </label>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <input
-                    type="number"
-                    className={hub.filterSelect}
-                    style={{ width: '100%' }}
-                    value={hiddenTestWeight}
-                    onChange={e => setHiddenTestWeight(Number(e.target.value) || 0)}
-                  />
-                  <span style={{ fontSize: 13, fontWeight: 600, color: '#64748b' }}>%</span>
-                </div>
-                <span style={{ fontSize: 11, color: '#94a3b8' }}>Weight of hidden evaluation test cases</span>
+                <select
+                  className={hub.filterSelect}
+                  style={{ width: '100%' }}
+                  value={passFailCriteria}
+                  onChange={e => setPassFailCriteria(e.target.value)}
+                >
+                  <option value="none">No minimum required</option>
+                  <option value="50pct">Minimum 50% test cases passed</option>
+                  <option value="all_public">Must pass all public test cases</option>
+                  <option value="100pct">Must pass 100% of test cases</option>
+                </select>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 4 }}>
+                <input
+                  type="checkbox"
+                  id="applyTimeLimits"
+                  checked={applyTimeLimits}
+                  onChange={e => setApplyTimeLimits(e.target.checked)}
+                  style={{ width: 16, height: 16, accentColor: '#7c3aed' }}
+                />
+                <label htmlFor="applyTimeLimits" style={{ fontSize: 12.5, fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
+                  Apply execution time limits <span style={{ color: '#94a3b8', fontWeight: 400 }}>(Consider runtime for scoring)</span>
+                </label>
               </div>
             </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <label style={{ fontSize: 12, fontWeight: 650, color: '#334155' }}>
-                Pass/Fail criteria (optional)
-              </label>
-              <select
-                className={hub.filterSelect}
-                style={{ width: '100%' }}
-                value={passFailCriteria}
-                onChange={e => setPassFailCriteria(e.target.value)}
-              >
-                <option value="none">No minimum required</option>
-                <option value="50pct">Minimum 50% test cases passed</option>
-                <option value="all_public">Must pass all public test cases</option>
-                <option value="100pct">Must pass 100% of test cases</option>
-              </select>
+          ) : (
+            <div style={{ marginTop: 14, padding: '14px 16px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: 13, color: '#475569', lineHeight: 1.55 }}>
+              {(COMPONENT_META[selectedComponent] ?? COMPONENT_META.test_cases).guidance}
             </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 4 }}>
-              <input
-                type="checkbox"
-                id="applyTimeLimits"
-                checked={applyTimeLimits}
-                onChange={e => setApplyTimeLimits(e.target.checked)}
-                style={{ width: 16, height: 16, accentColor: '#7c3aed' }}
-              />
-              <label htmlFor="applyTimeLimits" style={{ fontSize: 12.5, fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
-                Apply execution time limits <span style={{ color: '#94a3b8', fontWeight: 400 }}>(Consider runtime for scoring)</span>
-              </label>
-            </div>
-          </div>
+          )}
         </div>
       </div>
 

@@ -1,4 +1,10 @@
 'use client';
+const safeUrl = (value: string): string => {
+  const url = (value || '').trim();
+  if (!url) return '';
+  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) return url;
+  return /^https?:\/\//i.test(url) ? url : '';
+};
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
@@ -614,8 +620,8 @@ export const PlatformCoursesTab: React.FC<PlatformCoursesTabProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const dlUrl = cert.download_url || `/api/platform-user/courses/${cert.course_id}/certificate`;
-                      window.open(dlUrl, '_blank');
+                      const dlUrl = safeUrl(cert.download_url || `/api/platform-user/courses/${cert.course_id}/certificate`);
+                      if (dlUrl) window.open(dlUrl, '_blank', 'noopener,noreferrer');
                     }}
                     style={{
                       flex: 1,
@@ -1080,8 +1086,8 @@ export const PlatformCoursesTab: React.FC<PlatformCoursesTabProps> = ({
                 type="button"
                 className={styles.certPrimaryBtn}
                 onClick={() => {
-                  const url = viewingCert.downloadUrl || `/api/platform-user/courses/${viewingCert.courseId}/certificate`;
-                  window.open(url, '_blank');
+                  const url = safeUrl(viewingCert.downloadUrl || `/api/platform-user/courses/${viewingCert.courseId}/certificate`);
+                  if (url) window.open(url, '_blank', 'noopener,noreferrer');
                 }}
                 style={{ background: '#7c3aed', color: '#ffffff', display: 'flex', alignItems: 'center', gap: '6px' }}
               >

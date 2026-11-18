@@ -25,6 +25,7 @@ export interface PromptOptions extends ConfirmOptions {
   required?: boolean;
   multiline?: boolean;
   maxLength?: number;
+  inputType?: 'text' | 'password';
 }
 
 type PendingRequest =
@@ -218,7 +219,7 @@ export function AppConfirmDialog() {
             ) : (
               <input
                 id={inputId}
-                type="text"
+                type={promptOpts.inputType ?? 'text'}
                 autoFocus
                 maxLength={promptOpts.maxLength ?? 300}
                 placeholder={promptOpts.placeholder || ''}

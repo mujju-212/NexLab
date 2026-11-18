@@ -132,7 +132,7 @@ export function MarkdownEditor({ data, onData, experimentId }: EditorProps) {
 // ── Rich text (HTML) ──────────────────────────────────────────────────────────
 export function TextEditor({ data, onData }: EditorProps) {
   const html = asString(data.html);
-  const clean = typeof window === 'undefined' ? html : DOMPurify.sanitize(html);
+  const clean = typeof window === 'undefined' ? '' : DOMPurify.sanitize(html);
   return (
     <div className={s.split}>
       <div className={s.splitPane}>
@@ -369,9 +369,17 @@ export function ImageEditor({ data, onData }: EditorProps) {
   );
 }
 
+const safeUrl = (value: string): string => {
+  const url = (value || '').trim();
+  if (!url) return '';
+  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) return url;
+  return /^https?:\/\//i.test(url) ? url : '';
+};
+
 // ── URL-embed base (video / pdf) ───────────────────────────────────────────────
 function UrlEmbedEditor({ data, onData, kind }: EditorProps & { kind: 'video' | 'pdf' }) {
   const url = asString(data.url);
+  const previewUrl = safeUrl(url);
   return (
     <div>
       <div className={s.field}>
@@ -379,10 +387,10 @@ function UrlEmbedEditor({ data, onData, kind }: EditorProps & { kind: 'video' | 
         <input className={shared.input} placeholder="https://…" value={url}
           onChange={e => onData({ ...data, url: e.target.value })} />
       </div>
-      {url && (
+      {previewUrl && (
         <div className={s.mediaPreview}>
-          <iframe className={s.embedFrame} src={url} title={kind}
-            allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-popups allow-presentation" />
+          <iframe className={s.embedFrame} src={previewUrl} title={kind}
+            allow="fullscreen" sandbox={kind === 'pdf' ? 'allow-downloads' : 'allow-scripts allow-popups allow-presentation'} />
         </div>
       )}
     </div>

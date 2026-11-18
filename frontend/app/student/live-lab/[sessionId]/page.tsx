@@ -1,4 +1,10 @@
 'use client';
+const safeUrl = (value: string): string => {
+  const url = (value || '').trim();
+  if (!url) return '';
+  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) return url;
+  return /^https?:\/\//i.test(url) ? url : '';
+};
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -996,15 +1002,19 @@ function ExperimentWorkbench({
                           type="button"
                           className={styles.htmlUtilityBtn}
                           onClick={() => {
-                            if (htmlUrl) window.open(htmlUrl, '_blank');
-                            else if (htmlContent) {
-                              const blob = new Blob([htmlContent], { type: 'text/html' });
-                              window.open(URL.createObjectURL(blob), '_blank');
+                            const safeHtmlUrl = safeUrl(htmlUrl);
+                            if (safeHtmlUrl) {
+                              window.open(safeHtmlUrl, '_blank', 'noopener,noreferrer');
+                            } else if (htmlContent) {
+                              const frame = document.querySelector(`.${styles.htmlIframe}`) as HTMLElement | null;
+                              if (frame && frame.requestFullscreen) {
+                                frame.requestFullscreen().catch(() => {});
+                              }
                             }
                           }}
                         >
                           <ExternalLink size={12} />
-                          <span>Open in Tab</span>
+                          <span>{safeUrl(htmlUrl) ? 'Open in Tab' : 'Fullscreen'}</span>
                         </button>
                       </div>
                     </div>
@@ -1016,8 +1026,8 @@ function ExperimentWorkbench({
                           className={styles.htmlIframe}
                           title={activeModule.title}
                           srcDoc={htmlContent || undefined}
-                          src={!htmlContent && htmlUrl ? htmlUrl : undefined}
-                          sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-modals"
+                          src={!htmlContent && safeUrl(htmlUrl) ? safeUrl(htmlUrl) : undefined}
+                          sandbox="allow-scripts allow-forms allow-popups allow-modals"
                         />
                       </div>
                     )}
@@ -1029,7 +1039,7 @@ function ExperimentWorkbench({
             {/* FILE / LINK / VIDEO / OTHER */}
             {(activeModule?.type === 'file' || activeModule?.type === 'link' || activeModule?.type === 'video') && (() => {
               const cd = (activeModule.content_data || {}) as any;
-              const fileUrl = cd.url || '';
+              const fileUrl = safeUrl(String(cd.url || ''));
               const fileName = cd.filename || activeModule.title;
               return (
                 <div>
@@ -1051,7 +1061,7 @@ function ExperimentWorkbench({
                       <div className={styles.fileActionBtns}>
                         {fileUrl && (
                           <>
-                            <a href={fileUrl} target="_blank" rel="noreferrer" className={styles.openFileBtn}>
+                            <a href={fileUrl} target="_blank" rel="noopener noreferrer" className={styles.openFileBtn}>
                               <ExternalLink size={13} /> Open
                             </a>
                             <a href={fileUrl} download={fileName} className={styles.downloadFileBtn}>

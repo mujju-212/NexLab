@@ -1,4 +1,10 @@
 'use client';
+const safeUrl = (value: string): string => {
+  const url = (value || '').trim();
+  if (!url) return '';
+  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) return url;
+  return /^https?:\/\//i.test(url) ? url : '';
+};
 
 import { useEffect, useState } from 'react';
 import StudentShell from '@/components/layout/StudentShell';
@@ -79,8 +85,8 @@ export default function CertificatesPage() {
     setRecordBusy(true);
     setRecordMsg('');
     try {
-      const url = await studentService.getLabRecordUrl(recordSubject);
-      window.open(url, '_blank');
+      const url = safeUrl(await studentService.getLabRecordUrl(recordSubject));
+      if (url) window.open(url, '_blank', 'noopener,noreferrer');
       setRecordMsg('✅ Lab record PDF generated — opened in a new tab.');
     } catch (e) {
       setRecordMsg(`⚠️ ${e instanceof Error ? e.message : 'Failed to generate lab record'}`);
@@ -334,7 +340,7 @@ export default function CertificatesPage() {
                     <div className={styles.certActions}>
                       <button
                         className={styles.downloadBtn}
-                        onClick={() => window.open(`/student/courses/${cert.course_slug}`, '_blank')}
+                        onClick={() => window.open(`/student/courses/${encodeURIComponent(cert.course_slug)}`, '_blank', 'noopener,noreferrer')}
                       >
                         <ExternalLink size={13} style={{ display: 'inline', marginRight: 4 }} /> View Track
                       </button>
@@ -425,7 +431,7 @@ export default function CertificatesPage() {
                       <button
                         className={styles.shareBtn}
                         style={{ padding: '6px 12px', fontSize: 12 }}
-                        onClick={() => window.open(`/student/courses/${c.slug}`, '_blank')}
+                        onClick={() => window.open(`/student/courses/${encodeURIComponent(c.slug)}`, '_blank', 'noopener,noreferrer')}
                       >
                         Continue →
                       </button>

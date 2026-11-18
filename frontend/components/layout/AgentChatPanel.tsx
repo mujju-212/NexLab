@@ -1,4 +1,10 @@
 'use client';
+const safeUrl = (value: string): string => {
+  const url = (value || '').trim();
+  if (!url) return '';
+  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) return url;
+  return /^https?:\/\//i.test(url) ? url : '';
+};
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
@@ -1493,9 +1499,9 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
                                   </div>
                                 ) : (
                                   <a
-                                    href={src.url}
+                                    href={safeUrl(src.url || '') || undefined}
                                     target="_blank"
-                                    rel="noreferrer"
+                                    rel="noopener noreferrer"
                                     className={styles.sourcePill}
                                     title={src.snippet}
                                   >

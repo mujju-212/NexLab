@@ -1,4 +1,10 @@
 'use client';
+const safeUrl = (value: string): string => {
+  const url = (value || '').trim();
+  if (!url) return '';
+  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) return url;
+  return /^https?:\/\//i.test(url) ? url : '';
+};
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -1000,18 +1006,20 @@ export default function PreLabDetailPage() {
                             type="button"
                             className={styles.htmlUtilityBtn}
                             onClick={() => {
-                              if (htmlUrl) {
-                                window.open(htmlUrl, '_blank');
+                              const safeHtmlUrl = safeUrl(htmlUrl);
+                              if (safeHtmlUrl) {
+                                window.open(safeHtmlUrl, '_blank', 'noopener,noreferrer');
                               } else if (htmlContent) {
-                                const blob = new Blob([htmlContent], { type: 'text/html' });
-                                const blobUrl = URL.createObjectURL(blob);
-                                window.open(blobUrl, '_blank');
+                                const frame = document.querySelector(`.${styles.htmlIframe}`) as HTMLElement | null;
+                                if (frame && frame.requestFullscreen) {
+                                  frame.requestFullscreen().catch(() => {});
+                                }
                               }
                             }}
-                            title="Open simulation in a dedicated full window"
+                            title={safeUrl(htmlUrl) ? 'Open simulation in a dedicated full window' : 'View simulation fullscreen'}
                           >
                             <ExternalLink size={13} />
-                            <span>Open in New Tab</span>
+                            <span>{safeUrl(htmlUrl) ? 'Open in New Tab' : 'Fullscreen'}</span>
                           </button>
                         </div>
                       </div>
@@ -1024,8 +1032,8 @@ export default function PreLabDetailPage() {
                             className={styles.htmlIframe}
                             title={active.title || 'HTML Simulation'}
                             srcDoc={htmlContent || undefined}
-                            src={!htmlContent && htmlUrl ? htmlUrl : undefined}
-                            sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-modals"
+                            src={!htmlContent && safeUrl(htmlUrl) ? safeUrl(htmlUrl) : undefined}
+                            sandbox="allow-scripts allow-forms allow-popups allow-modals"
                           />
                         </div>
                       )}
@@ -1047,7 +1055,7 @@ export default function PreLabDetailPage() {
               {/* UPLOADED FILE RESOURCE MODULE (Supports HTML Files, PDFs, and Downloads) */}
               {active && active.type === 'file' && (() => {
                 const cd = (active.content_data || {}) as { url?: string; filename?: string; kind?: string };
-                const fileUrl = cd.url || '';
+                const fileUrl = safeUrl(String(cd.url || ''));
                 const fileName = cd.filename || 'Resource File';
                 const fileKind = (cd.kind || '').toLowerCase();
                 const isHtml = fileName.toLowerCase().endsWith('.html') || fileName.toLowerCase().endsWith('.htm') || fileUrl.toLowerCase().endsWith('.html') || fileKind === 'html';
@@ -1074,7 +1082,7 @@ export default function PreLabDetailPage() {
                             <a
                               href={fileUrl}
                               target="_blank"
-                              rel="noreferrer"
+                              rel="noopener noreferrer"
                               className={styles.htmlUtilityBtn}
                             >
                               <ExternalLink size={13} />
@@ -1095,7 +1103,7 @@ export default function PreLabDetailPage() {
                             className={styles.htmlIframe}
                             title={fileName}
                             src={fileUrl}
-                            sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-modals"
+                            sandbox="allow-scripts allow-forms allow-popups allow-modals"
                           />
                         </div>
                       </div>
@@ -1107,6 +1115,7 @@ export default function PreLabDetailPage() {
                         className={styles.pdfViewerFrame}
                         src={fileUrl}
                         title={fileName}
+                        sandbox="allow-downloads"
                       />
                     )}
 
@@ -1139,7 +1148,7 @@ export default function PreLabDetailPage() {
                               <a
                                 href={fileUrl}
                                 target="_blank"
-                                rel="noreferrer"
+                                rel="noopener noreferrer"
                                 className={styles.openFileBtn}
                               >
                                 <ExternalLink size={14} />
@@ -1468,25 +1477,30 @@ export default function PreLabDetailPage() {
               })()}
 
               {/* VIDEO MODULE */}
-              {active && active.type === 'video' && (
-                <div>
-                  <h2 className={styles.contentH1}>{active.title}</h2>
-                  {(active.content_data as { url?: string })?.url ? (
-                    <iframe
-                      className={styles.videoFrame}
-                      src={(active.content_data as { url?: string })?.url}
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
-                    />
-                  ) : (
-                    <div className={styles.calloutBox}>No video URL provided.</div>
-                  )}
-                </div>
-              )}
+              {active && active.type === 'video' && (() => {
+                const videoUrl = safeUrl(String((active.content_data as { url?: string })?.url || ''));
+                return (
+                  <div>
+                    <h2 className={styles.contentH1}>{active.title}</h2>
+                    {videoUrl ? (
+                      <iframe
+                        className={styles.videoFrame}
+                        src={videoUrl}
+                        title={active.title || 'Video'}
+                        sandbox="allow-scripts allow-popups allow-presentation"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                      />
+                    ) : (
+                      <div className={styles.calloutBox}>No valid video URL provided.</div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* PDF VIEWER MODULE */}
               {active && active.type === 'pdf' && (() => {
-                const pdfUrl = String((active.content_data as { url?: string })?.url || '');
+                const pdfUrl = safeUrl(String((active.content_data as { url?: string })?.url || ''));
                 return (
                   <div>
                     <h2 className={styles.contentH1}>{active.title}</h2>
@@ -1496,7 +1510,7 @@ export default function PreLabDetailPage() {
                           <a
                             href={pdfUrl}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className={styles.openFileBtn}
                           >
                             <ExternalLink size={14} />
@@ -1507,10 +1521,11 @@ export default function PreLabDetailPage() {
                           className={styles.pdfViewerFrame}
                           src={pdfUrl}
                           title={active.title}
+                          sandbox="allow-downloads"
                         />
                       </>
                     ) : (
-                      <div className={styles.calloutBox}>No PDF document URL provided.</div>
+                      <div className={styles.calloutBox}>No valid PDF document URL provided.</div>
                     )}
                   </div>
                 );
@@ -1538,7 +1553,7 @@ export default function PreLabDetailPage() {
               {/* EXTERNAL REFERENCE LINK MODULE */}
               {active && active.type === 'link' && (() => {
                 const cd = (active.content_data || {}) as { url?: string; label?: string; description?: string };
-                const linkUrl = String(cd.url || '');
+                const linkUrl = safeUrl(String(cd.url || ''));
                 return (
                   <div>
                     <h2 className={styles.contentH1}>{active.title}</h2>
@@ -1551,7 +1566,7 @@ export default function PreLabDetailPage() {
                         <a
                           href={linkUrl}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className={styles.openLinkBtn}
                         >
                           <ExternalLink size={14} />

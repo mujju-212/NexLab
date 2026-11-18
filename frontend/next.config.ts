@@ -16,9 +16,31 @@ const nextConfig: NextConfig = {
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           {
             key: 'Permissions-Policy',
-            value: 'camera=(self), microphone=(self), display-capture=(self), geolocation=()',
+            value: 'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()',
           },
           { key: 'X-DNS-Prefetch-Control', value: 'on' },
+          {
+            key: 'Content-Security-Policy',
+            value: [
+              "default-src 'self'",
+              process.env.NODE_ENV === 'production'
+                ? "script-src 'self' 'unsafe-inline' blob: https://cdn.jsdelivr.net https://meet.jit.si"
+                : "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://meet.jit.si",
+              "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+              "font-src 'self' data: https://fonts.gstatic.com",
+              process.env.NODE_ENV === 'production' && process.env.NEXT_LOCAL_START !== '1'
+                ? "img-src 'self' data: blob: https:"
+                : "img-src 'self' data: blob: https: http://localhost:5000 http://127.0.0.1:5000",
+              process.env.NODE_ENV === 'production' && process.env.NEXT_LOCAL_START !== '1'
+                ? "connect-src 'self' https: wss:"
+                : "connect-src 'self' http://localhost:5000 http://127.0.0.1:5000 ws://localhost:5000 ws://127.0.0.1:5000 https: wss:",
+              "frame-src 'self' blob: https://meet.jit.si",
+              "worker-src 'self' blob:",
+              "object-src 'none'",
+              "base-uri 'self'",
+              "frame-ancestors 'self'",
+            ].join('; '),
+          },
         ],
       },
     ];

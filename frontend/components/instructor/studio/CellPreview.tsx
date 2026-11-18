@@ -1,4 +1,10 @@
 'use client';
+const safeUrl = (value: string): string => {
+  const url = (value || '').trim();
+  if (!url) return '';
+  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) return url;
+  return /^https?:\/\//i.test(url) ? url : '';
+};
 
 /**
  * CellPreview.tsx — read-only render of one block, mirroring how the student
@@ -714,7 +720,7 @@ function renderBody(type: string, d: Record<string, unknown>, block?: ContentBlo
 
     case 'text': {
       const html = asString(d.html);
-      const clean = typeof window === 'undefined' ? html : DOMPurify.sanitize(html);
+      const clean = typeof window === 'undefined' ? '' : DOMPurify.sanitize(html);
       return <div className={s.preview} style={{ minHeight: 0, border: 'none', padding: 0 }}
         dangerouslySetInnerHTML={{ __html: clean }} />;
     }
@@ -738,11 +744,11 @@ function renderBody(type: string, d: Record<string, unknown>, block?: ContentBlo
 
     case 'video':
     case 'pdf': {
-      const url = asString(d.url);
-      if (!url) return <p className={s.qOpts}>No URL set.</p>;
+      const url = safeUrl(asString(d.url));
+      if (!url) return <p className={s.qOpts}>No valid URL set.</p>;
       return <div className={s.mediaPreview} style={{ marginTop: 0 }}>
         <iframe className={s.embedFrame} src={url} title={type}
-          sandbox="allow-scripts allow-same-origin allow-popups allow-presentation" allow="fullscreen" />
+          sandbox={type === 'pdf' ? 'allow-downloads' : 'allow-scripts allow-popups allow-presentation'} allow="fullscreen" />
       </div>;
     }
 
@@ -765,7 +771,7 @@ function renderBody(type: string, d: Record<string, unknown>, block?: ContentBlo
                 title="html-embed"
                 srcDoc={htmlDoc}
                 style={{ width: '100%', height: '100%', border: 'none', background: '#ffffff' }}
-                sandbox="allow-scripts allow-popups allow-forms allow-same-origin"
+                sandbox="allow-scripts allow-popups allow-forms"
               />
             </div>
           ) : (
@@ -776,24 +782,30 @@ function renderBody(type: string, d: Record<string, unknown>, block?: ContentBlo
     }
 
     case 'link': {
-      const url = asString(d.url);
+      const url = safeUrl(asString(d.url));
       return (
         <div>
-          <a className={s.pvLink} href={url || undefined} target="_blank" rel="noreferrer">
-            <ExternalLink size={14} /> {asString(d.label) || url || 'Open link'}
-          </a>
+          {url ? (
+            <a className={s.pvLink} href={url} target="_blank" rel="noopener noreferrer">
+              <ExternalLink size={14} /> {asString(d.label) || url || 'Open link'}
+            </a>
+          ) : (
+            <span className={s.qOpts}>No valid URL set.</span>
+          )}
           {asString(d.description) && <p className={s.qOpts} style={{ marginTop: 8 }}>{asString(d.description)}</p>}
         </div>
       );
     }
 
     case 'file': {
-      const url = asString(d.url);
+      const url = safeUrl(asString(d.url));
       const name = asString(d.filename) || 'Download file';
-      return (
-        <a className={s.pvLink} href={url || undefined} target="_blank" rel="noreferrer">
+      return url ? (
+        <a className={s.pvLink} href={url} target="_blank" rel="noopener noreferrer">
           <Download size={14} /> {name} <span style={{ opacity: .6 }}>({asString(d.kind) || 'file'})</span>
         </a>
+      ) : (
+        <span className={s.qOpts}>No valid file URL set.</span>
       );
     }
 

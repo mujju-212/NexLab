@@ -227,11 +227,11 @@ export default function GradingInspectorDrawer({
                 </span>
 
                 {[
-                  { key: 'test_cases', label: 'Test Cases', maxWeight: experimentMeta?.rubric?.test_cases || 40, autoVal: activeSubmission?.auto_grade },
-                  { key: 'lab_report', label: 'Lab Report', maxWeight: experimentMeta?.rubric?.lab_report || 20, autoVal: null },
-                  { key: 'code_quality', label: 'Code Quality', maxWeight: experimentMeta?.rubric?.code_quality || 15, autoVal: activeSubmission?.quality_grade ? 85 : null },
-                  { key: 'viva', label: 'Oral Viva', maxWeight: experimentMeta?.rubric?.viva || 15, autoVal: activeSubmission?.viva_grade },
-                  { key: 'quiz', label: 'Pre/Post Quiz', maxWeight: experimentMeta?.rubric?.quiz || 10, autoVal: activeSubmission?.quiz_grade },
+                  { key: 'test_cases', label: 'Test Cases', maxWeight: experimentMeta?.rubric?.test_cases ?? 40, autoVal: activeSubmission?.auto_grade },
+                  { key: 'lab_report', label: 'Lab Report', maxWeight: experimentMeta?.rubric?.lab_report ?? 20, autoVal: null },
+                  { key: 'code_quality', label: 'Code Quality', maxWeight: experimentMeta?.rubric?.code_quality ?? 15, autoVal: activeSubmission?.quality_grade ? 85 : null },
+                  { key: 'viva', label: 'Oral Viva', maxWeight: experimentMeta?.rubric?.viva ?? 15, autoVal: activeSubmission?.viva_grade },
+                  { key: 'quiz', label: 'Pre/Post Quiz', maxWeight: experimentMeta?.rubric?.quiz ?? 10, autoVal: activeSubmission?.quiz_grade },
                 ].map(item => (
                   <div key={item.key} className={hub.rubricRow}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

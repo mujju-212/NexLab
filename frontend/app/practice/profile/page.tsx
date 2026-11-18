@@ -1,4 +1,10 @@
 'use client';
+const safeUrl = (value: string): string => {
+  const url = (value || '').trim();
+  if (!url) return '';
+  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) return url;
+  return /^https?:\/\//i.test(url) ? url : '';
+};
 
 import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
@@ -6,6 +12,7 @@ import IndividualShell from '@/components/layout/IndividualShell';
 import { useAuthStore } from '@/store/auth-store';
 import { authService } from '@/services/auth.service';
 import { toast } from '@/components/ui/toast';
+import { promptDialog } from '@/components/ui/confirm';
 import TwoFactorSetupModal from '@/components/shared/TwoFactorSetupModal';
 import { apiClient } from '@/services/api-client';
 import { platformUserService, type PlatformAnalyticsOverview } from '@/services/platform-user.service';
@@ -227,25 +234,48 @@ export default function ProfilePage() {
   const [twoFaSecret, setTwoFaSecret] = useState('');
   const [twoFaUri, setTwoFaUri] = useState('');
 
-  // Handle 2FA Toggle (opens TOTP enrollment modal when enabling; disables directly when active)
+  // Handle 2FA Toggle (opens TOTP enrollment modal when enabling; prompts for password/TOTP when disabling)
   const handleToggle2FA = async () => {
-    setToggling2FA(true);
-    try {
-      if (!twoFactorEnabled) {
-        const setup = await authService.setup2FA();
-        setTwoFaSecret(setup.secret);
-        setTwoFaUri(setup.otpauth_uri);
-        setTwoFaModalOpen(true);
-      } else {
-        const res = await authService.toggle2FA({ enabled: false });
+    if (twoFactorEnabled) {
+      const credential = await promptDialog({
+        title: 'Disable Two-Factor Authentication',
+        message: 'Enter your current password or a 6-digit authenticator code to disable 2FA.',
+        label: 'Current password or 6-digit code',
+        placeholder: 'Password or 6-digit TOTP code',
+        inputType: 'password',
+        required: true,
+        confirmLabel: 'Disable 2FA',
+        variant: 'danger',
+      });
+      if (!credential) return;
+      setToggling2FA(true);
+      try {
+        const payload = /^\d{6}$/.test(credential)
+          ? { enabled: false, code: credential }
+          : { enabled: false, password: credential };
+        const res = await authService.toggle2FA(payload);
         setTwoFactorEnabled(res.two_factor_enabled);
         if (user) {
           setUser({ ...user, two_factor_enabled: res.two_factor_enabled });
         }
         toast.success('Two-factor authentication disabled.');
+      } catch (err: unknown) {
+        const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Failed to disable two-factor authentication.';
+        toast.error(msg);
+      } finally {
+        setToggling2FA(false);
       }
-    } catch {
-      toast.error('Failed to update two-factor authentication settings.');
+      return;
+    }
+    setToggling2FA(true);
+    try {
+      const setup = await authService.setup2FA();
+      setTwoFaSecret(setup.secret);
+      setTwoFaUri(setup.otpauth_uri);
+      setTwoFaModalOpen(true);
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Failed to update two-factor authentication settings.';
+      toast.error(msg);
     } finally {
       setToggling2FA(false);
     }
@@ -492,11 +522,11 @@ export default function ProfilePage() {
                   <Globe size={13} />
                   <span>{user.location || 'Global'}</span>
                 </div>
-                {(user as unknown as { website?: string }).website ? (
+                {safeUrl((user as unknown as { website?: string }).website || '') ? (
                   <a
-                    href={(user as unknown as { website: string }).website}
+                    href={safeUrl((user as unknown as { website: string }).website)}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className={styles.metaLink}
                     title="Visit Website"
                   >

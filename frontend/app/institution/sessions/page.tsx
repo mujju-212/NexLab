@@ -2586,7 +2586,7 @@ function SessionsPageContent() {
                       <div className={liveStyles.cardActions}>
                         <button
                           className={liveStyles.btnCardAction}
-                          onClick={() => window.open(`/instructor/sessions/${s.id}`, '_blank')}
+                          onClick={() => window.open(`/instructor/sessions/${s.id}/live`, '_blank', 'noopener,noreferrer')}
                           title="Open Lab Session"
                         >
                           <ExternalLink size={13} /> Open Session
@@ -2674,7 +2674,7 @@ function SessionsPageContent() {
                               <button
                                 className={liveStyles.btnCardAction}
                                 style={{ padding: '5px 9px', fontSize: 11.5 }}
-                                onClick={() => window.open(`/instructor/sessions/${s.id}`, '_blank')}
+                                onClick={() => window.open(`/instructor/sessions/${s.id}/live`, '_blank', 'noopener,noreferrer')}
                               >
                                 <ExternalLink size={12} /> Open
                               </button>
@@ -4217,7 +4217,7 @@ function SessionsPageContent() {
                                           color: '#1e293b',
                                         }}
                                         onClick={() => {
-                                          router.push(`/student/live-lab/${s.id}`);
+                                          router.push(`/instructor/sessions/${s.id}/live`);
                                           setOpenUpcomingRowMenu(null);
                                         }}
                                       >
@@ -7102,7 +7102,7 @@ function SessionsPageContent() {
                 <button
                   className={liveStyles.btnSubmit}
                   style={{ background: '#16a34a' }}
-                  onClick={() => window.open(`/instructor/sessions/${selectedSessionDetails.id}`, '_blank')}
+                  onClick={() => window.open(`/instructor/sessions/${selectedSessionDetails.id}/live`, '_blank', 'noopener,noreferrer')}
                 >
                   <ExternalLink size={13} /> Open Live Lab
                 </button>

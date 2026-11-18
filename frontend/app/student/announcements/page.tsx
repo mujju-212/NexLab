@@ -1,4 +1,10 @@
 'use client';
+const safeUrl = (value: string): string => {
+  const url = (value || '').trim();
+  if (!url) return '';
+  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) return url;
+  return /^https?:\/\//i.test(url) ? url : '';
+};
 
 import { useEffect, useState, useMemo } from 'react';
 import StudentShell from '@/components/layout/StudentShell';
@@ -230,11 +236,11 @@ export default function StudentAnnouncementsPage() {
                   <h3 className={styles.cardTitle}>{ann.title}</h3>
                   <p className={styles.cardMessage}>{ann.message}</p>
 
-                  {ann.attachment_name && (
+                  {ann.attachment_name && safeUrl(ann.attachment_url || '') && (
                     <a
-                      href={ann.attachment_url || '#'}
+                      href={safeUrl(ann.attachment_url || '')}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className={styles.attachmentPill}
                     >
                       <Paperclip size={14} color="#7c3aed" />

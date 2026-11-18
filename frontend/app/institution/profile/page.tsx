@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import InstitutionShell from '@/components/layout/InstitutionShell';
 import { toast } from '@/components/ui/toast';
+import { promptDialog } from '@/components/ui/confirm';
 import { useAuthStore } from '@/store/auth-store';
 import { authService } from '@/services/auth.service';
 import TwoFactorSetupModal from '@/components/shared/TwoFactorSetupModal';
@@ -112,6 +113,43 @@ export default function ProfilePage() {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showPublicModal, setShowPublicModal] = useState(false);
   const [showFaqModal, setShowFaqModal] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [supportMessage, setSupportMessage] = useState('');
+  const [submittingSupport, setSubmittingSupport] = useState(false);
+
+  const triggerAvatarUpload = () => {
+    if (uploadingAvatar) return;
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/png,image/jpeg,image/gif,image/webp';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) {
+        toast.error('Image must be 5 MB or smaller.');
+        return;
+      }
+      setUploadingAvatar(true);
+      try {
+        const res = await authService.uploadAvatar(file);
+        setProfileData(prev =>
+          prev
+            ? { ...prev, user: { ...prev.user, profile_pic_url: res.profile_pic_url } }
+            : prev
+        );
+        if (res.user) {
+          setAuthUser(res.user);
+        }
+        toast.success('Profile photo updated successfully.');
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Failed to upload profile photo.';
+        toast.error(msg);
+      } finally {
+        setUploadingAvatar(false);
+      }
+    };
+    input.click();
+  };
 
   // Two-Factor Authentication state
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(Boolean(authUser?.two_factor_enabled));
@@ -134,23 +172,39 @@ export default function ProfilePage() {
       setTwoFaSecret(res.secret);
       setTwoFaUri(res.otpauth_uri);
       setTwoFaModalOpen(true);
-    } catch {
-      showToast('Could not initialize 2FA setup. Please try again.', 'error');
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not initialize 2FA setup. Please try again.';
+      showToast(msg, 'error');
     } finally {
       setToggling2FA(false);
     }
   };
 
   const handleDisable2FA = async () => {
+    const credential = await promptDialog({
+      title: 'Disable Two-Factor Authentication',
+      message: 'Enter your current password or a 6-digit authenticator code to disable 2FA.',
+      label: 'Current password or 6-digit code',
+      placeholder: 'Password or 6-digit TOTP code',
+      inputType: 'password',
+      required: true,
+      confirmLabel: 'Disable 2FA',
+      variant: 'danger',
+    });
+    if (!credential) return;
     setToggling2FA(true);
     try {
-      const res = await authService.toggle2FA({ enabled: false });
+      const payload = /^\d{6}$/.test(credential)
+        ? { enabled: false, code: credential }
+        : { enabled: false, password: credential };
+      const res = await authService.toggle2FA(payload);
       setTwoFactorEnabled(res.two_factor_enabled);
       if (authUser) setAuthUser({ ...authUser, two_factor_enabled: res.two_factor_enabled });
       setProfileData(prev => prev ? { ...prev, user: { ...prev.user, two_factor_enabled: res.two_factor_enabled } } : prev);
       showToast('Two-factor authentication disabled.');
-    } catch {
-      showToast('Failed to disable two-factor authentication.', 'error');
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Failed to disable two-factor authentication.';
+      showToast(msg, 'error');
     } finally {
       setToggling2FA(false);
     }
@@ -372,21 +426,21 @@ export default function ProfilePage() {
             <div className={styles.heroCard}>
               <div className={styles.heroLeft}>
                 <div className={styles.avatarWrapper}>
-                  <div className={styles.avatarCircle}>
-                    {initials}
+                  <div className={styles.avatarCircle} style={{ overflow: 'hidden' }}>
+                    {profileData?.user?.profile_pic_url ? (
+                      <img
+                        src={profileData.user.profile_pic_url}
+                        alt={profileData.user.full_name || 'Profile'}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      />
+                    ) : (
+                      initials
+                    )}
                   </div>
                   <div
                     className={styles.avatarCameraBadge}
-                    title="Change Profile Photo"
-                    onClick={() => {
-                      const input = document.createElement('input');
-                      input.type = 'file';
-                      input.accept = 'image/*';
-                      input.onchange = () => {
-                        showToast('Profile photo updated successfully!');
-                      };
-                      input.click();
-                    }}
+                    title={uploadingAvatar ? 'Uploading photo…' : 'Change Profile Photo'}
+                    onClick={triggerAvatarUpload}
                   >
                     <Camera size={13} />
                   </div>
@@ -412,7 +466,7 @@ export default function ProfilePage() {
 
                     <div className={styles.heroContactItem}>
                       <Phone size={14} color="#7c3aed" />
-                      <span>{profileData?.user?.phone || '+91 98765 43210'}</span>
+                      <span>{profileData?.user?.phone || 'No phone on file'}</span>
                     </div>
                   </div>
                 </div>
@@ -420,24 +474,17 @@ export default function ProfilePage() {
 
               <div className={styles.heroRight}>
                 <p className={styles.heroQuote}>
-                  &ldquo; {profileData?.user?.bio || 'Empowering education through technology.'} &rdquo;
+                  &ldquo; {profileData?.user?.bio || 'No bio added yet.'} &rdquo;
                 </p>
 
                 <button
                   type="button"
                   className={styles.changePhotoBtn}
-                  onClick={() => {
-                    const input = document.createElement('input');
-                    input.type = 'file';
-                    input.accept = 'image/*';
-                    input.onchange = () => {
-                      showToast('Profile photo updated!');
-                    };
-                    input.click();
-                  }}
+                  disabled={uploadingAvatar}
+                  onClick={triggerAvatarUpload}
                 >
                   <Camera size={13} />
-                  <span>Change Photo</span>
+                  <span>{uploadingAvatar ? 'Uploading…' : 'Change Photo'}</span>
                 </button>
               </div>
             </div>
@@ -532,7 +579,7 @@ export default function ProfilePage() {
                   <label className={styles.fieldLabel}>Email Address</label>
                   <div className={styles.fieldReadOnlyBox}>
                     <Mail size={15} color="#7c3aed" />
-                    <span>{profileData?.user?.email || 'inst.admin@nexlab.demo'}</span>
+                    <span>{profileData?.user?.email || user?.email || '—'}</span>
                   </div>
                 </div>
 
@@ -965,10 +1012,10 @@ export default function ProfilePage() {
                     </div>
                     <div>
                       <p style={{ margin: 0, fontSize: 13.5, fontWeight: 700, color: '#1e1b4b' }}>
-                        {profileData?.security?.current_session?.device || 'Chrome on Windows'}
+                        {profileData?.security?.current_session?.device || 'Current browser session'}
                       </p>
                       <p style={{ margin: '2px 0 0', fontSize: 11.5, color: '#64748b' }}>
-                        IP: {profileData?.security?.current_session?.ip_address || '192.168.1.24'} • {profileData?.security?.current_session?.last_active || 'Active now'}
+                        IP: {profileData?.security?.current_session?.ip_address || 'Unavailable'} • {profileData?.security?.current_session?.last_active || 'Active now'}
                       </p>
                     </div>
                   </div>
@@ -1011,27 +1058,61 @@ export default function ProfilePage() {
                   </div>
                 </div>
 
-                <p style={{ fontSize: 13, color: '#475569', margin: '8px 0 0' }}>
-                  Please contact NexLab Enterprise Support to initiate institutional ownership transfer or decommission.
+                <p style={{ fontSize: 13, color: '#475569', margin: '8px 0 6px' }}>
+                  Describe your ownership transfer or decommission request to create an enterprise support ticket:
                 </p>
+                <textarea
+                  rows={3}
+                  value={supportMessage}
+                  onChange={e => setSupportMessage(e.target.value)}
+                  placeholder="Provide details for institutional ownership transfer or account decommission..."
+                  style={{ width: '100%', borderRadius: 8, border: '1px solid #cbd5e1', padding: 10, fontSize: 13, outline: 'none', resize: 'vertical' }}
+                />
 
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 10 }}>
                   <button
                     type="button"
                     className={styles.cancelBtn}
+                    disabled={submittingSupport}
                     onClick={() => setShowDeleteModal(false)}
                   >
                     Close
                   </button>
                   <button
                     type="button"
-                    style={{ padding: '8px 16px', background: '#ef4444', color: '#fff', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
-                    onClick={() => {
-                      setShowDeleteModal(false);
-                      showToast('Support request submitted to platform administrator.', 'success');
+                    disabled={submittingSupport || !supportMessage.trim()}
+                    style={{ padding: '8px 16px', background: '#ef4444', color: '#fff', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: submittingSupport || !supportMessage.trim() ? 'not-allowed' : 'pointer', opacity: submittingSupport || !supportMessage.trim() ? 0.65 : 1 }}
+                    onClick={async () => {
+                      const trimmed = supportMessage.trim();
+                      if (!trimmed) {
+                        toast.error('Please enter details for your support request.');
+                        return;
+                      }
+                      setSubmittingSupport(true);
+                      try {
+                        const res = await institutionService.createSupportTicket({
+                          subject: 'Administrator Account Ownership Transfer / Decommission',
+                          message: trimmed,
+                          category: 'account',
+                          priority: 'high',
+                        });
+                        const ticketNum = res?.ticket?.ticket_number;
+                        toast.success(
+                          ticketNum
+                            ? `Support ticket ${ticketNum} created.`
+                            : 'Support request submitted to platform administrator.'
+                        );
+                        setSupportMessage('');
+                        setShowDeleteModal(false);
+                      } catch (err: unknown) {
+                        const msg = err instanceof Error ? err.message : 'Failed to submit support ticket.';
+                        toast.error(msg);
+                      } finally {
+                        setSubmittingSupport(false);
+                      }
                     }}
                   >
-                    Contact Support
+                    {submittingSupport ? 'Submitting…' : 'Contact Support'}
                   </button>
                 </div>
               </div>
@@ -1055,8 +1136,16 @@ export default function ProfilePage() {
               </div>
 
               <div className={styles.modalBody} style={{ textAlign: 'center', padding: '24px 20px' }}>
-                <div style={{ width: 80, height: 80, borderRadius: '50%', background: 'linear-gradient(135deg, #7c3aed, #6d28d9)', margin: '0 auto 14px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 28, fontWeight: 700 }}>
-                  {initials}
+                <div style={{ width: 80, height: 80, borderRadius: '50%', overflow: 'hidden', background: 'linear-gradient(135deg, #7c3aed, #6d28d9)', margin: '0 auto 14px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 28, fontWeight: 700 }}>
+                  {profileData?.user?.profile_pic_url ? (
+                    <img
+                      src={profileData.user.profile_pic_url}
+                      alt={profileData.user.full_name || 'Profile'}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  ) : (
+                    initials
+                  )}
                 </div>
                 <h4 style={{ margin: '0 0 4px 0', fontSize: 18, color: '#1e1b4b', fontWeight: 700 }}>
                   {profileData?.user?.full_name || 'Institution Admin'}
@@ -1068,7 +1157,7 @@ export default function ProfilePage() {
                   {profileData?.institution?.name || user?.institution_name || 'Institution'}
                 </p>
                 <div style={{ background: '#f8fafc', padding: 14, borderRadius: 10, fontStyle: 'italic', fontSize: 13, color: '#475569', marginBottom: 16 }}>
-                  &ldquo; {profileData?.user?.bio || 'Empowering education through technology.'} &rdquo;
+                  &ldquo; {profileData?.user?.bio || 'No bio added yet.'} &rdquo;
                 </div>
                 <button
                   type="button"
