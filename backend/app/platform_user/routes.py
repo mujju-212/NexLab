@@ -74,7 +74,17 @@ def get_course(course_id):
     solved_ids = set()
     attempted_ids = set()
     if user_id:
-        progs = PlatformProgress.query.filter_by(user_id=user_id, course_id=course.id).all()
+        progs = (
+            PlatformProgress.query.join(
+                PlatformExercise, PlatformExercise.id == PlatformProgress.exercise_id
+            )
+            .filter(
+                PlatformProgress.user_id == user_id,
+                PlatformProgress.course_id == course.id,
+                PlatformExercise.is_published.is_(True),
+            )
+            .all()
+        )
         for p in progs:
             if p.status == 'solved':
                 solved_ids.add(p.exercise_id)
@@ -117,7 +127,13 @@ def get_course(course_id):
             per_user_xp = db.session.query(
                 PlatformProgress.user_id.label('user_id'),
                 func.sum(PlatformProgress.xp_earned).label('course_xp'),
-            ).filter_by(course_id=course.id, status='solved').group_by(PlatformProgress.user_id).subquery()
+            ).join(
+                PlatformExercise, PlatformExercise.id == PlatformProgress.exercise_id
+            ).filter(
+                PlatformProgress.course_id == course.id,
+                PlatformProgress.status == 'solved',
+                PlatformExercise.is_published.is_(True),
+            ).group_by(PlatformProgress.user_id).subquery()
             better_count = db.session.query(func.count()).select_from(per_user_xp).filter(
                 per_user_xp.c.course_xp > earned_xp
             ).scalar() or 0
@@ -237,9 +253,13 @@ def run_exercise(exercise_id):
     Each case executes in the Docker sandbox (fixed 5 s / 256 MB caps).
     """
     ex = _ensure_learner_exercise(PlatformExercise.query.get_or_404(exercise_id))
-    data = request.get_json()
-    code     = data.get('code', '')
-    language = data.get('language', 'python')
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
+    raw_code = data.get('code', '')
+    raw_lang = data.get('language', 'python')
+    code     = raw_code if isinstance(raw_code, str) else ''
+    language = raw_lang if isinstance(raw_lang, str) else 'python'
 
     if not code.strip():
         return jsonify({'error': 'No code provided'}), 400
@@ -300,9 +320,13 @@ def submit_exercise(exercise_id):
     Returns per-test-case results with hidden test cases masked.
     """
     ex = _ensure_learner_exercise(PlatformExercise.query.get_or_404(exercise_id))
-    data = request.get_json()
-    code     = data.get('code', '')
-    language = data.get('language', 'python')
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
+    raw_code = data.get('code', '')
+    raw_lang = data.get('language', 'python')
+    code     = raw_code if isinstance(raw_code, str) else ''
+    language = raw_lang if isinstance(raw_lang, str) else 'python'
 
     if not code.strip():
         return jsonify({'error': 'No code provided'}), 400
@@ -419,7 +443,10 @@ def submit_mcq(exercise_id):
     if ex.exercise_type != 'mcq':
         return jsonify({'error': 'Not an MCQ exercise'}), 400
 
-    raw_answer = (request.get_json(silent=True) or {}).get('answer')
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({'error': 'JSON object body required'}), 400
+    raw_answer = payload.get('answer')
     if not isinstance(raw_answer, str) or not raw_answer.strip():
         return jsonify({'error': 'answer must be a non-empty string'}), 400
     answer = raw_answer.strip().upper()
@@ -562,7 +589,10 @@ def course_certificate(course_id):
     import pathlib
     from app.models.user import User as _User
 
-    course = PlatformCourse.query.filter((PlatformCourse.id == course_id) | (PlatformCourse.slug == course_id)).first()
+    course = PlatformCourse.query.filter(
+        (PlatformCourse.id == course_id) | (PlatformCourse.slug == course_id),
+        PlatformCourse.is_published.is_(True),
+    ).first()
     if not course:
         # Check if it's a study plan
         from app.models.practice import StudyPlan, StudyPlanProgress
@@ -585,8 +615,13 @@ def course_certificate(course_id):
     if total_exercises == 0:
         return jsonify({'error': 'Course has no exercises.'}), 400
 
-    solved_count = PlatformProgress.query.filter_by(
-        user_id=g.user_id, course_id=course.id, status='solved'
+    solved_count = PlatformProgress.query.join(
+        PlatformExercise, PlatformExercise.id == PlatformProgress.exercise_id
+    ).filter(
+        PlatformProgress.user_id == g.user_id,
+        PlatformProgress.course_id == course.id,
+        PlatformProgress.status == 'solved',
+        PlatformExercise.is_published.is_(True),
     ).count()
 
     if solved_count < total_exercises:
@@ -667,9 +702,22 @@ def course_certificate(course_id):
 @require_auth
 def course_progress(course_id):
     """Progress for a specific course — which exercises solved/attempted."""
-    records = PlatformProgress.query.filter_by(
-        user_id=g.user_id, course_id=course_id
-    ).all()
+    course = PlatformCourse.query.filter(
+        (PlatformCourse.id == course_id) | (PlatformCourse.slug == course_id)
+    ).filter_by(is_published=True).first()
+    if not course:
+        return jsonify({'error': 'Course not found'}), 404
+    records = (
+        PlatformProgress.query.join(
+            PlatformExercise, PlatformExercise.id == PlatformProgress.exercise_id
+        )
+        .filter(
+            PlatformProgress.user_id == g.user_id,
+            PlatformProgress.course_id == course.id,
+            PlatformExercise.is_published.is_(True),
+        )
+        .all()
+    )
     solved_ids = {r.exercise_id for r in records if r.status == 'solved'}
     return jsonify({
         'solved_ids': list(solved_ids),
@@ -683,16 +731,30 @@ def course_progress(course_id):
 def leaderboard(course_id):
     """Top users by XP earned in a course."""
     from sqlalchemy import func
+    course = PlatformCourse.query.filter(
+        (PlatformCourse.id == course_id) | (PlatformCourse.slug == course_id)
+    ).filter_by(is_published=True).first()
+    if not course:
+        return jsonify({'error': 'Course not found'}), 404
     rows = db.session.query(
         PlatformProgress.user_id,
         func.sum(PlatformProgress.xp_earned).label('total_xp'),
         func.count(PlatformProgress.id).label('solved'),
-    ).filter_by(course_id=course_id, status='solved').group_by(
+    ).join(
+        PlatformExercise, PlatformExercise.id == PlatformProgress.exercise_id
+    ).filter(
+        PlatformProgress.course_id == course.id,
+        PlatformProgress.status == 'solved',
+        PlatformExercise.is_published.is_(True),
+    ).group_by(
         PlatformProgress.user_id
     ).order_by(db.text('total_xp DESC')).limit(20).all()
 
     user_ids = [r[0] for r in rows]
-    users = {u.id: u.full_name for u in User.query.filter(User.id.in_(user_ids)).all()}
+    users = (
+        {u.id: u.full_name for u in User.query.filter(User.id.in_(user_ids)).all()}
+        if user_ids else {}
+    )
 
     return jsonify({'leaderboard': [
         {'rank': i+1, 'user_id': r[0], 'name': users.get(r[0], 'Anonymous'),
@@ -801,9 +863,12 @@ def create_exercise(course_id):
         if field == 'order_index' and value is None:
             last_order = db.session.query(db.func.max(PlatformExercise.order_index)).filter_by(course_id=course.id).scalar()
             value = (last_order if last_order is not None else -1) + 1
-        if isinstance(value, bool) or not str(value).lstrip('-').isdigit():
+        if isinstance(value, bool) or isinstance(value, float):
             return jsonify({'error': f'{field} must be an integer.'}), 400
-        numeric_values[field] = int(value)
+        try:
+            numeric_values[field] = int(value)
+        except (TypeError, ValueError):
+            return jsonify({'error': f'{field} must be an integer.'}), 400
     if not 0 <= numeric_values['xp_reward'] <= 10000 or numeric_values['order_index'] < 0:
         return jsonify({'error': 'xp_reward must be 0–10000 and order_index must be non-negative.'}), 400
     if not 1 <= numeric_values['time_limit_sec'] <= 300 or not 16384 <= numeric_values['memory_limit_kb'] <= 1048576:
@@ -910,7 +975,11 @@ def list_platform_user_invoices():
 def request_pro_upgrade():
     """Record a persisted Pro plan upgrade / checkout request for the signed-in learner."""
     from app.models.academic import AuditLog
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
     billing_cycle = str(data.get('billing_cycle') or 'monthly').strip().lower()
     if billing_cycle not in ('monthly', 'yearly'):
         billing_cycle = 'monthly'

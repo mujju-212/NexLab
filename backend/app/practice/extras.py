@@ -180,9 +180,14 @@ def toggle_bookmark():
     Star/unstar a problem. Body: {problem_id, note?}
     Second call on the same problem unstars (toggle).
     """
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    pid = data.get('problem_id')
+    if not isinstance(pid, str) or not pid.strip():
+        return jsonify({'error': 'Problem not found.'}), 404
     problem = Problem.query.filter_by(
-        id=data.get('problem_id'), is_active=True).first()
+        id=pid, is_active=True).first()
     if not problem:
         return jsonify({'error': 'Problem not found.'}), 404
 
@@ -193,10 +198,13 @@ def toggle_bookmark():
         db.session.commit()
         return jsonify({'starred': False}), 200
 
+    raw_note = data.get('note')
+    if raw_note is not None and not isinstance(raw_note, str):
+        return jsonify({'error': 'note must be a string.'}), 400
     row = ProblemBookmark(
         user_id=g.user_id,
         problem_id=problem.id,
-        note=(data.get('note') or '').strip() or None,
+        note=(raw_note or '').strip() or None,
     )
     db.session.add(row)
     db.session.commit()
@@ -210,7 +218,13 @@ def update_bookmark_note(bookmark_id):
         id=bookmark_id, user_id=g.user_id).first()
     if not row:
         return jsonify({'error': 'Bookmark not found.'}), 404
-    row.note = (request.get_json() or {}).get('note', '').strip() or None
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    raw_note = data.get('note', '')
+    if raw_note is not None and not isinstance(raw_note, str):
+        return jsonify({'error': 'note must be a string.'}), 400
+    row.note = (raw_note or '').strip() or None
     db.session.commit()
     return jsonify({'bookmark': row.to_dict()}), 200
 
@@ -238,16 +252,22 @@ def list_collections():
 @extra_bp.route('/collections', methods=['POST'])
 @require_role('student', 'platform_user')
 def create_collection():
-    data = request.get_json() or {}
-    title = (data.get('title') or '').strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    raw_title = data.get('title')
+    title = raw_title.strip() if isinstance(raw_title, str) else ''
     if not title:
         return jsonify({'error': 'title is required'}), 400
     if len(title) > 200:
         return jsonify({'error': 'title too long'}), 400
+    raw_desc = data.get('description')
+    if raw_desc is not None and not isinstance(raw_desc, str):
+        return jsonify({'error': 'description must be a string'}), 400
     row = ProblemCollection(
         user_id=g.user_id,
         title=title,
-        description=(data.get('description') or '').strip() or None,
+        description=(raw_desc or '').strip() or None,
     )
     db.session.add(row)
     db.session.commit()
@@ -284,8 +304,14 @@ def add_collection_item(coll_id):
     coll = ProblemCollection.query.filter_by(id=coll_id, user_id=g.user_id).first()
     if not coll:
         return jsonify({'error': 'Collection not found.'}), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    pid = data.get('problem_id')
+    if not isinstance(pid, str) or not pid.strip():
+        return jsonify({'error': 'Problem not found.'}), 404
     problem = Problem.query.filter_by(
-        id=(request.get_json() or {}).get('problem_id'), is_active=True).first()
+        id=pid, is_active=True).first()
     if not problem:
         return jsonify({'error': 'Problem not found.'}), 404
 
@@ -335,28 +361,42 @@ def list_playground_sessions():
 @require_role('student', 'platform_user')
 def save_playground_session():
     """Save (or update) a playground session. Body: {id?, title, language, code, stdin_data?}"""
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     code = data.get('code', '')
-    if not code.strip():
+    if not isinstance(code, str) or not code.strip():
         return jsonify({'error': 'No code to save'}), 400
     language = data.get('language', 'python')
+    if not isinstance(language, str):
+        return jsonify({'error': 'Invalid language'}), 400
+
+    raw_id = data.get('id')
+    if raw_id is not None and not isinstance(raw_id, str):
+        return jsonify({'error': 'Invalid session id'}), 400
+    raw_title = data.get('title')
+    if raw_title is not None and not isinstance(raw_title, str):
+        return jsonify({'error': 'Invalid title'}), 400
+    raw_stdin = data.get('stdin_data')
+    if raw_stdin is not None and not isinstance(raw_stdin, str):
+        return jsonify({'error': 'Invalid stdin_data'}), 400
 
     row = None
-    if data.get('id'):
+    if raw_id:
         row = PlaygroundSession.query.filter_by(
-            id=data['id'], user_id=g.user_id).first()
+            id=raw_id, user_id=g.user_id).first()
     if row:
-        row.title = (data.get('title') or row.title or 'Untitled')[:200]
+        row.title = (raw_title or row.title or 'Untitled')[:200]
         row.language = language
         row.code = code
-        row.stdin_data = data.get('stdin_data')
+        row.stdin_data = raw_stdin
     else:
         row = PlaygroundSession(
             user_id=g.user_id,
-            title=(data.get('title') or 'Untitled session')[:200],
+            title=(raw_title or 'Untitled session')[:200],
             language=language,
             code=code,
-            stdin_data=data.get('stdin_data'),
+            stdin_data=raw_stdin,
         )
         db.session.add(row)
     db.session.commit()
@@ -440,7 +480,9 @@ def toggle_showcase():
     Opting in auto-generates a stable slug once.
     """
     xp = _ensure_xp()
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     xp.profile_public = bool(data.get('profile_public'))
     if xp.profile_public and not xp.profile_slug:
         xp.profile_slug = _slugify_name(
@@ -678,8 +720,11 @@ def contest_leaderboard(contest_id):
 @extra_bp.route('/admin/contests', methods=['POST'])
 @require_role('platform_admin')
 def create_contest():
-    data = request.get_json() or {}
-    title = (data.get('title') or '').strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    raw_title = data.get('title')
+    title = raw_title.strip() if isinstance(raw_title, str) else '' 
     if not title:
         return jsonify({'error': 'title is required'}), 400
     try:
@@ -689,14 +734,20 @@ def create_contest():
         return jsonify({'error': 'starts_at and ends_at (ISO datetimes) are required'}), 400
     if ends_at <= starts_at:
         return jsonify({'error': 'ends_at must be after starts_at'}), 400
-    problem_ids = [str(p) for p in (data.get('problem_ids') or [])]
+    raw_pids = data.get('problem_ids')
+    if not isinstance(raw_pids, list):
+        return jsonify({'error': 'problem_ids must be a list'}), 400
+    problem_ids = [str(p) for p in raw_pids]
     valid = {p.id for p in Problem.query.filter(Problem.id.in_(problem_ids)).all()}
     if len(valid) < 1:
         return jsonify({'error': 'At least one valid problem_id is required'}), 400
+    raw_desc = data.get('description')
+    if raw_desc is not None and not isinstance(raw_desc, str):
+        return jsonify({'error': 'description must be a string'}), 400
 
     row = CodingContest(
         title=title,
-        description=(data.get('description') or '').strip() or None,
+        description=(raw_desc or '').strip() or None,
         starts_at=starts_at,
         ends_at=ends_at,
         problem_ids=[pid for pid in problem_ids if pid in valid],

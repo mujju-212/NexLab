@@ -204,7 +204,7 @@ def _reward_solve(student_id, problem, xp_earned, elapsed_sec=None):
         _award_badge(student_id, 'hard_5')
 
     # Speed demon — accepted within 5 minutes of opening (frontend passes elapsed_sec)
-    if elapsed_sec is not None and 0 < elapsed_sec <= 300:
+    if isinstance(elapsed_sec, (int, float)) and not isinstance(elapsed_sec, bool) and 0 < elapsed_sec <= 300:
         _award_badge(student_id, 'speed_demon')
 
     # Top 10 of the student's institution leaderboard
@@ -355,7 +355,10 @@ def problem_submissions(slug):
 @require_role('student', 'platform_user')
 def recent_submissions():
     """Recent submissions across all practice problems for the current student/platform_user."""
-    limit = min(int(request.args.get('limit', 15)), 100)
+    try:
+        limit = max(1, min(int(request.args.get('limit', 15)), 100))
+    except (ValueError, TypeError):
+        return jsonify({'error': 'limit must be an integer'}), 400
     subs = PracticeSubmission.query.filter_by(
         student_id=g.user_id, is_run=False
     ).order_by(PracticeSubmission.submitted_at.desc()).limit(limit).all()
@@ -738,6 +741,8 @@ def daily_challenge():
     try:
         target_year = int(request.args.get('year', today.year))
         target_month = int(request.args.get('month', today.month))
+        if not (1970 <= target_year <= 2100) or not (1 <= target_month <= 12):
+            raise ValueError('out of range')
     except (ValueError, TypeError):
         target_year, target_month = today.year, today.month
 
@@ -804,6 +809,8 @@ def daily_calendar():
     try:
         target_year = int(request.args.get('year', today.year))
         target_month = int(request.args.get('month', today.month))
+        if not (1970 <= target_year <= 2100) or not (1 <= target_month <= 12):
+            raise ValueError('out of range')
     except (ValueError, TypeError):
         target_year, target_month = today.year, today.month
 
@@ -838,9 +845,11 @@ def quest_dashboard():
 @require_role('student', 'platform_user')
 def quest_claim():
     from app.practice.quest_service import claim_quest_reward
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     quest_key = data.get('quest_key')
-    if not quest_key:
+    if not isinstance(quest_key, str) or not quest_key.strip():
         return jsonify({'error': 'quest_key is required'}), 400
     res = claim_quest_reward(g.user_id, quest_key)
     if 'error' in res:
@@ -860,7 +869,10 @@ def quest_leaderboard():
     Free/individual users only have the global board."""
     from app.models.user import User
 
-    limit = min(int(request.args.get('limit', 50) or 50), 100)
+    try:
+        limit = max(1, min(int(request.args.get('limit', 50) or 50), 100))
+    except (ValueError, TypeError):
+        return jsonify({'error': 'limit must be an integer'}), 400
     can_scope_institution = (g.role == 'student' and bool(g.institution_id))
     requested = (request.args.get('scope') or '').lower()
     if requested not in ('institution', 'global'):
@@ -1093,13 +1105,18 @@ def run_problem(slug):
     from app.execution.languages import resolve as resolve_language
 
     problem = Problem.query.filter_by(slug=slug, is_active=True).first_or_404()
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     code = data.get('code', '')
     language = data.get('language', 'python')
-    elapsed_sec = data.get('elapsed_sec')   # optional: seconds since problem opened (for speed_demon)
+    raw_elapsed = data.get('elapsed_sec')   # optional: seconds since problem opened (for speed_demon)
+    elapsed_sec = raw_elapsed if (isinstance(raw_elapsed, (int, float)) and not isinstance(raw_elapsed, bool)) else None
 
-    if not code.strip():
+    if not isinstance(code, str) or not code.strip():
         return jsonify({'error': 'No code provided'}), 400
+    if not isinstance(language, str):
+        return jsonify({'error': 'Invalid language'}), 400
     spec = resolve_language(language)
     if not spec:
         return jsonify({'error': f'Unsupported language: {language}'}), 400
@@ -1160,13 +1177,17 @@ def submit_problem(slug):
     from app.execution.languages import resolve as resolve_language
 
     problem = Problem.query.filter_by(slug=slug, is_active=True).first_or_404()
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
     code = data.get('code', '')
     language = data.get('language', 'python')
     elapsed_sec = data.get('elapsed_sec')   # optional: seconds since problem opened (for speed_demon)
 
-    if not code.strip():
+    if not isinstance(code, str) or not code.strip():
         return jsonify({'error': 'No code provided'}), 400
+    if not isinstance(language, str):
+        return jsonify({'error': 'Invalid language'}), 400
     spec = resolve_language(language)
     if not spec:
         return jsonify({'error': f'Unsupported language: {language}'}), 400

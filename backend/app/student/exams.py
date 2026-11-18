@@ -183,8 +183,15 @@ def _grade_attempt(exam, raw_answers):
         q_total_w = 0.0
         results = []
         docker_error = None
+        import math as _math
         for i, tc in enumerate(cases):
-            weight = tc.get('weight', 1) or 1
+            try:
+                raw_w = tc.get('weight', 1)
+                weight = 1.0 if isinstance(raw_w, bool) or raw_w is None else float(raw_w)
+                if not _math.isfinite(weight) or weight <= 0:
+                    weight = 1.0
+            except (TypeError, ValueError):
+                weight = 1.0
             q_total_w += weight
             stdin = str(tc.get('input', '') or '')
             result, error = _run_docker(code, spec['id'], stdin, g.user_id)
@@ -602,7 +609,11 @@ def record_violation(exam_id, attempt_id):
         return jsonify({'error': 'This attempt is no longer active.',
                         'finalized': True}), 409
 
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
     event_type = str(data.get('event_type') or '').strip()
     if event_type == 'devtools_shortcut':
         event_type = 'devtools'
@@ -684,7 +695,11 @@ def save_attempt(exam_id, attempt_id):
             'server_now': _iso_z(now),
         }), 403
 
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
     raw = data.get('answers') or {}
     if not isinstance(raw, dict):
         return jsonify({'error': 'answers must be an object keyed by question id.'}), 400
@@ -721,7 +736,11 @@ def submit_attempt(exam_id, attempt_id):
             'already_submitted': True,
         }), 200
 
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
     body_answers = data.get('answers') or {}
     if not isinstance(body_answers, dict):
         return jsonify({'error': 'answers must be an object keyed by question id.'}), 400
@@ -802,17 +821,31 @@ def run_exam_code(exam_id):
     exam, err = _visible_exam_or_404(exam_id)
     if err:
         return err
+    if exam.window_state() != 'open':
+        return jsonify({'error': 'Exam is not currently open for code execution.'}), 403
+    _is_u = isinstance(exam, Experiment) or not hasattr(exam, 'duration_minutes')
+    _att_q = ExamAttempt.query.filter_by(student_id=g.user_id, status='in_progress')
+    _att_q = _att_q.filter_by(experiment_id=exam.id) if _is_u else _att_q.filter_by(exam_id=exam.id)
+    _live_att = _att_q.order_by(ExamAttempt.started_at.desc()).first()
+    if not _live_att or (_live_att.expires_at and datetime.utcnow() > _live_att.expires_at):
+        return jsonify({'error': 'An active in-progress exam attempt is required to run code.'}), 403
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload.'}), 400
     question_id = data.get('question_id')
-    code = (data.get('code') or '').strip()
-    if not code:
+    raw_code = data.get('code')
+    if not isinstance(raw_code, str) or not raw_code.strip():
         return jsonify({'error': 'No code provided.'}), 400
+    code = raw_code.strip()
 
     questions = _get_exam_questions_list(exam)
     q = next((item for item in questions if item.id == question_id), None)
 
-    language = data.get('language') or (getattr(q, 'language', None) if q else None) or 'python'
+    raw_lang = data.get('language')
+    if raw_lang is not None and not isinstance(raw_lang, str):
+        return jsonify({'error': 'language must be a string.'}), 400
+    language = (raw_lang.strip() if isinstance(raw_lang, str) and raw_lang.strip() else None) or (getattr(q, 'language', None) if q else None) or 'python'
     spec = resolve_language(language)
     if not spec:
         return jsonify({'error': f'Unsupported language: {language}'}), 400

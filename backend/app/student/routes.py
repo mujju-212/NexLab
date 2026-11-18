@@ -19,9 +19,34 @@ from app.models.subject import Subject
 from app.models.user import User
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import or_
+import math
 from sqlalchemy.exc import IntegrityError
 
 student_bp = Blueprint('student', __name__)
+
+
+def _student_enrolled_in_subject(subject_id) -> bool:
+    section_ids = [row.section_id for row in SectionStudent.query.filter_by(student_id=g.user_id).all()]
+    if not section_ids:
+        return False
+    return bool(SectionSubject.query.filter(
+        SectionSubject.section_id.in_(section_ids),
+        SectionSubject.subject_id == subject_id,
+        SectionSubject.institution_id == g.institution_id,
+    ).first())
+
+
+def _student_enrolled_in_session(session_obj) -> bool:
+    if not session_obj or not session_obj.section_subject_id:
+        return False
+    ss = SectionSubject.query.filter_by(
+        id=session_obj.section_subject_id, institution_id=g.institution_id
+    ).first()
+    if not ss:
+        return False
+    return bool(SectionStudent.query.filter_by(
+        section_id=ss.section_id, student_id=g.user_id
+    ).first())
 
 
 def _iso_z(dt):
@@ -116,6 +141,7 @@ def _student_content_module_access(module_id):
         ).filter(
             SectionSubject.section_id.in_(section_ids),
             SectionSubject.institution_id == g.institution_id,
+            LabSession.institution_id == g.institution_id,
             LabSession.experiment_id == experiment.id,
             LabSession.status == 'active',
         ).order_by(LabSession.started_at.desc()).first()
@@ -257,36 +283,6 @@ def my_subjects():
                 'concept_tags': all_tags[:8],
             })
 
-    if not result:
-        fallback_subs = []
-        if g.institution_id:
-            fallback_subs = Subject.query.filter_by(institution_id=g.institution_id, is_active=True).all()
-            if not fallback_subs:
-                fallback_subs = Subject.query.filter_by(institution_id=g.institution_id).all()
-        # Security: never fall back to global subjects across other institutions when g.institution_id is missing
-
-        for subject in fallback_subs:
-            exps = Experiment.query.filter_by(
-                subject_id=subject.id,
-                is_published=True
-            ).order_by(Experiment.exp_number).all()
-            total_exps = len(exps)
-            result.append({
-                'section_subject_id': subject.id,
-                'subject_id': subject.id,
-                'subject_name': subject.name,
-                'subject_code': subject.code or '',
-                'icon': getattr(subject, 'icon', None) or 'datastruct',
-                'subject_icon': getattr(subject, 'icon', None) or 'datastruct',
-                'description': subject.description or '',
-                'instructor_id': None,
-                'total_experiments': total_exps,
-                'completed_experiments': 0,
-                'progress_percentage': 0,
-                'status': 'not_started',
-                'concept_tags': [],
-            })
-
     return jsonify({'subjects': result}), 200
 
 
@@ -294,6 +290,12 @@ def my_subjects():
 @require_role('student')
 def list_experiments(subject_id):
     """Published experiments for a subject with student's personal completion status"""
+    from app.models.subject import Subject
+    subject = Subject.query.filter_by(id=subject_id, institution_id=g.institution_id).first()
+    if not subject:
+        return jsonify({'error': 'Subject not found'}), 404
+    if not _student_enrolled_in_subject(subject_id):
+        return jsonify({'error': 'You are not enrolled in this subject'}), 403
     from app.models.experiment import Experiment
     from app.models.grading import Grade
     from app.models.submission import CodeAttempt
@@ -404,8 +406,7 @@ def list_experiments(subject_id):
     subject_exams = Exam.query.filter(
         Exam.subject_id == subject_id,
         Exam.is_published.is_(True),
-    ).filter(
-        or_(Exam.institution_id == g.institution_id, Exam.institution_id.is_(None))
+        Exam.institution_id == g.institution_id,
     ).order_by(Exam.created_at).all()
 
     exam_ids = [x.id for x in subject_exams]
@@ -444,8 +445,10 @@ def list_experiments(subject_id):
                 else 'not_started'
             ),
             'completed_at': (
-                max(submitted, key=lambda a: a.submitted_at or a.started_at).submitted_at.strftime('%b %d, %Y')
-                if submitted and submitted[-1].submitted_at else None
+                (lambda _ls: _ls.submitted_at.strftime('%b %d, %Y') if (_ls and _ls.submitted_at) else None)(
+                    max(submitted, key=lambda a: a.submitted_at or a.started_at)
+                )
+                if submitted else None
             ),
             'score': best,
             'window_state': state,
@@ -482,6 +485,8 @@ def my_subject_grade_summary(subject_id):
     subject = Subject.query.filter_by(
         id=subject_id, institution_id=g.institution_id
     ).first_or_404()
+    if not _student_enrolled_in_subject(subject_id):
+        return jsonify({'error': 'You are not enrolled in this subject'}), 403
 
     exps = Experiment.query.filter_by(
         subject_id=subject_id,
@@ -504,8 +509,7 @@ def my_subject_grade_summary(subject_id):
     standalone_exams = Exam.query.filter(
         Exam.subject_id == subject_id,
         Exam.is_published.is_(True),
-    ).filter(
-        or_(Exam.institution_id == g.institution_id, Exam.institution_id.is_(None))
+        Exam.institution_id == g.institution_id,
     ).order_by(Exam.created_at).all()
 
     exam_grades = {}
@@ -660,6 +664,8 @@ def get_prelab_content(experiment_id):
             SectionSubject, SectionSubject.id == LabSession.section_subject_id
         ).filter(
             SectionSubject.section_id.in_(my_sections),
+            SectionSubject.institution_id == g.institution_id,
+            LabSession.institution_id == g.institution_id,
             LabSession.experiment_id == experiment_id,
             LabSession.status == 'active',
         ).order_by(LabSession.started_at.desc()).first()
@@ -805,8 +811,10 @@ def get_quiz_questions(module_id):
         resolve_published_snapshot(experiment), module_id
     )
     config = (_snap_mod.get('content_data') if _snap_mod else module.content_data) or {}
-    max_attempts = config.get('max_attempts', 3)
-    cooldown_min = config.get('cooldown_minutes', 30)
+    _raw_ma = config.get('max_attempts')
+    max_attempts = 3 if _raw_ma is None else int(_raw_ma)
+    _raw_cd = config.get('cooldown_minutes')
+    cooldown_min = 30.0 if _raw_cd is None else float(_raw_cd)
 
     # Check attempt limit
     attempts_used = progress.attempts if progress else 0
@@ -854,7 +862,9 @@ def submit_quiz(module_id):
     module, experiment, access_error = _student_content_module_access(module_id)
     if access_error:
         return access_error
-    data   = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
     answers = data.get('answers', {})   # {question_id: "A"|"B"|"C"|"D"}
     if not isinstance(answers, dict):
         return jsonify({'error': 'answers must be an object'}), 400
@@ -885,9 +895,9 @@ def submit_quiz(module_id):
             elapsed = (datetime.utcnow() - started_at).total_seconds()
             timed_out = elapsed > (float(limit_min) * 60 + 15)
 
-    total_points = sum(q['points'] for q in questions)
+    total_points = sum((q['points'] or 0) for q in questions)
     earned_points = sum(
-        q['points'] for q in questions
+        (q['points'] or 0) for q in questions
         if answers.get(q['id']) == q['correct_answer']
     )
     score = (earned_points / total_points * 100) if total_points > 0 else 0
@@ -897,28 +907,30 @@ def submit_quiz(module_id):
         student_id=g.user_id, module_id=module_id
     ).first()
 
-    # Enforce quiz max_attempts and cooldown_minutes from config
-    max_attempts = config.get('max_attempts')
-    if max_attempts and progress and (progress.attempts or 0) >= int(max_attempts):
-        return jsonify({'error': f'Maximum attempts ({int(max_attempts)}) reached for this quiz.'}), 429
-    cooldown_min = config.get('cooldown_minutes')
-    if cooldown_min and progress and progress.last_attempt_at:
+    # Enforce quiz max_attempts and cooldown_minutes with same defaults as get_quiz_questions
+    _raw_ma = config.get('max_attempts')
+    max_attempts = 3 if _raw_ma is None else int(_raw_ma)
+    if max_attempts > 0 and progress and (progress.attempts or 0) >= max_attempts:
+        return jsonify({'error': f'Maximum attempts ({max_attempts}) reached for this quiz.'}), 429
+    _raw_cd = config.get('cooldown_minutes')
+    cooldown_min = 30.0 if _raw_cd is None else float(_raw_cd)
+    if cooldown_min > 0 and progress and progress.last_attempt_at:
         elapsed_since = (datetime.utcnow() - progress.last_attempt_at).total_seconds()
-        if elapsed_since < float(cooldown_min) * 60:
-            remaining_sec = int(float(cooldown_min) * 60 - elapsed_since)
+        if elapsed_since < cooldown_min * 60:
+            remaining_sec = int(cooldown_min * 60 - elapsed_since)
             return jsonify({'error': f'Please wait {remaining_sec}s before retrying this quiz.'}), 429
 
     if not progress:
         progress = ContentProgress(
             student_id=g.user_id, module_id=module_id,
-            attempts=0,          # explicit init â€” column default only applies at flush
+            attempts=0,
             score=0.0,
         )
         db.session.add(progress)
 
     progress.attempts = (progress.attempts or 0) + 1
     progress.last_attempt_at = datetime.utcnow()
-    progress.score = score
+    progress.score = max(progress.score or 0.0, score)
     # Per-question breakdown (per-question analytics + most-missed insights)
     progress.answers = {
         q['id']: {
@@ -928,7 +940,8 @@ def submit_quiz(module_id):
         for q in questions
     }
 
-    threshold = config.get('pass_threshold', 70)
+    _raw_th = config.get('pass_threshold')
+    threshold = 70.0 if _raw_th is None else float(_raw_th)
     if score >= threshold:
         progress.completed  = True
         progress.completed_at = datetime.utcnow()
@@ -996,6 +1009,8 @@ def check_gate(session_id):
     session = LabSession.query.filter_by(
         id=session_id, institution_id=g.institution_id
     ).first_or_404()
+    if not _student_enrolled_in_session(session):
+        return jsonify({'error': 'You are not enrolled in this session'}), 403
 
     experiment_id  = session.experiment_id
     gate_threshold = session.gate_score_threshold
@@ -1106,7 +1121,12 @@ def check_gate(session_id):
 @student_bp.route('/grades', methods=['GET'])
 @require_role('student')
 def my_grades():
-    grades = Grade.query.filter_by(student_id=g.user_id).all()
+    grades = (
+        Grade.query
+        .join(Experiment, Experiment.id == Grade.experiment_id)
+        .filter(Grade.student_id == g.user_id, Experiment.institution_id == g.institution_id)
+        .all()
+    )
 
     result = []
     for grade in grades:
@@ -1151,6 +1171,7 @@ def my_rankings():
     for ss in sec_subjects:
         latest = (Experiment.query.filter_by(
             subject_id=ss.subject_id, instructor_id=ss.instructor_id,
+            institution_id=g.institution_id,
             is_published=True,
         ).order_by(Experiment.exp_number.desc()).first())
         if latest and latest.ranking_visible is False:
@@ -1213,9 +1234,13 @@ def my_notifications():
 @require_role('student')
 def submit_feedback():
     """Submit one anonymous response per student and ended session."""
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
     session_id = data.get('session_id')
-    if not session_id:
+    if not isinstance(session_id, str) or not session_id.strip():
         return jsonify({'error': 'session_id is required.'}), 400
 
     session = LabSession.query.filter_by(
@@ -1295,6 +1320,12 @@ def submit_feedback():
 @require_role('student')
 def download_lab_record(subject_id):
     """Generate and return PDF lab record URL"""
+    from app.models.subject import Subject
+    subject = Subject.query.filter_by(id=subject_id, institution_id=g.institution_id).first()
+    if not subject:
+        return jsonify({'error': 'Subject not found'}), 404
+    if not _student_enrolled_in_subject(subject_id):
+        return jsonify({'error': 'You are not enrolled in this subject'}), 403
     from app.services.pdf_service import generate_lab_record_pdf
     pdf_url = generate_lab_record_pdf(g.user_id, subject_id, g.institution_id)
     return jsonify({'pdf_url': pdf_url}), 200
@@ -1500,6 +1531,8 @@ def start_catchup(session_id):
     session = LabSession.query.filter_by(
         id=session_id, institution_id=g.institution_id
     ).first_or_404()
+    if not _student_enrolled_in_session(session):
+        return jsonify({'error': 'You are not enrolled in this session'}), 403
 
     if not session.catchup_enabled:
         return jsonify({'error': 'Catch-up is not enabled for this session'}), 400
@@ -1566,7 +1599,12 @@ def my_experiment_history():
 
     att_map = {row.experiment_id: row for row in attempts}
 
-    grades = Grade.query.filter_by(student_id=g.user_id).all()
+    grades = (
+        Grade.query
+        .join(Experiment, Experiment.id == Grade.experiment_id)
+        .filter(Grade.student_id == g.user_id, Experiment.institution_id == g.institution_id)
+        .all()
+    )
     grade_map = {g_row.experiment_id: g_row for g_row in grades}
 
     exam_attempts = ExamAttempt.query.filter_by(student_id=g.user_id).all()
@@ -1592,7 +1630,7 @@ def my_experiment_history():
     for exp_id in all_exp_ids:
         if not exp_id:
             continue
-        exp = Experiment.query.get(exp_id)
+        exp = Experiment.query.filter_by(id=exp_id, institution_id=g.institution_id).first()
         if not exp:
             continue
         att_row = att_map.get(exp_id)
@@ -1732,12 +1770,18 @@ def submit_assignment(module_id):
     if not test_cases:
         return jsonify({'error': 'This assignment has no test cases yet.'}), 400
 
-    data = request.get_json() or {}
-    code = (data.get('code') or '').strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
+    raw_code = data.get('code')
+    code = raw_code.strip() if isinstance(raw_code, str) else ''
     if not code:
         return jsonify({'error': 'No code submitted.'}), 400
 
-    language = data.get('language') or cfg.get('language') or 'python'
+    raw_lang = data.get('language')
+    if raw_lang is not None and not isinstance(raw_lang, str):
+        return jsonify({'error': 'language must be a string'}), 400
+    language = (raw_lang.strip() if isinstance(raw_lang, str) and raw_lang.strip() else None) or cfg.get('language') or 'python'
     spec = resolve_language(language)
     if not spec:
         return jsonify({'error': f'Unknown language: {language}'}), 400
@@ -1755,7 +1799,13 @@ def submit_assignment(module_id):
     packages = data.get('packages') or cfg.get('packages')
 
     for i, tc in enumerate(test_cases):
-        weight = tc.get('weight', 1) or 1
+        try:
+            raw_w = tc.get('weight', 1)
+            weight = 1.0 if isinstance(raw_w, bool) or raw_w is None else float(raw_w)
+            if not math.isfinite(weight) or weight <= 0:
+                weight = 1.0
+        except (TypeError, ValueError):
+            weight = 1.0
         total_weight += weight
         stdin = str(tc.get('input', '') or '')
         result, error = _run_docker(code, spec['id'], stdin, g.user_id, packages=packages)
@@ -1793,7 +1843,8 @@ def submit_assignment(module_id):
     progress.last_attempt_at = datetime.utcnow()
     best = max(progress.score or 0, score)
     progress.score = best
-    threshold = cfg.get('pass_threshold', 60)
+    raw_threshold = cfg.get('pass_threshold')
+    threshold = raw_threshold if isinstance(raw_threshold, (int, float)) and not isinstance(raw_threshold, bool) else 60
     if best >= threshold:
         progress.completed = True
         progress.completed_at = datetime.utcnow()
@@ -1809,6 +1860,8 @@ def submit_assignment(module_id):
             SectionSubject, SectionSubject.id == LabSession.section_subject_id
         ).filter(
             SectionSubject.section_id.in_(my_sections),
+            SectionSubject.institution_id == g.institution_id,
+            LabSession.institution_id == g.institution_id,
             LabSession.experiment_id == module.experiment_id,
             LabSession.status == 'active',
         ).order_by(LabSession.started_at.desc()).first()
@@ -1951,7 +2004,9 @@ def submit_viva(module_id):
     if not questions:
         return jsonify({'error': 'This viva has no questions yet.'}), 400
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
     answers = data.get('answers') or {}
     if not isinstance(answers, dict):
         return jsonify({'error': 'answers must be an object keyed by question index.'}), 400
@@ -2033,7 +2088,8 @@ def submit_viva(module_id):
     progress.last_attempt_at = datetime.utcnow()
     best = max(progress.score or 0, score)
     progress.score = best
-    threshold = cfg.get('pass_threshold', 70)
+    raw_threshold = cfg.get('pass_threshold')
+    threshold = raw_threshold if isinstance(raw_threshold, (int, float)) and not isinstance(raw_threshold, bool) else 70
     if best >= threshold:
         progress.completed = True
         progress.completed_at = datetime.utcnow()
@@ -2127,6 +2183,7 @@ def student_search():
         matched_exps = Experiment.query.filter(
             Experiment.institution_id == g.institution_id,
             Experiment.subject_id.in_(seen_subjects),
+            Experiment.is_published.is_(True),
             Experiment.title.ilike(like),
         ).limit(6).all() if seen_subjects else []
         from app.models.subject import Subject as _Subject
@@ -2389,8 +2446,15 @@ def record_proctor_event(session_id=None):
     REST telemetry ingest for proctoring events (beacon / fallback when websocket disconnected).
     Body: { "session_id"?: string, "event_type": string, "payload"?: dict, "severity"?: string }
     """
-    data = request.get_json(silent=True) or {}
-    sid = session_id or data.get('session_id')
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    elif not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
+    raw_sid = session_id if session_id is not None else data.get('session_id')
+    if raw_sid is not None and not isinstance(raw_sid, str):
+        return jsonify({'error': 'session_id must be a string'}), 400
+    sid = raw_sid
     event_type = data.get('event_type') or data.get('type') or 'violation'
     payload = data.get('payload') or {}
     severity = data.get('severity') or 'medium'
@@ -2413,6 +2477,8 @@ def record_proctor_event(session_id=None):
                 SectionSubject, SectionSubject.id == LabSession.section_subject_id
             ).filter(
                 SectionSubject.section_id.in_(my_secs),
+                SectionSubject.institution_id == g.institution_id,
+                LabSession.institution_id == g.institution_id,
                 LabSession.status == 'active'
             ).order_by(LabSession.started_at.desc()).first()
             if active_s:
