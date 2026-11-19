@@ -390,7 +390,7 @@ export default function InstructorSettingsPage() {
     .toUpperCase() || 'DI';
 
   const departmentName = user?.department_name || 'Computer Science & Engineering';
-  const employeeId = user?.staff_id || 'FAC-CS-1024';
+  const employeeId = user?.staff_id || 'Not assigned';
   const designation = user?.designation || 'Assistant Professor';
   const joinedDate = '15 Aug 2023';
 

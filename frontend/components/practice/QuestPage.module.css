@@ -561,7 +561,7 @@
 /* ══ 5-COLUMN CARDS GRID ══ */
 .fiveCardsGrid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
   gap: 14px;
 }
 
@@ -772,7 +772,7 @@
 /* Skill & Achievement Quests */
 .achievementGrid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
   gap: 14px;
 }
 

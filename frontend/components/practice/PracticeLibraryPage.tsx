@@ -1007,7 +1007,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
           </div>
 
           <div className={styles.plansGrid5}>
-            {plans.map((plan) => (
+            {plans.length === 0 ? (<div style={{ gridColumn: "1 / -1", padding: "36px 24px", borderRadius: 16, border: "1px dashed #cbd5e1", background: "#f8fafc", textAlign: "center", color: "#475569" }}><p style={{ margin: "0 0 6px", fontWeight: 700, color: "#1e293b", fontSize: 15 }}>No study plans published yet</p><p style={{ margin: 0, fontSize: 13 }}>Check back soon or browse the Practice Library problems directly.</p></div>) : plans.map((plan) => (
               <div key={plan.id} className={styles.studyPlanCard} onClick={() => goToStudyPlan(plan.slug)}>
                 <div>
                   <div className={styles.studyPlanTop}>
