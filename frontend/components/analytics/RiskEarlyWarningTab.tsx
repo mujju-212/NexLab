@@ -209,22 +209,30 @@ export function RiskEarlyWarningTab({
               <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#374151' }}>
                 Average Risk Score
               </span>
-              <span
-                className={styles.kpiDeltaPill}
-                style={{ background: '#fee2e2', color: '#ef4444' }}
-              >
-                <ArrowUpRight size={11} strokeWidth={2.5} />
-                <span>{riskDelta > 0 ? `+${riskDelta}` : riskDelta}%</span>
-              </span>
+              {summary.risk_delta != null && (
+                <span
+                  className={styles.kpiDeltaPill}
+                  style={riskDelta === 0
+                    ? { background: '#f3f4f6', color: '#6b7280' }
+                    : riskDelta > 0
+                      ? { background: '#fee2e2', color: '#ef4444' }
+                      : { background: '#f0fdf4', color: '#16a34a' }}
+                >
+                  {riskDelta > 0 ? <ArrowUpRight size={11} strokeWidth={2.5} /> : riskDelta < 0 ? <ArrowDownRight size={11} strokeWidth={2.5} /> : null}
+                  <span>{riskDelta === 0 ? '— 0%' : `${riskDelta > 0 ? '+' : ''}${riskDelta}%`}</span>
+                </span>
+              )}
             </div>
 
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 4 }}>
-              <span className={styles.kpiValueBig} style={{ color: '#ef4444' }}>
-                {summary.avg_risk_score}
+              <span className={styles.kpiValueBig} style={{ color: summary.avg_risk_score != null ? '#ef4444' : '#64748b' }}>
+                {summary.avg_risk_score != null ? summary.avg_risk_score : '—'}
               </span>
-              <span style={{ fontSize: '1.05rem', fontWeight: 700, color: '#6b7280' }}>
-                / 100
-              </span>
+              {summary.avg_risk_score != null && (
+                <span style={{ fontSize: '1.05rem', fontWeight: 700, color: '#6b7280' }}>
+                  / 100
+                </span>
+              )}
             </div>
 
             <div className={styles.kpiSubNote}>
@@ -267,10 +275,14 @@ export function RiskEarlyWarningTab({
               </span>
               <span
                 className={styles.kpiDeltaPill}
-                style={{ background: '#fee2e2', color: '#ef4444' }}
+                style={bandDeltas.critical === 0
+                  ? { background: '#f3f4f6', color: '#6b7280' }
+                  : bandDeltas.critical > 0
+                    ? { background: '#fee2e2', color: '#ef4444' }
+                    : { background: '#f0fdf4', color: '#16a34a' }}
               >
-                <ArrowUpRight size={11} strokeWidth={2.5} />
-                <span>+{Math.abs(bandDeltas.critical)}%</span>
+                {bandDeltas.critical > 0 ? <ArrowUpRight size={11} strokeWidth={2.5} /> : bandDeltas.critical < 0 ? <ArrowDownRight size={11} strokeWidth={2.5} /> : null}
+                <span>{bandDeltas.critical === 0 ? '— 0%' : `${bandDeltas.critical > 0 ? '+' : ''}${bandDeltas.critical}%`}</span>
               </span>
             </div>
 
@@ -310,10 +322,14 @@ export function RiskEarlyWarningTab({
               </span>
               <span
                 className={styles.kpiDeltaPill}
-                style={{ background: '#fee2e2', color: '#ef4444' }}
+                style={bandDeltas.high === 0
+                  ? { background: '#f3f4f6', color: '#6b7280' }
+                  : bandDeltas.high > 0
+                    ? { background: '#fee2e2', color: '#ef4444' }
+                    : { background: '#f0fdf4', color: '#16a34a' }}
               >
-                <ArrowUpRight size={11} strokeWidth={2.5} />
-                <span>+{Math.abs(bandDeltas.high)}%</span>
+                {bandDeltas.high > 0 ? <ArrowUpRight size={11} strokeWidth={2.5} /> : bandDeltas.high < 0 ? <ArrowDownRight size={11} strokeWidth={2.5} /> : null}
+                <span>{bandDeltas.high === 0 ? '— 0%' : `${bandDeltas.high > 0 ? '+' : ''}${bandDeltas.high}%`}</span>
               </span>
             </div>
 
@@ -353,10 +369,14 @@ export function RiskEarlyWarningTab({
               </span>
               <span
                 className={styles.kpiDeltaPill}
-                style={{ background: '#f0fdf4', color: '#16a34a' }}
+                style={bandDeltas.watch === 0
+                  ? { background: '#f3f4f6', color: '#6b7280' }
+                  : bandDeltas.watch > 0
+                    ? { background: '#fee2e2', color: '#ef4444' }
+                    : { background: '#f0fdf4', color: '#16a34a' }}
               >
-                <ArrowDownRight size={11} strokeWidth={2.5} />
-                <span>-{Math.abs(bandDeltas.watch)}%</span>
+                {bandDeltas.watch > 0 ? <ArrowUpRight size={11} strokeWidth={2.5} /> : bandDeltas.watch < 0 ? <ArrowDownRight size={11} strokeWidth={2.5} /> : null}
+                <span>{bandDeltas.watch === 0 ? '— 0%' : `${bandDeltas.watch > 0 ? '+' : ''}${bandDeltas.watch}%`}</span>
               </span>
             </div>
 
@@ -403,9 +423,9 @@ export function RiskEarlyWarningTab({
             </select>
           </div>
 
-          <div className={styles.donutWrapper}>
+          <div className={styles.donutWrapper} style={{ flexDirection: 'column', alignItems: 'center', gap: 14 }}>
             {/* Donut Chart with Centered Total */}
-            <div style={{ width: 170, height: 170, position: 'relative', flexShrink: 0 }}>
+            <div style={{ width: 144, height: 144, position: 'relative', flexShrink: 0 }}>
               <div
                 style={{
                   position: 'absolute',
@@ -419,7 +439,7 @@ export function RiskEarlyWarningTab({
                 <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#111827', lineHeight: 1.1 }}>
                   {summary.total_students.toLocaleString()}
                 </div>
-                <div style={{ fontSize: '0.675rem', fontWeight: 600, color: '#6b7280', textTransform: 'capitalize' }}>
+                <div style={{ fontSize: '0.6875rem', fontWeight: 600, color: '#6b7280', textTransform: 'capitalize' }}>
                   Total Students
                 </div>
               </div>
@@ -429,8 +449,8 @@ export function RiskEarlyWarningTab({
                     data={donutData}
                     cx="50%"
                     cy="50%"
-                    innerRadius={48}
-                    outerRadius={70}
+                    innerRadius={42}
+                    outerRadius={62}
                     paddingAngle={3}
                     dataKey="value"
                   >

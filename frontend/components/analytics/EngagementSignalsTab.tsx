@@ -818,8 +818,8 @@ export default function EngagementSignalsTab({
                   tick={{ fontSize: 10, fill: '#64748b' }}
                 />
                 <YAxis
-                  domain={[0, 2000]}
-                  ticks={[0, 500, 1000, 1500, 2000]}
+                  allowDecimals={false}
+                  domain={[0, 'auto']}
                   tickLine={false}
                   axisLine={false}
                   tick={{ fontSize: 10, fill: '#64748b' }}

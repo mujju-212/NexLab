@@ -469,11 +469,13 @@ export default function InstructorsTab({
 
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
               <span style={{ fontSize: '1.9rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                {kpis.avg_student_performance}
+                {kpis.avg_student_performance != null ? kpis.avg_student_performance : '—'}
               </span>
-              <span style={{ fontSize: '1.05rem', fontWeight: 600, color: '#64748b' }}>
-                / 100
-              </span>
+              {kpis.avg_student_performance != null && (
+                <span style={{ fontSize: '1.05rem', fontWeight: 600, color: '#64748b' }}>
+                  / 100
+                </span>
+              )}
                       {typeof kpis.avg_student_performance_delta_pct === 'number' && (
                 <span
                   style={{
@@ -575,7 +577,7 @@ export default function InstructorsTab({
                   gap: 2,
                 }}
               >
-                ↑ {kpis.avg_attendance_rate_delta_pct}%
+                {typeof kpis.avg_attendance_rate_delta_pct === 'number' ? `↑ ${kpis.avg_attendance_rate_delta_pct}%` : 'No prior data'}
               </span>
             </div>
 
@@ -918,7 +920,7 @@ export default function InstructorsTab({
                 zIndex: 10,
               }}
             >
-              Institution Avg: {institutionAvg}%
+              Institution Avg: {institutionAvg != null ? `${institutionAvg}%` : '—'}
             </div>
 
             <ResponsiveContainer width="100%" height="100%">
@@ -2106,7 +2108,7 @@ export default function InstructorsTab({
                   <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#7c3aed', marginTop: 2 }}>
                     {(viewInstructor.avg_final_grade ?? 0).toFixed(1)}%
                   </div>
-                  <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Campus: {institutionAvg}%</div>
+                  <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Campus: {institutionAvg != null ? `${institutionAvg}%` : '—'}</div>
                 </div>
 
                 <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: 10, border: '1px solid #f1f5f9' }}>
@@ -2114,15 +2116,15 @@ export default function InstructorsTab({
                   <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#10b981', marginTop: 2 }}>
                     {(viewInstructor.avg_attendance ?? 0).toFixed(1)}%
                   </div>
-                  <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Campus: 82.4%</div>
+                  <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Based on recorded sessions</div>
                 </div>
 
                 <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: 10, border: '1px solid #f1f5f9' }}>
                   <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>Student Rating</div>
                   <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#f59e0b', marginTop: 2 }}>
-                    {(viewInstructor.avg_feedback ?? 4.0).toFixed(1)} / 5.0
+                    {viewInstructor.avg_feedback != null ? `${viewInstructor.avg_feedback.toFixed(1)} / 5.0` : '—'}
                   </div>
-                  <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Campus: 4.3 / 5</div>
+                  <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Student feedback average</div>
                 </div>
               </div>
 

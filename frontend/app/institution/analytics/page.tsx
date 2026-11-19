@@ -237,43 +237,43 @@ function AnalyticsContent() {
   const riskQuery = useQuery({
     queryKey: ['institution', 'analytics', 'risk', filterParams],
     queryFn: () => institutionService.getRiskOverview(filterParams),
-    enabled: currentTab === 'risk',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'risk',
   });
 
   const riskTrendsQuery = useQuery({
     queryKey: ['institution', 'analytics', 'risk-trends', filterParams],
     queryFn: () => institutionService.getRiskTrends({ weeks: 8, ...filterParams }),
-    enabled: currentTab === 'risk',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'risk',
   });
 
   const overviewQuery = useQuery({
     queryKey: ['institution', 'analytics', 'overview', filterParams],
     queryFn: () => institutionService.getAnalyticsOverview(filterParams),
-    enabled: currentTab === 'overview',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'overview',
   });
 
   const sectionCompQuery = useQuery({
     queryKey: ['institution', 'analytics', 'section-comp', filterParams],
     queryFn: () => institutionService.getSectionComparison(filterParams),
-    enabled: currentTab === 'overview',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'overview',
   });
 
   const trendsQuery = useQuery({
     queryKey: ['institution', 'analytics', 'trends', filterParams],
     queryFn: () => institutionService.getAnalyticsTrends({ weeks: 8, days }),
-    enabled: currentTab === 'overview',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'overview',
   });
 
   const outcomesOverviewQuery = useQuery({
     queryKey: ['institution', 'analytics', 'outcomes-overview', deptId],
     queryFn: () => institutionService.getOutcomes({ department_id: deptId || undefined }),
-    enabled: currentTab === 'overview',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'overview',
   });
 
   const studentsAtRiskQuery = useQuery({
     queryKey: ['institution', 'analytics', 'students-at-risk', filterParams],
     queryFn: () => institutionService.getAtRiskStudents(filterParams),
-    enabled: currentTab === 'overview',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'overview',
   });
 
   const outcomesQuery = useQuery({
@@ -286,55 +286,55 @@ function AnalyticsContent() {
         batch: batchId || undefined,
         range: days,
       }),
-    enabled: currentTab === 'outcomes',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'outcomes',
   });
 
   const funnelQuery = useQuery({
     queryKey: ['institution', 'analytics', 'funnel', filterParams],
     queryFn: () => institutionService.getFunnel(filterParams),
-    enabled: currentTab === 'funnel',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'funnel',
   });
 
   const benchmarkQuery = useQuery({
     queryKey: ['institution', 'analytics', 'benchmark', filterParams],
     queryFn: () => institutionService.getBenchmark({ entity_type: 'section', days, department_id: deptId || undefined }),
-    enabled: currentTab === 'benchmark',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'benchmark',
   });
 
   const attendanceQuery = useQuery({
     queryKey: ['institution', 'analytics', 'attendance', filterParams],
     queryFn: () => institutionService.getAnalyticsAttendance(filterParams),
-    enabled: currentTab === 'attendance',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'attendance',
   });
 
   const gradesQuery = useQuery({
     queryKey: ['institution', 'analytics', 'grades', filterParams],
     queryFn: () => institutionService.getAnalyticsGrades(filterParams),
-    enabled: currentTab === 'grades',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'grades',
   });
 
   const integrityQuery = useQuery({
     queryKey: ['institution', 'analytics', 'integrity', filterParams],
     queryFn: () => institutionService.getIntegrity(filterParams),
-    enabled: currentTab === 'integrity',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'integrity',
   });
 
   const engagementQuery = useQuery({
     queryKey: ['institution', 'analytics', 'engagement', filterParams],
     queryFn: () => institutionService.getAnalyticsEngagement(filterParams),
-    enabled: currentTab === 'engagement',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'engagement',
   });
 
   const aiQuery = useQuery({
     queryKey: ['institution', 'analytics', 'ai-usage', filterParams],
     queryFn: () => institutionService.getAnalyticsAIUsage(filterParams),
-    enabled: currentTab === 'ai-usage',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'ai-usage',
   });
 
   const instructorsQuery = useQuery({
     queryKey: ['institution', 'analytics', 'instructors', filterParams],
     queryFn: () => institutionService.getAnalyticsInstructors(filterParams),
-    enabled: currentTab === 'instructors',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'instructors',
   });
 
   return (
@@ -1201,7 +1201,7 @@ function AnalyticsContent() {
         selectedSection={secId}
         onSectionChange={setSecId}
         batches={batches.map(b => ({ id: b.id, name: b.name }))}
-        selectedBatch={batchId}
+        selectedBatch={batchId || 'all'}
         onBatchChange={handleBatchChange}
         subjects={filteredSubjects.map((s: any) => ({ id: s.id, name: s.name }))}
         selectedSubject={subjectId}
@@ -1234,8 +1234,9 @@ function AnalyticsContent() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 6,
-                padding: '10px 14px',
-                fontSize: '0.8125rem',
+                padding: '9px 10px',
+                fontSize: '0.78rem',
+                flexShrink: 0,
                 fontWeight: isActive ? 700 : 500,
                 cursor: 'pointer',
                 border: 'none',
@@ -1288,7 +1289,7 @@ function AnalyticsContent() {
           style={{
 
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
                   gap: 16,
                 }}
               >
@@ -1336,7 +1337,7 @@ function AnalyticsContent() {
                 />
                 <KpiCard
                   label="Avg. Academic Score"
-                  value={`${fmt(overviewQuery.data.campus_avg_grade ?? outcomesOverviewQuery.data?.summary?.campus_avg_grade ?? 0)} / 100`}
+                  value={`${fmt(overviewQuery.data.campus_avg_grade ?? outcomesOverviewQuery.data?.summary?.campus_avg_grade ?? 0)}%`}
                   delta={{
                     value: overviewQuery.data.wow_deltas?.grade_delta ?? 0,
                     unit: 'pts',

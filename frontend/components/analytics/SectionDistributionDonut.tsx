@@ -124,38 +124,40 @@ export function SectionDistributionDonut({ distribution }: SectionDistributionDo
       >
         {/* Donut Chart with Centered Count */}
         <div style={{ position: 'relative', width: 200, height: 200, flexShrink: 0 }}>
-          <div
-            style={{
-              position: 'absolute',
-              top: '50%',
-              left: '50%',
-              transform: 'translate(-50%, -50%)',
-              textAlign: 'center',
-              pointerEvents: 'none',
-            }}
-          >
+          {!empty && (
             <div
               style={{
-                fontSize: '1.5rem',
-                fontWeight: 800,
-                color: '#0f172a',
-                lineHeight: 1.1,
-                letterSpacing: '-0.02em',
+                position: 'absolute',
+                top: '50%',
+                left: '50%',
+                transform: 'translate(-50%, -50%)',
+                textAlign: 'center',
+                pointerEvents: 'none',
               }}
             >
-              {total}
+              <div
+                style={{
+                  fontSize: '1.5rem',
+                  fontWeight: 800,
+                  color: '#0f172a',
+                  lineHeight: 1.1,
+                  letterSpacing: '-0.02em',
+                }}
+              >
+                {total}
+              </div>
+              <div
+                style={{
+                  fontSize: '0.675rem',
+                  color: '#64748b',
+                  fontWeight: 600,
+                  marginTop: 2,
+                }}
+              >
+                Sections
+              </div>
             </div>
-            <div
-              style={{
-                fontSize: '0.675rem',
-                color: '#64748b',
-                fontWeight: 600,
-                marginTop: 2,
-              }}
-            >
-              {empty ? 'Measured' : 'Sections'}
-            </div>
-          </div>
+          )}
 
           {empty ? (
             <div

@@ -266,6 +266,9 @@ export function FilterBar({
                 cursor: 'pointer',
               }}
             >
+              {!batches.some(b => b.id === 'all') && (
+                <option value="all">All Batches</option>
+              )}
               {batches.map(b => (
                 <option key={b.id} value={b.id}>
                   {b.name}

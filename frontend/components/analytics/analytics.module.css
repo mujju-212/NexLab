@@ -654,6 +654,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
   font-size: 0.775rem;
   color: #4b5563;
   font-weight: 600;
@@ -1304,4 +1306,10 @@
 @media (max-width: 768px) {
   .primaryBtn, .outlineBtn, .actionBtn, .exportReportBtn, .filterSelect, .funnelViewBtn, .funnelMoreBtn, .btnMore, .btnView { min-height: 44px; }
   .rosterSearchInput, .rosterTable { font-size: 13px; }
+}
+
+@media (max-width: 480px) {
+  .riskKpiGrid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
 }

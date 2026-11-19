@@ -363,7 +363,7 @@ export function IntegrityViolationsTab({
           </div>
 
           <div style={{ fontSize: '0.725rem', color: '#94a3b8', fontWeight: 500, zIndex: 1, marginTop: 4 }}>
-            Lower is better (fewer violations)
+            Higher is better (fewer violations)
           </div>
 
           {renderSparkline(sparkPoints.integrity || [], '#7c3aed', 'integrity')}
