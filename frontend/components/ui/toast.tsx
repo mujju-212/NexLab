@@ -71,9 +71,9 @@ export function AppToaster() {
       aria-live="polite"
       style={{
         position: 'fixed',
-        top: 18,
+        bottom: 24,
         right: 18,
-        zIndex: 400,
+        zIndex: 1100,
         display: 'flex',
         flexDirection: 'column',
         gap: 8,

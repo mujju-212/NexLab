@@ -899,8 +899,40 @@
   margin: 0;
 }
 
+.mobileBrandHeader {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.mobileBrandBadge {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #7c3aed, #6366f1);
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.mobileBrandName {
+  font-size: 18px;
+  font-weight: 800;
+  color: #1e1b4b;
+  letter-spacing: -0.02em;
+}
+.inputWrapper:focus-within {
+  outline: 2px solid rgba(124, 58, 237, 0.55);
+  outline-offset: 1px;
+}
+
 /* ── Responsive Rules ── */
 @media (max-width: 1080px) {
+  .mobileBrandHeader {
+    display: flex;
+  }
   .loginPanel {
     grid-template-columns: 1fr;
     max-width: 560px;

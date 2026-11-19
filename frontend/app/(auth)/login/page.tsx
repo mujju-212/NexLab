@@ -50,9 +50,14 @@ export default function LoginPageClient() {
   const [mfaRequired, setMfaRequired] = useState(false);
   const [totpCode, setTotpCode] = useState('');
 
-  // Forgot Password modal state
+  // Forgot Password modal state (2-step self-service OTP + admin fallback)
   const [forgotOpen, setForgotOpen] = useState(false);
+  const [resetStep, setResetStep] = useState<'email' | 'otp' | 'done'>('email');
   const [resetEmail, setResetEmail] = useState('');
+  const [resetOtp, setResetOtp] = useState('');
+  const [resetNewPw, setResetNewPw] = useState('');
+  const [resetConfirmPw, setResetConfirmPw] = useState('');
+  const [showResetPw, setShowResetPw] = useState(false);
   const [resetSending, setResetSending] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
   const [resetSuccess, setResetSuccess] = useState<string | null>(null);
@@ -328,21 +333,33 @@ export default function LoginPageClient() {
 
           {/* 5. Bottom Metrics Stats Bar */}
           <div className={styles.statsRow}>
-            <div className={styles.statItem}>
-              <span className={styles.statValue}>{statValue(platformStats?.active_students)}</span>
-              <span className={styles.statLabel}>Active Students</span>
-            </div>
-            <div className={styles.statDivider} />
-            <div className={styles.statItem}>
-              <span className={styles.statValue}>{statValue(platformStats?.experiments)}</span>
-              <span className={styles.statLabel}>Experiments</span>
-            </div>
-            <div className={styles.statDivider} />
-            <div className={styles.statItem}>
-              <span className={styles.statValue}>{statValue(platformStats?.institutions)}</span>
-              <span className={styles.statLabel}>Institutions</span>
-            </div>
-            <div className={styles.statDivider} />
+            {(platformStats?.active_students ?? 0) > 0 && (
+              <>
+                <div className={styles.statItem}>
+                  <span className={styles.statValue}>{statValue(platformStats?.active_students)}</span>
+                  <span className={styles.statLabel}>{platformStats?.active_students === 1 ? 'Active Student' : 'Active Students'}</span>
+                </div>
+                <div className={styles.statDivider} />
+              </>
+            )}
+            {(platformStats?.experiments ?? 0) > 0 && (
+              <>
+                <div className={styles.statItem}>
+                  <span className={styles.statValue}>{statValue(platformStats?.experiments)}</span>
+                  <span className={styles.statLabel}>{platformStats?.experiments === 1 ? 'Experiment' : 'Experiments'}</span>
+                </div>
+                <div className={styles.statDivider} />
+              </>
+            )}
+            {(platformStats?.institutions ?? 0) > 0 && (
+              <>
+                <div className={styles.statItem}>
+                  <span className={styles.statValue}>{statValue(platformStats?.institutions)}</span>
+                  <span className={styles.statLabel}>{platformStats?.institutions === 1 ? 'Institution' : 'Institutions'}</span>
+                </div>
+                <div className={styles.statDivider} />
+              </>
+            )}
             <div className={styles.statItem}>
               <span className={styles.statValue}>∞</span>
               <span className={styles.statLabel}>Learning Possibilities</span>
@@ -354,6 +371,11 @@ export default function LoginPageClient() {
             RIGHT AUTHENTICATION FORM PANE
             ═════════════════════════════════════════════════════════════════════ */}
         <div className={styles.formPane}>
+          {/* Mobile Brand Header (visible when left visualPane hides <=1080px) */}
+          <div className={styles.mobileBrandHeader}>
+            <span className={styles.mobileBrandBadge}>N</span>
+            <span className={styles.mobileBrandName}>NexLab</span>
+          </div>
           {/* Form Header */}
           <div className={styles.formHeader}>
             <h2 className={styles.formTitle}>Welcome back</h2>
@@ -428,6 +450,11 @@ export default function LoginPageClient() {
                 type="button"
                 onClick={() => {
                   setResetEmail(email.trim());
+                  setResetStep('email');
+                  setResetOtp('');
+                  setResetNewPw('');
+                  setResetConfirmPw('');
+                  setShowResetPw(false);
                   setResetError(null);
                   setResetSuccess(null);
                   setForgotOpen(true);
@@ -524,8 +551,8 @@ export default function LoginPageClient() {
                 position: 'fixed',
                 inset: 0,
                 zIndex: 1000,
-                background: 'rgba(15, 23, 42, 0.55)',
-                backdropFilter: 'blur(4px)',
+                background: 'rgba(30, 22, 51, 0.42)',
+                backdropFilter: 'blur(6px)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -536,112 +563,276 @@ export default function LoginPageClient() {
               <div
                 style={{
                   width: '100%',
-                  maxWidth: 420,
+                  maxWidth: 440,
                   background: '#ffffff',
-                  borderRadius: 16,
-                  border: '1px solid #e2e8f0',
-                  boxShadow: '0 24px 60px rgba(15, 23, 42, 0.22)',
-                  padding: 24,
-                  color: '#0f172a',
+                  borderRadius: 20,
+                  border: '1px solid #e6e1f2',
+                  boxShadow: '0 24px 70px -15px rgba(124, 58, 237, 0.22)',
+                  padding: '26px 26px 24px',
+                  color: '#1e1633',
                 }}
                 onClick={(e) => e.stopPropagation()}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                  <h3 id="forgot-pw-title" style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
-                    Request Password Reset
-                  </h3>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div style={{ width: 34, height: 34, borderRadius: 10, background: '#f5f3ff', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <KeyRound size={17} />
+                    </div>
+                    <h3 id="forgot-pw-title" style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#1e1633' }}>
+                      {resetStep === 'done' ? 'Password updated' : resetStep === 'otp' ? 'Enter reset code' : 'Reset your password'}
+                    </h3>
+                  </div>
                   <button
                     type="button"
                     aria-label="Close"
                     onClick={() => setForgotOpen(false)}
-                    style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: 4 }}
+                    style={{ background: 'none', border: 'none', color: '#645d78', cursor: 'pointer', padding: 4 }}
                   >
                     <X size={18} />
                   </button>
                 </div>
-                <p style={{ margin: '0 0 14px', fontSize: 13, color: '#64748b', lineHeight: 1.5 }}>
-                  Enter your account email. Your institution or platform administrator will be notified to issue a password reset.
-                </p>
 
-                <form
-                  onSubmit={async (ev) => {
-                    ev.preventDefault();
-                    const trimmed = resetEmail.trim();
-                    if (!trimmed) {
-                      setResetError('Please enter your email address.');
-                      return;
-                    }
-                    setResetSending(true);
-                    setResetError(null);
-                    setResetSuccess(null);
-                    try {
-                      const res = await authService.requestPasswordReset(trimmed);
-                      setResetSuccess(res.message);
-                    } catch (err: unknown) {
-                      const msg =
-                        (err as { response?: { data?: { error?: string } } })?.response?.data?.error ||
-                        'Could not submit password reset request. Please try again.';
-                      setResetError(msg);
-                    } finally {
-                      setResetSending(false);
-                    }
-                  }}
-                  style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-                >
-                  <div>
-                    <label htmlFor="reset-email" style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-                      Account Email
-                    </label>
-                    <input
-                      id="reset-email"
-                      type="email"
-                      value={resetEmail}
-                      onChange={(e) => setResetEmail(e.target.value)}
-                      placeholder="you@institution.edu"
-                      required
-                      style={{
-                        width: '100%',
-                        padding: '10px 12px',
-                        borderRadius: 10,
-                        border: '1px solid #cbd5e1',
-                        fontSize: 14,
-                        boxSizing: 'border-box',
+                {resetStep === 'email' && (
+                  <>
+                    <p style={{ margin: '0 0 16px', fontSize: 13, color: '#645d78', lineHeight: 1.5 }}>
+                      Enter your account email. We&apos;ll send a 6-digit verification code to reset your password (and notify your administrator as backup).
+                    </p>
+                    <form
+                      onSubmit={async (ev) => {
+                        ev.preventDefault();
+                        const trimmed = resetEmail.trim();
+                        if (!trimmed) {
+                          setResetError('Please enter your email address.');
+                          return;
+                        }
+                        setResetSending(true);
+                        setResetError(null);
+                        setResetSuccess(null);
+                        try {
+                          const res = await authService.requestPasswordReset(trimmed);
+                          setResetSuccess(res.message);
+                          if (res.otp_sent) {
+                            setResetStep('otp');
+                          }
+                        } catch (err: unknown) {
+                          const msg =
+                            (err as { response?: { data?: { error?: string } } })?.response?.data?.error ||
+                            'Could not submit password reset request. Please try again.';
+                          setResetError(msg);
+                        } finally {
+                          setResetSending(false);
+                        }
                       }}
-                    />
-                  </div>
+                      style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+                    >
+                      <div>
+                        <label htmlFor="reset-email" style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#201b2e', marginBottom: 6 }}>
+                          Account email <span style={{ color: '#dc2626' }}>*</span>
+                        </label>
+                        <input
+                          id="reset-email"
+                          type="email"
+                          value={resetEmail}
+                          onChange={(e) => setResetEmail(e.target.value)}
+                          placeholder="you@example.com"
+                          autoFocus
+                          required
+                          style={{
+                            width: '100%',
+                            padding: '10px 13px',
+                            borderRadius: 10,
+                            border: '1px solid #ddd6ee',
+                            background: '#faf9fc',
+                            fontSize: 14,
+                            boxSizing: 'border-box',
+                          }}
+                        />
+                      </div>
 
-                  {resetError && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: 12.5 }}>
-                      <AlertCircle size={15} />
-                      <span>{resetError}</span>
+                      {resetError && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 12px', borderRadius: 10, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: 12.5 }}>
+                          <AlertCircle size={15} />
+                          <span>{resetError}</span>
+                        </div>
+                      )}
+
+                      {resetSuccess && (
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '10px 12px', borderRadius: 10, background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#047857', fontSize: 12.5, lineHeight: 1.45 }}>
+                          <CheckCircle2 size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+                          <span>{resetSuccess}</span>
+                        </div>
+                      )}
+
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+                        <button
+                          type="button"
+                          onClick={() => setForgotOpen(false)}
+                          style={{ padding: '9px 14px', borderRadius: 10, border: '1px solid #ddd6ee', background: '#fff', color: '#4c4560', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={resetSending}
+                          style={{ padding: '9px 18px', borderRadius: 10, border: 'none', background: 'linear-gradient(135deg, #7c3aed, #9333ea)', color: '#fff', fontSize: 13, fontWeight: 600, cursor: resetSending ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                        >
+                          {resetSending && <Loader2 size={14} className="animate-spin" />}
+                          <span>{resetSending ? 'Sending…' : 'Send reset code'}</span>
+                        </button>
+                      </div>
+                    </form>
+                  </>
+                )}
+
+                {resetStep === 'otp' && (
+                  <form
+                    onSubmit={async (ev) => {
+                      ev.preventDefault();
+                      setResetError(null);
+                      if (resetOtp.length !== 6) {
+                        setResetError('Enter the 6-digit verification code sent to your email.');
+                        return;
+                      }
+                      if (resetNewPw.length < 8 || !/[A-Z]/.test(resetNewPw) || !/[a-z]/.test(resetNewPw) || !/\d/.test(resetNewPw)) {
+                        setResetError('Password must be 8+ characters with uppercase, lowercase, and a number.');
+                        return;
+                      }
+                      if (resetNewPw !== resetConfirmPw) {
+                        setResetError('Passwords do not match.');
+                        return;
+                      }
+                      setResetSending(true);
+                      try {
+                        const res = await authService.resetPassword(resetEmail.trim(), resetOtp, resetNewPw);
+                        setResetSuccess(res.message);
+                        setEmail(resetEmail.trim());
+                        setResetStep('done');
+                      } catch (err: unknown) {
+                        const msg =
+                          (err as { response?: { data?: { error?: string } } })?.response?.data?.error ||
+                          'Could not reset password. Check the code and try again.';
+                        setResetError(msg);
+                      } finally {
+                        setResetSending(false);
+                      }
+                    }}
+                    style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+                  >
+                    {resetSuccess && (
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '9px 12px', borderRadius: 10, background: '#f5f3ff', border: '1px solid #ddd6fe', color: '#5b21b6', fontSize: 12.5, lineHeight: 1.45 }}>
+                        <CheckCircle2 size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+                        <span>{resetSuccess}</span>
+                      </div>
+                    )}
+
+                    <div>
+                      <label htmlFor="reset-otp" style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#201b2e', marginBottom: 5 }}>
+                        6-digit verification code <span style={{ color: '#dc2626' }}>*</span>
+                      </label>
+                      <input
+                        id="reset-otp"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={resetOtp}
+                        onChange={(e) => setResetOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="000000"
+                        autoFocus
+                        required
+                        style={{ width: '100%', padding: '10px 13px', borderRadius: 10, border: '1px solid #ddd6ee', background: '#faf9fc', fontSize: 16, fontWeight: 700, letterSpacing: '0.28em', boxSizing: 'border-box' }}
+                      />
                     </div>
-                  )}
 
-                  {resetSuccess && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 8, background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#047857', fontSize: 12.5 }}>
-                      <CheckCircle2 size={15} />
-                      <span>{resetSuccess}</span>
+                    <div>
+                      <label htmlFor="reset-new-pw" style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#201b2e', marginBottom: 5 }}>
+                        New password <span style={{ color: '#dc2626' }}>*</span>
+                      </label>
+                      <div style={{ position: 'relative' }}>
+                        <input
+                          id="reset-new-pw"
+                          type={showResetPw ? 'text' : 'password'}
+                          value={resetNewPw}
+                          onChange={(e) => setResetNewPw(e.target.value)}
+                          placeholder="8+ chars, uppercase, lowercase, number"
+                          required
+                          style={{ width: '100%', padding: '10px 38px 10px 13px', borderRadius: 10, border: '1px solid #ddd6ee', background: '#faf9fc', fontSize: 14, boxSizing: 'border-box' }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowResetPw((s) => !s)}
+                          aria-label={showResetPw ? 'Hide password' : 'Show password'}
+                          style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#645d78', cursor: 'pointer', padding: 4 }}
+                        >
+                          {showResetPw ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
                     </div>
-                  )}
 
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+                    <div>
+                      <label htmlFor="reset-confirm-pw" style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#201b2e', marginBottom: 5 }}>
+                        Confirm new password <span style={{ color: '#dc2626' }}>*</span>
+                      </label>
+                      <input
+                        id="reset-confirm-pw"
+                        type={showResetPw ? 'text' : 'password'}
+                        value={resetConfirmPw}
+                        onChange={(e) => setResetConfirmPw(e.target.value)}
+                        placeholder="Re-enter new password"
+                        required
+                        style={{ width: '100%', padding: '10px 13px', borderRadius: 10, border: '1px solid #ddd6ee', background: '#faf9fc', fontSize: 14, boxSizing: 'border-box' }}
+                      />
+                    </div>
+
+                    {resetError && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 12px', borderRadius: 10, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: 12.5 }}>
+                        <AlertCircle size={15} />
+                        <span>{resetError}</span>
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 }}>
+                      <button
+                        type="button"
+                        onClick={() => { setResetStep('email'); setResetError(null); }}
+                        style={{ background: 'none', border: 'none', color: '#7c3aed', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                      >
+                        ← Change email
+                      </button>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          onClick={() => setForgotOpen(false)}
+                          style={{ padding: '9px 14px', borderRadius: 10, border: '1px solid #ddd6ee', background: '#fff', color: '#4c4560', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={resetSending || resetOtp.length !== 6 || !resetNewPw || resetNewPw !== resetConfirmPw}
+                          style={{ padding: '9px 18px', borderRadius: 10, border: 'none', background: 'linear-gradient(135deg, #7c3aed, #9333ea)', color: '#fff', fontSize: 13, fontWeight: 600, cursor: resetSending ? 'not-allowed' : 'pointer', opacity: (resetSending || resetOtp.length !== 6 || !resetNewPw || resetNewPw !== resetConfirmPw) ? 0.55 : 1, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                        >
+                          {resetSending && <Loader2 size={14} className="animate-spin" />}
+                          <span>{resetSending ? 'Updating…' : 'Reset password'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                )}
+
+                {resetStep === 'done' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '12px 14px', borderRadius: 12, background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#047857', fontSize: 13, lineHeight: 1.5 }}>
+                      <CheckCircle2 size={18} style={{ flexShrink: 0, marginTop: 1 }} />
+                      <span>{resetSuccess || 'Your password has been updated. Sign in with your new password.'}</span>
+                    </div>
                     <button
                       type="button"
                       onClick={() => setForgotOpen(false)}
-                      style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                      style={{ width: '100%', padding: '10px 16px', borderRadius: 10, border: 'none', background: 'linear-gradient(135deg, #7c3aed, #9333ea)', color: '#fff', fontSize: 13.5, fontWeight: 700, cursor: 'pointer' }}
                     >
-                      Close
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={resetSending}
-                      style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#fff', fontSize: 13, fontWeight: 600, cursor: resetSending ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                    >
-                      {resetSending && <Loader2 size={14} className="animate-spin" />}
-                      <span>{resetSending ? 'Submitting…' : 'Send Reset Request'}</span>
+                      Back to sign in
                     </button>
                   </div>
-                </form>
+                )}
               </div>
             </div>
           )}

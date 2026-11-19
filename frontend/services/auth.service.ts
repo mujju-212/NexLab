@@ -119,8 +119,17 @@ export const authService = {
     return auth;
   },
 
-  async requestPasswordReset(email: string): Promise<{ message: string }> {
-    const { data } = await apiClient.post<{ message: string }>('/auth/forgot-password', { email });
+  async requestPasswordReset(email: string): Promise<{ message: string; otp_sent?: boolean }> {
+    const { data } = await apiClient.post<{ message: string; otp_sent?: boolean }>('/auth/forgot-password', { email });
+    return data;
+  },
+
+  async resetPassword(email: string, otp: string, newPassword: string): Promise<{ message: string }> {
+    const { data } = await apiClient.post<{ message: string }>('/auth/reset-password', {
+      email,
+      otp,
+      new_password: newPassword,
+    });
     return data;
   },
 
