@@ -16,7 +16,7 @@
 .select { width:100%; padding:10px 14px; border-radius:11px; border:1px solid rgba(255,255,255,.6); background:rgba(255,255,255,.6); font-size:14px; font-weight:600; color:#201b2e; font-family: var(--font-sans); outline:none; cursor:pointer; box-sizing:border-box; }
 
 /* ── Toggle Grid ─────────────────────────────────────────────────────────── */
-.toggleGrid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+.toggleGrid { display:grid; grid-template-columns:repeat(3, 1fr); gap:12px; }
 .toggleRow { display:flex; align-items:center; justify-content:space-between; background:rgba(255,255,255,.4); border:1px solid rgba(255,255,255,.6); border-radius:14px; padding:14px 16px; cursor:pointer; transition:background .12s; gap:12px; }
 .toggleRow:hover { background:rgba(255,255,255,.65); }
 .toggleLabel { font-size:14px; font-weight:700; color:#201b2e; margin:0 0 3px; font-family: var(--font-display); }
@@ -44,3 +44,16 @@
   .saveBtn { flex: 1; justify-content: center; padding: 12px 18px; }
   .resetBtn { flex: 1; text-align: center; }
 }
+
+/* Solid pill switch & status badge */
+.statusBadge { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; letter-spacing: 0.02em; white-space: nowrap; }
+.statusOn { background: #ede9fe; color: #6d28d9; border: 1px solid #ddd6fe; }
+.statusOff { background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
+.switchTrack { position: relative; width: 44px; height: 24px; border-radius: 999px; border: none; padding: 2px; cursor: pointer; display: inline-flex; align-items: center; transition: background 0.18s ease; flex-shrink: 0; }
+.switchTrack:disabled { opacity: 0.65; cursor: not-allowed; }
+.switchOn { background: #7c3aed; }
+.switchOff { background: #cbd5e1; }
+.switchThumb { width: 20px; height: 20px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 3px rgba(0,0,0,0.2); display: flex; align-items: center; justify-content: center; transition: transform 0.18s ease; }
+.switchOn .switchThumb { transform: translateX(20px); }
+.switchOff .switchThumb { transform: translateX(0); }
+@media (max-width: 1100px) { .toggleGrid { grid-template-columns: 1fr 1fr; } }

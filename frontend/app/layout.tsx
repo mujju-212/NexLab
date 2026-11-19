@@ -9,7 +9,10 @@ import { Providers } from '@/components/shared/providers';
 // hanging page loads. System fonts render instantly with zero network dependency.
 
 export const metadata: Metadata = {
-  title: 'AI Virtual Lab',
+  title: {
+    default: 'NexLab — AI Virtual Lab',
+    template: '%s | NexLab',
+  },
   description: 'Intelligent virtual laboratory platform for educational institutions',
 };
 

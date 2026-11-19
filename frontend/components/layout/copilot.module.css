@@ -220,10 +220,9 @@
 .subtitle {
   margin: 3px 0 0;
   font-size: 11.5px;
-  color: #64748b;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  color: #475569;
+  display: block;
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1459,8 +1458,13 @@
 @media (max-width: 860px) {
   /* Lift launcher above bottom navigation tab bar */
   .copilotContainer {
-    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
-    right: 16px;
+    bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+    right: 12px;
+  }
+  .launcherBtn {
+    width: 42px;
+    height: 42px;
+    box-shadow: 0 6px 18px rgba(109, 40, 217, 0.28);
   }
 
   .copilotContainerOpen {
@@ -1599,5 +1603,16 @@
   .suggestionChip {
     padding: 9px 12px;
     font-size: 12px;
+  }
+}
+
+@media (max-width: 768px) {
+  .launcherWrap, .launcherContainer {
+    bottom: 78px !important;
+    right: 12px !important;
+  }
+  .launcherBtn {
+    width: 44px !important;
+    height: 44px !important;
   }
 }

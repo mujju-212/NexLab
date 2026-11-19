@@ -385,7 +385,10 @@
   border-radius: 20px;
   width: 100%;
   max-width: 680px;
-  max-height: 90vh;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   overflow-y: auto;
   box-shadow: 0 24px 80px rgba(16,10,30,0.28);
   animation: modalIn 0.2s ease;
@@ -430,7 +433,7 @@
 
 .modalClose:hover { background: rgba(255,255,255,0.6); color: #201b2e; }
 
-.modalForm { padding: 20px 24px 24px; }
+.modalForm { padding: 20px 24px 24px; overflow-y: auto; flex: 1; min-height: 0; }
 
 .fieldGrid { display: flex; flex-direction: column; gap: 20px; }
 .fieldGroup { display: flex; flex-direction: column; gap: 12px; }

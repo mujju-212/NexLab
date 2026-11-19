@@ -165,18 +165,24 @@ export default function SettingsPage() {
                       <p className={styles.toggleLabel}>{f.label}</p>
                       <p className={styles.toggleDesc}>{f.desc}</p>
                     </div>
-                    <button
-                      className={`${styles.toggleBtn} ${value ? styles.toggleOn : styles.toggleOff}`}
-                      onClick={(e) => { e.stopPropagation(); if (!busy) handleToggleFlag(f.key); }}
-                      disabled={busy}
-                    >
-                      {busy
-                        ? <Loader2 size={24} className="spin" />
-                        : value
-                          ? <ToggleRight size={28} strokeWidth={1.8} />
-                          : <ToggleLeft size={28} strokeWidth={1.8} />
-                      }
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                      <span className={`${styles.statusBadge} ${value ? styles.statusOn : styles.statusOff}`}>
+                        {value ? 'Enabled' : 'Disabled'}
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={value}
+                        aria-label={`${f.label}: ${value ? 'Enabled' : 'Disabled'}`}
+                        className={`${styles.switchTrack} ${value ? styles.switchOn : styles.switchOff}`}
+                        onClick={(e) => { e.stopPropagation(); if (!busy) handleToggleFlag(f.key); }}
+                        disabled={busy}
+                      >
+                        <span className={styles.switchThumb}>
+                          {busy && <Loader2 size={11} className="spin" color={value ? '#7c3aed' : '#64748b'} />}
+                        </span>
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -225,15 +231,21 @@ export default function SettingsPage() {
                 <p className={styles.toggleLabel}>Enable Maintenance Mode</p>
                 <p className={styles.toggleDesc}>Shows a maintenance banner to all connected users.</p>
               </div>
-              <button
-                className={`${styles.toggleBtn} ${maintenanceOn ? styles.toggleOn : styles.toggleOff}`}
-                onClick={(e) => { e.stopPropagation(); setMaintenanceOn((v) => !v); }}
-              >
-                {maintenanceOn
-                  ? <ToggleRight size={28} strokeWidth={1.8} />
-                  : <ToggleLeft size={28} strokeWidth={1.8} />
-                }
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                <span className={`${styles.statusBadge} ${maintenanceOn ? styles.statusOn : styles.statusOff}`}>
+                  {maintenanceOn ? 'Enabled' : 'Disabled'}
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={maintenanceOn}
+                  aria-label={`Maintenance Mode: ${maintenanceOn ? 'Enabled' : 'Disabled'}`}
+                  className={`${styles.switchTrack} ${maintenanceOn ? styles.switchOn : styles.switchOff}`}
+                  onClick={(e) => { e.stopPropagation(); setMaintenanceOn((v) => !v); }}
+                >
+                  <span className={styles.switchThumb} />
+                </button>
+              </div>
             </div>
             <div className={styles.fieldGroup}>
               <label className={styles.fieldLabel}>Maintenance Message</label>

@@ -132,14 +132,30 @@ export default function IndividualShell({ activePage, children, title, subtitle,
           <div className={styles.sidebarFooter}>
             <ul style={{ listStyle: 'none', margin: 0, padding: 0 }} suppressHydrationWarning>
               {mounted && user ? (
-                <li className={navCls('Logout', true)} title="Sign Out" onClick={() => go('Logout', '/login')}>
-                  <LogOut size={17} strokeWidth={1.9} className={styles.navIcon} />
-                  <span className={styles.label}>Sign Out</span>
+                <li>
+                  <button
+                    type="button"
+                    className={navCls('Logout', true)}
+                    title="Sign Out"
+                    onClick={() => go('Logout', '/login')}
+                    style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'left', fontFamily: 'inherit' }}
+                  >
+                    <LogOut size={17} strokeWidth={1.9} className={styles.navIcon} />
+                    <span className={styles.label}>Sign Out</span>
+                  </button>
                 </li>
               ) : (
-                <li className={navCls('Logout', true)} title="Sign In" onClick={() => router.push('/login')}>
-                  <LogIn size={17} strokeWidth={1.9} className={styles.navIcon} />
-                  <span className={styles.label}>Sign In</span>
+                <li>
+                  <button
+                    type="button"
+                    className={navCls('Logout', true)}
+                    title="Sign In"
+                    onClick={() => router.push('/login')}
+                    style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'left', fontFamily: 'inherit' }}
+                  >
+                    <LogIn size={17} strokeWidth={1.9} className={styles.navIcon} />
+                    <span className={styles.label}>Sign In</span>
+                  </button>
                 </li>
               )}
             </ul>
@@ -147,7 +163,7 @@ export default function IndividualShell({ activePage, children, title, subtitle,
               <div className={styles.promoIcon}><Sparkles size={16} strokeWidth={1.9} /></div>
               <div className={styles.promoText}>
                 <p className={styles.promoTitle}>Explore NexLab</p>
-                <span className={styles.promoLink}>Explore the full problem library, courses and more</span>
+                <span className={styles.promoLink}>Problem library, courses &amp; more</span>
               </div>
               <ChevronRight size={14} className={styles.promoArrow} />
             </div>

@@ -6,7 +6,7 @@ import AdminShell from '@/components/layout/AdminShell';
 import { adminService, type PlatformDashboard } from '@/services/admin.service';
 import { useAuthStore } from '@/store/auth-store';
 import {
-  Building2, Users, Activity,
+  Building2, Users, Activity, BarChart3, Settings,
   ArrowUp, RefreshCw, Plus, AlertCircle, ShieldOff
 } from 'lucide-react';
 import styles from './page.module.css';
@@ -21,8 +21,10 @@ export default function AdminDashboard() {
   const isPlatformAdmin = user?.role === 'platform_admin';
 
   useEffect(() => {
+    if (user?.must_change_password) return;
     (async () => {
       setLoading(true);
+      setError(null);
       try {
         const data = await adminService.getDashboard();
         setDash(data);
@@ -32,7 +34,7 @@ export default function AdminDashboard() {
         setLoading(false);
       }
     })();
-  }, []);
+  }, [user?.must_change_password]);
 
   const greeting = () => {
     const hour = new Date().getHours();
@@ -47,7 +49,7 @@ export default function AdminDashboard() {
       {/* ── Welcome Banner ───────────────────────────────────────────────── */}
       <div className={styles.welcomeBanner}>
         <div className={styles.welcomeLeft}>
-          <h1>{greeting()}, {user?.full_name?.split(' ')[0] ?? 'Admin'} 👋</h1>
+          <h1>{greeting()}, {isPlatformAdmin && user?.full_name?.startsWith('Platform ') ? 'Super Admin' : (user?.full_name?.split(' ')[0] ?? 'Admin')} 👋</h1>
           <div className={styles.welcomeMeta}>
             <span className={styles.welcomeTag}>
               {isPlatformAdmin ? '🔱 Platform Super Admin' : '🏛️ Institution Admin'}
@@ -145,15 +147,15 @@ export default function AdminDashboard() {
         </div>
         <div className={styles.boardColumns}>
           {[
-            { label: 'Manage Institutions', desc: 'Register, suspend, or configure institutions', route: '/admin/institutions', color: '#9333ea' },
-            { label: 'Platform Analytics',  desc: 'Cross-institution usage and trends',           route: '/admin/analytics',    color: '#9333ea' },
-            { label: 'System Health',       desc: 'Execution, DB, and Groq API status',            route: '/admin/monitoring',   color: '#22c55e' },
-            { label: 'Platform Config',     desc: 'Feature flags and global settings',            route: '/admin/settings',     color: '#f59e0b' },
-          ].map(a => (
+            { label: 'Manage Institutions', desc: 'Register, suspend, or configure institutions', route: '/admin/institutions', color: '#9333ea', Icon: Building2 },
+            { label: 'Platform Analytics',  desc: 'Cross-institution usage and trends',           route: '/admin/analytics',    color: '#2563eb', Icon: BarChart3 },
+            { label: 'System Health',       desc: 'Execution, DB, and Groq API status',           route: '/admin/monitoring',   color: '#16a34a', Icon: Activity },
+            { label: 'Platform Config',     desc: 'Feature flags and global settings',            route: '/admin/settings',     color: '#d97706', Icon: Settings },
+          ].map(({ Icon, ...a }) => (
             <div key={a.label} className={styles.actCard} onClick={() => router.push(a.route)} style={{ cursor:'pointer' }}>
               <div className={styles.actTop}>
-                <div className={styles.actIcon} style={{ background: `${a.color}22`, border:`1px solid ${a.color}44` }}>
-                  <Activity size={16} strokeWidth={1.9} color={a.color} />
+                <div className={styles.actIcon} style={{ background: `${a.color}1a`, border:`1px solid ${a.color}40` }}>
+                  <Icon size={16} strokeWidth={1.9} color={a.color} />
                 </div>
                 <div>
                   <p className={styles.actName}>{a.label}</p>

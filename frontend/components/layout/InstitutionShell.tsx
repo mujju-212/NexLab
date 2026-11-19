@@ -12,7 +12,8 @@ import {
 } from 'lucide-react';
 import styles from './InstitutionShell.module.css';
 import PasswordGate from './PasswordGate';
-import AgentChatPanel from './AgentChatPanel';
+import dynamic from 'next/dynamic';
+const AgentChatPanel = dynamic(() => import('./AgentChatPanel'), { ssr: false });
 import { ShellNotifications, ShellProfileMenu } from './shell-widgets';
 import { AppToaster } from '@/components/ui/toast';
 import { authService } from '@/services/auth.service';
@@ -104,6 +105,7 @@ export default function InstitutionShell({
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [academicOpen, setAcademicOpen] = useState(activePage === 'Academic');
   const [sessionsOpen, setSessionsOpen] = useState(activePage === 'Sessions');
   const [analyticsOpen, setAnalyticsOpen] = useState(activePage === 'Analytics');
@@ -161,6 +163,12 @@ export default function InstitutionShell({
     return () => { if (searchTimer.current) clearTimeout(searchTimer.current); };
   }, [searchQuery]);
 
+  const prefetchRoute = useCallback((route: string) => {
+    if (route && route.startsWith('/institution/')) {
+      router.prefetch(route);
+    }
+  }, [router]);
+
   const go = useCallback(async (id: string, route: string) => {
     setMobileOpen(false);
     setMoreOpen(false);
@@ -201,7 +209,7 @@ export default function InstitutionShell({
   const renderGlobalSearch = () => (
     <div className={styles.searchBar} style={{ ...(searchFocused ? { borderColor: '#7c3aed', boxShadow: '0 0 0 3px rgba(124,58,237,0.1)' } : {}), position: 'relative' }}>
       <Search size={14} strokeWidth={2} className={styles.searchIcon} />
-      <input type="text" placeholder="Search students, instructors, batches, subjects..." value={searchQuery}
+      <input type="text" placeholder="Search students, batches, subjects..." value={searchQuery}
         onChange={e => setSearchQuery(e.target.value)}
         onKeyDown={e => {
           if (e.key === 'Escape') { setSearchQuery(''); setSearchHits([]); }
@@ -212,7 +220,7 @@ export default function InstitutionShell({
         }}
         onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
         style={{ border:'none', outline:'none', background:'transparent', fontSize:13, color:'#1e293b', fontFamily:"'Manrope',sans-serif", width:'100%', padding:0 }} />
-      <kbd className={styles.searchKbd} style={{ fontSize: 10 }}>Ctrl K</kbd>
+      <kbd className={styles.searchKbd}>Ctrl K</kbd>
 
       {/* Live results dropdown */}
       {searchFocused && searchQuery.trim().length >= 2 && (
@@ -249,7 +257,7 @@ export default function InstitutionShell({
                   {hit.sub_label || hit.type}
                 </span>
               </span>
-              <span style={{ fontSize: 10.5, fontWeight: 700, color: '#7c3aed', textTransform: 'capitalize' }}>{hit.type}</span>
+              <span style={{ fontSize: 11, fontWeight: 700, color: '#7c3aed', textTransform: 'capitalize' }}>{hit.type}</span>
             </button>
           ))}
         </div>
@@ -523,9 +531,17 @@ export default function InstitutionShell({
             <span className={styles.navLabel}>Account</span>
             <ul>
               {NAV_ACCOUNT.map(({ id, Icon, route, isLogout }) => (
-                <li key={id} className={navCls(id, isLogout)} title={id} onClick={() => go(id, route)}>
-                  <Icon size={17} strokeWidth={1.9} className={styles.navIcon} />
-                  <span className={styles.label}>{id}</span>
+                <li key={id}>
+                  <button
+                    type="button"
+                    className={navCls(id, isLogout)}
+                    title={id}
+                    onClick={() => go(id, route)}
+                    style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'left', fontFamily: 'inherit' }}
+                  >
+                    <Icon size={17} strokeWidth={1.9} className={styles.navIcon} />
+                    <span className={styles.label}>{id}</span>
+                  </button>
                 </li>
               ))}
             </ul>
@@ -554,6 +570,15 @@ export default function InstitutionShell({
             </button>
             <span className={styles.mobileBarTitle}>{mobileBarTitle}</span>
             <div className={styles.mobileBarActions}>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                onClick={() => setMobileSearchOpen(v => !v)}
+                aria-label="Toggle search"
+                style={mobileSearchOpen ? { background: '#f3e8ff', color: '#7c3aed', borderColor: '#ddd6fe' } : undefined}
+              >
+                <Search size={17} strokeWidth={2.1} />
+              </button>
               <ShellNotifications buttonClass={styles.iconBtn} dotClass={styles.notifDot} role="institution_admin" />
               <ShellProfileMenu
                 name={user?.full_name ?? institutionDisplayName}
@@ -569,7 +594,7 @@ export default function InstitutionShell({
               />
             </div>
           </div>
-          <div className={styles.mobileSearchRow}>{renderGlobalSearch()}</div>
+          {mobileSearchOpen && <div className={styles.mobileSearchRow}>{renderGlobalSearch()}</div>}
 
           <div className={styles.contentHeader}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -697,7 +722,7 @@ export default function InstitutionShell({
                 ...NAV_ACCOUNT].map(item => {
                 const isLogout = 'isLogout' in item && item.isLogout;
                 return (
-                  <button key={item.id} className={`${styles.moreSheetItem} ${item.id === activePage ? styles.moreSheetItemActive : ''} ${isLogout ? styles.moreSheetItemLogout : ''}`} onClick={() => go(item.id, item.route)}>
+                  <button key={item.id} className={`${styles.moreSheetItem} ${item.id === activePage ? styles.moreSheetItemActive : ''} ${isLogout ? styles.moreSheetItemLogout : ''}`} onMouseEnter={() => prefetchRoute(item.route)} onClick={() => go(item.id, item.route)}>
                     <item.Icon size={16} className={styles.moreSheetIcon} />
                     {item.id}
                   </button>
