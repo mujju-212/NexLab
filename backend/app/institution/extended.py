@@ -557,14 +557,17 @@ def get_settings():
     """Get institution's own settings."""
     inst = Institution.query.get_or_404(g.institution_id)
     return jsonify({
-        'name':           inst.name,
-        'code':           inst.code,
-        'email_domain':   inst.email_domain,
-        'logo_url':       inst.logo_url,
-        'address':        inst.address,
-        'contact_email':  inst.contact_email,
-        'billing_email':  inst.billing_email,
-        'plan':           inst.plan,
+        'name':             inst.name,
+        'code':             inst.code,
+        'institution_type': getattr(inst, 'institution_type', None) or 'University',
+        'email_domain':     inst.email_domain,
+        'logo_url':         inst.logo_url,
+        'address':          inst.address,
+        'contact_email':    inst.contact_email,
+        'billing_email':    inst.billing_email,
+        'phone':            getattr(inst, 'phone', None) or '',
+        'website':          getattr(inst, 'website', None) or '',
+        'plan':             inst.plan,
     }), 200
 
 
@@ -585,7 +588,7 @@ def update_settings():
         return jsonify({'error': 'Request body must be a JSON object'}), 400
 
     # Fields institution admin is allowed to update
-    allowed = ['logo_url', 'address', 'contact_email', 'billing_email', 'email_domain']
+    allowed = ['logo_url', 'address', 'contact_email', 'billing_email', 'email_domain', 'phone', 'website', 'institution_type']
     changed = []
 
     # Light validation — bad values here flow into signup matching and emails.
@@ -1092,12 +1095,13 @@ def session_history():
                 att_rate_by_session[sid] = min(100.0, attended_by_session.get(sid, 0) / enrolled * 100.0)
 
     valid_rates = list(att_rate_by_session.values())
-    avg_attendance = round(sum(valid_rates) / len(valid_rates)) if valid_rates else 0
+    has_attendance_data = bool(attended_by_session)
+    avg_attendance = round(sum(valid_rates) / len(valid_rates)) if (valid_rates and has_attendance_data) else None
 
     # Weekly attendance trend over the data's own date range (max 6 buckets)
     attendance_trend = []
     dated = sorted([s for s in all_history if s.scheduled_at], key=lambda s: s.scheduled_at)
-    if dated:
+    if dated and has_attendance_data:
         d_min, d_max = dated[0].scheduled_at, dated[-1].scheduled_at
         span_days = max(1, (d_max - d_min).days)
         buckets = min(6, max(2, span_days // 7 + 1))

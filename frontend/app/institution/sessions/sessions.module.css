@@ -760,7 +760,7 @@
   border-radius: 999px;
   background: rgba(34, 197, 94, 0.1);
   color: #15803d;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -808,13 +808,13 @@
 }
 
 .statBoxLabel {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   color: #64748b;
 }
 
 .statBoxPct {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   color: #10b981;
 }
@@ -1065,11 +1065,11 @@
   max-width: 560px;
   width: 100%;
   box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
-  padding: 28px;
+  padding: 22px 24px 20px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  max-height: 90vh;
+  gap: 16px;
+  max-height: 86vh;
   overflow-y: auto;
 }
 
@@ -1285,8 +1285,8 @@
 /* 2-Column Calendar Layout (Left: Grid, Right: Widgets) */
 .calendarLayout {
   display: grid;
-  grid-template-columns: 1fr 315px;
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 16px;
   align-items: start;
 }
 
@@ -1415,7 +1415,7 @@
 
 .weekTable {
   width: 100%;
-  min-width: 820px;
+  min-width: 0;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -1539,7 +1539,7 @@
 }
 
 .sessionChipVenue {
-  font-size: 10.5px;
+  font-size: 11px;
   color: #64748b;
   white-space: nowrap;
   overflow: hidden;
@@ -1547,7 +1547,7 @@
 }
 
 .sessionChipInstructor {
-  font-size: 10.5px;
+  font-size: 11px;
   color: #475569;
   font-weight: 500;
   white-space: nowrap;
@@ -1556,7 +1556,7 @@
 }
 
 .sessionChipTime {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   color: #64748b;
   margin-top: 1px;
@@ -1774,7 +1774,7 @@
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   text-align: center;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   color: #94a3b8;
   padding-bottom: 6px;
@@ -1834,7 +1834,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 10px;
+  font-size: 11px;
   color: #64748b;
   font-weight: 600;
   padding-top: 6px;
@@ -1995,7 +1995,7 @@
 }
 
 .todayStatLabel {
-  font-size: 10.5px;
+  font-size: 11px;
   color: #64748b;
   font-weight: 500;
 }
@@ -2113,7 +2113,7 @@
 }
 
 .monthSessionPill {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   padding: 3px 6px;
   border-radius: 6px;
@@ -2247,7 +2247,7 @@
 }
 
 .filterLabel {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   color: #94a3b8;
   text-transform: uppercase;
@@ -2598,14 +2598,15 @@
 .upcomingSessionRow {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 14px;
   padding: 12px 16px;
-  gap: 14px;
+  gap: 12px;
   transition: all 0.18s ease;
   position: relative;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .upcomingSessionRow:hover {
@@ -2679,7 +2680,7 @@
 }
 
 .upcomingChip {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   border-radius: 6px;
   padding: 2px 7px;
@@ -2689,7 +2690,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 190px;
+  min-width: 130px;
   flex: 1.2;
 }
 
@@ -3540,7 +3541,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   background: #e2e8f0;
   color: #64748b;
@@ -4003,7 +4004,7 @@
 }
 
 .historyDonutCenterLabel {
-  font-size: 10px;
+  font-size: 11px;
   color: #94a3b8;
   font-weight: 600;
 }
@@ -4101,7 +4102,7 @@
 }
 
 .historyFilterCategory {
-  font-size: 10px;
+  font-size: 11px;
   color: #94a3b8;
   font-weight: 600;
   line-height: 1;
@@ -4596,7 +4597,7 @@
   border-radius: 5px;
   background: #ede9fe;
   color: #7c3aed;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
 }
 
@@ -4860,8 +4861,8 @@
   .plannerKpiIconBox, .historyKpiIconBox { width: 36px !important; height: 36px !important; flex-shrink: 0; }
   .plannerKpiIconBox svg, .historyKpiIconBox svg { width: 17px !important; height: 17px !important; }
   .plannerKpiValue, .historyKpiVal { font-size: 1.25rem !important; }
-  .plannerKpiLabel, .historyKpiLbl { font-size: 10px !important; }
-  .plannerKpiSub, .historyKpiSubtext { font-size: 10px !important; line-height: 1.3 !important; }
+  .plannerKpiLabel, .historyKpiLbl { font-size: 11px !important; }
+  .plannerKpiSub, .historyKpiSubtext { font-size: 11px !important; line-height: 1.3 !important; }
   .statsBoxGrid { gap: 8px !important; }
 }
 
@@ -4972,4 +4973,22 @@
   .btnUpcomingAction,
   .btnUpcomingCancel,
   .btnUpcomingMore { flex: 1; justify-content: center; }
+}
+
+/* Ensure modal footer buttons stay visible & upcoming details shrink cleanly */
+.modalFooter {
+  position: sticky;
+  bottom: -20px;
+  background: #ffffff;
+  padding-top: 12px;
+  padding-bottom: 4px;
+  z-index: 4;
+}
+.upcomingDetailsCol {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.upcomingActionsCol {
+  flex-shrink: 0;
+  margin-left: auto;
 }

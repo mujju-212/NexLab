@@ -99,7 +99,7 @@ def get_recurring_plans():
         'sessions_generated': total_sessions_generated,
         'sections_covered': sections_covered_count,
         'conflict_rate': 0,
-        'on_track_pct': 100,
+        'on_track_pct': 100 if len(total_inst_plans) > 0 else None,
     }
 
     return jsonify({
@@ -546,7 +546,7 @@ def check_plan_conflicts():
     has_conflicts = len(conflicts) > 0
     total_sess_count = len(sessions)
     conflict_count = len(conflicts)
-    on_track_pct = 100 if not has_conflicts else max(0, round(((total_sess_count - conflict_count) / max(total_sess_count, 1)) * 100, 1))
+    on_track_pct = None if total_sess_count == 0 else (100 if not has_conflicts else max(0, round(((total_sess_count - conflict_count) / max(total_sess_count, 1)) * 100, 1)))
 
     if not has_conflicts:
         msg = f"No timetable conflicts detected! All {total_sess_count} active sessions are running cleanly."

@@ -46,7 +46,7 @@ export default function InstitutionEnvironmentRequestsPage() {
 
   return (
     <InstitutionShell activePage="Environment Requests" title="Environment Requests" subtitle="Request custom runtime profiles for platform review">
-      <main style={{ maxWidth: 1000, margin: '0 auto', paddingBottom: 40 }}>
+      <main style={{ maxWidth: 1200, margin: '0 auto', paddingBottom: 40 }}>
         <div role="note" style={{ display: 'flex', gap: 9, alignItems: 'flex-start', background: '#fff7e6', border: '1px solid #f3ddb0', color: '#805c18', borderRadius: 11, padding: 13, marginBottom: 18, fontSize: 12.5, lineHeight: 1.5 }}>
           <AlertTriangle size={16} style={{ flexShrink: 0 }} /><span><strong>Runtime limitation:</strong> requests can be reviewed and recorded, but this deployment has no image builder. Approved custom images are not built, selected, or run; execution uses the standard runtime.</span>
         </div>
@@ -54,7 +54,7 @@ export default function InstitutionEnvironmentRequestsPage() {
 
         <form onSubmit={submit} style={cardStyle}>
           <h2 style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 16, margin: '0 0 14px', color: '#302a41' }}><PackagePlus size={18} /> Request a profile</h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
             <label style={labelStyle}>Short name (lowercase slug)<input value={name} maxLength={40} pattern="[a-z0-9][a-z0-9-]{1,39}" onChange={e => setName(e.target.value)} placeholder="data-science" style={inputStyle} required /></label>
             <label style={labelStyle}>Display name<input value={displayName} maxLength={120} onChange={e => setDisplayName(e.target.value)} placeholder="Data Science lab" style={inputStyle} required /></label>
             <label style={{ ...labelStyle, gridColumn: '1 / -1' }}>Image reference<input value={image} maxLength={255} onChange={e => setImage(e.target.value)} placeholder="registry.example.org/team/image:tag" style={inputStyle} required /></label>
@@ -68,7 +68,29 @@ export default function InstitutionEnvironmentRequestsPage() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}><h2 style={{ fontSize: 17, margin: 0, color: '#302a41' }}>Profiles and requests</h2><button type="button" onClick={() => void load()} disabled={loading} style={buttonStyle}><RefreshCw size={14} /> Refresh</button></div>
           {loading ? <p style={{ color: '#716b80' }}>Loading…</p> : profiles.length === 0 ? <div style={{ ...cardStyle, textAlign: 'center', color: '#716b80' }}>No environment profiles or requests are available to this institution.</div> : <div style={{ display: 'grid', gap: 10 }}>
             {profiles.map(profile => <article key={profile.id} style={cardStyle}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}><strong style={{ color: '#302a41' }}>{profile.display_name}</strong><span style={{ fontSize: 11, fontWeight: 750, color: profile.build_status === 'active' ? '#216e39' : '#805c18', background: profile.build_status === 'active' ? '#e9f8ef' : '#fff4dc', padding: '4px 8px', borderRadius: 999 }}>{profile.build_status.toUpperCase()}</span></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+                <strong style={{ color: '#302a41' }}>{profile.display_name}</strong>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 11, fontWeight: 750, color: profile.build_status === 'active' ? '#216e39' : '#805c18', background: profile.build_status === 'active' ? '#e9f8ef' : '#fff4dc', padding: '4px 8px', borderRadius: 999 }}>{profile.build_status.toUpperCase()}</span>
+                  {!profile.is_platform_default && profile.build_status === 'pending' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await institutionService.cancelEnvironment(profile.id);
+                          setNotice('Pending environment request cancelled.');
+                          void load();
+                        } catch {
+                          setError('Could not cancel environment request.');
+                        }
+                      }}
+                      style={{ fontSize: 11.5, fontWeight: 700, color: '#dc2626', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '4px 10px', cursor: 'pointer' }}
+                    >
+                      Cancel Request
+                    </button>
+                  )}
+                </div>
+              </div>
               <div style={{ fontSize: 12, color: '#716b80', marginTop: 6 }}>{profile.name} · {profile.is_platform_default ? 'Platform default' : 'Institution request'} · image: {profile.docker_image}</div>
               {(profile.pip_packages?.length > 0 || profile.apt_packages?.length > 0) && <div style={{ fontSize: 12, color: '#716b80', marginTop: 6 }}>Packages: {[...(profile.pip_packages || []), ...(profile.apt_packages || [])].join(', ')}</div>}
             </article>)}
@@ -83,6 +105,6 @@ const cardStyle: React.CSSProperties = { background: 'rgba(255,255,255,.8)', bor
 const labelStyle: React.CSSProperties = { display: 'grid', gap: 7, color: '#514a60', fontWeight: 700, fontSize: 12 };
 const inputStyle: React.CSSProperties = { width: '100%', boxSizing: 'border-box', border: '1px solid #ddd8e8', borderRadius: 9, padding: '10px 11px', font: 'inherit', fontSize: 13, color: '#302a41', background: '#fff' };
 const buttonStyle: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '8px 11px', borderRadius: 9, border: '1px solid #ddd8e8', background: '#fff', color: '#433b55', cursor: 'pointer', fontWeight: 650, fontSize: 12 };
-const primaryButton: React.CSSProperties = { ...buttonStyle, background: '#5b3cc4', color: '#fff', borderColor: '#5b3cc4' };
+const primaryButton: React.CSSProperties = { ...buttonStyle, background: '#7c3aed', color: '#fff', borderColor: '#6d28d9' };
 const alertStyle: React.CSSProperties = { background: '#fff0f0', border: '1px solid #f5c4c4', color: '#a4262c', borderRadius: 10, padding: 12, marginBottom: 12, fontSize: 13 };
 const noticeStyle: React.CSSProperties = { background: '#effaf2', border: '1px solid #c8ead0', color: '#216e39', borderRadius: 10, padding: 12, marginBottom: 12, fontSize: 13 };

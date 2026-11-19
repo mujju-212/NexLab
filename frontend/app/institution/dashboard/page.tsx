@@ -13,7 +13,7 @@ import { useAuthStore } from '@/store/auth-store';
 import {
   Users, GraduationCap, BookOpen, Layers, Radio, Calendar,
   CalendarPlus, UserPlus, UsersRound, BarChart2, Settings,
-  ShieldCheck, CheckCircle2, Clock, ArrowRight, ChevronRight,
+  ShieldCheck, CheckCircle2, Clock, AlertCircle, ArrowRight, ChevronRight,
   Rocket, Database, Sparkles
 } from 'lucide-react';
 import styles from './page.module.css';
@@ -32,9 +32,10 @@ export default function InstitutionDashboardPage() {
   const { user } = useAuthStore();
   // Cached by react-query: revisiting the dashboard (or any mutation that
   // doesn't invalidate it) renders from cache instantly instead of refetching.
-  const { data, isPending: loading } = useQuery({
+  const { data, isPending: loading, isError, refetch } = useQuery({
     queryKey: ['institution', 'dashboard'],
     queryFn: () => institutionService.getDashboard(),
+    enabled: !user?.must_change_password,
   });
 
   const greeting = useMemo(() => {
@@ -137,12 +138,13 @@ export default function InstitutionDashboardPage() {
 
   // Helper to format session time range
   const formatSessionTime = (isoString?: string, durationMins = 90, instructorName?: string | null) => {
-    if (!isoString) return `10:00 AM - 11:30 AM | ${instructorName || 'Faculty'}`;
+    const instructor = instructorName || 'Faculty';
+    if (!isoString) return `Time TBD | ${instructor}`;
     const start = new Date(isoString);
-    if (isNaN(start.getTime())) return `10:00 AM - 11:30 AM | ${instructorName || 'Faculty'}`;
+    if (isNaN(start.getTime())) return `Time TBD | ${instructor}`;
     const end = new Date(start.getTime() + durationMins * 60000);
     const timeFmt = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-    return `${timeFmt.format(start)} - ${timeFmt.format(end)} | ${instructorName || 'Faculty'}`;
+    return `${timeFmt.format(start)} - ${timeFmt.format(end)} | ${instructor}`;
   };
 
   return (
@@ -155,7 +157,10 @@ export default function InstitutionDashboardPage() {
               <p className={styles.heroGreeting}>
                 {greeting}, Admin! 👋
               </p>
-              <h1 className={styles.heroTitle}>
+              <h1
+                className={`${styles.heroTitle} ${institutionTitle.length > 28 ? styles.heroTitleLong : ''}`}
+                title={institutionTitle}
+              >
                 {institutionTitle}
               </h1>
               <p className={styles.heroTagline}>
@@ -166,7 +171,7 @@ export default function InstitutionDashboardPage() {
             <div className={styles.heroBuildingWrap}>
               <Image
                 src="/institution_building_vector.png"
-                alt="Greenwood Institute Campus"
+                alt={`${institutionTitle} campus illustration`}
                 className={styles.heroBuildingImg}
                 width={331}
                 height={155}
@@ -192,6 +197,43 @@ export default function InstitutionDashboardPage() {
             </p>
           </div>
         </div>
+
+        {isError && (
+          <div
+            role="alert"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              padding: '12px 16px',
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--danger-pale)',
+              border: '1px solid var(--danger)',
+              color: 'var(--text-1)',
+              fontSize: 13,
+              fontWeight: 500,
+            }}
+          >
+            <span>Could not load institution dashboard metrics. Check your connection and try again.</span>
+            <button
+              type="button"
+              onClick={() => refetch()}
+              style={{
+                padding: '6px 14px',
+                borderRadius: 'var(--radius-sm)',
+                border: '1px solid var(--danger)',
+                background: 'var(--surface-elevated)',
+                color: 'var(--danger)',
+                fontWeight: 600,
+                cursor: 'pointer',
+                flexShrink: 0,
+              }}
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
         {/* ── 5 KPI STAT CARDS ROW ── */}
         <div className={styles.statsRow}>
@@ -251,10 +293,28 @@ export default function InstitutionDashboardPage() {
               {(data?.system_status || []).map(item => (
                 <div key={item.name} className={styles.systemStatusRow}>
                   <div className={styles.systemStatusLeft}>
-                    <CheckCircle2 size={16} className={styles.statusCheckIcon} />
+                    {item.status?.toLowerCase().includes('operational') || item.status?.toLowerCase().includes('healthy') ? (
+                      <CheckCircle2 size={16} className={styles.statusCheckIcon} />
+                    ) : item.status?.toLowerCase().includes('disabled') || item.status?.toLowerCase().includes('not configured') ? (
+                      <Clock size={16} style={{ color: '#94a3b8', flexShrink: 0 }} />
+                    ) : (
+                      <AlertCircle size={16} style={{ color: '#d97706', flexShrink: 0 }} />
+                    )}
                     <span>{item.name}</span>
                   </div>
-                  <span className={styles.systemStatusTag}>{item.status}</span>
+                  <span
+                      className={styles.systemStatusTag}
+                      style={{
+                        color:
+                          item.status?.toLowerCase().includes('operational') || item.status?.toLowerCase().includes('healthy')
+                            ? '#047857'
+                            : item.status?.toLowerCase().includes('disabled') || item.status?.toLowerCase().includes('not configured')
+                              ? '#64748b'
+                              : '#b45309',
+                      }}
+                    >
+                      {item.status}
+                    </span>
                 </div>
               ))}
             </div>
@@ -353,7 +413,11 @@ export default function InstitutionDashboardPage() {
             </div>
 
             <div className={styles.upcomingSessionsList}>
-              {(data?.upcoming_sessions || []).slice(0, 4).map(sess => {
+              {(data?.upcoming_sessions || []).length === 0 ? (
+                <div style={{ padding: '20px 12px', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+                  No upcoming sessions scheduled yet.
+                </div>
+              ) : (data?.upcoming_sessions || []).slice(0, 4).map(sess => {
                 const dateInfo = formatSessionDate(sess.scheduled_at);
                 const timeStr = formatSessionTime(sess.scheduled_at, sess.duration_minutes, sess.instructor_name);
 
@@ -387,7 +451,7 @@ export default function InstitutionDashboardPage() {
                 <Rocket size={20} />
               </div>
               <div>
-                <h4 className={styles.planTitle}>{data?.plan ? `${data.plan} Plan` : 'Your Plan'}</h4>
+                <h4 className={styles.planTitle}>{data?.plan ? `${data.plan.charAt(0).toUpperCase()}${data.plan.slice(1)} Plan` : 'Your Plan'}</h4>
                 <p className={styles.planSubtitle}>
                   Manage your institution, track growth, and unlock more possibilities with NexLab.
                 </p>

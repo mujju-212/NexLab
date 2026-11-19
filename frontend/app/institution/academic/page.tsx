@@ -100,7 +100,7 @@ function AcademicPageContent() {
       setDepartments(struct.departments || []);
       setInstructors(struct.instructors || []);
       setAllAssignments(struct.assignments || []);
-      setTotalStudentsCount(struct.stats?.total_students || 0);
+      setTotalStudentsCount((struct.stats as any)?.total_enrolled_students ?? 0);
     } catch {
       showToast('Failed to load academic data. Please check connection.', 'error');
     } finally {
@@ -1016,7 +1016,7 @@ function AcademicPageContent() {
                               {yr.is_active ? 'Active' : 'Completed'}
                             </span>
                             <span className={styles.accordionMeta}>
-                              {yrBatches.length} batches &bull; {yrSections.reduce((acc, s) => acc + (s.students_count || 0), 0)} students
+                              {yrBatches.length} {yrBatches.length === 1 ? 'batch' : 'batches'} &bull; {yrSections.reduce((acc, s) => acc + (s.students_count || 0), 0)} students
                             </span>
 
                             <div className={styles.accordionActions} onClick={e => e.stopPropagation()}>
@@ -1662,7 +1662,11 @@ function AcademicPageContent() {
               </table>
 
               <div className={styles.tableFooter}>
-                <span>Showing 1-8 of {sections.length} sections</span>
+                <span>
+                  {sections.length === 0
+                    ? 'Showing 0 of 0 sections'
+                    : `Showing ${(sectionPage - 1) * 8 + 1}-${Math.min(sectionPage * 8, sections.length)} of ${sections.length} ${sections.length === 1 ? 'section' : 'sections'}`}
+                </span>
                 <div className={styles.pagination}>
                   <button
                     className={styles.pageBtn}
@@ -1961,7 +1965,11 @@ function AcademicPageContent() {
               </table>
 
               <div className={styles.tableFooter}>
-                <span>Showing 1-8 of {subjects.length} subjects</span>
+                <span>
+                  {subjects.length === 0
+                    ? 'Showing 0 of 0 subjects'
+                    : `Showing ${(subjectPage - 1) * 8 + 1}-${Math.min(subjectPage * 8, subjects.length)} of ${subjects.length} ${subjects.length === 1 ? 'subject' : 'subjects'}`}
+                </span>
                 <div className={styles.pagination}>
                   <button
                     className={styles.pageBtn}
@@ -2730,6 +2738,34 @@ function AcademicPageContent() {
                           <td>{Object.keys(enrolledStudentsMap).length}</td>
                           <td>
                             <div style={{ display: 'flex', gap: 6 }}>
+                              <select
+                                aria-label={`Reassign instructor for ${assign.subject_name}`}
+                                value={assign.instructor_id || ''}
+                                onChange={async (e) => {
+                                  const nextInstId = e.target.value;
+                                  if (!nextInstId || nextInstId === assign.instructor_id) return;
+                                  try {
+                                    await institutionService.updateSectionSubject(assign.id, { instructor_id: nextInstId });
+                                    showToast('Instructor assignment updated.');
+                                    loadAll(true);
+                                  } catch {
+                                    showToast('Failed to update instructor assignment.', 'error');
+                                  }
+                                }}
+                                style={{
+                                  fontSize: 11.5,
+                                  padding: '4px 8px',
+                                  borderRadius: 8,
+                                  border: '1px solid #e2e8f0',
+                                  background: '#fff',
+                                  color: '#334155',
+                                  maxWidth: 140,
+                                }}
+                              >
+                                {instructors.map((inst: any) => (
+                                  <option key={inst.id} value={inst.id}>{inst.full_name}</option>
+                                ))}
+                              </select>
                               <button
                                 className={styles.btnIcon}
                                 title="Remove Assignment"

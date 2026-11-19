@@ -484,7 +484,7 @@ function SessionsPageContent() {
   const [historySubject, setHistorySubject] = useState<string>('all');
   const [historyInstructor, setHistoryInstructor] = useState<string>('all');
   const [historySearch, setHistorySearch] = useState<string>('');
-  const [historyDateRange, setHistoryDateRange] = useState<string>('1 Sep 2026 – 30 Sep 2026');
+  const [historyDateRange, setHistoryDateRange] = useState<string>('Last 30 Days');
 
   // Popover menus
   const [openHistoryDeptMenu, setOpenHistoryDeptMenu] = useState(false);
@@ -1330,9 +1330,14 @@ function SessionsPageContent() {
       if (historySubject !== 'all') params.subject_id = historySubject;
       if (historyInstructor !== 'all') params.instructor_id = historyInstructor;
       if (historySearch) params.search = historySearch;
+      if (historyDateRange && historyDateRange !== 'all') {
+        const days = historyDateRange === '7d' ? 7 : historyDateRange === '90d' ? 90 : 30;
+        const fromDt = new Date(Date.now() - days * 86400000);
+        params.date_from = fromDt.toISOString().slice(0, 10);
+      }
 
       const data = await cachedFetch(
-        ['history', pageToLoad, perPageToLoad,
+        ['history', pageToLoad, perPageToLoad, historyDateRange,
          params.department_id ?? '', params.batch_id ?? '', params.section_id ?? '',
          params.subject_id ?? '', params.instructor_id ?? '', params.search ?? ''],
         () => institutionService.getSessionHistory(params),
@@ -2195,7 +2200,7 @@ function SessionsPageContent() {
                 </div>
                 <div className={liveStyles.kpiContent}>
                   <span className={liveStyles.kpiValue}>
-                    {liveSummary?.active_instructors_count ?? ((new Set(liveSessions.map(s => s.instructor_id).filter(Boolean)).size) || 3)}
+                    {liveSummary?.active_instructors_count ?? new Set(liveSessions.map(s => s.instructor_id).filter(Boolean)).size}
                   </span>
                   <div className={liveStyles.kpiLabelRow}>
                     <span className={liveStyles.kpiLabel}>Instructors Active</span>
@@ -4595,9 +4600,13 @@ function SessionsPageContent() {
                   <CheckCircle size={22} />
                 </div>
                 <div>
-                  <div className={liveStyles.plannerKpiValue}>{plannerStats.on_track_pct}%</div>
+                  <div className={liveStyles.plannerKpiValue}>
+                    {plannerStats.total_plans === 0 ? '—' : `${plannerStats.on_track_pct ?? 100}%`}
+                  </div>
                   <div className={liveStyles.plannerKpiLabel}>On Track</div>
-                  <div className={liveStyles.plannerKpiSub}>No conflicts</div>
+                  <div className={liveStyles.plannerKpiSub}>
+                    {plannerStats.total_plans === 0 ? 'No plans yet' : 'No conflicts'}
+                  </div>
                 </div>
               </div>
             </div>
@@ -4610,7 +4619,7 @@ function SessionsPageContent() {
                 onClick={() => setOpenPlannerFilter(openPlannerFilter === 'year' ? null : 'year')}
               >
                 <Calendar size={14} color="#7c3aed" />
-                <span>{academicYears.find(y => y.id === plannerYear)?.year_label || 'All academic years'}</span>
+                <span>{academicYears.find(y => y.id === plannerYear)?.year_label || 'All Academic Years'}</span>
                 <ChevronDown size={13} color="#64748b" style={{ transform: openPlannerFilter === 'year' ? 'rotate(180deg)' : 'none', transition: 'transform 0.18s ease' }} />
 
                 {openPlannerFilter === 'year' && (
@@ -5562,11 +5571,13 @@ function SessionsPageContent() {
                     <CheckCircle size={32} color="#16a34a" />
                   </div>
                   <h3 style={{ fontSize: 18, fontWeight: 800, color: '#0f172a', margin: '0 0 6px' }}>
-                    100% On Track — No Timetable Conflicts
+                    {plannerStats.total_plans === 0 ? 'No Recurring Plans Scheduled Yet' : 'No Timetable Conflicts Detected'}
                   </h3>
                   <p style={{ fontSize: 13, color: '#64748b', maxWidth: 500, margin: '0 auto 20px' }}>
                     {planConflicts?.message ||
-                      'All 84 generated lab sessions are running cleanly across 6 sections and 5 instructors without overlapping slots.'}
+                      (plannerStats.total_plans === 0
+                        ? 'Create a recurring lab plan to automatically check room, section, and instructor schedules for conflicts.'
+                        : 'All active recurring lab sessions are scheduled without overlapping slots.')}
                   </p>
                   <button className={liveStyles.btnCreatePlan} onClick={() => setPlannerSubTab('recurring')}>
                     Back to Recurring Plans
@@ -5813,8 +5824,8 @@ function SessionsPageContent() {
                 <div className={liveStyles.historyKpiContent}>
                   <div className={liveStyles.historyKpiVal}>{historyStats.completed}</div>
                   <div className={liveStyles.historyKpiLbl}>Completed</div>
-                  <div className={liveStyles.historyKpiSubtext} style={{ color: '#16a34a' }}>
-                    ↑ {historyStats.success_rate}% success rate
+                  <div className={liveStyles.historyKpiSubtext} style={{ color: historyStats.total_sessions === 0 ? '#64748b' : '#16a34a' }}>
+                    {historyStats.total_sessions === 0 ? 'No sessions yet' : `↑ ${historyStats.success_rate}% success rate`}
                   </div>
                 </div>
               </div>
@@ -5855,10 +5866,10 @@ function SessionsPageContent() {
                 <div className={liveStyles.historyChartCardHeader}>
                   <div>
                     <h3 className={liveStyles.historyChartTitle}>Session Attendance</h3>
-                    <p className={liveStyles.historyChartSubtitle}>Average attendance rate per month</p>
+                    <p className={liveStyles.historyChartSubtitle}>Attendance rate over selected period</p>
                   </div>
                   <div className={liveStyles.historyChartRightStat}>
-                    <div className={liveStyles.historyChartBigStat}>{historyStats.avg_attendance}%</div>
+                    <div className={liveStyles.historyChartBigStat}>{historyStats.avg_attendance != null ? `${historyStats.avg_attendance}%` : '—'}</div>
                     <div className={liveStyles.historyChartStatLabel}>Avg. Attendance</div>
                   </div>
                 </div>
@@ -6395,22 +6406,27 @@ function SessionsPageContent() {
                       <ChevronLeft size={13} />
                     </button>
 
-                    {[1, 2, 3, 4, 5].map(p => (
+                    {Array.from({ length: Math.min(5, Math.max(1, historyPages || 1)) }, (_, idx) => idx + 1).map(p => (
                       <button
                         key={p}
                         className={`${liveStyles.historyPageBtn} ${historyPage === p ? liveStyles.historyPageBtnActive : ''}`}
+                        disabled={historyTotal === 0}
                         onClick={() => loadHistory(p, historyPerPage)}
                       >
                         {p}
                       </button>
                     ))}
-                    <span style={{ fontSize: 11, color: '#94a3b8', padding: '0 2px' }}>...</span>
-                    <button
-                      className={`${liveStyles.historyPageBtn} ${historyPage === historyPages ? liveStyles.historyPageBtnActive : ''}`}
-                      onClick={() => loadHistory(historyPages, historyPerPage)}
-                    >
-                      {historyPages}
-                    </button>
+                    {historyPages > 5 && (
+                      <>
+                        <span style={{ fontSize: 11, color: '#94a3b8', padding: '0 2px' }}>...</span>
+                        <button
+                          className={`${liveStyles.historyPageBtn} ${historyPage === historyPages ? liveStyles.historyPageBtnActive : ''}`}
+                          onClick={() => loadHistory(historyPages, historyPerPage)}
+                        >
+                          {historyPages}
+                        </button>
+                      </>
+                    )}
 
                     <button
                       className={liveStyles.historyPageBtn}
@@ -7296,6 +7312,13 @@ function HistoryAttendanceChart({ trend, avg }: {
   const linePath = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
   const areaPath = pts.length > 1 ? `${linePath} L ${pts[pts.length - 1].x.toFixed(1)} ${BOT} L ${pts[0].x.toFixed(1)} ${BOT} Z` : '';
   const hp = hovered != null ? pts[hovered] : null;
+  if (!trend || trend.length === 0) {
+    return (
+      <div className={liveStyles.historySvgLineWrap} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: 12.5, minHeight: 120 }}>
+        No attendance records yet for completed sessions.
+      </div>
+    );
+  }
 
   return (
     <div className={liveStyles.historySvgLineWrap} style={{ position: 'relative' }}>
@@ -7315,7 +7338,7 @@ function HistoryAttendanceChart({ trend, avg }: {
           { y: 108, label: '0%' },
         ].map(grid => (
           <g key={grid.label}>
-            <text x="0" y={grid.y + 3} fill="#94a3b8" fontSize="9" fontWeight="600">
+            <text x="0" y={grid.y + 3} fill="#94a3b8" fontSize="11" fontWeight="600">
               {grid.label}
             </text>
             <line x1="38" y1={grid.y} x2={W - PAD_R} y2={grid.y} stroke="#f1f5f9" strokeWidth="1" strokeDasharray="3 3" />
@@ -7334,7 +7357,7 @@ function HistoryAttendanceChart({ trend, avg }: {
             style={{ cursor: 'pointer' }}
           >
             <circle cx={pt.x} cy={pt.y} r={hovered === i ? 6 : 4.5} fill="#ffffff" stroke="#7c3aed" strokeWidth="2.5" />
-            <text x={pt.x} y="122" textAnchor="middle" fill={hovered === i ? '#6d28d9' : '#94a3b8'} fontSize="9.5" fontWeight="600">
+            <text x={pt.x} y="122" textAnchor="middle" fill={hovered === i ? '#6d28d9' : '#94a3b8'} fontSize="11" fontWeight="600">
               {pt.label}
             </text>
             <title>{`${pt.label}: ${pt.rate}% attendance`}</title>

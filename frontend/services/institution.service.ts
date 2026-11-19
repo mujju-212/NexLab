@@ -2900,6 +2900,42 @@ export const institutionService = {
     return (resp.data as any).section_subjects ?? [];
   },
 
+  async cancelEnvironment(envId: string): Promise<{ message: string }> {
+    const { data } = await apiClient.delete(`/institution/environments/${envId}`);
+    return data;
+  },
+
+  async getSettings(): Promise<{
+    name: string;
+    code: string;
+    institution_type: string;
+    email_domain: string | null;
+    logo_url: string | null;
+    address: string | null;
+    contact_email: string | null;
+    billing_email: string | null;
+    phone: string;
+    website: string;
+    plan: string;
+  }> {
+    const { data } = await apiClient.get('/institution/settings');
+    return data;
+  },
+
+  async updateSettings(dto: Partial<{
+    institution_type: string;
+    email_domain: string;
+    logo_url: string;
+    address: string;
+    contact_email: string;
+    billing_email: string;
+    phone: string;
+    website: string;
+  }>): Promise<{ message: string; changed: string[]; institution: any }> {
+    const { data } = await apiClient.patch('/institution/settings', dto);
+    return data;
+  },
+
   async updateSectionSubject(ssId: string, dto: { instructor_id: string }): Promise<SectionSubjectDetail> {
     const { data } = await apiClient.patch<{ section_subject: SectionSubjectDetail }>(`/institution/section-subjects/${ssId}`, dto);
     return data.section_subject;

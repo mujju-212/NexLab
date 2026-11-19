@@ -131,27 +131,31 @@ def get_announcements_stats():
     now = datetime.utcnow()
     month_start = datetime(now.year, now.month, 1)
 
-    sent_announcements = Announcement.query.filter_by(institution_id=iid, status='sent').all()
-    total_sent = len(sent_announcements)
+    from sqlalchemy import case
+    agg = db.session.query(
+        func.count(case((Announcement.status == 'sent', 1))).label('total_sent'),
+        func.count(case(((Announcement.status == 'sent') & (Announcement.sent_at >= month_start), 1))).label('new_this_month'),
+        func.coalesce(func.sum(case((Announcement.status == 'sent', Announcement.reach_count), else_=0)), 0).label('total_reach'),
+        func.coalesce(func.sum(case((Announcement.status == 'sent', Announcement.views_count), else_=0)), 0).label('total_views'),
+        func.coalesce(func.sum(case((Announcement.status == 'sent', Announcement.likes_count), else_=0)), 0).label('total_likes'),
+        func.count(case((Announcement.status == 'scheduled', 1))).label('scheduled_count'),
+        func.count(case((Announcement.status == 'draft', 1))).label('drafts_count'),
+    ).filter(Announcement.institution_id == iid).first()
 
-    new_this_month = sum(
-        1 for a in sent_announcements if a.sent_at and a.sent_at >= month_start
-    )
+    total_sent = int(agg.total_sent or 0) if agg else 0
+    new_this_month = int(agg.new_this_month or 0) if agg else 0
+    total_reach = int(agg.total_reach or 0) if agg else 0
+    total_views = int(agg.total_views or 0) if agg else 0
+    total_likes = int(agg.total_likes or 0) if agg else 0
+    scheduled_count = int(agg.scheduled_count or 0) if agg else 0
+    drafts_count = int(agg.drafts_count or 0) if agg else 0
 
-    total_reach = sum(a.reach_count for a in sent_announcements)
-    total_views = sum(a.views_count for a in sent_announcements)
-    total_likes = sum(a.likes_count for a in sent_announcements)
-
-    # Calculate delivery rate & open rate
     open_rate_pct = round((total_views / total_reach * 100), 1) if total_reach > 0 else 0
-    # Delivery receipts are not stored per channel; don't fabricate a percentage.
     delivery_rate_pct = None
-
-    scheduled_count = Announcement.query.filter_by(institution_id=iid, status='scheduled').count()
-    drafts_count = Announcement.query.filter_by(institution_id=iid, status='draft').count()
 
     return jsonify({
         'total_announcements': total_sent,
+        'total_all': total_sent + scheduled_count + drafts_count,
         'new_this_month': new_this_month,
         'students_reached': total_reach,
         'delivery_rate_pct': delivery_rate_pct,
@@ -199,9 +203,9 @@ def list_announcements():
             )
         )
 
-    # Order: scheduled first by send_at asc, sent by sent_at desc, drafts by updated_at desc
+    # Order: newest first, capped at 100 rows for snappy page loads
     query = query.order_by(Announcement.created_at.desc())
-    items = query.all()
+    items = query.limit(100).all()
 
     # Preload scope labels
     depts = {d.id: d.name for d in Department.query.filter_by(institution_id=iid).all()}
