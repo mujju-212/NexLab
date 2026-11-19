@@ -400,8 +400,9 @@
   border-radius: 14px;
   padding: 18px 16px;
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
-  gap: 14px;
+  gap: 10px;
   background: #ffffff;
   cursor: pointer;
   transition: all 0.18s ease;
@@ -1152,4 +1153,19 @@
   .tabItem, .channelBtn, .searchSubmitBtn, .contactSupportBtn, .rateBtn, .cancelBtn, .saveModalBtn, .chatSendBtn { min-height: 44px; }
   .textInput, .searchInput { min-height: 44px; }
   .modalCloseBtn { width: 44px; height: 44px; }
+}
+
+/* Prevent hero illustration from overlapping Search button */
+.searchHeroContent {
+  position: relative;
+  z-index: 2;
+  max-width: calc(100% - 210px);
+}
+@media (max-width: 1200px) {
+  .searchHeroContent {
+    max-width: 100%;
+  }
+  .searchIllustrationBox {
+    display: none !important;
+  }
 }

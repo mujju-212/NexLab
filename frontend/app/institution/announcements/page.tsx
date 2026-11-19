@@ -451,7 +451,7 @@ export default function AnnouncementsPage() {
                 <span className={styles.statValue}>{stats.students_reached.toLocaleString()}</span>
               </div>
               <p className={styles.statLabel}>Recipient deliveries</p>
-              <div><span className={styles.statBadge}>Across sent announcements · delivery receipts not tracked</span></div>
+              <div><span className={`${styles.statBadge} ${styles.badgeNeutral}`} title="Across sent announcements — individual delivery receipts are not tracked">No read receipts</span></div>
             </div>
           </div>
 
@@ -912,12 +912,12 @@ export default function AnnouncementsPage() {
                     </div>
                   )}
 
-                  <h4 className={styles.mockTitle}>
-                    {title.trim() || 'Lab Cancelled Tomorrow'}
+                  <h4 className={styles.mockTitle} style={!title.trim() ? { color: '#94a3b8', fontStyle: 'italic' } : undefined}>
+                    {title.trim() || 'Your announcement title will appear here'}
                   </h4>
 
-                  <p className={styles.mockBody}>
-                    {message.trim() || "Tomorrow's Data Structures lab (Section A) has been cancelled due to maintenance. The revised schedule will be shared soon. Apologies for the inconvenience."}
+                  <p className={styles.mockBody} style={!message.trim() ? { color: '#94a3b8', fontStyle: 'italic' } : undefined}>
+                    {message.trim() || 'Start typing a message above to preview how recipients will see this announcement.'}
                   </p>
 
                   {attachment && (
@@ -991,8 +991,16 @@ export default function AnnouncementsPage() {
                 <FileText size={18} color="#7c3aed" />
               </div>
               <div>
-                <h3 className={styles.cardHeaderTitle}>Recent Announcements</h3>
-                <p className={styles.cardHeaderSubtitle}>View and manage previously sent announcements.</p>
+                <h3 className={styles.cardHeaderTitle}>
+                  {activeTab === 'drafts' ? 'Draft Announcements' : activeTab === 'scheduled' ? 'Scheduled Announcements' : 'Recent Announcements'}
+                </h3>
+                <p className={styles.cardHeaderSubtitle}>
+                  {activeTab === 'drafts'
+                    ? 'Review, publish, or delete saved draft announcements.'
+                    : activeTab === 'scheduled'
+                      ? 'Upcoming announcements queued for delivery.'
+                      : 'View and manage previously sent announcements.'}
+                </p>
               </div>
             </div>
 
@@ -1111,6 +1119,27 @@ export default function AnnouncementsPage() {
                         </td>
 
                         <td>
+                          {ann.status === 'draft' && (
+                            <button
+                              type="button"
+                              className={styles.actionIconBtn}
+                              onClick={async () => {
+                                try {
+                                  await institutionService.updateAnnouncement(ann.id, { status: 'sent' });
+                                  showToast(`Published "${ann.title}" to recipients.`);
+                                  queryClient.invalidateQueries({ queryKey: ['institution', 'announcements'] });
+                                  loadStats();
+                                  loadAnnouncements();
+                                } catch {
+                                  showToast('Failed to publish draft.');
+                                }
+                              }}
+                              title="Publish Draft Now"
+                              style={{ color: '#7c3aed', fontWeight: 700, fontSize: 11, padding: '4px 8px', width: 'auto' }}
+                            >
+                              Publish
+                            </button>
+                          )}
                           <button
                             type="button"
                             className={styles.actionIconBtn}

@@ -137,7 +137,7 @@ export default function UserDetailPage() {
   };
 
   const initials = user?.full_name?.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() ?? '??';
-  const avatarBg = user?.role === 'student' ? '#9333ea' : '#10b981';
+  const avatarBg = user?.role === 'student' ? '#9333ea' : user?.role === 'institution_admin' ? '#ea580c' : '#10b981';
 
   if (loading) return (
     <InstitutionShell activePage="Users" title="Loading…">
@@ -150,7 +150,7 @@ export default function UserDetailPage() {
   return (
     <InstitutionShell activePage="Users"
       title={user.full_name}
-      subtitle={user.role === 'student' ? 'Student Profile' : 'Instructor Profile'}>
+      subtitle={user.role === 'student' ? 'Student Profile' : user.role === 'institution_admin' ? 'Institution Admin Profile' : 'Instructor Profile'}>
 
       {toast && <div style={{ position:'fixed', bottom:24, right:24, zIndex:300, background:'#201b2e', color:'#fff', padding:'12px 20px', borderRadius:12, fontSize:14, fontWeight:600 }}>{toast}</div>}
 
@@ -172,8 +172,8 @@ export default function UserDetailPage() {
               </div>
               <div style={{ textAlign:'center' }}>
                 <p style={{ margin:0, fontSize:18, fontWeight:700, color:'#201b2e', fontFamily:'Space Grotesk,sans-serif' }}>{user.full_name}</p>
-                <span className={`${styles.badgeRole} ${user.role==='student'?styles.badgeStudent:styles.badgeInstructor}`} style={{ marginTop:4, display:'inline-block' }}>
-                  {user.role}
+                <span className={`${styles.badgeRole} ${user.role==='student'?styles.badgeStudent:styles.badgeInstructor}`} style={{ marginTop:4, display:'inline-block', ...(user.role==='institution_admin' ? { background:'#fff7ed', color:'#ea580c' } : {}) }}>
+                  {user.role === 'institution_admin' ? 'Institution Admin' : user.role === 'student' ? 'Student' : 'Instructor'}
                 </span>
               </div>
             </div>
@@ -187,7 +187,7 @@ export default function UserDetailPage() {
                 <div key={label} style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', background:'rgba(245,243,255,0.5)', borderRadius:10 }}>
                   <Icon size={14} style={{ color:'#9333ea', flexShrink:0 }} />
                   <div>
-                    <p style={{ margin:0, fontSize:10.5, fontWeight:700, color:'#9891a6', textTransform:'uppercase', letterSpacing:'0.05em' }}>{label}</p>
+                    <p style={{ margin:0, fontSize:11, fontWeight:700, color:'#9891a6', textTransform:'uppercase', letterSpacing:'0.05em' }}>{label}</p>
                     <p style={{ margin:'2px 0 0', fontSize:13.5, fontWeight:600, color:'#201b2e' }}>{value}</p>
                   </div>
                 </div>
@@ -196,7 +196,7 @@ export default function UserDetailPage() {
               <div style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', background: user.is_active?'rgba(240,253,244,0.8)':'rgba(248,250,252,0.8)', borderRadius:10 }}>
                 <CheckCircle size={14} style={{ color: user.is_active?'#22c55e':'#9891a6', flexShrink:0 }} />
                 <div style={{ flex:1 }}>
-                  <p style={{ margin:0, fontSize:10.5, fontWeight:700, color:'#9891a6', textTransform:'uppercase', letterSpacing:'0.05em' }}>Status</p>
+                  <p style={{ margin:0, fontSize:11, fontWeight:700, color:'#9891a6', textTransform:'uppercase', letterSpacing:'0.05em' }}>Status</p>
                   <p style={{ margin:'2px 0 0', fontSize:13.5, fontWeight:600, color: user.is_active?'#16a34a':'#9891a6' }}>{user.is_active?'Active':'Inactive'}</p>
                 </div>
               </div>
@@ -206,6 +206,15 @@ export default function UserDetailPage() {
           {/* Actions */}
           <div style={{ background:'rgba(255,255,255,0.78)', borderRadius:16, border:'1px solid rgba(255,255,255,0.9)', padding:18, boxShadow:'0 2px 8px rgba(0,0,0,0.04)', display:'flex', flexDirection:'column', gap:10 }}>
             <p style={{ margin:'0 0 6px', fontSize:12, fontWeight:700, color:'#9891a6', textTransform:'uppercase', letterSpacing:'0.05em' }}>Actions</p>
+            {user.role === 'student' && (
+              <button
+                className={styles.btnPrimary}
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={() => router.push(`/institution/students/${user.id}`)}
+              >
+                View 360° Student Analytics
+              </button>
+            )}
             <button
               className={styles.btnSecondary}
               onClick={handleOpenResetModal}
@@ -224,6 +233,34 @@ export default function UserDetailPage() {
 
         {/* ── Right column ── */}
         <div style={{ display:'flex', flexDirection:'column', gap:16 }}>
+
+          {/* Institution Admin Overview (fills right column cleanly) */}
+          {user.role === 'institution_admin' && (
+            <div style={{ background:'rgba(255,255,255,0.84)', borderRadius:18, border:'1px solid #ede9fe', padding:24, boxShadow:'0 2px 12px rgba(0,0,0,0.04)' }}>
+              <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:16 }}>
+                <div style={{ width:34, height:34, borderRadius:10, background:'#fff7ed', display:'flex', alignItems:'center', justifyContent:'center', color:'#ea580c' }}>
+                  <CheckCircle size={17} strokeWidth={1.8} />
+                </div>
+                <div>
+                  <p style={{ margin:0, fontFamily:'Space Grotesk,sans-serif', fontSize:15, fontWeight:700, color:'#201b2e' }}>Administrative Access &amp; Scope</p>
+                  <p style={{ margin:'2px 0 0', fontSize:12, color:'#64748b' }}>Full tenant management privileges across this institution portal</p>
+                </div>
+              </div>
+              <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(200px, 1fr))', gap:12 }}>
+                {[
+                  { title: 'User & Role Governance', desc: 'Create, activate, reset passwords, and manage students & instructors.' },
+                  { title: 'Academic & Lab Operations', desc: 'Manage academic years, batches, live sessions, and environment requests.' },
+                  { title: 'Analytics & AI Quotas', desc: 'Access institution-wide insights, early warning alerts, and AI usage controls.' },
+                  { title: 'Billing & Security', desc: 'Configure organization settings, compliance policies, and subscription plan.' },
+                ].map(item => (
+                  <div key={item.title} style={{ padding:'12px 14px', borderRadius:12, background:'#faf8ff', border:'1px solid #f1ebff' }}>
+                    <p style={{ margin:0, fontSize:13, fontWeight:700, color:'#1e1b4b' }}>{item.title}</p>
+                    <p style={{ margin:'4px 0 0', fontSize:12, color:'#64748b', lineHeight:1.45 }}>{item.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Academic Enrollment (Students) */}
           {user.role === 'student' && (

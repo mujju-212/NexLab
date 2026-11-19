@@ -43,8 +43,6 @@ export default function SecurityCompliancePage() {
   return (
     <InstitutionShell
       activePage="Security & Compliance"
-      title="Security & Compliance"
-      subtitle="Keep your institution secure, compliant, and in control."
     >
       {toast && (
         <div className={styles.toast}>
@@ -112,7 +110,7 @@ export default function SecurityCompliancePage() {
                   </div>
                 </div>
                 <div className={styles.kpiValue}>{securityData.kpis.security_alerts.value}</div>
-                <div className={`${styles.kpiBadge} ${styles.kpiBadgeDanger}`}>
+                <div className={Number(securityData.kpis.security_alerts.value) > 0 ? `${styles.kpiBadge} ${styles.kpiBadgeDanger}` : styles.kpiBadgeSubtitle}>
                   {securityData.kpis.security_alerts.sub}
                 </div>
               </div>
@@ -146,8 +144,12 @@ export default function SecurityCompliancePage() {
                 </div>
 
                 <div className={styles.chartContainer}>
-                  {securityData.trend && (
+                  {securityData.trend && securityData.trend.some(d => (d.successful_logins || 0) + (d.failed_logins || 0) + (d.policy_violations || 0) > 0) ? (
                     <SecurityEventsChart data={securityData.trend} />
+                  ) : (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', minHeight: 160, color: '#94a3b8', fontSize: 13 }}>
+                      No security events recorded in the last 30 days.
+                    </div>
                   )}
                 </div>
               </div>
@@ -162,7 +164,11 @@ export default function SecurityCompliancePage() {
                 </div>
 
                 <div className={styles.securityWorldMapBox}>
-                  {securityData.locations.map((loc, i) => (
+                  {securityData.locations.length === 0 ? (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 160, color: '#94a3b8', fontSize: 13, textAlign: 'center', padding: '0 12px' }}>
+                      No login location data recorded in the last 30 days.
+                    </div>
+                  ) : securityData.locations.map((loc, i) => (
                     <div key={i} className={styles.deptItem}>
                       <div className={styles.locationBarItem}>
                         <span style={{ fontWeight: 600 }}>{loc.country}</span>
@@ -253,7 +259,13 @@ export default function SecurityCompliancePage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {securityData.recent_events.map((ev, i) => (
+                      {securityData.recent_events.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} style={{ textAlign: 'center', padding: '32px 16px', color: '#64748b' }}>
+                            No security incidents or policy violations recorded in this period.
+                          </td>
+                        </tr>
+                      ) : securityData.recent_events.map((ev, i) => (
                         <tr key={ev.id}>
                           <td>{i + 1}</td>
                           <td style={{ fontWeight: 600 }}>{ev.title}</td>

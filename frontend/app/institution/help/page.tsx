@@ -115,7 +115,7 @@ export default function HelpFaqPage() {
   const [popularSearches, setPopularSearches] = useState<string[]>(POPULAR_SEARCH_TAGS);
   const [supportInfo, setSupportInfo] = useState<SupportInfo>({
     live_chat: { available: true, status: 'online' },
-    email: 'support@nexlab.in',
+    email: 'support@nexlab.io',
     support_hours: 'Mon - Sat 9:00 AM - 6:00 PM (IST)',
     avg_response_time: '< 2 hours',
   });
@@ -472,7 +472,7 @@ export default function HelpFaqPage() {
                   <input
                     type="text"
                     className={styles.searchInput}
-                    placeholder='Search for help (e.g. "add students", "billing", "API")'
+                    placeholder="Search help articles (e.g. students, billing)" 
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                   />

@@ -903,3 +903,8 @@
   .actionItem { min-height: 56px; }
   .modalCloseBtn { width: 44px; height: 44px; }
 }
+
+.fieldInput::placeholder, .passwordInput::placeholder {
+  color: #94a3b8;
+  opacity: 1;
+}

@@ -90,8 +90,31 @@ export default function InstitutionNotificationsPage() {
                   <RefreshCw size={13} className={refreshing ? 'animate-spin' : undefined} /> Refresh
                 </button>
                 {unread > 0 && (
-                  <button type="button" className={styles.sendTestBtn} onClick={() => void markAllRead()}>
+                  <button
+                    type="button"
+                    className={styles.resetBtn}
+                    style={{ background: '#7c3aed', color: '#fff', borderColor: '#7c3aed', whiteSpace: 'nowrap' }}
+                    onClick={() => void markAllRead()}
+                  >
                     <CheckCheck size={13} /> Mark all read
+                  </button>
+                )}
+                {rows.some(r => r.is_read) && (
+                  <button
+                    type="button"
+                    className={styles.resetBtn}
+                    style={{ whiteSpace: 'nowrap' }}
+                    onClick={async () => {
+                      try {
+                        await notificationService.clearRead();
+                        setRows(prev => prev.filter(r => !r.is_read));
+                        toast.success('Cleared read notifications.');
+                      } catch {
+                        toast.error('Could not clear read notifications.');
+                      }
+                    }}
+                  >
+                    Clear read
                   </button>
                 )}
               </div>
@@ -161,7 +184,7 @@ export default function InstitutionNotificationsPage() {
                   <div className={styles.channelTopRow}>
                     <span className={styles.channelIconBox}><Mail size={15} /></span>
                     <span className={styles.channelTitle}>Email / SMS / Push</span>
-                    <span className={styles.channelDesc} style={{ fontWeight: 800 }}>NOT CONNECTED</span>
+                    <span className={styles.channelDesc} style={{ fontWeight: 800, whiteSpace: 'nowrap', flexShrink: 0 }}>NOT CONNECTED</span>
                   </div>
                   <p className={styles.channelDesc}><CircleAlert size={13} style={{ verticalAlign: -2, marginRight: 4 }} />External delivery is not connected, so it is not presented as a working setting.</p>
                 </div>

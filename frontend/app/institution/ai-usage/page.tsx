@@ -400,7 +400,7 @@ export default function AIUsagePage() {
   const formatNum = (n: number) => n?.toLocaleString() ?? '0';
 
   return (
-    <InstitutionShell activePage="AI & Usage" title="AI & Usage" subtitle="Control, monitor, and optimize AI features across your institution.">
+    <InstitutionShell activePage="AI & Usage">
       {/* Floating Toast Notification */}
       <div className={styles.container}>
         {/* ══ TOP HEADER ══ */}
@@ -1045,7 +1045,7 @@ export default function AIUsagePage() {
                 </div>
 
                 <div className={styles.activityList}>
-                  {overview.recent_activity.map((act, i) => (
+                  {overview.recent_activity.length === 0 ? (<p style={{ margin: "12px 0", fontSize: 13, color: "#64748b", textAlign: "center" }}>No recent AI activity recorded yet.</p>) : overview.recent_activity.map((act, i) => (
                     <div key={i} className={styles.activityItem}>
                       <div
                         className={styles.activityIcon}
@@ -1083,8 +1083,8 @@ export default function AIUsagePage() {
                   </div>
                 </div>
                 <div className={styles.kpiValue}>{usersData.kpis.total_users}</div>
-                <div className={`${styles.kpiBadge} ${styles.kpiBadgeUp}`}>
-                  <TrendingUp size={12} /> +12% <span className={styles.kpiBadgeSubtitle}>vs. last 30 days</span>
+                <div className={styles.kpiBadgeSubtitle} style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+                  Registered accounts
                 </div>
               </div>
 
@@ -1096,8 +1096,8 @@ export default function AIUsagePage() {
                   </div>
                 </div>
                 <div className={styles.kpiValue}>{usersData.kpis.active_users}</div>
-                <div className={`${styles.kpiBadge} ${styles.kpiBadgeUp}`}>
-                  <TrendingUp size={12} /> +18% <span className={styles.kpiBadgeSubtitle}>active this month</span>
+                <div className={styles.kpiBadgeSubtitle} style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+                  Used AI tools
                 </div>
               </div>
 
@@ -1109,8 +1109,8 @@ export default function AIUsagePage() {
                   </div>
                 </div>
                 <div className={styles.kpiValue}>{usersData.kpis.total_api_calls}</div>
-                <div className={`${styles.kpiBadge} ${styles.kpiBadgeUp}`}>
-                  <TrendingUp size={12} /> +25%
+                <div className={styles.kpiBadgeSubtitle} style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+                  Recorded requests
                 </div>
               </div>
 
@@ -1122,8 +1122,8 @@ export default function AIUsagePage() {
                   </div>
                 </div>
                 <div className={styles.kpiValue}>{usersData.kpis.total_tokens_used}</div>
-                <div className={`${styles.kpiBadge} ${styles.kpiBadgeUp}`}>
-                  <TrendingUp size={12} /> +28%
+                <div className={styles.kpiBadgeSubtitle} style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+                  Cumulative usage
                 </div>
               </div>
 
@@ -1135,8 +1135,8 @@ export default function AIUsagePage() {
                   </div>
                 </div>
                 <div className={styles.kpiValue}>{usersData.kpis.estimated_cost}</div>
-                <div className={`${styles.kpiBadge} ${styles.kpiBadgeWarn}`}>
-                  <TrendingUp size={12} /> +12%
+                <div className={styles.kpiBadgeSubtitle} style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+                  Based on token logs
                 </div>
               </div>
             </div>
@@ -1179,12 +1179,12 @@ export default function AIUsagePage() {
                 <div className={styles.donutWrapper}>
                   <div className={styles.donutSvgBox}>
                     <DonutChart
-                      data={[
-                        { feature: 'Students', count: 64, percent: 64, color: '#7c3aed' },
-                        { feature: 'Instructors', count: 24, percent: 24, color: '#3b82f6' },
-                        { feature: 'TAs', count: 8, percent: 8, color: '#10b981' },
-                        { feature: 'Admins', count: 4, percent: 4, color: '#f59e0b' }
-                      ]}
+                      data={((usersData as any).role_breakdown || []).map((r: any) => ({
+                        feature: r.role,
+                        count: r.calls,
+                        percent: r.percent,
+                        color: r.color,
+                      }))}
                     />
                     <div className={styles.donutCenterText}>
                       <div className={styles.donutCenterValue}>{usersData.kpis.total_api_calls}</div>
@@ -1193,34 +1193,19 @@ export default function AIUsagePage() {
                   </div>
 
                   <div className={styles.donutLegend}>
-                    <div className={styles.donutLegendItem}>
-                      <div className={styles.donutLegendLeft}>
-                        <span className={styles.legendDot} style={{ background: '#7c3aed' }} />
-                        <span>Students</span>
+                    {((usersData as any).role_breakdown || []).length === 0 ? (
+                      <div style={{ fontSize: 12.5, color: '#64748b', textAlign: 'center', padding: '10px 0' }}>
+                        No AI calls recorded yet.
                       </div>
-                      <span className={styles.donutLegendPct}>64%</span>
-                    </div>
-                    <div className={styles.donutLegendItem}>
-                      <div className={styles.donutLegendLeft}>
-                        <span className={styles.legendDot} style={{ background: '#3b82f6' }} />
-                        <span>Instructors</span>
+                    ) : ((usersData as any).role_breakdown || []).map((r: any, idx: number) => (
+                      <div key={idx} className={styles.donutLegendItem}>
+                        <div className={styles.donutLegendLeft}>
+                          <span className={styles.legendDot} style={{ background: r.color }} />
+                          <span>{r.role}</span>
+                        </div>
+                        <span className={styles.donutLegendPct}>{r.percent}%</span>
                       </div>
-                      <span className={styles.donutLegendPct}>24%</span>
-                    </div>
-                    <div className={styles.donutLegendItem}>
-                      <div className={styles.donutLegendLeft}>
-                        <span className={styles.legendDot} style={{ background: '#10b981' }} />
-                        <span>TAs</span>
-                      </div>
-                      <span className={styles.donutLegendPct}>8%</span>
-                    </div>
-                    <div className={styles.donutLegendItem}>
-                      <div className={styles.donutLegendLeft}>
-                        <span className={styles.legendDot} style={{ background: '#f59e0b' }} />
-                        <span>Admins</span>
-                      </div>
-                      <span className={styles.donutLegendPct}>4%</span>
-                    </div>
+                    ))}
                   </div>
                 </div>
               </div>
@@ -1621,7 +1606,7 @@ export default function AIUsagePage() {
                       <div key={i} className={styles.donutLegendItem}>
                         <div className={styles.donutLegendLeft}>
                           <span className={styles.legendDot} style={{ background: d.color }} />
-                          <span style={{ textTransform: 'capitalize' }}>{d.role}s</span>
+                          <span style={{ textTransform: 'capitalize' }}>{d.role}</span>
                         </div>
                         <span className={styles.donutLegendPct}>{d.percent}% ({d.amount})</span>
                       </div>
@@ -3179,7 +3164,9 @@ function TrendLineChart({
   const height = 210;
   const padding = { top: 20, right: 20, bottom: 30, left: 40 };
 
-  const maxVal = Math.max(...data.map(d => Math.max(d.calls, d.unique_users)), 1000);
+  const rawMax = Math.max(...data.map(d => Math.max(d.calls, d.unique_users)), 0);
+  const yStep = Math.max(1, Math.ceil(rawMax / 4));
+  const maxVal = Math.max(4, yStep * 4);
   const chartW = width - padding.left - padding.right;
   const chartH = height - padding.top - padding.bottom;
 
@@ -3241,7 +3228,7 @@ function TrendLineChart({
                 x={padding.left - 8}
                 y={y + 4}
                 fill="#94a3b8"
-                fontSize="10"
+                fontSize="12"
                 textAnchor="end"
               >
                 {Math.round(frac * maxVal)}
@@ -3330,18 +3317,33 @@ function TrendLineChart({
 
 // ── SVG Donut Chart Component ────────────────────────────────────────────────
 function DonutChart({ data }: { data: { feature: string; count?: number; percent: number; color: string }[] }) {
-  if (!data || data.length === 0) return null;
-
   const size = 150;
   const strokeWidth = 20;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
+  const nonZero = (data || []).filter((d) => Number(d.percent) > 0);
+
+  if (nonZero.length === 0) {
+    return (
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="transparent"
+          stroke="#e2e8f0"
+          strokeWidth={strokeWidth}
+        />
+      </svg>
+    );
+  }
 
   let accumulatedPercent = 0;
 
   return (
     <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ transform: 'rotate(-90deg)' }}>
-      {data.map((item, idx) => {
+      <circle cx={size / 2} cy={size / 2} r={radius} fill="transparent" stroke="#f1f5f9" strokeWidth={strokeWidth} />
+      {nonZero.map((item, idx) => {
         const strokeDasharray = `${(item.percent / 100) * circumference} ${circumference}`;
         const strokeDashoffset = -((accumulatedPercent / 100) * circumference);
         accumulatedPercent += item.percent;
@@ -3357,7 +3359,7 @@ function DonutChart({ data }: { data: { feature: string; count?: number; percent
             strokeWidth={strokeWidth}
             strokeDasharray={strokeDasharray}
             strokeDashoffset={strokeDashoffset}
-            strokeLinecap="round"
+            strokeLinecap="butt"
             style={{ transition: 'stroke-dasharray 0.5s ease' }}
           />
         );
@@ -3404,7 +3406,7 @@ function QuotaTimelineChart({ data }: { data: { label: string; used_tokens: numb
         return (
           <g key={idx}>
             <line x1={padding.left} y1={y} x2={width - padding.right} y2={y} stroke="#f1f5f9" strokeDasharray="4 4" />
-            <text x={padding.left - 6} y={y + 4} fill="#94a3b8" fontSize="10" textAnchor="end">
+            <text x={padding.left - 6} y={y + 4} fill="#94a3b8" fontSize="12" textAnchor="end">
               {Math.round((frac * maxVal) / 1000)}K
             </text>
           </g>
@@ -3412,6 +3414,16 @@ function QuotaTimelineChart({ data }: { data: { label: string; used_tokens: numb
       })}
       <path d={makePath(pointsAlloc)} fill="none" stroke="#3b82f6" strokeWidth="2" strokeDasharray="4 4" />
       <path d={makePath(pointsUsed)} fill="none" stroke="#7c3aed" strokeWidth="2.5" />
+      {data.length > 0 && [0, Math.floor((data.length - 1) / 2), data.length - 1]
+        .filter((v, i, arr) => arr.indexOf(v) === i)
+        .map((idx) => {
+          const x = padding.left + (idx / Math.max(data.length - 1, 1)) * chartW;
+          return (
+            <text key={idx} x={x} y={height - 6} fill="#94a3b8" fontSize="11" textAnchor={idx === 0 ? 'start' : idx === data.length - 1 ? 'end' : 'middle'}>
+              {data[idx].label}
+            </text>
+          );
+        })}
     </svg>
   );
 }

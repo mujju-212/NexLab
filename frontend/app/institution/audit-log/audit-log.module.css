@@ -1095,8 +1095,8 @@
 
 /* ── Mobile (≤640px): app-style single-column layout ─────────────────────── */
 @media (max-width: 640px) {
-  .kpiGrid { grid-template-columns: repeat(2, 1fr) !important; gap: 10px; }
-  .analyticsGrid { grid-template-columns: repeat(2, 1fr) !important; }
+  .kpiGrid { grid-template-columns: 1fr !important; gap: 10px; }
+  .analyticsGrid { grid-template-columns: 1fr !important; }
   .filterRow { flex-wrap: wrap !important; gap: 8px !important; }
   .filterRow > * { flex: 1 1 45%; min-width: 0; }
   .contentSplit { grid-template-columns: 1fr !important; }
@@ -1108,4 +1108,14 @@
 @media (max-width: 768px) {
   .applyBtn, .clearBtn, .exportBtn, .dateRangeBtn, .moreBtn, .pageBtn { min-height: 44px; }
   .searchInput, .filterSelect { min-height: 44px; }
+}
+
+/* Prevent desktop table clipping next to right rail at 1440px */
+@media (max-width: 1560px) {
+  .contentSplit {
+    grid-template-columns: 1fr !important;
+  }
+}
+.tableCard {
+  min-width: 0;
 }

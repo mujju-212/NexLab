@@ -16,7 +16,7 @@
 /* ── Top Header & Hero Banner ────────────────────────────────────────── */
 .breadcrumbRow {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 8px;
   font-size: 13px;
   color: #8a829e;
@@ -120,7 +120,7 @@
   display: grid;
   grid-template-columns: repeat(4, 1fr) auto;
   gap: 16px;
-  align-items: center;
+  align-items: stretch;
 }
 
 @media (max-width: 1200px) {
@@ -197,6 +197,12 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  white-space: nowrap;
+}
+
+.badgeNeutral {
+  background: #f3f4f6;
+  color: #4b5563;
 }
 
 .badgeSuccess {
@@ -868,7 +874,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 999px;

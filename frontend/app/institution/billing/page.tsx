@@ -67,8 +67,9 @@ export default function BillingPage() {
     currency: '₹',
     billing_cycle: 'monthly',
     next_billing_date: '',
-    auto_renewal: true,
+    auto_renewal: false,
   });
+  const [planHistory, setPlanHistory] = useState<Array<{ id: string; date: string; action: string; details: string; status: string }>>([]);
 
   const [usage, setUsage] = useState<PlanUsageBreakdown>({
     resets_on: '',
@@ -146,6 +147,7 @@ export default function BillingPage() {
       if (data.payment_methods) setPaymentMethods(data.payment_methods);
       if (data.recent_invoices) setRecentInvoices(data.recent_invoices);
       if (data.plans_catalog) setPlansCatalog(data.plans_catalog);
+      if ((data as any).plan_history) setPlanHistory((data as any).plan_history);
     } catch (err: any) {
       console.error('Failed to load billing overview:', err);
       showToast('Could not load billing information. Please try again.');
@@ -367,7 +369,7 @@ export default function BillingPage() {
                 <Crown size={20} />
               </div>
               <div className={styles.upgradeBannerText}>
-                <div className={styles.upgradeBannerTitle}>You&apos;re on NexLab Pro!</div>
+                <div className={styles.upgradeBannerTitle}>You&apos;re on NexLab {plan?.name || 'Active'}!</div>
                 <div className={styles.upgradeBannerDesc}>
                   Unlock more power for your institution with advanced features.
                 </div>
@@ -434,7 +436,7 @@ export default function BillingPage() {
                       <span className={styles.planPricePeriod}> / month</span>
                     </div>
                     <div className={styles.planBillingDate}>
-                      Next billing date: {plan.next_billing_date}
+                      Next billing date: {plan.next_billing_date || (plan.price === 0 ? 'No renewal (Free Tier)' : 'Not scheduled')}
                     </div>
                   </div>
                 </div>
@@ -475,7 +477,7 @@ export default function BillingPage() {
                 <div className={styles.usageHeader}>
                   <div className={styles.usageTitleGroup}>
                     <h3 className={styles.usageTitle}>Plan Usage</h3>
-                    <p className={styles.usageResetSub}>Resets on {usage.resets_on}</p>
+                    <p className={styles.usageResetSub}>Resets on {usage.resets_on || '1st of next month'}</p>
                   </div>
                   <button
                     type="button"
@@ -618,11 +620,11 @@ export default function BillingPage() {
                     <ul className={styles.planFeaturesList}>
                       <li className={styles.planFeatureItem}>
                         <Check size={15} className={styles.planFeatureCheck} />
-                        <span>Up to 100 students</span>
+                        <span>Up to 150 students</span>
                       </li>
                       <li className={styles.planFeatureItem}>
                         <Check size={15} className={styles.planFeatureCheck} />
-                        <span>Up to 10 instructors</span>
+                        <span>Up to 15 instructors</span>
                       </li>
                       <li className={styles.planFeatureItem}>
                         <Check size={15} className={styles.planFeatureCheck} />
@@ -881,7 +883,7 @@ export default function BillingPage() {
                   <Phone size={16} className={styles.infoIconBox} />
                   <div className={styles.infoContent}>
                     <span className={styles.infoLabel}>Phone Number</span>
-                    <span className={styles.infoValue}>{billingInfo.phone}</span>
+                    <span className={styles.infoValue}>{billingInfo.phone || 'Not provided'}</span>
                   </div>
                 </div>
 
@@ -889,7 +891,7 @@ export default function BillingPage() {
                   <MapPin size={16} className={styles.infoIconBox} />
                   <div className={styles.infoContent}>
                     <span className={styles.infoLabel}>Address</span>
-                    <span className={styles.infoValue}>{billingInfo.address}</span>
+                    <span className={styles.infoValue}>{billingInfo.address || 'Not provided'}</span>
                   </div>
                 </div>
               </div>
@@ -927,17 +929,9 @@ export default function BillingPage() {
                   </div>
                 ))
               ) : (
-                <div className={styles.cardTile}>
-                  <div className={styles.cardTileLeft}>
-                    <span className={styles.cardBrandBadge}>VISA</span>
-                    <div className={styles.cardDetails}>
-                      <div className={styles.cardMask}>•••• 4242</div>
-                      <div className={styles.cardExpiry}>Expires 04/2028</div>
-                    </div>
-                  </div>
-                  <div className={styles.cardTileRight}>
-                    <span className={styles.defaultPill}>Default</span>
-                  </div>
+                <div style={{ padding: '16px 14px', borderRadius: 12, border: '1px dashed #cbd5e1', background: '#f8fafc', textAlign: 'center', marginBottom: 12 }}>
+                  <p style={{ margin: '0 0 4px', fontSize: 13, fontWeight: 700, color: '#334155' }}>No payment method saved</p>
+                  <p style={{ margin: 0, fontSize: 12, color: '#64748b' }}>{(plan?.price ?? 0) > 0 ? 'Add a payment method to manage automatic renewals and invoices.' : 'Add a card when you are ready to upgrade to a paid plan.'}</p>
                 </div>
               )}
 
@@ -948,7 +942,7 @@ export default function BillingPage() {
                   <div className={styles.autoRenewalText}>
                     <div className={styles.autoRenewalTitle}>Auto-Renewal</div>
                     <div className={styles.autoRenewalDesc}>
-                      Your subscription will automatically renew on {plan.next_billing_date}. You&apos;ll be charged {plan.currency}{plan.price.toLocaleString()}.
+                      {plan?.next_billing_date ? `Your subscription will automatically renew on ${plan.next_billing_date}.` : 'Your current plan has no upcoming renewal charge.'} You&apos;ll be charged {plan.currency}{plan.price.toLocaleString()}.
                     </div>
                   </div>
                 </div>

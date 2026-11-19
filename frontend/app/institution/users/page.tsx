@@ -288,7 +288,8 @@ export default function UsersPage() {
       if (selectedUser?.id === u.id) {
         setSelectedUser(prev => prev ? { ...prev, is_active: res.is_active, status: updatedStatus } : null);
       }
-      // stats (active counts) changed — refetch quietly in background
+      // stats (active counts) changed — invalidate list + record queries so Active Accounts KPI refreshes
+      queryClient.invalidateQueries({ queryKey: ['institution', 'users'] });
       queryClient.invalidateQueries({ queryKey: ['institution', 'users', 'record', u.id] });
       showToast(`${u.full_name} is now ${res.is_active ? 'Active' : 'Deactivated'}.`);
     } catch {
@@ -1033,11 +1034,14 @@ export default function UsersPage() {
                             <div className={styles.userCardMeta}>
                               {u.role === 'student' ? (
                                 <span className={styles.roleBadgeStudent}>Student</span>
+                              ) : u.role === 'institution_admin' ? (
+                                <span className={styles.roleBadgeAdmin}>Admin</span>
                               ) : (
                                 <span className={styles.roleBadgeInstructor}>Instructor</span>
                               )}
                               <span className={statusStr === 'active' ? styles.statusBadgeActive : styles.statusBadgeInactive}>
-                                {statusStr}
+                                <span className={styles.statusDot} />
+                                {statusStr.charAt(0).toUpperCase() + statusStr.slice(1)}
                               </span>
                             </div>
                           </div>
@@ -1372,27 +1376,27 @@ export default function UsersPage() {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, marginBottom: 20 }}>
                 <div style={{ background: '#faf5ff', border: '1px solid #ede9fe', borderRadius: 12, padding: '12px 10px', textAlign: 'center' }}>
                   <p style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#7c3aed', fontFamily: 'Space Grotesk, sans-serif' }}>
-                    {userRecord?.metrics?.sessions_attended ?? 12}
+                    {userRecord?.metrics?.sessions_attended ?? 0}
                   </p>
-                  <p style={{ margin: '2px 0 0', fontSize: 10.5, fontWeight: 700, color: '#64748b' }}>Sessions</p>
+                  <p style={{ margin: '2px 0 0', fontSize: 11, fontWeight: 700, color: '#64748b' }}>Sessions</p>
                 </div>
                 <div style={{ background: '#eff6ff', border: '1px solid #dbeafe', borderRadius: 12, padding: '12px 10px', textAlign: 'center' }}>
                   <p style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#2563eb', fontFamily: 'Space Grotesk, sans-serif' }}>
-                    {userRecord?.metrics?.experiments_count ?? 4}
+                    {userRecord?.metrics?.experiments_count ?? 0}
                   </p>
-                  <p style={{ margin: '2px 0 0', fontSize: 10.5, fontWeight: 700, color: '#64748b' }}>Experiments</p>
+                  <p style={{ margin: '2px 0 0', fontSize: 11, fontWeight: 700, color: '#64748b' }}>Experiments</p>
                 </div>
                 <div style={{ background: '#ecfdf5', border: '1px solid #d1fae5', borderRadius: 12, padding: '12px 10px', textAlign: 'center' }}>
                   <p style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#059669', fontFamily: 'Space Grotesk, sans-serif' }}>
-                    {userRecord?.metrics?.current_grade ?? 'A'}
+                    {userRecord?.metrics?.current_grade ?? '—'}
                   </p>
-                  <p style={{ margin: '2px 0 0', fontSize: 10.5, fontWeight: 700, color: '#64748b' }}>Grade</p>
+                  <p style={{ margin: '2px 0 0', fontSize: 11, fontWeight: 700, color: '#64748b' }}>Grade</p>
                 </div>
                 <div style={{ background: '#faf5ff', border: '1px solid #ede9fe', borderRadius: 12, padding: '12px 10px', textAlign: 'center' }}>
                   <p style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#7c3aed', fontFamily: 'Space Grotesk, sans-serif' }}>
-                    {userRecord?.metrics?.attendance_rate ?? 98}%
+                    {userRecord?.metrics?.attendance_rate != null ? `${userRecord.metrics.attendance_rate}%` : '—'}
                   </p>
-                  <p style={{ margin: '2px 0 0', fontSize: 10.5, fontWeight: 700, color: '#64748b' }}>Attendance</p>
+                  <p style={{ margin: '2px 0 0', fontSize: 11, fontWeight: 700, color: '#64748b' }}>Attendance</p>
                 </div>
               </div>
 
@@ -1465,7 +1469,7 @@ export default function UsersPage() {
               </div>
 
               {addMode === 'single' ? (
-                <form onSubmit={handleCreateUser}>
+                <form onSubmit={handleCreateUser} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
                   <div className={styles.modalBody}>
                     <div className={styles.formField}>
                       <label className={styles.formLabel}>Full Name *</label>
@@ -1564,7 +1568,7 @@ export default function UsersPage() {
 
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                       <div className={styles.formField}>
-                        <label className={styles.formLabel}>Roll No. / Staff ID</label>
+                        <label className={styles.formLabel}>{form.role === 'instructor' ? 'Staff ID' : 'Roll No.'}</label>
                         <input
                           className={styles.formInput}
                           placeholder="e.g. NDU2024012"
@@ -1998,7 +2002,62 @@ export default function UsersPage() {
         )}
 
         {/* ── MODAL: Delete Confirmation ────────────────────────────────────── */}
-        {deleteConfirmUser && (
+        {roleChangeUser && (
+        <div className={styles.modalOverlay} onClick={() => !saving && setRoleChangeUser(null)}>
+          <div className={styles.modalCard} style={{ maxWidth: 420 }} onClick={e => e.stopPropagation()}>
+            <div className={styles.modalHeader}>
+              <h3 className={styles.modalTitle}>Change User Role</h3>
+              <button type="button" className={styles.modalClose} onClick={() => setRoleChangeUser(null)}>
+                <X size={18} />
+              </button>
+            </div>
+            <div style={{ padding: '16px 22px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <p style={{ margin: 0, fontSize: 13.5, color: '#475569' }}>
+                Update role for <strong>{roleChangeUser.full_name}</strong> ({roleChangeUser.email}).
+              </p>
+              <div className={styles.formField}>
+                <label className={styles.formLabel}>New Role</label>
+                <select
+                  className={styles.formInput}
+                  value={newRole}
+                  onChange={e => setNewRole(e.target.value as 'student' | 'instructor' | 'institution_admin')}
+                >
+                  <option value="student">Student</option>
+                  <option value="instructor">Instructor</option>
+                  <option value="institution_admin">Institution Admin</option>
+                </select>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
+                <button type="button" className={styles.btnSecondary} onClick={() => setRoleChangeUser(null)} disabled={saving}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnPrimary}
+                  disabled={saving || newRole === roleChangeUser.role}
+                  onClick={async () => {
+                    setSaving(true);
+                    try {
+                      await institutionService.changeUserRole(roleChangeUser.id, newRole);
+                      queryClient.invalidateQueries({ queryKey: ['institution', 'users'] });
+                      showToast(`Updated ${roleChangeUser.full_name} to ${newRole === 'institution_admin' ? 'Institution Admin' : newRole}.`);
+                      setRoleChangeUser(null);
+                    } catch (err: any) {
+                      showToast(err?.response?.data?.error || 'Could not update role.');
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                >
+                  {saving ? 'Saving…' : 'Save Role'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteConfirmUser && (
           <div className={styles.modalOverlay} onClick={() => setDeleteConfirmUser(null)}>
             <div className={styles.modal} onClick={e => e.stopPropagation()}>
               <div className={styles.modalHeader}>

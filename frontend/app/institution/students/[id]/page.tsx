@@ -121,15 +121,15 @@ export default function Student360Page() {
                   </h2>
                   <span
                     style={{
-                      background: band.bg,
-                      color: band.color,
+                      background: kpis.total_assigned === 0 && kpis.completed_count === 0 ? '#f1f5f9' : band.bg,
+                      color: kpis.total_assigned === 0 && kpis.completed_count === 0 ? '#64748b' : band.color,
                       fontSize: '0.725rem',
                       fontWeight: 700,
                       padding: '2px 8px',
                       borderRadius: 9999,
                     }}
                   >
-                    {band.label}
+                    {kpis.total_assigned === 0 && kpis.completed_count === 0 ? 'Insufficient Data' : band.label}
                   </span>
                 </div>
                 <div style={{ fontSize: '0.8125rem', color: '#6b7280', marginTop: 4 }}>
@@ -161,10 +161,10 @@ export default function Student360Page() {
                   lineHeight: 1,
                 }}
               >
-                <span style={{ fontSize: '1.05rem', fontWeight: 800, color: band.color }}>
-                  {Math.round(risk.risk_score)}
+                <span style={{ fontSize: '1.05rem', fontWeight: 800, color: kpis.total_assigned === 0 && kpis.completed_count === 0 ? '#64748b' : band.color }}>
+                  {kpis.total_assigned === 0 && kpis.completed_count === 0 ? '—' : Math.round(risk.risk_score)}
                 </span>
-                <span style={{ fontSize: '0.6rem', color: '#6b7280', fontWeight: 600 }}>RISK</span>
+                <span style={{ fontSize: '0.6875rem', color: '#6b7280', fontWeight: 600 }}>RISK</span>
               </div>
             </div>
           </div>
@@ -181,15 +181,15 @@ export default function Student360Page() {
           />
           <KpiCard
             label="Campus Rank"
-            value={`#${kpis.institution_rank}`}
-            note={`Out of ${kpis.total_institution_students} students`}
+            value={kpis.total_assigned === 0 && kpis.completed_count === 0 ? 'Unranked' : `#${kpis.institution_rank}`}
+            note={kpis.total_assigned === 0 && kpis.completed_count === 0 ? 'Needs lab activity to rank' : `Out of ${kpis.total_institution_students} students`}
             icon={<Award size={18} />}
             accentColor="#06b6d4"
           />
           <KpiCard
             label="Platform Rank"
-            value={`#${kpis.platform_rank}`}
-            note={`Across ${kpis.total_platform_students} peer learners`}
+            value={kpis.total_assigned === 0 && kpis.completed_count === 0 ? 'Unranked' : `#${kpis.platform_rank}`}
+            note={kpis.total_assigned === 0 && kpis.completed_count === 0 ? 'Needs lab activity to rank' : `Across ${kpis.total_platform_students} peer learners`}
             icon={<Globe size={18} />}
             accentColor="#3b82f6"
           />

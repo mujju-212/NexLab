@@ -603,7 +603,7 @@ export default function ProfilePage() {
                       value={editForm.phone}
                       disabled={!isEditing}
                       onChange={e => setEditForm({ ...editForm, phone: e.target.value })}
-                      placeholder="+91 98765 43210"
+                      placeholder="Enter phone number"
                     />
                   </div>
                 </div>
@@ -880,11 +880,11 @@ export default function ProfilePage() {
                     <span>Plan</span>
                   </div>
                   <div className={styles.summaryRight}>
-                    <span>{profileData?.institution?.plan_display || 'NexLab Pro'}</span>
+                    <span>{profileData?.institution?.plan_display || '—'}</span>
                     <button
                       type="button"
                       className={styles.managePlanBtn}
-                      onClick={() => router.push('/institution/settings?tab=plan')}
+                      onClick={() => router.push('/institution/billing')}
                     >
                       Manage
                     </button>
