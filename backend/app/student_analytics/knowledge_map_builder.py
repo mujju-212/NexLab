@@ -308,7 +308,7 @@ def build_knowledge_map_dashboard_payload(
             weight = float(exp.weightage or 0) if exp else 0
             if scale <= 0 or weight <= 0:
                 continue
-            percent = max(0.0, min(100.0, float(grade.final_grade) / scale * 100.0))
+            percent = max(0.0, min(100.0, float(grade.final_grade)))
             weighted_sum += percent * weight
             weight_sum += weight
         avg_grade = round(weighted_sum / weight_sum, 1) if weight_sum else None

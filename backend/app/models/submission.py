@@ -55,6 +55,7 @@ class CodeAttempt(db.Model):
 
     test_cases_passed   = db.Column(db.Integer, default=0)
     test_cases_total    = db.Column(db.Integer, default=0)
+    weighted_score      = db.Column(db.Float, nullable=True)
     execution_time_ms   = db.Column(db.Integer)
     memory_used_kb      = db.Column(db.Integer)
 
@@ -83,6 +84,7 @@ class CodeAttempt(db.Model):
             'compile_output': self.compile_output,
             'test_cases_passed': self.test_cases_passed,
             'test_cases_total': self.test_cases_total,
+            'weighted_score': self.weighted_score,
             'execution_time_ms': self.execution_time_ms,
             'loc': self.loc,
             'cyclomatic_complexity': self.cyclomatic_complexity,

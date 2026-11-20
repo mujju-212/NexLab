@@ -247,7 +247,7 @@ def student_subjects_analytics():
             w = float(e.weightage or 0.0)
             scale = float(e.grade_scale or 0.0)
             normalized_grade = (
-                max(0.0, min(100.0, (raw_final_grade / scale) * 100.0))
+                max(0.0, min(100.0, float(raw_final_grade)))
                 if raw_final_grade is not None and scale > 0 else None
             )
             if normalized_grade is not None and w > 0:

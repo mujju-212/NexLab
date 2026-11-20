@@ -397,7 +397,7 @@ def _compute_experiment_rank(
     for grade in grades:
         grade_map.setdefault(
             grade.student_id,
-            max(0.0, min(100.0, float(grade.final_grade) / scale * 100.0)),
+            max(0.0, min(100.0, float(grade.final_grade))),
         )
     cohort_size = len(student_ids)
 

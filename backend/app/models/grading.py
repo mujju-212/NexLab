@@ -114,7 +114,7 @@ class Grade(db.Model):
             return self.final_grade
 
         final = earned / weight_used
-        self.final_grade = max(0, round(final - (self.hint_deduction or 0), 2))
+        self.final_grade = max(0.0, min(100.0, round(final - (self.hint_deduction or 0), 2)))
         return self.final_grade
 
     def assessed_weight(self, rubric):
@@ -212,3 +212,13 @@ class VivaAnswer(db.Model):
     score           = db.Column(db.Float)
     ai_feedback     = db.Column(db.Text)
     submitted_at    = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+def grade_to_percent(grade):
+    """Canonical 0-100 percentage for a Grade record (never divides by grade_scale)."""
+    if grade is None or grade.final_grade is None:
+        return None
+    try:
+        return max(0.0, min(100.0, float(grade.final_grade)))
+    except (TypeError, ValueError):
+        return None

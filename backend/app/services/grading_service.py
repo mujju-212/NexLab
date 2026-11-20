@@ -15,6 +15,42 @@ from app.models.grading import Grade, HintLog
 from app.models.submission import CodeAttempt
 
 
+def _attempt_weighted_pct(attempt) -> float | None:
+    """Return canonical 0-100 weighted test-case percentage for a CodeAttempt."""
+    if getattr(attempt, 'weighted_score', None) is not None:
+        return max(0.0, min(100.0, float(attempt.weighted_score)))
+    # Reconstruct weighted score from TestCaseResult + TestCase.points_weight if present
+    try:
+        from app.models.conductor import TestCaseResult
+        from app.models.experiment import TestCase
+        rows = (
+            db.session.query(TestCaseResult.passed, TestCase.points_weight)
+            .join(TestCase, TestCase.id == TestCaseResult.test_case_id)
+            .filter(TestCaseResult.attempt_id == attempt.id)
+            .all()
+        )
+        if rows:
+            total_w = 0.0
+            earned_w = 0.0
+            for passed, raw_w in rows:
+                try:
+                    w = float(raw_w) if raw_w is not None else 1.0
+                except (TypeError, ValueError):
+                    w = 1.0
+                if w <= 0:
+                    w = 1.0
+                total_w += w
+                if passed:
+                    earned_w += w
+            if total_w > 0:
+                return round((earned_w / total_w) * 100.0, 2)
+    except Exception:
+        pass
+    if attempt.test_cases_total and attempt.test_cases_total > 0:
+        return round((attempt.test_cases_passed / attempt.test_cases_total) * 100.0, 2)
+    return None
+
+
 def sync_student_experiment_grade(
     student_id: str,
     experiment_id: str,
@@ -24,6 +60,7 @@ def sync_student_experiment_grade(
     graded_by: str = None,
     component_scores: dict = None,
     assessed: dict = None,
+    force: bool = False,
 ) -> Grade:
     """Synchronize, calculate, and persist a student's Grade for an experiment.
 
@@ -47,6 +84,10 @@ def sync_student_experiment_grade(
         experiment_id=experiment_id,
     ).first()
 
+    # Release / override boundary: never silently overwrite locked grades unless force=True.
+    if grade and grade.is_locked and not force:
+        return grade
+
     is_new_grade = False
     if not grade:
         grade = Grade(
@@ -59,19 +100,22 @@ def sync_student_experiment_grade(
     elif session_id and not grade.session_id:
         grade.session_id = session_id
 
-    # 1. Auto Grade and Code Quality from final CodeAttempt
+    # 1. Auto Grade and Code Quality from final CodeAttempt (respecting TestCase.points_weight)
     attempts = CodeAttempt.query.filter_by(
         student_id=student_id,
         experiment_id=experiment_id,
         is_final_submission=True,
-    ).order_by(CodeAttempt.test_cases_passed.desc(), CodeAttempt.submitted_at.desc()).all()
+    ).all()
 
     if attempts:
-        best_attempt = attempts[0]
-        if best_attempt.test_cases_total and best_attempt.test_cases_total > 0:
-            grade.auto_grade = round(
-                (best_attempt.test_cases_passed / best_attempt.test_cases_total) * 100.0, 1
-            )
+        scored_attempts = [
+            (_attempt_weighted_pct(a), a.submitted_at or datetime.min, a)
+            for a in attempts
+        ]
+        scored_attempts.sort(key=lambda item: (item[0] if item[0] is not None else -1.0, item[1]), reverse=True)
+        best_pct, _, best_attempt = scored_attempts[0]
+        if best_pct is not None:
+            grade.auto_grade = round(best_pct, 2)
         elif best_attempt.compile_status in ('success', 'graded'):
             grade.auto_grade = 100.0
 
@@ -178,8 +222,13 @@ def sync_student_experiment_grade(
                 merged[key] = bool(assessed[key])
         grade.assessed_components = merged
 
-    # 5. Manual overrides
-    if manual_grade is not None:
+    # 5. Manual overrides (legacy manual_grade maps to lab_report; do not clobber explicit component_scores['lab_report'])
+    has_explicit_lab_report = bool(
+        component_scores
+        and 'lab_report' in component_scores
+        and component_scores.get('lab_report') not in (None, '')
+    )
+    if manual_grade is not None and not has_explicit_lab_report:
         import math as _math
         if isinstance(manual_grade, (dict, list, bool)):
             raise TypeError('manual_grade must be a finite number between 0 and 100.')

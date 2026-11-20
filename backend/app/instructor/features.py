@@ -207,7 +207,7 @@ def suggest_checkpoints(exp_id):
     if not exp:
         return jsonify({'error': 'Experiment not found.'}), 404
 
-    from app.ai.groq_client import groq_single
+    from app.ai.gate import guarded_ai_call, AIDisabled, AIQuotaExceeded
     import json, re
 
     # Gather context: problem statement + test cases (ids + descriptions)
@@ -240,9 +240,21 @@ Problem: {exp.problem_statement}
 Test cases available:
 {tc_lines}"""
 
-    content, model_used, is_fallback, _ = groq_single(
-        prompt, pool='quality', max_tokens=900, temperature=0.4
-    )
+    try:
+        content, model_used, is_fallback = guarded_ai_call(
+            feature='code_assist',
+            institution_id=g.institution_id,
+            user_id=g.user_id,
+            role=g.role,
+            messages=[{'role': 'user', 'content': prompt}],
+            pool='quality',
+            max_tokens=900,
+            temperature=0.4,
+        )
+    except AIDisabled as exc:
+        return jsonify({'error': str(exc)}), 403
+    except AIQuotaExceeded as exc:
+        return jsonify({'error': str(exc)}), 429
     if is_fallback or content is None:
         return jsonify({'error': 'AI generator temporarily unavailable (all Groq models rate-limited). Try again in a minute.'}), 503
 
@@ -1341,7 +1353,7 @@ def _csv_gradebook(file_path, params):
         vals = [by_student_exp.get((sid, e.id)) for e in experiments]
         measured = [v for v in vals if v is not None]
         avg = round(sum(measured) / len(measured), 1) if measured else ''
-        points = sum((by_student_exp[(sid, e.id)] / (e.grade_scale or 100)) * (e.weightage or 0)
+        points = sum((by_student_exp[(sid, e.id)] / 100.0) * (e.weightage or 0)
                      for e in experiments if getattr(e, 'is_published', False) and (sid, e.id) in by_student_exp)
         assessed_allocated = sum(float(e.weightage or 0) for e in experiments
                                  if getattr(e, 'is_published', False) and (sid, e.id) in by_student_exp)

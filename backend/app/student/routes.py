@@ -528,10 +528,11 @@ def my_subject_grade_summary(subject_id):
 
     for e in exps:
         gr = grades.get(e.id)
-        raw_score = float(gr.final_grade) if gr and gr.final_grade is not None else None
+        raw_score = max(0.0, min(100.0, float(gr.final_grade))) if gr and gr.final_grade is not None else None
         scale = float(e.grade_scale or 100)
         weight = float(e.weightage or 0)
-        weighted_score = (raw_score / scale) * weight if (scale > 0 and raw_score is not None) else None
+        weighted_score = (raw_score / 100.0) * weight if (scale > 0 and raw_score is not None) else None
+        display_score = round((raw_score / 100.0) * scale, 2) if (scale > 0 and raw_score is not None) else None
         if weighted_score is not None:
             earned_weighted_score += weighted_score
 
@@ -543,6 +544,7 @@ def my_subject_grade_summary(subject_id):
             'weightage': weight,
             'grade_scale': scale,
             'raw_score': raw_score,
+            'display_score': display_score,
             'weighted_score': round(weighted_score, 2) if weighted_score is not None else None,
             'is_graded': raw_score is not None,
             'status': 'completed' if raw_score is not None else 'pending',
@@ -1063,21 +1065,22 @@ def check_gate(session_id):
     # proctoring off must not demand the student's screen to enter.
     screen_share_required = bool(session.focus_ml_enabled or session.lockdown_enabled)
 
-    # Mint the room token before creating attendance. If LiveKit is unavailable,
-    # fail closed: a student must not be admitted without compulsory screen share.
+    # Mint the room token before creating attendance. Fail closed ONLY when
+    # screen sharing / proctoring is required; non-proctored sessions degrade
+    # gracefully when LiveKit is unavailable.
     livekit_token = None
+    livekit_url = current_app.config.get('LIVEKIT_URL', '')
     if can_join_live:
-        if not current_app.config.get('LIVEKIT_URL'):
-            return jsonify({'error': 'Live video is unavailable; screen sharing is required to join this session.'}), 503
-        from app.livekit_helper import make_token
-        livekit_token = make_token(
-            room_name=session.jitsi_room_name,
-            identity=f"student-{g.user_id[:8]}",
-            name=getattr(g, 'full_name', None) or 'Student',
-            can_publish=True,
-            can_subscribe=True,
-        )
-        if not livekit_token:
+        if livekit_url:
+            from app.livekit_helper import make_token
+            livekit_token = make_token(
+                room_name=session.jitsi_room_name,
+                identity=f"student-{g.user_id[:8]}",
+                name=getattr(g, 'full_name', None) or 'Student',
+                can_publish=True,
+                can_subscribe=True,
+            )
+        if screen_share_required and (not livekit_url or not livekit_token):
             return jsonify({'error': 'Live video is unavailable; screen sharing is required to join this session.'}), 503
 
     # This endpoint is read-only with respect to attendance. The student is
@@ -1128,14 +1131,7 @@ def my_grades():
         .all()
     )
 
-    result = []
-    for grade in grades:
-        # Lock grade once student views it
-        if not grade.is_locked and grade.final_grade is not None:
-            grade.is_locked = True
-        result.append(grade.to_dict())
-
-    db.session.commit()
+    result = [grade.to_dict() for grade in grades]
     return jsonify({'grades': result}), 200
 
 
@@ -1419,7 +1415,7 @@ def dashboard():
         weight = float(exp.weightage or 0)
         if scale <= 0 or weight <= 0:
             continue
-        normalized_grade = max(0.0, min(100.0, float(grade.final_grade) / scale * 100.0))
+        normalized_grade = max(0.0, min(100.0, float(grade.final_grade)))
         weighted_grade_sum += normalized_grade * weight
         graded_weight_sum += weight
     avg_grade = round(weighted_grade_sum / graded_weight_sum, 1) if graded_weight_sum > 0 else None
@@ -1883,6 +1879,7 @@ def submit_assignment(module_id):
         compile_status='graded',
         test_cases_passed=passed_count,
         test_cases_total=len(test_cases),
+        weighted_score=round(score, 2),
         loc=quality_metrics.get('loc'),
         cyclomatic_complexity=quality_metrics.get('cyclomatic_complexity'),
         quality_grade=quality_metrics.get('quality_grade'),

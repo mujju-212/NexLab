@@ -108,7 +108,7 @@ def build_learning_trend_12_weeks(
         exp = db.session.get(Experiment, grade.experiment_id) if grade.experiment_id else None
         if not exp or not exp.grade_scale or not exp.weightage or exp.grade_scale <= 0 or exp.weightage <= 0:
             continue
-        pct = max(0.0, min(100.0, float(grade.final_grade) / float(exp.grade_scale) * 100.0))
+        pct = max(0.0, min(100.0, float(grade.final_grade)))
         idx = 11 - min(11, max(0, (now - grade.created_at).days // 7))
         weekly_grades[idx].append((pct, float(exp.weightage)))
 
@@ -174,7 +174,7 @@ def build_recent_activity(student_id: str, period: str = '30d') -> List[Dict[str
             'type': 'experiment',
             'status': 'Graded',
             'status_color': 'green',
-            'score_display': f"{int(round(float(g.final_grade) / float(exp.grade_scale) * 100))}%",
+            'score_display': f"{int(round(max(0.0, min(100.0, float(g.final_grade)))))}%",
             'time_ago': _format_time_ago(g.created_at),
             'timestamp': g.created_at.timestamp() if g.created_at else 0,
         })
