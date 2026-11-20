@@ -287,9 +287,17 @@ def deepseek_chat(messages: list, pool: str = 'fast', max_tokens: int = 1200,
         return None, None, True, None
 
 
+def _approved_providers(allowed_providers=None) -> set:
+    if allowed_providers is not None:
+        return {str(p).strip().lower() for p in allowed_providers if str(p).strip()}
+    raw = os.environ.get('AI_APPROVED_PROVIDERS', 'groq,deepseek,openrouter,gemini')
+    return {p.strip().lower() for p in raw.split(',') if p.strip()}
+
+
 def groq_chat(messages: list, pool: str = 'fast',
               max_tokens: int = 200, temperature: float = 0.3,
-              json_mode: bool = False, reasoning_effort: str = None):
+              json_mode: bool = False, reasoning_effort: str = None,
+              allowed_providers=None):
     """
     Chat completion with model rotation.
 
@@ -306,25 +314,35 @@ def groq_chat(messages: list, pool: str = 'fast',
     raise ValueError. All call sites are updated to accept 4 values. groq_single()
     already passes through whatever groq_chat() returns.
     """
-    # 1. Primary: DeepSeek-V4 (paid-capable, large context)
-    ds_content, ds_model, ds_fb, ds_usage = deepseek_chat(
-        messages, pool=pool, max_tokens=max_tokens, temperature=temperature)
-    if ds_content:
-        return ds_content, ds_model, ds_fb, ds_usage
+    allowed = _approved_providers(allowed_providers)
 
-    # 2. Groq pool, then OpenRouter fallback
+    # 1. Primary: DeepSeek-V4 (paid-capable, large context)
+    if 'deepseek' in allowed:
+        ds_content, ds_model, ds_fb, ds_usage = deepseek_chat(
+            messages, pool=pool, max_tokens=max_tokens, temperature=temperature)
+        if ds_content:
+            return ds_content, ds_model, ds_fb, ds_usage
+
+    # 2. Groq pool, then approved fallbacks
+    if 'groq' not in allowed:
+        return _fallback_or_none(messages, max_tokens, temperature,
+                                 json_mode=json_mode, reasoning_effort=reasoning_effort,
+                                 allowed_providers=allowed)
+
     try:
         from groq import Groq, RateLimitError, APIStatusError
     except ImportError:
         current_app.logger.warning('[ai] groq SDK not installed — skipping to fallback')
         return _fallback_or_none(messages, max_tokens, temperature,
-                                 json_mode=json_mode, reasoning_effort=reasoning_effort)
+                                 json_mode=json_mode, reasoning_effort=reasoning_effort,
+                                 allowed_providers=allowed)
 
     api_key = current_app.config.get('GROQ_API_KEY')
     if not api_key:
         current_app.logger.warning('[ai] GROQ_API_KEY not configured — skipping to fallback')
         return _fallback_or_none(messages, max_tokens, temperature,
-                                 json_mode=json_mode, reasoning_effort=reasoning_effort)
+                                 json_mode=json_mode, reasoning_effort=reasoning_effort,
+                                 allowed_providers=allowed)
 
     client = Groq(api_key=api_key)
     pool_models = get_pool(pool)
@@ -402,22 +420,28 @@ def groq_chat(messages: list, pool: str = 'fast',
 
     # ── Entire Groq pool exhausted → last-resort Gemini fallback ─────────
     return _fallback_or_none(messages, max_tokens, temperature,
-                             json_mode=json_mode, reasoning_effort=reasoning_effort)
+                             json_mode=json_mode, reasoning_effort=reasoning_effort,
+                             allowed_providers=allowed)
 
 
 def _fallback_or_none(messages: list, max_tokens: int, temperature: float,
-                      json_mode: bool = False, reasoning_effort: str = None):
-    """Try remaining configured providers; return no answer when all are unavailable."""
+                      json_mode: bool = False, reasoning_effort: str = None,
+                      allowed_providers=None):
+    """Try remaining approved & configured providers; return no answer when none are available."""
+    allowed = _approved_providers(allowed_providers)
+
     # 1. Try OpenRouter pool first
-    text, or_model = _openrouter_fallback(messages, max_tokens, temperature,
-                                          json_mode=json_mode, reasoning_effort=reasoning_effort)
-    if text is not None:
-        return text, or_model, False, _estimate_usage(messages, text)
+    if 'openrouter' in allowed:
+        text, or_model = _openrouter_fallback(messages, max_tokens, temperature,
+                                              json_mode=json_mode, reasoning_effort=reasoning_effort)
+        if text is not None:
+            return text, or_model, False, _estimate_usage(messages, text)
 
     # 2. Try Gemini pool second
-    text, gemini_model = _gemini_fallback(messages, max_tokens, temperature)
-    if text is not None:
-        return text, f'gemini:{gemini_model}', False, _estimate_usage(messages, text)
+    if 'gemini' in allowed:
+        text, gemini_model = _gemini_fallback(messages, max_tokens, temperature)
+        if text is not None:
+            return text, f'gemini:{gemini_model}', False, _estimate_usage(messages, text)
 
     # No canned or synthetic response: callers must handle provider outage explicitly.
     return None, None, True, None

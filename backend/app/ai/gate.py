@@ -221,6 +221,32 @@ def _log_usage(institution_id, user_id, role, feature, model, provider,
         from sqlalchemy.orm import Session
         with Session(db.engine) as log_session:
             log_session.add(log_row)
+            if institution_id and user_id and total_tokens > 0:
+                from app.models.ai_governance import AIUserQuota
+                updated_rows = (
+                    log_session.query(AIUserQuota)
+                    .filter_by(institution_id=institution_id, user_id=user_id)
+                    .update({
+                        AIUserQuota.current_month_tokens: (
+                            db.func.coalesce(AIUserQuota.current_month_tokens, 0) + total_tokens
+                        )
+                    }, synchronize_session=False)
+                )
+                if updated_rows:
+                    log_session.flush()
+                    uq = (
+                        log_session.query(AIUserQuota)
+                        .filter_by(institution_id=institution_id, user_id=user_id)
+                        .first()
+                    )
+                    if uq is not None and uq.monthly_token_quota and uq.monthly_token_quota > 0:
+                        pct = ((uq.current_month_tokens or 0) / uq.monthly_token_quota) * 100.0
+                        if pct >= 100:
+                            uq.status = 'blocked'
+                        elif pct >= 90:
+                            uq.status = 'warning'
+                        else:
+                            uq.status = 'active'
             log_session.commit()
     except Exception as exc:
         log.warning('[ai.gate] usage log write failed (non-fatal): %s', exc)
@@ -272,7 +298,8 @@ def guarded_ai_call(
             db.session.rollback()
         except Exception:
             pass
-        log.warning('[ai.gate] PlatformConfig check failed (fail-open): %s', exc)
+        log.error('[ai.gate] PlatformConfig check failed (fail-closed): %s', exc)
+        raise AIDisabled('AI platform policy verification failed; blocking call safely.')
 
     # ── 2. Institution policy switch ──────────────────────────────────────
     policy = None
@@ -281,12 +308,13 @@ def guarded_ai_call(
             from app.models.ai_usage import AIPolicy
             policy = AIPolicy.get_or_create(institution_id, updated_by=user_id)
         except Exception as exc:
-            log.warning('[ai.gate] policy fetch failed (fail-open): %s', exc)
+            log.error('[ai.gate] policy fetch failed (fail-closed): %s', exc)
             try:
                 from app.extensions import db
                 db.session.rollback()
             except Exception:
                 pass
+            raise AIDisabled('Institution AI policy verification failed; blocking call safely.')
 
     if policy:
         if not policy.ai_enabled_global:
@@ -298,6 +326,48 @@ def guarded_ai_call(
         flags = policy.feature_flags()
         if not flags.get(feature, True):
             raise AIDisabled(f'The {feature} AI feature is currently turned off for your institution.')
+
+    # Granular per-feature governance (AIFeatureConfig)
+    if institution_id:
+        try:
+            from app.models.ai_governance import AIFeatureConfig
+            feat_cfg = AIFeatureConfig.query.filter_by(
+                institution_id=institution_id, feature_id=feature
+            ).first()
+            if feat_cfg is not None:
+                if not feat_cfg.enabled:
+                    raise AIDisabled(f'The {feat_cfg.name or feature} AI feature is currently disabled for your institution.')
+                allowed_roles = [r.strip().lower() for r in (feat_cfg.get_roles() or [])]
+                if allowed_roles:
+                    role_aliases = {
+                        'student': {'student'},
+                        'instructor': {'instructor', 'ta'},
+                        'institution_admin': {'institution admin', 'institution_admin', 'admin'},
+                        'platform_admin': {'platform_admin', 'admin', 'institution admin'},
+                    }
+                    caller_aliases = role_aliases.get(user_role, {user_role})
+                    if user_role not in ('platform_admin', 'admin') and not (caller_aliases & set(allowed_roles)):
+                        raise AIDisabled(f'The {feat_cfg.name or feature} AI feature is not enabled for your role.')
+                if feat_cfg.rate_limit_per_hour is not None and feat_cfg.rate_limit_per_hour > 0:
+                    from app.models.ai_usage import AIUsageLog
+                    one_hour_ago = datetime.utcnow() - timedelta(hours=1)
+                    recent_calls = AIUsageLog.query.filter(
+                        AIUsageLog.institution_id == institution_id,
+                        AIUsageLog.feature == feature,
+                        AIUsageLog.created_at >= one_hour_ago,
+                    ).count()
+                    if recent_calls >= feat_cfg.rate_limit_per_hour:
+                        raise AIQuotaExceeded(
+                            f'Hourly rate limit ({feat_cfg.rate_limit_per_hour}/hr) reached for {feat_cfg.name or feature}.',
+                            used=recent_calls,
+                            limit=feat_cfg.rate_limit_per_hour,
+                            scope='feature_rate_limit',
+                        )
+        except (AIDisabled, AIQuotaExceeded):
+            raise
+        except Exception as exc:
+            log.error('[ai.gate] AIFeatureConfig check failed (fail-closed): %s', exc)
+            raise AIDisabled('AI feature policy verification failed; blocking call safely.')
 
     # ── 3. Quota check ────────────────────────────────────────────────────
     if institution_id:
@@ -337,7 +407,7 @@ def guarded_ai_call(
                     log.warning('[ai.gate] institution %s over monthly quota (%d/%d) — warn-only',
                                 institution_id, used_month, policy.monthly_token_quota)
 
-        # Per-student cap (students only)
+        # Per-student daily cap (students only)
         if user_role == 'student' and policy and policy.per_student_daily_quota:
             student_used = _student_tokens_today(institution_id, user_id)
             if student_used >= policy.per_student_daily_quota:
@@ -350,6 +420,31 @@ def guarded_ai_call(
                 else:
                     log.warning('[ai.gate] student %s over per-student quota (%d/%d) — warn-only',
                                 user_id, student_used, policy.per_student_daily_quota)
+
+        # Per-user monthly quota (AIUserQuota — applies to all institution roles)
+        if user_id:
+            try:
+                from app.models.ai_governance import AIUserQuota
+                uq = AIUserQuota.query.filter_by(
+                    institution_id=institution_id, user_id=user_id
+                ).first()
+                if uq is not None:
+                    uq_used = uq.current_month_tokens or 0
+                    uq_limit = uq.monthly_token_quota
+                    if uq.status == 'blocked' or (uq_limit is not None and uq_used >= uq_limit):
+                        if hard_stop:
+                            raise AIQuotaExceeded(
+                                reason=f'Monthly AI token quota ({uq_limit:,}) reached for your account.',
+                                quota=uq_limit,
+                                used=uq_used,
+                            )
+                        else:
+                            log.warning('[ai.gate] user %s over monthly AIUserQuota (%d/%d) — warn-only',
+                                        user_id, uq_used, uq_limit or 0)
+            except AIQuotaExceeded:
+                raise
+            except Exception as exc:
+                log.warning('[ai.gate] AIUserQuota check failed (fail-open): %s', exc)
     elif user_id and user_role not in ('platform_admin', 'admin'):
         individual_quota = _platform_user_daily_tokens()
         user_used = _user_tokens_today(user_id)
@@ -396,6 +491,12 @@ def guarded_ai_call(
     if model and model.startswith('gemini:'):
         provider = 'gemini'
         model_name = model.replace('gemini:', '', 1)
+    elif model and model.startswith('openrouter:'):
+        provider = 'openrouter'
+        model_name = model.replace('openrouter:', '', 1)
+    elif model and model.startswith('deepseek/'):
+        provider = 'deepseek'
+        model_name = model
     else:
         provider = 'groq'
         model_name = model or 'unknown'
