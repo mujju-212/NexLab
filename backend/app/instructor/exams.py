@@ -220,6 +220,21 @@ def update_exam(exam_id):
 
     # Snapshot before applying, so the publish guard sees the transition.
     was_published = bool(exam.is_published)
+    has_attempts = _exam_has_attempts(exam.id)
+
+    if has_attempts:
+        locked_fields = ('exam_type', 'duration_minutes', 'max_attempts', 'pass_threshold', 'shuffle_questions')
+        for lf in locked_fields:
+            if lf in data and data[lf] != getattr(exam, lf):
+                return jsonify({
+                    'error': f'Cannot change {lf} after students have started attempts.',
+                    'code': 'exam_locked',
+                }), 409
+        if 'is_published' in data and not bool(data['is_published']) and was_published:
+            return jsonify({
+                'error': 'Cannot unpublish an exam that already has student attempts; archive it instead.',
+                'code': 'exam_locked',
+            }), 409
 
     for f in text_fields:
         if f in data:
@@ -282,11 +297,42 @@ def update_exam(exam_id):
     return jsonify({'exam': exam.to_dict()}), 200
 
 
+def _exam_has_attempts(exam_id) -> bool:
+    return db.session.query(ExamAttempt.id).filter_by(exam_id=exam_id).first() is not None
+
+
+def _guard_paper_mutable(exam):
+    if exam.is_published or _exam_has_attempts(exam.id):
+        return jsonify({
+            'error': 'Published or attempted exams cannot be modified. Unpublish (only if zero attempts) or clone to create a new version.',
+            'code': 'exam_locked',
+            'is_published': bool(exam.is_published),
+            'has_attempts': _exam_has_attempts(exam.id),
+        }), 409
+    return None
+
+
+@exam_bp.route('/exams/<exam_id>/archive', methods=['POST'])
+@require_role('instructor', 'institution_admin')
+def archive_exam(exam_id):
+    """Archive an exam safely without destroying historical attempts or grades."""
+    exam = _exam_or_404(exam_id)
+    exam.is_archived = True
+    db.session.commit()
+    return jsonify({'exam': exam.to_dict(), 'archived': True}), 200
+
+
 @exam_bp.route('/exams/<exam_id>', methods=['DELETE'])
 @require_role('instructor', 'institution_admin')
 def delete_exam(exam_id):
-    """Delete an exam (cascades to questions + attempts, clears grade/proctor rows)."""
+    """Delete a draft exam with zero student attempts; block hard-delete once administered."""
     exam = _exam_or_404(exam_id)
+
+    if _exam_has_attempts(exam.id):
+        return jsonify({
+            'error': 'Exams with student attempts cannot be hard-deleted; archive the exam instead.',
+            'code': 'exam_has_attempts',
+        }), 409
 
     # questions/attempts cascade via the ORM relationship, but grades and
     # proctor_events hold plain FKs to exams.id with no ON DELETE rule —
@@ -348,6 +394,9 @@ def _apply_question_fields(q, data):
 def add_question(exam_id):
     """Add a question to an exam. Appends at the end by default."""
     exam = _exam_or_404(exam_id)
+    lock = _guard_paper_mutable(exam)
+    if lock:
+        return lock
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be a JSON object.'}), 400
@@ -390,7 +439,10 @@ def add_question(exam_id):
 def update_question(qid):
     """Update a question (verify it belongs to this institution)."""
     q = ExamQuestion.query.get_or_404(qid)
-    _exam_or_404(q.exam_id)   # institution scoping
+    exam = _exam_or_404(q.exam_id)   # institution scoping
+    lock = _guard_paper_mutable(exam)
+    if lock:
+        return lock
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be a JSON object.'}), 400
@@ -410,7 +462,10 @@ def update_question(qid):
 def delete_question(qid):
     """Delete a question."""
     q = ExamQuestion.query.get_or_404(qid)
-    _exam_or_404(q.exam_id)   # institution scoping
+    exam = _exam_or_404(q.exam_id)   # institution scoping
+    lock = _guard_paper_mutable(exam)
+    if lock:
+        return lock
     db.session.delete(q)
     db.session.commit()
     return jsonify({'message': 'Question deleted.', 'id': qid}), 200
@@ -421,6 +476,9 @@ def delete_question(qid):
 def reorder_questions(exam_id):
     """Reorder questions. Body: { "order": [qid, qid, ...] }."""
     exam = _exam_or_404(exam_id)
+    lock = _guard_paper_mutable(exam)
+    if lock:
+        return lock
     data = request.get_json() or {}
     order = data.get('order') or []
     if not isinstance(order, list):

@@ -430,8 +430,23 @@ export default function ConductorPage() {
     setConfirmDialog(null);
     setBusy('force');
     try {
-      await experienceService.forceSubmit(sessionId, studentId);
-      toast3(studentId ? 'Student submitted' : 'All submitted');
+      const res: any = await experienceService.forceSubmit(sessionId, studentId);
+      const data = res?.data ?? res ?? {};
+      const already = Number(data.already_submitted_count ?? 0);
+      const pending = Number(data.pending_client_count ?? 0);
+      const offline = Number(data.offline_count ?? 0);
+      if (studentId) {
+        const status = data.outcomes?.[0]?.status;
+        toast3(
+          status === 'already_submitted'
+            ? 'Student already submitted'
+            : status === 'offline'
+              ? 'Student offline — submission queued for reconnect'
+              : 'Force-submit requested (awaiting student client)'
+        );
+      } else {
+        toast3(`Force-submit: ${pending} live requested, ${already} already submitted, ${offline} offline`);
+      }
     } catch (e: any) { toast3(e?.response?.data?.error || 'Failed'); }
     finally { setBusy(null); }
   };
@@ -496,6 +511,13 @@ export default function ConductorPage() {
     shareStreamRef.current = null;
     setShareState('idle');
   };
+
+  useEffect(() => {
+    return () => {
+      shareStreamRef.current?.getTracks().forEach(t => t.stop());
+      shareStreamRef.current = null;
+    };
+  }, []);
 
   // ── Student control actions (Video tab) ───────────────────────────────────
   const sendFocusSignal = async (studentId: string) => {

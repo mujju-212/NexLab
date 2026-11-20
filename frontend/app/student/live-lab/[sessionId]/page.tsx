@@ -1377,13 +1377,21 @@ export default function LiveLabRoomPage() {
       setForcedSubmit(d);
       // Auto-submit the current code so the session-end grade has a final attempt
       if (gate) {
-        executionService.runCode({
+        const payload = {
           files: { main: codeRef.current },
           language, stdin: stdin || undefined,
           experiment_id: gate.session.experiment_id,
           session_id: sessionId,
           is_final_submission: true,
-        }).catch(() => undefined);
+        };
+        executionService.runCode(payload)
+          .catch(() => executionService.runCode(payload))
+          .catch(() => {
+            setForcedSubmit({
+              ...d,
+              reason: `${d.reason || 'Instructor requested submission'} (Auto-submit failed — please click Submit manually.)`,
+            });
+          });
       }
     }, [gate, language, stdin, sessionId]),
     onMyCheckpoint: useCallback((d: DirectCheckpointPayload) => {
@@ -1403,10 +1411,25 @@ export default function LiveLabRoomPage() {
       if (d.proctor_policy) setProctorPolicy(d.proctor_policy);
       if (d.ended) setSessionEnded(true);
       if (d.force_submit && d.force_submit.reason) {
-        setForcedSubmit({
+        const fsPayload = {
           reason: d.force_submit.reason,
           timestamp: d.force_submit.timestamp || '',
-        } as ForceSubmitPayload);
+        } as ForceSubmitPayload;
+        setForcedSubmit(fsPayload);
+        if (gate) {
+          executionService.runCode({
+            files: { main: codeRef.current },
+            language, stdin: stdin || undefined,
+            experiment_id: gate.session.experiment_id,
+            session_id: sessionId,
+            is_final_submission: true,
+          }).catch(() => {
+            setForcedSubmit({
+              ...fsPayload,
+              reason: `${fsPayload.reason} (Auto-submit failed on reconnect — please click Submit manually.)`,
+            });
+          });
+        }
       }
       if (Array.isArray(d.chat) && d.chat.length) {
         setChatLog(d.chat.filter((m: { id?: string }) => !!m.id));
