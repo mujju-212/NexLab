@@ -2716,9 +2716,14 @@ def analytics_mastery_overview():
         st_records = SectionStudent.query.filter(SectionStudent.section_id.in_(section_ids)).all()
         student_ids = list({sr.student_id for sr in st_records})
 
-    students = User.query.filter(User.id.in_(student_ids), User.is_active.is_(True)).all()
-    if not students:
-        students = User.query.filter_by(institution_id=g.institution_id, role='student', is_active=True).all()
+    students = (
+        User.query.filter(
+            User.id.in_(student_ids),
+            User.institution_id == g.institution_id,
+            User.is_active.is_(True),
+        ).all()
+        if student_ids else []
+    )
 
     total_enrolled = User.query.filter_by(institution_id=g.institution_id, role='student', is_active=True).count()
     if total_enrolled < len(students):
@@ -3229,9 +3234,14 @@ def analytics_engagement_overview():
     st_records = SectionStudent.query.filter(SectionStudent.section_id.in_(section_ids)).all() if section_ids else []
     student_ids = list({sr.student_id for sr in st_records})
 
-    students = User.query.filter(User.id.in_(student_ids), User.is_active.is_(True)).all()
-    if not students:
-        students = User.query.filter_by(institution_id=g.institution_id, role='student', is_active=True).all()
+    students = (
+        User.query.filter(
+            User.id.in_(student_ids),
+            User.institution_id == g.institution_id,
+            User.is_active.is_(True),
+        ).all()
+        if student_ids else []
+    )
 
     total_enrolled = len(students)
 
@@ -3667,28 +3677,36 @@ def analytics_integrity_overview():
         ss.student_id for ss in SectionStudent.query.filter(SectionStudent.section_id.in_(sec_ids)).all()
     ] if sec_ids else []
 
-    if not enrolled_student_ids:
-        enrolled_student_ids = [
-            u.id for u in User.query.filter_by(institution_id=g.institution_id, role='student', is_active=True).all()
-        ]
-
-    # 2. Plagiarism Review Pairs from real PlagiarismFlag & CodeAttempt
+    # 2. Plagiarism Review Pairs from real PlagiarismFlag & CodeAttempt (fail-closed)
     pf_query = PlagiarismFlag.query.filter_by(institution_id=g.institution_id)
-    if exp_filter and exp_filter != 'all':
-        pf_query = pf_query.filter_by(experiment_id=exp_filter)
-
-    all_flags = pf_query.order_by(PlagiarismFlag.detected_at.desc()).all()
-    if not all_flags:
-        all_flags = PlagiarismFlag.query.order_by(PlagiarismFlag.detected_at.desc()).limit(10).all()
+    if active_exp_ids:
+        pf_query = pf_query.filter(PlagiarismFlag.experiment_id.in_(active_exp_ids))
+        if exp_filter and exp_filter != 'all':
+            if exp_filter in active_exp_ids:
+                pf_query = pf_query.filter_by(experiment_id=exp_filter)
+            else:
+                pf_query = pf_query.filter(False)
+        if enrolled_student_ids:
+            pf_query = pf_query.filter(
+                (PlagiarismFlag.student_a_id.in_(enrolled_student_ids)) |
+                (PlagiarismFlag.student_b_id.in_(enrolled_student_ids))
+            )
+        all_flags = pf_query.order_by(PlagiarismFlag.detected_at.desc()).all()
+    else:
+        all_flags = []
 
     def _extract_student_code(st_id, exp_id):
-        ca = CodeAttempt.query.filter_by(
-            student_id=st_id, experiment_id=exp_id
-        ).order_by(CodeAttempt.submitted_at.desc()).first()
-        if not ca or not ca.files:
-            ca = CodeAttempt.query.filter_by(
-                student_id=st_id
-            ).filter(CodeAttempt.files.isnot(None)).order_by(CodeAttempt.submitted_at.desc()).first()
+        ca = (
+            CodeAttempt.query
+            .join(User, User.id == CodeAttempt.student_id)
+            .filter(
+                CodeAttempt.student_id == st_id,
+                CodeAttempt.experiment_id == exp_id,
+                User.institution_id == g.institution_id,
+            )
+            .order_by(CodeAttempt.submitted_at.desc())
+            .first()
+        )
         if ca and ca.files:
             if isinstance(ca.files, dict):
                 for k in ['main.py', 'main', 'solution.py']:
@@ -3730,17 +3748,19 @@ def analytics_integrity_overview():
             "code_b": _extract_student_code(pf.student_b_id, pf.experiment_id),
         })
 
-    # 3. Proctor Events from real DB
+    # 3. Proctor Events from real DB (strictly scoped to instructor's cohort & window)
     pe_query = ProctorEvent.query.filter_by(institution_id=g.institution_id)
     if enrolled_student_ids:
-        in_cohort_pes = pe_query.filter(ProctorEvent.student_id.in_(enrolled_student_ids)).order_by(ProctorEvent.recorded_at.desc()).all()
-        all_pes = in_cohort_pes if in_cohort_pes else pe_query.order_by(ProctorEvent.recorded_at.desc()).all()
+        all_pes = (
+            pe_query
+            .filter(ProctorEvent.student_id.in_(enrolled_student_ids))
+            .order_by(ProctorEvent.recorded_at.desc())
+            .all()
+        )
     else:
-        all_pes = pe_query.order_by(ProctorEvent.recorded_at.desc()).all()
+        all_pes = []
 
     window_pes = [pe for pe in all_pes if pe.recorded_at and pe.recorded_at >= cutoff]
-    if not window_pes:
-        window_pes = all_pes
 
     # 4. Build Review Queue & Student Timelines Dynamically
     student_pe_map = {}

@@ -200,17 +200,45 @@ def _decide_user_change(change_id, decision):
     change.review_note = note.strip() or None
     change.decided_at = datetime.utcnow()
     if decision == 'approved':
+        from app.models.academic import SectionStudent, SectionSubject
+        inst_changed = (change.from_institution_id != change.to_institution_id)
+        leaving_instructor = inst_changed or (change.from_role == 'instructor' and change.to_role != 'instructor')
+        leaving_student = inst_changed or (change.from_role == 'student' and change.to_role != 'student')
+
+        if leaving_instructor:
+            primary_teaching = SectionSubject.query.filter_by(instructor_id=target.id).all()
+            if primary_teaching:
+                db.session.rollback()
+                return jsonify({
+                    'error': 'Cannot approve transfer while user is primary instructor on active section subjects; reassign those classes first.',
+                    'active_section_subject_ids': [ss.id for ss in primary_teaching],
+                }), 409
+
+        removed_enrollments = 0
+        cleared_co_teaching = 0
+        if leaving_student:
+            removed_enrollments = SectionStudent.query.filter_by(student_id=target.id).delete(synchronize_session=False)
+        if leaving_instructor:
+            cleared_co_teaching = (
+                SectionSubject.query
+                .filter_by(co_instructor_id=target.id)
+                .update({SectionSubject.co_instructor_id: None}, synchronize_session=False)
+            )
+
         old_department_id = target.department_id
         target.role = change.to_role
         target.institution_id = change.to_institution_id
-        if change.from_institution_id != change.to_institution_id:
+        if inst_changed:
             # Department IDs are institution-scoped; retaining the old FK would
             # leave the new tenant with a cross-tenant department assignment.
             target.department_id = None
         target.force_logout_at = datetime.utcnow()
         department_note = ' Cleared old tenant department assignment.' if old_department_id and target.department_id is None else ''
+        membership_note = ''
+        if removed_enrollments or cleared_co_teaching:
+            membership_note = f' Cleaned {removed_enrollments} section enrollments and {cleared_co_teaching} co-instructor assignments.'
         _audit('admin.user.change_request.approve',
-               f'Approved request {change.id}: {target.email} now {target.role} at institution {target.institution_id}.{department_note}',
+               f'Approved request {change.id}: {target.email} now {target.role} at institution {target.institution_id}.{department_note}{membership_note}',
                'user', target.id, severity='high')
     else:
         _audit('admin.user.change_request.reject',

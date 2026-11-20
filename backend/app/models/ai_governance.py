@@ -34,10 +34,10 @@ class AIUserQuota(db.Model):
         remaining = max(0, allocated - used)
         
         status = self.status
-        if pct >= 90:
-            status = 'warning'
-        elif pct >= 100:
+        if pct >= 100:
             status = 'blocked'
+        elif pct >= 90:
+            status = 'warning'
 
         return {
             'id': self.id,
@@ -160,9 +160,9 @@ class ComplianceSetting(db.Model):
 
     id              = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     institution_id  = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=False, index=True)
-    security_score  = db.Column(db.Integer, default=96)
-    compliance_status = db.Column(db.String(30), default='Compliant')
-    last_assessed   = db.Column(db.String(30), default='01 Oct 2026')
+    security_score  = db.Column(db.Integer, default=None, nullable=True)
+    compliance_status = db.Column(db.String(30), default='Unassessed')
+    last_assessed   = db.Column(db.String(30), default=None, nullable=True)
     frameworks_json = db.Column(db.Text)  # JSON list of {id, name, desc, status}
     retention_json  = db.Column(db.Text)  # JSON dict of {chat_months, content_months, logs_months, delete_days}
     created_at      = db.Column(db.DateTime, default=datetime.utcnow)
@@ -175,10 +175,10 @@ class ComplianceSetting(db.Model):
             except Exception:
                 pass
         return [
-            {'id': 'ferpa', 'name': 'FERPA', 'title': 'Family Educational Rights and Privacy Act', 'status': 'Compliant'},
-            {'id': 'gdpr', 'name': 'GDPR', 'title': 'General Data Protection Regulation', 'status': 'Compliant'},
-            {'id': 'iso27001', 'name': 'ISO 27001', 'title': 'Information Security Management', 'status': 'Compliant'},
-            {'id': 'soc2', 'name': 'SOC 2', 'title': 'Security, Availability, Confidentiality', 'status': 'Compliant'},
+            {'id': 'ferpa', 'name': 'FERPA', 'title': 'Family Educational Rights and Privacy Act', 'status': 'Pending Review'},
+            {'id': 'gdpr', 'name': 'GDPR', 'title': 'General Data Protection Regulation', 'status': 'Pending Review'},
+            {'id': 'iso27001', 'name': 'ISO 27001', 'title': 'Information Security Management', 'status': 'Pending Review'},
+            {'id': 'soc2', 'name': 'SOC 2', 'title': 'Security, Availability, Confidentiality', 'status': 'Pending Review'},
         ]
 
     def get_retention(self):
