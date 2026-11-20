@@ -185,7 +185,7 @@ def list_users():
         d['department_name'] = depts.get(u.department_id) or '—'
         d['batch_section_name'] = sec_map.get(u.id) or '—'
         d['section_id'] = sec_id_map.get(u.id)
-        d['location'] = getattr(u, 'location', None) or 'Bengaluru, Karnataka'
+        d['location'] = getattr(u, 'location', None) or ''
         d['status'] = 'active' if u.is_active else 'inactive'
         return d
 
@@ -240,7 +240,7 @@ def get_user(user_id):
             'enrolled_at':  link.enrolled_at.isoformat() if link.enrolled_at else None,
         } for link, sec, batch in rows]
 
-    data['location'] = getattr(user, 'location', None) or 'Bengaluru, Karnataka'
+    data['location'] = getattr(user, 'location', None) or ''
     if enrolments:
         data['section_id'] = enrolments[0]['section_id']
         data['batch_section_name'] = f"{enrolments[0]['batch_name']} {enrolments[0]['section_name']}" if enrolments[0]['batch_name'] else enrolments[0]['section_name']
@@ -568,8 +568,12 @@ def _user_delete_blockers(user_id):
         SectionSubject.query.filter(
             or_(SectionSubject.instructor_id == user_id, SectionSubject.co_instructor_id == user_id)
         ).first()
-        or LabSession.query.filter_by(instructor_id=user_id).first()
-        or Experiment.query.filter_by(created_by=user_id).first()
+        or LabSession.query.join(
+            SectionSubject, LabSession.section_subject_id == SectionSubject.id
+        ).filter(
+            or_(SectionSubject.instructor_id == user_id, SectionSubject.co_instructor_id == user_id)
+        ).first()
+        or Experiment.query.filter_by(instructor_id=user_id).first()
     ):
         return 'assigned courses, lab sessions, or authored experiments'
     return None
@@ -869,10 +873,11 @@ def academic_structure():
         dd['subjects_count'] = dept_subj_counts.get(d.id, 0)
         formatted_departments.append(dd)
 
-    # Format Section Subjects
+    # Format Section Subjects (O(1) dict lookup instead of O(N*M) scan)
+    sections_map = {s.id: s for s in sections}
     formatted_assignments = []
     for ss in section_subjects:
-        sec = next((s for s in sections if s.id == ss.section_id), None)
+        sec = sections_map.get(ss.section_id)
         sub = subj_map.get(ss.subject_id)
         lead = inst_map.get(ss.instructor_id)
         co = inst_map.get(ss.co_instructor_id) if ss.co_instructor_id else None
@@ -891,8 +896,15 @@ def academic_structure():
             'created_at': ss.created_at.isoformat() if ss.created_at else None,
         })
 
-    # Total student count for quick stats badge
+    # Total student count & distinct enrolled students count
     total_active_students = User.query.filter_by(institution_id=iid, role='student', is_active=True).count()
+    total_enrolled_students = (
+        db.session.query(func.count(func.distinct(SectionStudent.student_id)))
+        .join(Section, Section.id == SectionStudent.section_id)
+        .filter(Section.institution_id == iid)
+        .scalar()
+        or 0
+    )
 
     return jsonify({
         'years': formatted_years,
@@ -904,6 +916,7 @@ def academic_structure():
         'instructors': [u.to_dict() for u in instructors],
         'stats': {
             'total_students': total_active_students,
+            'total_enrolled_students': int(total_enrolled_students),
             'total_instructors': len(instructors),
             'total_sections': len(sections),
             'total_batches': len(batches),
@@ -1445,6 +1458,8 @@ def transfer_students(section_id):
         return jsonify({'error': 'Request body must be a JSON object'}), 400
     dest_id = data.get('to_section_id')
     student_ids = data.get('student_ids', [])
+    if not isinstance(student_ids, list):
+        return jsonify({'error': 'student_ids must be a list of student IDs'}), 400
 
     if not dest_id:
         return jsonify({'error': 'to_section_id is required'}), 400
@@ -2044,6 +2059,24 @@ def request_environment_profile():
     }), 201
 
 
+@institution_bp.route('/environments/<env_id>', methods=['DELETE'])
+@require_role('institution_admin')
+def cancel_environment_profile(env_id):
+    profile = EnvironmentProfile.query.filter_by(
+        id=env_id, institution_id=g.institution_id, is_platform_default=False
+    ).first()
+    if not profile:
+        return jsonify({'error': 'Environment request not found.'}), 404
+    if profile.build_status != 'pending':
+        return jsonify({'error': 'Only pending environment requests can be cancelled.'}), 400
+    display_name = profile.display_name
+    db.session.delete(profile)
+    db.session.commit()
+    _write_audit(g.user_id, g.institution_id, 'cancel_environment_profile',
+                 'environment_profile', env_id, f'Cancelled pending request {display_name}')
+    return jsonify({'message': 'Environment request cancelled.'}), 200
+
+
 # ── Institution Dashboard ───────────────────────────────────────────────────────
 
 def _probe_system_status():
@@ -2140,10 +2173,13 @@ def institution_dashboard():
     total_batches = Batch.query.filter_by(institution_id=iid).count()
     total_subjects = Subject.query.filter_by(institution_id=iid).count()
 
-    live_sessions = LabSession.query.filter_by(institution_id=iid, status='active').count()
+    live_sessions = LabSession.query.filter(
+        LabSession.institution_id == iid,
+        LabSession.status.in_(['active', 'live'])
+    ).count()
     active_sessions = LabSession.query.filter(
         LabSession.institution_id == iid,
-        LabSession.status.in_(['active', 'scheduled'])
+        LabSession.status.in_(['active', 'live', 'scheduled'])
     ).count()
 
     # Growth Chart Data (Last 6 Months progression computed genuinely from User records)
@@ -2303,11 +2339,13 @@ def institution_dashboard():
     students_this_month = User.query.filter(
         User.institution_id == iid,
         User.role == 'student',
+        User.is_active == True,
         User.created_at >= start_of_month
     ).count()
     instructors_this_month = User.query.filter(
         User.institution_id == iid,
         User.role == 'instructor',
+        User.is_active == True,
         User.created_at >= start_of_month
     ).count()
     batches_this_month = Batch.query.filter(
@@ -2330,7 +2368,8 @@ def institution_dashboard():
 
     def _dash_stat_delta(new_count, total, singular="record"):
         if total == 0:
-            return f"No {singular}s yet"
+            plural = f"{singular}es" if singular.endswith(("ch", "sh", "s", "x", "z")) else f"{singular}s"
+            return f"No {plural} yet"
         if new_count > 0:
             return f"+{new_count} this month"
         return "0 this month"
@@ -2903,7 +2942,7 @@ def export_audit_log():
             _csv_safe(l.action),
             _csv_safe(l.module or 'System'),
             _csv_safe(l.severity or 'low'),
-            _csv_safe(l.ip_address or '192.168.1.24'),
+            _csv_safe(l.ip_address or ''),
             _csv_safe(l.detail or ''),
             _csv_safe(l.target_type or ''),
             _csv_safe(l.target_id or ''),
@@ -3290,7 +3329,10 @@ def analytics_overview():
         'wow_deltas': wow_deltas,
         'previous_period': previous_period,
         'sparklines': sparklines,
-        'instructors': {'active_this_period': active_instructors},
+        'instructors': {
+            'active_this_period': active_instructors,
+            'total': User.query.filter_by(institution_id=iid, role='instructor', is_active=True).count(),
+        },
         'peak_hours': [{'hour': h, 'session_count': c} for h, c in peak_hours],
         'day_hour_matrix': day_hour_matrix,
         'generated_at': datetime.utcnow().isoformat(),
@@ -4959,7 +5001,7 @@ def analytics_outcomes():
             if _ss.section_id:
                 all_sec_ids_for_subs.add(_ss.section_id)
     sec_stu_counts = dict(
-        db.session.query(SectionStudent.section_id, func.count(SectionStudent.id))
+        db.session.query(SectionStudent.section_id, func.count(SectionStudent.student_id))
         .filter(SectionStudent.section_id.in_(list(all_sec_ids_for_subs)))
         .group_by(SectionStudent.section_id)
         .all()
@@ -5831,23 +5873,27 @@ def student_enrollment_history(student_id):
     rows = db.session.query(SectionStudent, Section).join(
         Section, Section.id == SectionStudent.section_id
     ).filter(
-        SectionStudent.student_id == student_id
+        SectionStudent.student_id == student_id,
+        Section.institution_id == g.institution_id,
     ).order_by(SectionStudent.enrolled_at).all()
 
-    # Preload batches
+    # Preload batches and academic years
     batch_ids = {sec.batch_id for _, sec in rows if sec.batch_id}
     from app.models.academic import Batch
     batches = {b.id: b for b in Batch.query.filter(Batch.id.in_(batch_ids)).all()} if batch_ids else {}
+    year_ids = {b.year_id for b in batches.values() if b.year_id}
+    years = {y.id: y for y in AcademicYear.query.filter(AcademicYear.id.in_(year_ids)).all()} if year_ids else {}
 
     history = []
     for link, sec in rows:
-        batch   = batches.get(sec.batch_id)
+        batch = batches.get(sec.batch_id)
+        yr = years.get(batch.year_id) if (batch and batch.year_id) else None
         history.append({
             'section_id':    sec.id,
             'section_name':  sec.name,
             'batch_id':      sec.batch_id,
             'batch_name':    batch.name if batch else None,
-            'academic_year': batch.year if batch else None,
+            'academic_year': yr.year_label if yr else None,
             'enrolled_at':   link.enrolled_at.isoformat() if link.enrolled_at else None,
         })
 
@@ -6110,7 +6156,7 @@ def get_profile():
         'name': inst.name if inst else 'Institution',
         'code': inst.code if inst else 'INST',
         'plan': inst.plan if inst else 'pro',
-        'plan_display': 'NexLab Pro' if (inst and inst.plan == 'pro') else ('Enterprise' if (inst and inst.plan == 'enterprise') else 'Free Plan'),
+        'plan_display': {'pro': 'NexLab Pro', 'enterprise': 'Enterprise', 'starter': 'NexLab Starter', 'free': 'Free Plan'}.get((inst.plan or 'free').lower() if inst else 'free', 'Free Plan'),
         'email_domain': inst.email_domain if inst else None,
         'website': inst.website if inst else None,
     }
@@ -6672,14 +6718,22 @@ def get_billing_overview():
     from app.models.institution import PlatformConfig
 
     plan_key = (inst.plan or 'free').lower()
-    if plan_key in ('free', 'starter'):
+    if plan_key == 'free':
         try:
-            student_cap = int(PlatformConfig.get('max_students_free', '100') or 100)
+            student_cap = int(PlatformConfig.get('max_students_free', '50') or 50)
         except Exception:
-            student_cap = 100
-        instructor_cap, subject_cap = 10, 25
-        plan_name = 'Free Tier' if plan_key == 'free' else 'Starter'
-        plan_price = 0 if plan_key == 'free' else 1999
+            student_cap = 50
+        instructor_cap, subject_cap = 5, 10
+        plan_name = 'Free Tier'
+        plan_price = 0
+    elif plan_key == 'starter':
+        try:
+            student_cap = int(PlatformConfig.get('max_students_starter', '150') or 150)
+        except Exception:
+            student_cap = 150
+        instructor_cap, subject_cap = 15, 30
+        plan_name = 'Starter'
+        plan_price = 1999
     elif plan_key == 'enterprise':
         try:
             student_cap = int(PlatformConfig.get('max_students_enterprise', '99999') or 99999)
@@ -6697,12 +6751,27 @@ def get_billing_overview():
         plan_name = 'NexLab Pro'
         plan_price = 4999
 
+    # Real AI token usage & monthly quota
+    from app.models.ai_usage import AIPolicy, AIUsageLog
+    ai_policy = AIPolicy.query.filter_by(institution_id=g.institution_id).first()
+    ai_token_limit = int(ai_policy.monthly_token_quota) if (ai_policy and ai_policy.monthly_token_quota) else (500000 if plan_key == 'free' else 2000000 if plan_key == 'starter' else 5000000)
+    month_start = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    ai_tokens_used = int(
+        db.session.query(func.coalesce(func.sum(AIUsageLog.total_tokens), 0))
+        .filter(AIUsageLog.institution_id == g.institution_id, AIUsageLog.created_at >= month_start)
+        .scalar() or 0
+    )
+
+    next_bill = getattr(inst, 'next_billing_date', None)
+    if not next_bill and plan_key != 'free' and hasattr(inst, '_computed_next_billing_date'):
+        next_bill = inst._computed_next_billing_date()
+
     plan_info = {
         'id': plan_key,
         'name': plan_name,
         'description': (
             'Free tier for testing and small classroom evaluation.' if plan_key == 'free'
-            else 'For small institutions getting started.' if plan_key == 'starter'
+            else 'For growing departments with expanded seats and AI quotas.' if plan_key == 'starter'
             else 'For large institutions with custom requirements.' if plan_key == 'enterprise'
             else 'For growing institutions that need more capacity and priority support.'
         ),
@@ -6710,12 +6779,12 @@ def get_billing_overview():
         'price': plan_price,
         'currency': '₹',
         'billing_cycle': getattr(inst, 'billing_cycle', None) or 'monthly',
-        'next_billing_date': getattr(inst, 'next_billing_date', None),
-        'auto_renewal': bool(getattr(inst, 'auto_renewal', True)),
+        'next_billing_date': next_bill or ('No renewal (Free Tier)' if plan_key == 'free' else None),
+        'auto_renewal': False if plan_key == 'free' else bool(getattr(inst, 'auto_renewal', True)),
     }
 
     usage_metrics = {
-        'resets_on': getattr(inst, 'next_billing_date', None),
+        'resets_on': next_bill or '1st of next month',
         'students': {
             'used': students_count,
             'limit': student_cap,
@@ -6730,6 +6799,11 @@ def get_billing_overview():
             'used': subjects_count,
             'limit': subject_cap,
             'percent': min(100, int((subjects_count / max(1, subject_cap)) * 100)),
+        },
+        'ai_tokens': {
+            'used': ai_tokens_used,
+            'limit': ai_token_limit,
+            'percent': min(100, int((ai_tokens_used / max(1, ai_token_limit)) * 100)),
         },
     }
 
@@ -6763,8 +6837,8 @@ def get_billing_overview():
             'price_yearly': 1599,
             'popular': False,
             'features': [
-                'Up to 100 students',
-                'Up to 10 instructors',
+                'Up to 150 students',
+                'Up to 15 instructors',
                 'Basic analytics',
                 'Email support',
             ],
@@ -6804,6 +6878,35 @@ def get_billing_overview():
         },
     ]
 
+    # 5. Real Past Plan History from AuditLog + initial onboarding
+    plan_logs = (
+        AuditLog.query.filter(
+            AuditLog.institution_id == g.institution_id,
+            AuditLog.action.in_(['update_plan', 'change_plan', 'billing_plan_changed', 'upgrade_plan']),
+        )
+        .order_by(AuditLog.created_at.desc())
+        .limit(20)
+        .all()
+    )
+    plan_history = [
+        {
+            'id': log.id,
+            'date': log.created_at.strftime('%d %b %Y') if log.created_at else '',
+            'action': log.action.replace('_', ' ').title(),
+            'details': log.details or '',
+            'status': 'Completed',
+        }
+        for log in plan_logs
+    ]
+    if not plan_history:
+        plan_history = [{
+            'id': 'initial-plan',
+            'date': inst.onboarded_at.strftime('%d %b %Y') if getattr(inst, 'onboarded_at', None) else datetime.utcnow().strftime('%d %b %Y'),
+            'action': f'Subscribed to {plan_name}',
+            'details': f'Active {plan_name} ({plan_info["billing_cycle"]})',
+            'status': 'Active',
+        }]
+
     return jsonify({
         'plan': plan_info,
         'usage': usage_metrics,
@@ -6811,6 +6914,7 @@ def get_billing_overview():
         'payment_methods': payment_methods,
         'recent_invoices': recent_invoices,
         'plans_catalog': plans_catalog,
+        'plan_history': plan_history,
     }), 200
 
 
@@ -6995,17 +7099,15 @@ def add_payment_method():
         data = {}
     elif not isinstance(data, dict):
         return jsonify({'error': 'Request body must be a JSON object'}), 400
-    # PCI hygiene: accept tokenized/masked last4 + brand directly; never require raw PAN
+    # PCI hygiene: strictly reject raw PAN; accept tokenized/masked last4 + brand only
+    if data.get('card_number') is not None:
+        return jsonify({
+            'error': 'Raw card numbers are not accepted; submit a tokenized payment method or last4 digits only.',
+        }), 400
     ALLOWED_BRANDS = {'VISA', 'Mastercard', 'RuPay', 'Amex', 'Discover'}
     raw_last4 = str(data.get('last4') or '').strip()
-    if not raw_last4 and data.get('card_number'):
-        # Backwards-compatible fallback: extract only last 4 digits and discard PAN immediately
-        digits = ''.join(ch for ch in str(data.get('card_number')) if ch.isdigit())
-        if len(digits) < 12:
-            return jsonify({'error': 'Invalid card number'}), 400
-        raw_last4 = digits[-4:]
-    if not raw_last4.isdigit() or len(raw_last4) != 4:
-        return jsonify({'error': 'last4 must be exactly 4 digits'}), 400
+    if not raw_last4.isascii() or not raw_last4.isdigit() or len(raw_last4) != 4:
+        return jsonify({'error': 'last4 must be exactly 4 ASCII digits'}), 400
     last4 = raw_last4
 
     cardholder = str(data.get('cardholder_name') or 'Institution Admin').strip()[:120]
@@ -7245,9 +7347,80 @@ def get_help_overview():
         )
 
     articles = query.order_by(FAQArticle.order.asc(), FAQArticle.helpful_count.desc()).all()
+    faq_list = [art.to_dict() for art in articles]
+    if not faq_list:
+        default_faqs = [
+            {
+                'id': 'faq-add-students',
+                'category': 'user_management',
+                'category_title': 'User Management',
+                'question': 'How do I add students or instructors in bulk?',
+                'answer': 'Go to Users -> Add User -> Bulk CSV Import. Upload a CSV with full_name, email, role, and optional roll_number/staff_id. Temporary passwords are generated automatically and require reset on first login.',
+                'tags': 'add students,csv,bulk import,users',
+                'helpful_count': 0,
+            },
+            {
+                'id': 'faq-reset-password',
+                'category': 'user_management',
+                'category_title': 'User Management',
+                'question': 'How can a user reset a forgotten password?',
+                'answer': 'Users can click "Forgot password?" on the login screen to receive a 6-digit verification code via email, or an Institution Admin can open Users -> Row Menu -> Reset Password to issue a temporary password.',
+                'tags': 'reset password,forgot password,login,security',
+                'helpful_count': 0,
+            },
+            {
+                'id': 'faq-academic-setup',
+                'category': 'getting_started',
+                'category_title': 'Getting Started',
+                'question': 'What is the recommended order to set up Academic Structure?',
+                'answer': 'Create an Academic Year first, then add Batches under that year, Departments, Sections, and Subjects. Finally, open Enroll & Assign to enroll students into sections and assign instructors to subjects.',
+                'tags': 'academic,setup,batches,sections,enroll',
+                'helpful_count': 0,
+            },
+            {
+                'id': 'faq-schedule-session',
+                'category': 'sessions_labs',
+                'category_title': 'Sessions & Labs',
+                'question': 'How do I schedule a lab session for one or more sections?',
+                'answer': 'Open Sessions -> Schedule Lab Session, choose the Subject, Section(s), Instructor, local date/time, and duration. Scheduled sessions appear in Upcoming and Calendar and notify enrolled students.',
+                'tags': 'schedule session,lab,calendar,upcoming',
+                'helpful_count': 0,
+            },
+            {
+                'id': 'faq-analytics-export',
+                'category': 'analytics_reports',
+                'category_title': 'Analytics & Reports',
+                'question': 'How do I export analytics reports for leadership reviews?',
+                'answer': 'In Analytics, use the Export dropdown in the top right to download CSV summaries per module or trigger Print / PDF Report for a formatted executive snapshot.',
+                'tags': 'download report,analytics,export,csv,pdf',
+                'helpful_count': 0,
+            },
+            {
+                'id': 'faq-billing-plan',
+                'category': 'billing_plans',
+                'category_title': 'Billing & Plans',
+                'question': 'How do plan limits and upgrades work?',
+                'answer': 'Visit Billing & Plan to compare Free, Starter, Pro, and Enterprise quotas for students, instructors, subjects, and AI tokens. Switching plans updates your institution quotas immediately.',
+                'tags': 'billing issues,plans,upgrade,quota,invoices',
+                'helpful_count': 0,
+            },
+        ]
+        faq_list = [
+            f for f in default_faqs
+            if (not category or category == 'all' or f['category'] == category)
+            and (not search_q or search_q in f['question'].lower() or search_q in f['answer'].lower() or search_q in f['tags'].lower())
+        ]
+
+    # Adjust topic article counts to match actual available FAQs if DB is unseeded
+    topics_out = []
+    for t in HELP_TOPICS_CATALOG:
+        tc = dict(t)
+        if not articles:
+            tc['article_count'] = sum(1 for f in faq_list if f['category'] == t.get('id')) or 1
+        topics_out.append(tc)
 
     return jsonify({
-        'topics': HELP_TOPICS_CATALOG,
+        'topics': topics_out,
         'popular_searches': [
             'Add students',
             'Schedule session',
@@ -7260,12 +7433,12 @@ def get_help_overview():
                 'available': True,
                 'status': 'Online',
             },
-            'email': 'support@nexlab.in',
+            'email': 'support@nexlab.io',
             'support_hours': 'Mon - Sat, 9:00 AM - 6:00 PM (IST)',
             'avg_response_time': '< 2 hours',
         },
         'resources': HELPFUL_RESOURCES_LIST,
-        'faqs': [art.to_dict() for art in articles],
+        'faqs': faq_list,
     }), 200
 
 

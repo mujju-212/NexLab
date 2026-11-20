@@ -116,64 +116,84 @@ def upload_simulation(exp_id):
     if not _allowed(file.filename):
         return jsonify({'error': f'Only {ALLOWED_EXTENSIONS} are allowed'}), 400
 
+    import uuid as _uuid
     sim_dir = _sim_dir(exp_id)
     filename = secure_filename(file.filename)
     ext      = filename.rsplit('.', 1)[1].lower()
 
-    # Clear any previous simulation
-    _clear_dir(sim_dir)
+    # Stage and validate in an isolated sibling directory before touching live assets
+    parent_dir = os.path.dirname(sim_dir)
+    stage_dir = os.path.join(parent_dir, f'.stage_{exp_id}_{_uuid.uuid4().hex}')
+    backup_dir = os.path.join(parent_dir, f'.backup_{exp_id}_{_uuid.uuid4().hex}')
+    os.makedirs(stage_dir, exist_ok=True)
 
-    if ext == 'zip':
-        # Extract zip safely with Zip Slip, zip-bomb, and nested-zip protection
-        zip_path = os.path.join(sim_dir, filename)
-        file.save(zip_path)
-        MAX_ZIP_FILES = 50
-        MAX_ZIP_TOTAL_BYTES = 25 * 1024 * 1024
-        ZIP_INNER_ALLOWED = ALLOWED_EXTENSIONS - {'zip'}
-        base_real = os.path.realpath(sim_dir)
+    try:
+        if ext == 'zip':
+            # Extract zip safely with Zip Slip, zip-bomb, and nested-zip protection
+            zip_path = os.path.join(stage_dir, filename)
+            file.save(zip_path)
+            MAX_ZIP_FILES = 50
+            MAX_ZIP_TOTAL_BYTES = 25 * 1024 * 1024
+            ZIP_INNER_ALLOWED = ALLOWED_EXTENSIONS - {'zip'}
+            base_real = os.path.realpath(stage_dir)
+            try:
+                with zipfile.ZipFile(zip_path, 'r') as zf:
+                    infos = [i for i in zf.infolist() if not i.is_dir()]
+                    if len(infos) > MAX_ZIP_FILES:
+                        return jsonify({'error': f'Zip contains too many files (max {MAX_ZIP_FILES})'}), 400
+                    total_uncompressed = 0
+                    for info in infos:
+                        if info.filename.startswith('/') or '..' in info.filename.replace('\\', '/').split('/'):
+                            return jsonify({'error': f'Unsafe path in zip: {info.filename}'}), 400
+                        member_ext = info.filename.rsplit('.', 1)[-1].lower() if '.' in info.filename else ''
+                        if member_ext not in ZIP_INNER_ALLOWED:
+                            return jsonify({'error': f'Zip contains disallowed file: {info.filename}'}), 400
+                        total_uncompressed += info.file_size
+                        if total_uncompressed > MAX_ZIP_TOTAL_BYTES:
+                            return jsonify({'error': 'Uncompressed zip size exceeds 25 MB limit'}), 400
+                        dest = os.path.realpath(os.path.join(base_real, info.filename))
+                        if os.path.commonpath([base_real, dest]) != base_real:
+                            return jsonify({'error': f'Unsafe path in zip: {info.filename}'}), 400
+                    for info in infos:
+                        dest = os.path.realpath(os.path.join(base_real, info.filename))
+                        os.makedirs(os.path.dirname(dest), exist_ok=True)
+                        with zf.open(info, 'r') as src, open(dest, 'wb') as dst:
+                            shutil.copyfileobj(src, dst)
+            except zipfile.BadZipFile:
+                return jsonify({'error': 'Invalid zip archive'}), 400
+            finally:
+                if os.path.exists(zip_path):
+                    os.remove(zip_path)
+
+            # Verify index.html exists before swapping
+            if not os.path.exists(os.path.join(stage_dir, 'index.html')):
+                return jsonify({'error': 'Zip must contain index.html at root'}), 400
+
+            entry = 'index.html'
+            files_extracted = sorted(os.listdir(stage_dir))
+        else:
+            if ext != 'html':
+                return jsonify({'error': 'Single-file simulation upload must be an .html file (use .zip for multi-asset bundles).'}), 400
+            file.save(os.path.join(stage_dir, 'index.html'))
+            entry  = 'index.html'
+            files_extracted = ['index.html']
+
+        # Atomic swap: move old live dir to backup, promote validated stage_dir, then clean backup
+        had_previous = os.path.exists(sim_dir)
         try:
-            with zipfile.ZipFile(zip_path, 'r') as zf:
-                infos = [i for i in zf.infolist() if not i.is_dir()]
-                if len(infos) > MAX_ZIP_FILES:
-                    return jsonify({'error': f'Zip contains too many files (max {MAX_ZIP_FILES})'}), 400
-                total_uncompressed = 0
-                for info in infos:
-                    if info.filename.startswith('/') or '..' in info.filename.replace('\\', '/').split('/'):
-                        return jsonify({'error': f'Unsafe path in zip: {info.filename}'}), 400
-                    member_ext = info.filename.rsplit('.', 1)[-1].lower() if '.' in info.filename else ''
-                    if member_ext not in ZIP_INNER_ALLOWED:
-                        return jsonify({'error': f'Zip contains disallowed file: {info.filename}'}), 400
-                    total_uncompressed += info.file_size
-                    if total_uncompressed > MAX_ZIP_TOTAL_BYTES:
-                        return jsonify({'error': 'Uncompressed zip size exceeds 25 MB limit'}), 400
-                    dest = os.path.realpath(os.path.join(base_real, info.filename))
-                    if os.path.commonpath([base_real, dest]) != base_real:
-                        return jsonify({'error': f'Unsafe path in zip: {info.filename}'}), 400
-                for info in infos:
-                    dest = os.path.realpath(os.path.join(base_real, info.filename))
-                    os.makedirs(os.path.dirname(dest), exist_ok=True)
-                    with zf.open(info, 'r') as src, open(dest, 'wb') as dst:
-                        shutil.copyfileobj(src, dst)
-        except zipfile.BadZipFile:
-            _clear_dir(sim_dir)
-            return jsonify({'error': 'Invalid zip archive'}), 400
-        finally:
-            if os.path.exists(zip_path):
-                os.remove(zip_path)
-
-        # Verify index.html exists
-        if not os.path.exists(os.path.join(sim_dir, 'index.html')):
-            return jsonify({'error': 'Zip must contain index.html at root'}), 400
-
-        entry = 'index.html'
-        files_extracted = os.listdir(sim_dir)
-    else:
-        if ext != 'html':
-            return jsonify({'error': 'Single-file simulation upload must be an .html file (use .zip for multi-asset bundles).'}), 400
-        # Single HTML file — save as index.html always
-        file.save(os.path.join(sim_dir, 'index.html'))
-        entry  = 'index.html'
-        files_extracted = ['index.html']
+            if had_previous:
+                os.replace(sim_dir, backup_dir)
+            os.replace(stage_dir, sim_dir)
+        except Exception:
+            if had_previous and os.path.exists(backup_dir) and not os.path.exists(sim_dir):
+                os.replace(backup_dir, sim_dir)
+            raise
+        else:
+            if os.path.exists(backup_dir):
+                shutil.rmtree(backup_dir, ignore_errors=True)
+    finally:
+        if os.path.exists(stage_dir):
+            shutil.rmtree(stage_dir, ignore_errors=True)
 
     # Save simulation metadata on the experiment
     exp.simulation_entry  = entry

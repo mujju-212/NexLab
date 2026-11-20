@@ -22,7 +22,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-devpassword}
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - ../database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     ports:
       - "5432:5432"
     healthcheck:
@@ -70,6 +70,8 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET_KEY}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       BASE_URL: ${BASE_URL:-http://localhost:5000}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      ALLOW_LOCAL_CORS_IN_PROD: ${ALLOW_LOCAL_CORS_IN_PROD:-true}
       # Code execution (Docker runner) is OFF by default in this compose. To enable,
       # set DOCKER_RUNNER_ENABLED=true and mount the host Docker socket into this
       # container (e.g. - /var/run/docker.sock:/var/run/docker.sock).
@@ -85,7 +87,7 @@ services:
     restart: unless-stopped
 
   # ── Next.js Frontend (production build) ────────────────────────────────────
-  # The image builds the site once; runtime is plain `next start`. Set
+  # The image builds the site once; runtime is standalone `node server.js`. Set
   # NEXT_PUBLIC_API_URL at BUILD time (it inlines into client bundles), so
   # it lives under build.args, not environment.
   frontend:
