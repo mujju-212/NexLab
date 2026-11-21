@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X, ShieldAlert, AlertTriangle, Eye, Lock, CheckCircle2 } from 'lucide-react';
 
 interface IntegrityHowItWorksModalProps {
@@ -9,6 +9,13 @@ interface IntegrityHowItWorksModalProps {
 }
 
 export function IntegrityHowItWorksModal({ isOpen, onClose }: IntegrityHowItWorksModalProps) {
+  
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
   if (!isOpen) return null;
 
   return (

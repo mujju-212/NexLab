@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X, Users, Activity, AlertTriangle, ShieldCheck, Zap, Info, Clock, CheckCircle } from 'lucide-react';
 
 interface EngagementHowItWorksModalProps {
@@ -9,6 +9,13 @@ interface EngagementHowItWorksModalProps {
 }
 
 export function EngagementHowItWorksModal({ isOpen, onClose }: EngagementHowItWorksModalProps) {
+  
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
   if (!isOpen) return null;
 
   return (

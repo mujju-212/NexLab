@@ -1,5 +1,6 @@
 'use client';
 
+import DeltaPill from './DeltaPill';
 import React, { useState, useMemo, useEffect } from 'react';
 import styles from './analytics.module.css';
 import {
@@ -351,10 +352,10 @@ export default function InstructorsTab({
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between',
-            height: 140,
+            minHeight: 152,
           }}
         >
-          <div style={{ padding: '16px 16px 0 16px' }}>
+          <div style={{ padding: '16px 16px 12px 16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
               <div
                 style={{
@@ -443,10 +444,10 @@ export default function InstructorsTab({
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between',
-            height: 140,
+            minHeight: 152,
           }}
         >
-          <div style={{ padding: '16px 16px 0 16px' }}>
+          <div style={{ padding: '16px 16px 12px 16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
               <div
                 style={{
@@ -467,34 +468,20 @@ export default function InstructorsTab({
               </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-              <span style={{ fontSize: '1.9rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                {kpis.avg_student_performance != null ? kpis.avg_student_performance : '—'}
+            <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, whiteSpace: 'nowrap' }}>
+                <span style={{ fontSize: '1.9rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' }}>
+                  {kpis.avg_student_performance != null ? kpis.avg_student_performance : '—'}
+                </span>
+                {kpis.avg_student_performance != null && (
+                  <span style={{ fontSize: '1.0rem', fontWeight: 600, color: '#64748b' }}>
+                    / 100
+                  </span>
+                )}
               </span>
-              {kpis.avg_student_performance != null && (
-                <span style={{ fontSize: '1.05rem', fontWeight: 600, color: '#64748b' }}>
-                  / 100
-                </span>
+              {typeof kpis.avg_student_performance_delta_pct === 'number' && (
+                <DeltaPill delta={kpis.avg_student_performance_delta_pct} higherIsBetter={true} />
               )}
-                      {typeof kpis.avg_student_performance_delta_pct === 'number' && (
-                <span
-                  style={{
-                    fontSize: '0.72rem',
-                    fontWeight: 700,
-                    color: '#059669',
-                    background: '#ecfdf5',
-                    border: '1px solid #a7f3d0',
-                    padding: '2px 6px',
-                    borderRadius: 9999,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 2,
-                    marginLeft: 2,
-                  }}
-                >
-                  {deltaPill(kpis.avg_student_performance_delta_pct)}
-                </span>
-)}
             </div>
 
             <div style={{ fontSize: '0.725rem', color: '#94a3b8', marginTop: 3 }}>
@@ -535,10 +522,10 @@ export default function InstructorsTab({
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between',
-            height: 140,
+            minHeight: 152,
           }}
         >
-          <div style={{ padding: '16px 16px 0 16px' }}>
+          <div style={{ padding: '16px 16px 12px 16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
               <div
                 style={{
@@ -559,26 +546,11 @@ export default function InstructorsTab({
               </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-              <span style={{ fontSize: '1.9rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
+              <span style={{ fontSize: '1.9rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' }}>
                 {kpis.avg_attendance_rate}%
               </span>
-              <span
-                style={{
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  color: '#059669',
-                  background: '#ecfdf5',
-                  border: '1px solid #a7f3d0',
-                  padding: '2px 6px',
-                  borderRadius: 9999,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 2,
-                }}
-              >
-                {typeof kpis.avg_attendance_rate_delta_pct === 'number' ? `↑ ${kpis.avg_attendance_rate_delta_pct}%` : 'No prior data'}
-              </span>
+              <DeltaPill delta={kpis.avg_attendance_rate_delta_pct} higherIsBetter={true} />
             </div>
 
             <div style={{ fontSize: '0.725rem', color: '#94a3b8', marginTop: 3 }}>
@@ -625,10 +597,10 @@ export default function InstructorsTab({
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between',
-            height: 140,
+            minHeight: 152,
           }}
         >
-          <div style={{ padding: '16px 16px 0 16px' }}>
+          <div style={{ padding: '16px 16px 12px 16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
               <div
                 style={{
@@ -717,10 +689,10 @@ export default function InstructorsTab({
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'space-between',
-            height: 140,
+            minHeight: 152,
           }}
         >
-          <div style={{ padding: '16px 16px 0 16px' }}>
+          <div style={{ padding: '16px 16px 12px 16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
               <div
                 style={{
@@ -766,7 +738,7 @@ export default function InstructorsTab({
                     marginLeft: 2,
                   }}
                 >
-                  ↑ {kpis.student_feedback_delta_pct.toFixed(1)}%
+                  {kpis.student_feedback_delta_pct > 0 ? '↑ ' : kpis.student_feedback_delta_pct < 0 ? '↓ ' : ''}{kpis.student_feedback_delta_pct.toFixed(1)}%
                 </span>
               )}
             </div>

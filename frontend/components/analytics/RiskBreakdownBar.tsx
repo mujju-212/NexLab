@@ -7,6 +7,7 @@ import styles from './analytics.module.css';
 interface RiskComponent {
   name: string;
   weight: number; // e.g. 0.25 (25%)
+  effectiveWeight?: number; // rescaled weight when some signals are unmeasured
   value: number;  // e.g. 35 (out of 100)
   penalty: number; // e.g. 16.25 points of risk
   contribution_pct: number; // e.g. 38.5% of total risk
@@ -24,11 +25,14 @@ export function RiskBreakdownBar({
   subtitle = 'Component penalties contributing to the risk score',
   components,
 }: RiskBreakdownBarProps) {
+  const formatName = (raw: string) =>
+    raw.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+
   // Normalize dictionary or array
   const list: RiskComponent[] = Array.isArray(components)
-    ? components
+    ? components.map(c => ({ ...c, name: formatName(c.name) }))
     : Object.entries(components).map(([k, v]) => ({
-        name: k.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()),
+        name: formatName(k),
         weight: v.weight,
         value: v.value,
         penalty: v.penalty,
@@ -36,7 +40,22 @@ export function RiskBreakdownBar({
       }));
 
   if (!list.length) {
-    return null;
+    return (
+      <div className={styles.card}>
+        <div className={styles.cardHeader}>
+          <div className={styles.cardTitleGroup}>
+            <Layers size={18} className={styles.cardTitleIcon} />
+            <div>
+              <h3 className={styles.cardTitle}>{title}</h3>
+              {subtitle && <p className={styles.cardSubtitle}>{subtitle}</p>}
+            </div>
+          </div>
+        </div>
+        <div style={{ padding: '24px 12px', textAlign: 'center', color: '#9ca3af', fontSize: '0.85rem' }}>
+          No risk factors recorded yet. Metrics will appear once lab activity is graded.
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -58,11 +77,11 @@ export function RiskBreakdownBar({
 
           return (
             <div key={`comp-${i}`}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, fontSize: '0.8125rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginBottom: 4, fontSize: '0.8125rem' }}>
                 <span style={{ fontWeight: 600, color: '#1f2937' }}>
                   {c.name}
-                  <span style={{ color: '#9ca3af', fontWeight: 400, marginLeft: 6 }}>
-                    ({Math.round(c.weight * 100)}% weight · healthy: {Math.round(c.value)}/100)
+                  <span style={{ color: '#64748b', fontWeight: 400, marginLeft: 6 }}>
+                    ({Math.round(c.weight * 100)}%{c.effectiveWeight && Math.abs(c.effectiveWeight - c.weight) > 0.01 ? ` base → ${(c.effectiveWeight * 100).toFixed(1)}% eff.` : ' weight'} · {Math.round(c.value)}/100)
                   </span>
                 </span>
                 <span style={{ fontWeight: 700, color: barColor }}>

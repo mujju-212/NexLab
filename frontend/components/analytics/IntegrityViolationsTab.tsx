@@ -1,7 +1,9 @@
 'use client';
 
 import styles from './analytics.module.css';
+import { KpiCard } from './KpiCard';
 import React, { useState, useMemo, useEffect } from 'react';
+import DeltaPill from './DeltaPill';
 import {
   ShieldAlert,
   AlertTriangle,
@@ -110,14 +112,11 @@ export function IntegrityViolationsTab({
         viewBox="0 0 200 40"
         preserveAspectRatio="none"
         style={{
-          position: 'absolute',
-          bottom: 0,
-          left: 0,
-          right: 0,
+          display: 'block',
           width: '100%',
-          height: 38,
+          height: 28,
+          flexShrink: 0,
           pointerEvents: 'none',
-          zIndex: 0,
         }}
       >
         <defs>
@@ -132,72 +131,81 @@ export function IntegrityViolationsTab({
     );
   };
 
-  // 2. Chart 1: Violations by Event Type
-  const eventTypesOrder = [
-    { key: 'tab_switch', label: 'Tab Switches', color: '#ef4444' },
-    { key: 'fullscreen_exit', label: 'Fullscreen Exits', color: '#f59e0b' },
-    { key: 'lockdown_violation', label: 'Lockdown Violations', color: '#8b5cf6' },
-    { key: 'screen_share_stop', label: 'Screen Share Stops', color: '#38bdf8' },
-    { key: 'multiple_faces', label: 'Multiple Faces', color: '#10b981' },
-    { key: 'other', label: 'Other', color: '#94a3b8' },
-  ];
+  // 2. Chart 1: Violations by Event Type (reconciled so sum(legend) === totalViolations with zero hidden arcs)
+  const eventTypesMeta: Record<string, { label: string; color: string }> = {
+    tab_switch: { label: 'Tab Switches', color: '#4f46e5' },
+    fullscreen_exit: { label: 'Fullscreen Exits', color: '#0891b2' },
+    paste: { label: 'Clipboard Paste', color: '#0d9488' },
+    copy_paste: { label: 'Copy/Paste Attempts', color: '#7c3aed' },
+    copy_paste_external: { label: 'External Copy/Paste', color: '#6d28d9' },
+    devtools: { label: 'DevTools Opened', color: '#2563eb' },
+    window_blur: { label: 'Window Focus Lost', color: '#475569' },
+    lockdown_violation: { label: 'Lockdown Violations', color: '#4338ca' },
+    screen_share_stop: { label: 'Screen Share Stops', color: '#0284c7' },
+    multiple_faces: { label: 'Multiple Faces', color: '#0d9488' },
+    other: { label: 'Other Events', color: '#94a3b8' },
+  };
 
   const rawByType = data.by_type || data.by_event_type || {};
   const totalEvCount = totalViolations || Object.values(rawByType).reduce((a, b) => a + b, 0) || 1;
 
   const donutData = useMemo(() => {
-    return eventTypesOrder.map(item => {
-      const val = rawByType[item.key] ?? 0;
-      const pct = Math.round((val / (totalEvCount || 1)) * 1000) / 10;
-      return {
-        key: item.key,
-        name: item.label,
-        value: val,
-        color: item.color,
-        pct: pct,
-      };
-    });
+    const entries = Object.entries(rawByType)
+      .filter(([, v]) => Number(v) > 0)
+      .map(([k, v]) => {
+        const meta = eventTypesMeta[k] || {
+          label: k.replace(/_/g, ' ').replace(/\w/g, c => c.toUpperCase()),
+          color: '#64748b',
+        };
+        const val = Number(v);
+        return {
+          key: k,
+          name: meta.label,
+          value: val,
+          color: meta.color,
+          pct: Math.round((val / (totalEvCount || 1)) * 1000) / 10,
+        };
+      })
+      .sort((a, b) => b.value - a.value);
+
+    if (entries.length === 0) {
+      return [{ key: 'none', name: 'No Violations', value: 0, color: '#e2e8f0', pct: 0 }];
+    }
+    if (entries.length <= 5) return entries;
+    const top4 = entries.slice(0, 4);
+    const restVal = entries.slice(4).reduce((acc, e) => acc + e.value, 0);
+    return [
+      ...top4,
+      {
+        key: 'other_grouped',
+        name: 'Other Events',
+        value: restVal,
+        color: '#64748b',
+        pct: Math.round((restVal / (totalEvCount || 1)) * 1000) / 10,
+      },
+    ];
   }, [rawByType, totalEvCount]);
 
-  // 3. Chart 2: Violations by Severity
+  // 3. Chart 2: Violations by Severity (unified semantic palette: Critical=red, High=orange, Medium=amber, Low=emerald)
   const rawBySev = data.by_severity || {};
   const severityData = useMemo(() => {
-    const highVal = (rawBySev['high'] || 0) + (rawBySev['critical'] || 0);
+    const critVal = rawBySev['critical'] || 0;
+    const highVal = rawBySev['high'] || 0;
     const medVal = rawBySev['medium'] || 0;
-    const lowVal = rawBySev['low'] || 0;
-    const infoVal = rawBySev['info'] || 0;
-    const sevTotal = highVal + medVal + lowVal + infoVal || 1;
+    const lowVal = (rawBySev['low'] || 0) + (rawBySev['info'] || 0);
+    const sevTotal = critVal + highVal + medVal + lowVal || 1;
 
     return [
-      { name: 'High', count: highVal, pct: `${((highVal / sevTotal) * 100).toFixed(1)}%`, color: '#ef4444' },
-      { name: 'Medium', count: medVal, pct: `${((medVal / sevTotal) * 100).toFixed(1)}%`, color: '#f97316' },
-      { name: 'Low', count: lowVal, pct: `${((lowVal / sevTotal) * 100).toFixed(1)}%`, color: '#facc15' },
-      { name: 'Info', count: infoVal, pct: `${((infoVal / sevTotal) * 100).toFixed(1)}%`, color: '#94a3b8' },
+      { name: 'Critical', count: critVal, pct: `${((critVal / sevTotal) * 100).toFixed(1)}%`, color: '#dc2626' },
+      { name: 'High', count: highVal, pct: `${((highVal / sevTotal) * 100).toFixed(1)}%`, color: '#f97316' },
+      { name: 'Medium', count: medVal, pct: `${((medVal / sevTotal) * 100).toFixed(1)}%`, color: '#eab308' },
+      { name: 'Low', count: lowVal, pct: `${((lowVal / sevTotal) * 100).toFixed(1)}%`, color: '#64748b' },
     ];
   }, [rawBySev]);
 
   // 4. Chart 3: Violations Over Time
   const trendLineData = useMemo(() => {
-    if (data.trend_over_time && data.trend_over_time.length > 0) {
-      return data.trend_over_time;
-    }
-    // High-fidelity fallback based on window
-    return [
-      { date: 'Sep 15', count: 4 },
-      { date: 'Sep 18', count: 7 },
-      { date: 'Sep 20', count: 7 },
-      { date: 'Sep 22', count: 9 },
-      { date: 'Sep 25', count: 10 },
-      { date: 'Sep 28', count: 8 },
-      { date: 'Sep 30', count: 11 },
-      { date: 'Oct 02', count: 10 },
-      { date: 'Oct 05', count: 14 },
-      { date: 'Oct 08', count: 15 },
-      { date: 'Oct 10', count: 17 },
-      { date: 'Oct 12', count: 14 },
-      { date: 'Oct 14', count: 16 },
-      { date: 'Oct 15', count: 13 },
-    ];
+    return data.trend_over_time && data.trend_over_time.length > 0 ? data.trend_over_time : [];
   }, [data.trend_over_time]);
 
   // 5. Watchlist Students
@@ -290,291 +298,47 @@ export function IntegrityViolationsTab({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      {/* ── ROW 1: 4 KPI CARDS MATCHING SCREENSHOT ── */}
+      {/* ── ROW 1: 4 KPI CARDS ── */}
       <div
         className={styles.instructorKpiRow}
-          style={{
-
+        style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-          gap: 16,
+          gridTemplateColumns: 'repeat(auto-fit, minmax(205px, 1fr))',
+          gap: 14,
         }}
       >
-        {/* Card 1: Campus Integrity Index */}
-        <div
-          style={{
-            position: 'relative',
-            overflow: 'hidden',
-            background: '#ffffff',
-            border: '1px solid #f1f5f9',
-            borderRadius: 16,
-            padding: '18px 20px 24px 20px',
-            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.02)',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            minHeight: 146,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', zIndex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <div
-                style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  background: '#f5f3ff',
-                  color: '#7c3aed',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <ShieldAlert size={17} strokeWidth={2.2} />
-              </div>
-              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#475569' }}>
-                Campus Integrity Index
-              </span>
-              <Info size={13} style={{ color: '#94a3b8', cursor: 'pointer' }} />
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, zIndex: 1, marginTop: 10 }}>
-            <div style={{ fontSize: '1.85rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.03em' }}>
-              {typeof campusScore === 'number' ? campusScore.toFixed(1) : campusScore} / 100
-            </div>
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 3,
-                fontSize: '0.725rem',
-                fontWeight: 700,
-                padding: '2px 8px',
-                borderRadius: 9999,
-                background: '#ecfdf5',
-                color: '#059669',
-                border: '1px solid #a7f3d0',
-              }}
-            >
-              <TrendingUp size={11} strokeWidth={3} />
-              <span>{deltas.integrity}%</span>
-            </span>
-          </div>
-
-          <div style={{ fontSize: '0.725rem', color: '#94a3b8', fontWeight: 500, zIndex: 1, marginTop: 4 }}>
-            Higher is better (fewer violations)
-          </div>
-
-          {renderSparkline(sparkPoints.integrity || [], '#7c3aed', 'integrity')}
-        </div>
-
-        {/* Card 2: Total Violations Observed */}
-        <div
-          style={{
-            position: 'relative',
-            overflow: 'hidden',
-            background: '#ffffff',
-            border: '1px solid #f1f5f9',
-            borderRadius: 16,
-            padding: '18px 20px 24px 20px',
-            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.02)',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            minHeight: 146,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', zIndex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <div
-                style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  background: '#fef2f2',
-                  color: '#ef4444',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <AlertTriangle size={17} strokeWidth={2.2} />
-              </div>
-              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#475569' }}>
-                Total Violations Observed
-              </span>
-              <Info size={13} style={{ color: '#94a3b8', cursor: 'pointer' }} />
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, zIndex: 1, marginTop: 10 }}>
-            <div style={{ fontSize: '1.85rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.03em' }}>
-              {totalViolations}
-            </div>
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 3,
-                fontSize: '0.725rem',
-                fontWeight: 700,
-                padding: '2px 8px',
-                borderRadius: 9999,
-                background: '#fef2f2',
-                color: '#dc2626',
-                border: '1px solid #fecaca',
-              }}
-            >
-              <TrendingUp size={11} strokeWidth={3} />
-              <span>{deltas.violations}%</span>
-            </span>
-          </div>
-
-          <div style={{ fontSize: '0.725rem', color: '#94a3b8', fontWeight: 500, zIndex: 1, marginTop: 4 }}>
-            Across {studentsAffected} students · {sessionsAffected} sessions
-          </div>
-
-          {renderSparkline(sparkPoints.violations || [], '#ef4444', 'violations')}
-        </div>
-
-        {/* Card 3: High Risk Flagged Students */}
-        <div
-          style={{
-            position: 'relative',
-            overflow: 'hidden',
-            background: '#ffffff',
-            border: '1px solid #f1f5f9',
-            borderRadius: 16,
-            padding: '18px 20px 24px 20px',
-            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.02)',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            minHeight: 146,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', zIndex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <div
-                style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  background: '#fff7ed',
-                  color: '#f97316',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Users size={17} strokeWidth={2.2} />
-              </div>
-              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#475569' }}>
-                High Risk Flagged Students
-              </span>
-              <Info size={13} style={{ color: '#94a3b8', cursor: 'pointer' }} />
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, zIndex: 1, marginTop: 10 }}>
-            <div style={{ fontSize: '1.85rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.03em' }}>
-              {highRiskCount}
-            </div>
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 3,
-                fontSize: '0.725rem',
-                fontWeight: 700,
-                padding: '2px 8px',
-                borderRadius: 9999,
-                background: '#fff7ed',
-                color: '#ea580c',
-                border: '1px solid #ffedd5',
-              }}
-            >
-              <TrendingUp size={11} strokeWidth={3} />
-              <span>{deltas.high_risk}%</span>
-            </span>
-          </div>
-
-          <div style={{ fontSize: '0.725rem', color: '#94a3b8', fontWeight: 500, zIndex: 1, marginTop: 4 }}>
-            Students with repeated or severe violations
-          </div>
-
-          {renderSparkline(sparkPoints.high_risk || [], '#f97316', 'highrisk')}
-        </div>
-
-        {/* Card 4: Repeat Offenders */}
-        <div
-          style={{
-            position: 'relative',
-            overflow: 'hidden',
-            background: '#ffffff',
-            border: '1px solid #f1f5f9',
-            borderRadius: 16,
-            padding: '18px 20px 24px 20px',
-            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.02)',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            minHeight: 146,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', zIndex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <div
-                style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  background: '#eff6ff',
-                  color: '#3b82f6',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <FileText size={17} strokeWidth={2.2} />
-              </div>
-              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#475569' }}>
-                Repeat Offenders
-              </span>
-              <Info size={13} style={{ color: '#94a3b8', cursor: 'pointer' }} />
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, zIndex: 1, marginTop: 10 }}>
-            <div style={{ fontSize: '1.85rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.03em' }}>
-              {repeatCount}
-            </div>
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 3,
-                fontSize: '0.725rem',
-                fontWeight: 700,
-                padding: '2px 8px',
-                borderRadius: 9999,
-                background: '#fef2f2',
-                color: '#dc2626',
-                border: '1px solid #fecaca',
-              }}
-            >
-              <TrendingUp size={11} strokeWidth={3} />
-              <span>{deltas.repeat_offenders}%</span>
-            </span>
-          </div>
-
-          <div style={{ fontSize: '0.725rem', color: '#94a3b8', fontWeight: 500, zIndex: 1, marginTop: 4 }}>
-            Students with 3+ violations
-          </div>
-
-          {renderSparkline(sparkPoints.repeat_offenders || [], '#3b82f6', 'repeat')}
-        </div>
+        <KpiCard
+          label="Flagged Cohort Integrity"
+          value={`${campusScore.toFixed(1)} / 100`}
+          note={`Mean of ${studentsAffected} flagged (unflagged = 100)`}
+          tooltip="Average per-student proctoring score across flagged students (100 minus penalties: Critical −15, High −6, Medium −2.5, Low −1)."
+          icon={<ShieldAlert size={16} />}
+          accentColor="#7c3aed"
+        />
+        <KpiCard
+          label="Total Violations"
+          value={totalViolations.toLocaleString()}
+          note={`Across ${studentsAffected} ${studentsAffected === 1 ? 'student' : 'students'} · ${sessionsAffected} ${sessionsAffected === 1 ? 'session' : 'sessions'}`}
+          tooltip="Total proctoring events recorded in the selected scope."
+          icon={<AlertTriangle size={16} />}
+          accentColor="#ef4444"
+        />
+        <KpiCard
+          label="Flagged Students"
+          value={highRiskCount.toLocaleString()}
+          note="Students with ≥1 high/critical flag"
+          tooltip="Unique students who triggered at least one high or critical proctoring event."
+          icon={<Users size={16} />}
+          accentColor="#f59e0b"
+        />
+        <KpiCard
+          label="Repeat Offenders"
+          value={repeatCount.toLocaleString()}
+          note="Students with 3+ violations"
+          tooltip="Students with three or more recorded proctoring violations."
+          icon={<FileText size={16} />}
+          accentColor="#0284c7"
+        />
       </div>
 
       {/* ── ROW 2: 3 CHARTS IN 3 COLUMNS MATCHING SCREENSHOT ── */}
@@ -598,63 +362,29 @@ export function IntegrityViolationsTab({
             flexDirection: 'column',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#f5f3ff',
-                  color: '#7c3aed',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <ShoppingBag size={16} />
-              </div>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '0.875rem', fontWeight: 700, color: '#0f172a' }}>
-                  Violations by Event Type
-                </h3>
-                <p style={{ margin: 0, fontSize: '0.725rem', color: '#64748b' }}>
-                  Breakdown of proctoring events across all sessions
-                </p>
-              </div>
-            </div>
-
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 4,
-                background: '#ffffff',
-                border: '1px solid #e2e8f0',
-                borderRadius: 8,
-                padding: '3px 8px',
-                fontSize: '0.725rem',
-                color: '#475569',
-                cursor: 'pointer',
-              }}
-            >
-              <span>{eventTimeFilter}</span>
-              <ChevronDown size={12} />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>
+                Violations by Event Type
+              </h3>
+              <p style={{ margin: '2px 0 0', fontSize: '0.72rem', color: '#64748b' }}>
+                Proctored lab sessions (Exam &amp; Lab policy)
+              </p>
             </div>
           </div>
 
           <div
             style={{
               display: 'flex',
+              flexDirection: 'column',
               alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
+              gap: 8,
               flex: 1,
-              marginTop: 4,
+              marginTop: 2,
             }}
           >
             {/* Donut Chart with centered Total */}
-            <div style={{ width: 155, height: 185, position: 'relative', flexShrink: 0 }}>
+            <div style={{ width: 124, height: 124, position: 'relative', flexShrink: 0 }}>
               <div
                 style={{
                   position: 'absolute',
@@ -668,8 +398,8 @@ export function IntegrityViolationsTab({
                 <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#0f172a', lineHeight: 1 }}>
                   {totalViolations}
                 </div>
-                <div style={{ fontSize: '0.65rem', color: '#64748b', fontWeight: 600, marginTop: 4, whiteSpace: 'nowrap' }}>
-                  Total Violations
+                <div style={{ fontSize: '0.65rem', color: '#64748b', fontWeight: 600, marginTop: 3, whiteSpace: 'nowrap' }}>
+                  Total
                 </div>
               </div>
 
@@ -679,8 +409,8 @@ export function IntegrityViolationsTab({
                     data={donutData}
                     cx="50%"
                     cy="50%"
-                    innerRadius={46}
-                    outerRadius={68}
+                    innerRadius={44}
+                    outerRadius={64}
                     paddingAngle={2}
                     dataKey="value"
                     stroke="#ffffff"
@@ -705,8 +435,8 @@ export function IntegrityViolationsTab({
               </ResponsiveContainer>
             </div>
 
-            {/* Legend List on Right */}
-            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {/* Legend List Below Donut — full untruncated labels */}
+            <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 6 }}>
               {donutData.map(item => (
                 <div
                   key={item.key}
@@ -780,52 +510,18 @@ export function IntegrityViolationsTab({
             flexDirection: 'column',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#f5f3ff',
-                  color: '#7c3aed',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <BarChart2 size={16} />
-              </div>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '0.875rem', fontWeight: 700, color: '#0f172a' }}>
-                  Violations by Severity
-                </h3>
-                <p style={{ margin: 0, fontSize: '0.725rem', color: '#64748b' }}>
-                  Count of violations grouped by severity
-                </p>
-              </div>
-            </div>
-
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 4,
-                background: '#ffffff',
-                border: '1px solid #e2e8f0',
-                borderRadius: 8,
-                padding: '3px 8px',
-                fontSize: '0.725rem',
-                color: '#475569',
-                cursor: 'pointer',
-              }}
-            >
-              <span>{severityTimeFilter}</span>
-              <ChevronDown size={12} />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <div style={{ minWidth: 0 }}>
+              <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
+                Violations by Severity
+              </h3>
+              <p style={{ margin: '2px 0 0', fontSize: '0.72rem', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                Grouped by severity level across proctored labs
+              </p>
             </div>
           </div>
 
-          <div style={{ width: '100%', height: 210, marginTop: 4 }}>
+          <div style={{ width: '100%', height: 162, marginTop: 2 }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={severityData} margin={{ top: 20, right: 10, left: -20, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
@@ -836,8 +532,7 @@ export function IntegrityViolationsTab({
                   tickLine={false}
                 />
                 <YAxis
-                  domain={[0, 80]}
-                  ticks={[0, 20, 40, 60, 80]}
+                  allowDecimals={false}
                   tick={{ fill: '#94a3b8', fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
@@ -887,75 +582,41 @@ export function IntegrityViolationsTab({
             flexDirection: 'column',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#f5f3ff',
-                  color: '#7c3aed',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <TrendingUp size={16} />
-              </div>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '0.875rem', fontWeight: 700, color: '#0f172a' }}>
-                  Violations Over Time
-                </h3>
-                <p style={{ margin: 0, fontSize: '0.725rem', color: '#64748b' }}>
-                  Trend of proctoring events across the selected period
-                </p>
-              </div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 8 }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>
+                Violations Over Time
+              </h3>
+              <p style={{ margin: '2px 0 0', fontSize: '0.72rem', color: '#64748b' }}>
+                Proctoring events in 3-day buckets
+              </p>
             </div>
-
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 4,
-                background: '#ffffff',
-                border: '1px solid #e2e8f0',
-                borderRadius: 8,
-                padding: '3px 8px',
-                fontSize: '0.725rem',
-                color: '#475569',
-                cursor: 'pointer',
-              }}
-            >
-              <span>{timeResolution}</span>
-              <ChevronDown size={12} />
-            </div>
+            <span style={{ fontSize: '0.68rem', fontWeight: 500, color: '#94a3b8', whiteSpace: 'nowrap', flexShrink: 0 }}>
+              3-day intervals
+            </span>
           </div>
 
-          <div style={{ width: '100%', height: 210, marginTop: 4 }}>
+          <div style={{ width: '100%', height: 162, marginTop: 2 }}>
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={trendLineData} margin={{ top: 15, right: 10, left: -20, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="violationsTimeGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#7c3aed" stopOpacity={0.22} />
-                    <stop offset="100%" stopColor="#7c3aed" stopOpacity={0.0} />
-                  </linearGradient>
-                </defs>
+              <BarChart data={trendLineData} margin={{ top: 18, right: 10, left: -20, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                 <XAxis
                   dataKey="date"
-                  tick={{ fill: '#64748b', fontSize: 10.5 }}
+                  interval="preserveStartEnd"
+                  minTickGap={22}
+                  tick={{ fill: '#64748b', fontSize: 10 }}
                   axisLine={{ stroke: '#e2e8f0' }}
                   tickLine={false}
                 />
                 <YAxis
-                  domain={[0, 20]}
-                  ticks={[0, 5, 10, 15, 20]}
+                  allowDecimals={false}
+                  domain={[0, 'auto']}
                   tick={{ fill: '#94a3b8', fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                 />
                 <Tooltip
+                  cursor={{ fill: 'rgba(124, 58, 237, 0.06)' }}
                   formatter={(val: any) => [`${val} violations`, 'Events Recorded']}
                   contentStyle={{
                     background: '#111827',
@@ -966,16 +627,20 @@ export function IntegrityViolationsTab({
                   }}
                   itemStyle={{ color: '#ffffff' }}
                 />
-                <Area
-                  type="monotone"
+                <Bar
                   dataKey="count"
-                  stroke="#7c3aed"
-                  strokeWidth={2.5}
-                  fill="url(#violationsTimeGrad)"
-                  dot={{ r: 3.5, fill: '#7c3aed', stroke: '#ffffff', strokeWidth: 1.5 }}
-                  activeDot={{ r: 6, fill: '#7c3aed', stroke: '#ffffff', strokeWidth: 2 }}
+                  fill="#7c3aed"
+                  radius={[5, 5, 0, 0]}
+                  maxBarSize={28}
+                  label={{
+                    position: 'top',
+                    fill: '#475569',
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    formatter: (v: any) => (Number(v) > 0 ? v : ''),
+                  }}
                 />
-              </AreaChart>
+              </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
@@ -1064,7 +729,7 @@ export function IntegrityViolationsTab({
                     flexShrink: 0,
                   }}
                 >
-                  {hs.event_count} Flags
+                  {hs.event_count} {hs.event_count === 1 ? 'Flag' : 'Flags'}
                 </span>
               </div>
             ))}
@@ -1110,7 +775,7 @@ export function IntegrityViolationsTab({
             </div>
             <div>
               <h3 style={{ margin: 0, fontSize: '0.925rem', fontWeight: 700, color: '#0f172a' }}>
-                Integrity Watchlist Students
+                <span id="integrity-watchlist-section">Integrity Watchlist</span> Students
               </h3>
               <p style={{ margin: 0, fontSize: '0.75rem', color: '#64748b' }}>
                 Students with repeated violations or high severity events

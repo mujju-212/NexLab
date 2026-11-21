@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ShieldAlert,
   AlertTriangle,
@@ -58,6 +58,19 @@ export function RiskEarlyWarningTab({
   const [pageSize] = useState(10);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showHowItWorks, setShowHowItWorks] = useState(false);
+
+  useEffect(() => {
+    const isOpen = isHowItWorksOpen !== undefined ? isHowItWorksOpen : showHowItWorks;
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (onCloseHowItWorks) onCloseHowItWorks();
+        else setShowHowItWorks(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isHowItWorksOpen, showHowItWorks, onCloseHowItWorks]);
   const [trendDays, setTrendDays] = useState(days);
   const [selectedCohortView, setSelectedCohortView] = useState('All Students');
   const [deptSortMode, setDeptSortMode] = useState<'risk' | 'name'>('risk');
@@ -800,7 +813,7 @@ export function RiskEarlyWarningTab({
                             {s.full_name}
                           </span>
                           <span style={{ fontSize: '0.72rem', color: '#6b7280', marginTop: 1 }}>
-                            {s.roll_number || s.email} • {s.section_name || 'Section A'}
+                            {s.roll_number || s.email} • {s.section_name || 'Unassigned'}
                           </span>
                         </div>
                       </td>
@@ -1011,6 +1024,9 @@ export function RiskEarlyWarningTab({
           }}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Unified Risk Score Model"
             style={{
               background: '#ffffff',
               borderRadius: 16,
@@ -1049,18 +1065,17 @@ export function RiskEarlyWarningTab({
             </div>
 
             <p style={{ fontSize: '0.85rem', color: '#4b5563', lineHeight: 1.5, margin: '0 0 16px 0' }}>
-              The Unified Risk Score evaluates six continuous signals computed from live student telemetry.
+              The Unified Risk Score evaluates five continuous signals computed from live student telemetry (weights configurable in Analytics Settings).
               The overall risk index is scaled <strong>0–100</strong>, where higher values indicate immediate intervention need.
             </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {[
-                { factor: 'Concept Mastery', weight: '25%', desc: 'Time-decayed exponential half-life on evaluated concepts' },
-                { factor: 'Grades & Marks', weight: '25%', desc: 'Mean final grades from unified experiments and lab assessments' },
-                { factor: 'Session Attendance', weight: '20%', desc: 'Presence equivalent across scheduled lab sessions' },
-                { factor: 'Lab Focus & Engagement', weight: '10%', desc: 'Random Forest active session telemetry and focus signals' },
-                { factor: 'Assessment Consistency', weight: '10%', desc: '100 − stdev(grades) to detect sudden volatility or drops' },
-                { factor: 'Submission Freshness', weight: '10%', desc: 'Recency decay penalty on prolonged activity dormancy' },
+                { factor: 'Academic Grades', weight: '30%', desc: 'Mean final grades across experiments, lab evaluations, and assessments' },
+                { factor: 'Session Attendance', weight: '25%', desc: 'Canonical presence credit (Present 1.0, Late 0.8, Partial 0.6, Excused 0.5) across scheduled sessions' },
+                { factor: 'Concept Mastery', weight: '20%', desc: 'Normalized mastery proficiency across evaluated curriculum concepts' },
+                { factor: 'Focus Telemetry', weight: '15%', desc: 'In-lab behavioral focus and active engagement telemetry signals' },
+                { factor: 'Submission Recency', weight: '10%', desc: 'Recency decay penalty on prolonged submission or activity dormancy' },
               ].map(item => (
                 <div
                   key={item.factor}
