@@ -1,24 +1,27 @@
 'use client';
-const safeUrl = (value: string): string => {
-  const url = (value || '').trim();
-  if (!url) return '';
-  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) return url;
-  return /^https?:\/\//i.test(url) ? url : '';
-};
 
-import { useEffect, useState, useMemo, useRef } from 'react';
+import { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { useQueryClient } from '@tanstack/react-query';
 import InstitutionShell from '@/components/layout/InstitutionShell';
+import AttachmentPreview, {
+  ACCEPTED_ANNOUNCEMENT_FILES,
+  MAX_ANNOUNCEMENT_FILE_MB,
+} from '@/components/announcements/AttachmentPreview';
 import { confirmDialog } from '@/components/ui/confirm';
 import { toast } from '@/components/ui/toast';
 import { institutionService } from '@/services/institution.service';
+import { useAuthStore } from '@/store/auth-store';
+import { getAvatarInitials } from '@/lib/name-utils';
+import { SkeletonKpiRow, SkeletonTable, ErrorRetryBanner } from '@/components/ui/Skeleton';
+import { TablePagination, usePagination } from '@/components/ui/TablePagination';
 import {
   Megaphone, Send, Clock, Eye, Users, FileText, CheckCircle2,
-  Calendar, AlertCircle, Plus, Paperclip, X, Search, Filter,
-  BarChart3, Settings, ChevronRight, ThumbsUp, Check, Bold,
+  Calendar, Paperclip, X, Search,
+  BarChart3, Settings, ThumbsUp, Check, Bold,
   Italic, Underline, List, ListOrdered, Link as LinkIcon, Image as ImageIcon,
-  Maximize2, ArrowUpRight, ShieldAlert, Sparkles, Loader2, RefreshCw, Trash2
+  Maximize2, Minimize2, Sparkles, Loader2, RefreshCw, Trash2,
+  Pin, Pencil, XCircle, Radio, ShieldCheck, ExternalLink
 } from 'lucide-react';
 import styles from './announcements.module.css';
 
@@ -47,6 +50,7 @@ interface AnnouncementItem {
   attachment_name?: string | null;
   attachment_url?: string | null;
   attachment_size?: string | null;
+  is_pinned?: boolean;
   status: 'sent' | 'scheduled' | 'draft';
   send_at?: string | null;
   sent_at?: string | null;
@@ -65,10 +69,20 @@ interface AnnouncementItem {
   }>;
 }
 
+function toDatetimeLocalValue(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export default function AnnouncementsPage() {
   const queryClient = useQueryClient();
+  const { user } = useAuthStore();
 
   // Stats
+  const [statsLoading, setStatsLoading] = useState(true);
   const [stats, setStats] = useState<StatData>({
     total_announcements: 0,
     new_this_month: 0,
@@ -83,12 +97,18 @@ export default function AnnouncementsPage() {
   // Active Tab: 'create' | 'scheduled' | 'sent' | 'drafts' | 'templates'
   const [activeTab, setActiveTab] = useState<'create' | 'scheduled' | 'sent' | 'drafts' | 'templates'>('create');
 
+  // Edit State
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingStatus, setEditingStatus] = useState<'sent' | 'scheduled' | 'draft' | null>(null);
+
   // Form State
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
   const [target, setTarget] = useState<'all' | 'students' | 'instructors' | 'custom'>('students');
   const [priority, setPriority] = useState<'normal' | 'important' | 'urgent'>('normal');
   const [category, setCategory] = useState<'general' | 'cancellation' | 'schedule' | 'exam' | 'event'>('general');
+  const [isPinned, setIsPinned] = useState(false);
+  const [expandedEditor, setExpandedEditor] = useState(false);
 
   // Targeting Cascades
   const [departments, setDepartments] = useState<any[]>([]);
@@ -100,16 +120,23 @@ export default function AnnouncementsPage() {
   const [selectedYear, setSelectedYear] = useState('');
   const [selectedBatch, setSelectedBatch] = useState('');
   const [selectedSection, setSelectedSection] = useState('');
+
   const changeTarget = (next: 'all' | 'students' | 'instructors' | 'custom') => {
     setTarget(next);
     if (next !== 'custom') {
-      setSelectedDept(''); setSelectedYear(''); setSelectedBatch(''); setSelectedSection('');
+      setSelectedDept('');
+      setSelectedYear('');
+      setSelectedBatch('');
+      setSelectedSection('');
     }
   };
 
   // Attachment
   const [attachment, setAttachment] = useState<{ name: string; url: string; size: string } | null>(null);
+  const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
 
   // Scheduling
   const [isScheduled, setIsScheduled] = useState(false);
@@ -118,9 +145,12 @@ export default function AnnouncementsPage() {
   // Table & List State
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'sent' | 'scheduled' | 'draft'>('all');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [rowBusyId, setRowBusyId] = useState<string | null>(null);
 
   // Preview Role Toggle
   const [previewRole, setPreviewRole] = useState<'student' | 'instructor'>('student');
@@ -132,10 +162,25 @@ export default function AnnouncementsPage() {
 
   const showToast = (msg: string) => toast.info(msg);
 
-  // Load Data — through the react-query cache. Mutations call these with
-  // fresh=true so the cached copy is dropped first; simple revisits render
-  // from cache instantly.
-  const loadStats = async (fresh = false) => {
+  // Escape closes any open modal
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (detailModalItem) setDetailModalItem(null);
+      else if (showAnalyticsModal) setShowAnalyticsModal(false);
+      else if (showSettingsModal) setShowSettingsModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [detailModalItem, showAnalyticsModal, showSettingsModal]);
+
+  // Debounce search
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const loadStats = useCallback(async (fresh = false) => {
     try {
       if (fresh) queryClient.removeQueries({ queryKey: ['institution', 'announcements', 'stats'] });
       const data = await queryClient.fetchQuery({
@@ -145,68 +190,86 @@ export default function AnnouncementsPage() {
       });
       setStats(data);
     } catch {
-      // keep fallback
+      // keep existing stats
+    } finally {
+      setStatsLoading(false);
     }
-  };
+  }, [queryClient]);
 
-  const loadAnnouncements = async (statusOverride?: string, fresh = false) => {
+  const loadAnnouncements = useCallback(async (statusOverride?: string, fresh = false, searchOverride?: string) => {
     setLoading(true);
+    setListError(null);
     try {
-      const currentStatus = statusOverride ?? (activeTab === 'create' ? 'all' : activeTab);
-      const status = currentStatus === 'templates' ? 'all' : currentStatus;
+      const currentStatus = statusOverride ?? (
+        activeTab === 'drafts' ? 'draft' :
+        activeTab === 'scheduled' ? 'scheduled' :
+        activeTab === 'sent' ? 'sent' : 'all'
+      );
+      const effectiveSearch = searchOverride !== undefined ? searchOverride : debouncedSearch;
       if (fresh) {
         queryClient.removeQueries({ queryKey: ['institution', 'announcements', 'list'] });
       }
       const res = await queryClient.fetchQuery({
-        queryKey: ['institution', 'announcements', 'list', status, searchQuery],
+        queryKey: ['institution', 'announcements', 'list', currentStatus, effectiveSearch],
         queryFn: () => institutionService.listAnnouncements({
-          status,
-          search: searchQuery || undefined,
+          status: currentStatus,
+          search: effectiveSearch || undefined,
         }),
         staleTime: 15 * 1000,
       });
       setAnnouncements(res.announcements);
     } catch {
-      // keep fallback
+      setListError('Failed to load announcements. Please try again.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeTab, debouncedSearch, queryClient]);
 
-  // Preload academic structure — same cached reference data the other pages
-  // use (shared keys: departments here is the same list as the users page).
+  // Initial mount: load stats, announcements, departments, years, and default active-year batches (without pre-selecting selectedYear)
   useEffect(() => {
-    loadStats();
-    loadAnnouncements();
-
+    void loadStats();
     queryClient.fetchQuery({
       queryKey: ['institution', 'departments'],
       queryFn: () => institutionService.listDepartments(),
       staleTime: 5 * 60 * 1000,
     }).then(setDepartments).catch(() => {});
+
     queryClient.fetchQuery({
       queryKey: ['institution', 'academic-years'],
       queryFn: () => institutionService.getAcademicYears(),
       staleTime: 5 * 60 * 1000,
     }).then(ys => {
       setYears(ys);
-      const active = ys.find((y: any) => y.is_active);
+      const active = ys.find((y: any) => y.is_active) || ys[0];
       if (active) {
-        setSelectedYear(String(active.year_label).slice(0, 4));
         institutionService.getBatches(active.id).then(setBatches).catch(() => {});
       }
     }).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Handle Tab Switch
-  const handleTabClick = (tab: typeof activeTab) => {
-    setActiveTab(tab);
-    if (tab === 'scheduled') loadAnnouncements('scheduled');
-    else if (tab === 'sent') loadAnnouncements('sent');
-    // API expects the singular status — the tab id is plural.
-    else if (tab === 'drafts') loadAnnouncements('draft');
-    else loadAnnouncements('all');
+  useEffect(() => {
+    void loadAnnouncements();
+  }, [loadAnnouncements]);
+
+  // Filter batches by selected department when department metadata is present
+  const visibleBatches = useMemo(() => {
+    if (!selectedDept) return batches;
+    return batches.filter((b: any) => !b.department_id || b.department_id === selectedDept);
+  }, [batches, selectedDept]);
+
+  const onDeptChange = (deptId: string) => {
+    setSelectedDept(deptId);
+    if (selectedBatch) {
+      const stillValid = batches.some(
+        (b: any) => b.id === selectedBatch && (!deptId || !b.department_id || b.department_id === deptId)
+      );
+      if (!stillValid) {
+        setSelectedBatch('');
+        setSelectedSection('');
+        setSections([]);
+      }
+    }
   };
 
   const onYearChange = async (yearLabel: string) => {
@@ -214,7 +277,11 @@ export default function AnnouncementsPage() {
     setSelectedBatch('');
     setSelectedSection('');
     setSections([]);
-    if (!yearLabel) { setBatches([]); return; }
+    if (!yearLabel) {
+      const active = years.find((y: any) => y.is_active) || years[0];
+      setBatches(active ? await institutionService.getBatches(active.id).catch(() => []) : []);
+      return;
+    }
     const year = years.find((y: any) => String(y.year_label).slice(0, 4) === yearLabel);
     setBatches(year ? await institutionService.getBatches(year.id).catch(() => []) : []);
   };
@@ -225,8 +292,83 @@ export default function AnnouncementsPage() {
     setSections(batchId ? await institutionService.getSections(batchId).catch(() => []) : []);
   };
 
+  // Handle Tab Switch — keep statusFilter synced
+  const handleTabClick = (tab: typeof activeTab) => {
+    setActiveTab(tab);
+    if (tab === 'scheduled') setStatusFilter('scheduled');
+    else if (tab === 'sent') setStatusFilter('sent');
+    else if (tab === 'drafts') setStatusFilter('draft');
+    else setStatusFilter('all');
+  };
+
+  const resetForm = () => {
+    setEditingId(null);
+    setEditingStatus(null);
+    setTitle('');
+    setMessage('');
+    setPriority('normal');
+    setCategory('general');
+    setIsPinned(false);
+    setTarget('students');
+    setSelectedDept('');
+    setSelectedYear('');
+    setSelectedBatch('');
+    setSelectedSection('');
+    setAttachment(null);
+    setIsScheduled(false);
+    setSendAtLocal('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  // Rich-text toolbar insertion helper
+  const applyFormat = (kind: 'bold' | 'italic' | 'underline' | 'bullet' | 'numbered' | 'link') => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const start = el.selectionStart ?? message.length;
+    const end = el.selectionEnd ?? message.length;
+    const selected = message.slice(start, end);
+    let replacement = selected;
+    let cursorOffset = 0;
+
+    if (kind === 'bold') {
+      replacement = `**${selected || 'bold text'}**`;
+      cursorOffset = selected ? replacement.length : 2;
+    } else if (kind === 'italic') {
+      replacement = `*${selected || 'italic text'}*`;
+      cursorOffset = selected ? replacement.length : 1;
+    } else if (kind === 'underline') {
+      replacement = `__${selected || 'underlined text'}__`;
+      cursorOffset = selected ? replacement.length : 2;
+    } else if (kind === 'bullet') {
+      const prefix = start > 0 && message[start - 1] !== '\n' ? '\n- ' : '- ';
+      replacement = selected
+        ? selected.split('\n').map(l => `- ${l}`).join('\n')
+        : `${prefix}List item`;
+      cursorOffset = replacement.length;
+    } else if (kind === 'numbered') {
+      const prefix = start > 0 && message[start - 1] !== '\n' ? '\n1. ' : '1. ';
+      replacement = selected
+        ? selected.split('\n').map((l, i) => `${i + 1}. ${l}`).join('\n')
+        : `${prefix}First step`;
+      cursorOffset = replacement.length;
+    } else if (kind === 'link') {
+      replacement = `[${selected || 'Resource link'}](https://)`;
+      cursorOffset = replacement.length - 1;
+    }
+
+    const next = (message.slice(0, start) + replacement + message.slice(end)).slice(0, 2000);
+    setMessage(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = Math.min(start + cursorOffset, next.length);
+      el.setSelectionRange(pos, pos);
+    });
+  };
+
   // Quick Template Selection
   const applyTemplate = (type: 'cancellation' | 'schedule' | 'exam' | 'general') => {
+    setEditingId(null);
+    setEditingStatus(null);
     if (type === 'cancellation') {
       setTitle('Lab Cancelled Tomorrow');
       setMessage("Tomorrow's Data Structures lab (Section A) has been cancelled due to maintenance. The revised schedule will be shared soon. Apologies for the inconvenience.");
@@ -256,118 +398,258 @@ export default function AnnouncementsPage() {
       setAttachment(null);
       showToast('Loaded "General Notice" template.');
     }
+    if (activeTab !== 'create') setActiveTab('create');
   };
 
-  // File Upload
+  // File Upload — real backend upload only, no fake blob: fallback
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > MAX_ANNOUNCEMENT_FILE_MB * 1024 * 1024) {
+      toast.error(`File exceeds the ${MAX_ANNOUNCEMENT_FILE_MB} MB limit.`);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+    setUploading(true);
     try {
       const res = await institutionService.uploadAnnouncementFile(file);
       setAttachment({ name: res.filename, url: res.url, size: res.size });
-      showToast(`Uploaded ${res.filename}`);
-    } catch {
-      // client fallback preview
-      setAttachment({
-        name: file.name,
-        url: URL.createObjectURL(file),
-        size: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
-      });
-      showToast(`Attached ${file.name}`);
+      toast.success(`Uploaded ${res.filename}`);
+    } catch (err: unknown) {
+      const ex = err as { response?: { data?: { error?: string } }; message?: string };
+      toast.error(ex?.response?.data?.error || ex?.message || 'File upload failed. Please check the file type and size.');
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
-  // Submit / Send Announcement
+  // Start Editing an existing announcement
+  const startEdit = async (ann: AnnouncementItem) => {
+    setEditingId(ann.id);
+    setEditingStatus(ann.status);
+    setTitle(ann.title);
+    setMessage(ann.message || '');
+    setPriority(ann.priority || 'normal');
+    setCategory(ann.category || 'general');
+    setIsPinned(Boolean(ann.is_pinned));
+    setTarget(ann.target || 'all');
+
+    if (ann.target === 'custom') {
+      setSelectedDept(ann.department_id || '');
+      const yearStr = ann.academic_year ? String(ann.academic_year) : '';
+      setSelectedYear(yearStr);
+      if (yearStr) {
+        const yearObj = years.find((y: any) => String(y.year_label).slice(0, 4) === yearStr);
+        if (yearObj) {
+          const loadedBatches = await institutionService.getBatches(yearObj.id).catch(() => []);
+          setBatches(loadedBatches);
+        }
+      }
+      setSelectedBatch(ann.batch_id || '');
+      if (ann.batch_id) {
+        const loadedSections = await institutionService.getSections(ann.batch_id).catch(() => []);
+        setSections(loadedSections);
+      } else {
+        setSections([]);
+      }
+      setSelectedSection(ann.section_id || '');
+    } else {
+      setSelectedDept('');
+      setSelectedYear('');
+      setSelectedBatch('');
+      setSelectedSection('');
+    }
+
+    if (ann.attachment_name && ann.attachment_url) {
+      setAttachment({
+        name: ann.attachment_name,
+        url: ann.attachment_url,
+        size: ann.attachment_size || 'File',
+      });
+    } else {
+      setAttachment(null);
+    }
+
+    if (ann.status === 'scheduled' && ann.send_at) {
+      setIsScheduled(true);
+      setSendAtLocal(toDatetimeLocalValue(ann.send_at));
+    } else {
+      setIsScheduled(false);
+      setSendAtLocal('');
+    }
+
+    setActiveTab('create');
+    requestAnimationFrame(() => {
+      composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
+  // Submit / Send / Update Announcement
   const handleSend = async (saveAsDraft = false) => {
     if (!title.trim()) {
-      showToast('Please enter an announcement title.');
+      toast.error('Please enter an announcement title.');
       return;
     }
     if (!message.trim() && !saveAsDraft) {
-      showToast('Please enter the announcement message.');
+      toast.error('Please enter the announcement message.');
       return;
     }
     if (!saveAsDraft && target === 'custom' && !selectedDept && !selectedYear && !selectedBatch && !selectedSection) {
-      showToast('Choose at least one department, academic year, batch, or section for a custom audience.');
+      toast.error('Choose at least one department, academic year, batch, or section for a custom audience.');
       return;
     }
 
     setSending(true);
     try {
-      const statusValue = saveAsDraft ? 'draft' : (isScheduled ? 'scheduled' : 'sent');
-      let sendAtIso: string | undefined = undefined;
+      const statusValue: 'sent' | 'scheduled' | 'draft' = editingId && editingStatus === 'sent'
+        ? 'sent'
+        : saveAsDraft
+          ? 'draft'
+          : isScheduled
+            ? 'scheduled'
+            : 'sent';
 
-      if (isScheduled && !saveAsDraft) {
+      let sendAtIso: string | undefined = undefined;
+      if (statusValue === 'scheduled') {
         if (!sendAtLocal) {
-          showToast('Please choose a delivery date and time.');
+          toast.error('Please choose a delivery date and time.');
           setSending(false);
           return;
         }
         const when = new Date(sendAtLocal);
-        if (isNaN(when.getTime()) || when.getTime() <= Date.now()) {
-          showToast('Scheduled delivery must be in the future.');
+        if (Number.isNaN(when.getTime()) || when.getTime() <= Date.now()) {
+          toast.error('Scheduled delivery must be in the future.');
           setSending(false);
           return;
         }
         sendAtIso = when.toISOString();
       }
 
-      const res = await institutionService.createAnnouncement({
+      const payload = {
         title: title.trim(),
         message: message.trim(),
         priority,
         category,
         target,
-        // Audience filters are only meaningful (and only accepted by the API)
-        // for the custom target — never leak the auto-prefilled year/batch.
+        is_pinned: isPinned,
         department_id: target === 'custom' ? (selectedDept || undefined) : undefined,
         academic_year: target === 'custom' && selectedYear ? Number(selectedYear) : undefined,
         batch_id: target === 'custom' ? (selectedBatch || undefined) : undefined,
         section_id: target === 'custom' ? (selectedSection || undefined) : undefined,
-        attachment_name: attachment?.name,
-        attachment_url: attachment?.url,
-        attachment_size: attachment?.size,
+        attachment_name: attachment?.name ?? null,
+        attachment_url: attachment?.url ?? null,
+        attachment_size: attachment?.size ?? null,
         status: statusValue,
         send_at: sendAtIso,
-      });
+      };
 
-      if (saveAsDraft) {
-        showToast('Announcement saved to Drafts.');
-      } else if (isScheduled) {
-        showToast('Announcement scheduled successfully.');
+      if (editingId) {
+        await institutionService.updateAnnouncement(editingId, payload);
+        toast.success(
+          statusValue === 'sent' && editingStatus !== 'sent'
+            ? 'Announcement published.'
+            : 'Announcement updated.'
+        );
       } else {
-        showToast(`Announcement sent to ${res.sent_to || 'recipients'}.`);
+        const res = await institutionService.createAnnouncement({
+          ...payload,
+          attachment_name: attachment?.name,
+          attachment_url: attachment?.url,
+          attachment_size: attachment?.size,
+        });
+        if (saveAsDraft) {
+          toast.success('Announcement saved to Drafts.');
+        } else if (statusValue === 'scheduled') {
+          toast.success('Announcement scheduled successfully.');
+        } else {
+          toast.success(`Announcement sent to ${res.sent_to || 0} recipient${res.sent_to === 1 ? '' : 's'}.`);
+        }
       }
 
-      // Reset form
-      setTitle('');
-      setMessage('');
-      setIsScheduled(false);
-      setSendAtLocal('');
-      loadStats(true);
-      loadAnnouncements(undefined, true);
+      resetForm();
+      await Promise.all([loadStats(true), loadAnnouncements(undefined, true)]);
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string } } };
-      showToast(e?.response?.data?.error || 'Failed to create announcement. Please try again.');
+      toast.error(e?.response?.data?.error || 'Failed to save announcement. Please try again.');
     } finally {
       setSending(false);
+    }
+  };
+
+  // Pin / Unpin toggle
+  const handleTogglePin = async (ann: AnnouncementItem) => {
+    setRowBusyId(ann.id);
+    try {
+      const nextPinned = !ann.is_pinned;
+      await institutionService.updateAnnouncement(ann.id, { is_pinned: nextPinned });
+      toast.success(nextPinned ? `Pinned "${ann.title}".` : `Unpinned "${ann.title}".`);
+      await loadAnnouncements(undefined, true);
+    } catch {
+      toast.error('Could not update pin status.');
+    } finally {
+      setRowBusyId(null);
+    }
+  };
+
+  // Resend notification (sent rows only)
+  const handleResend = async (ann: AnnouncementItem) => {
+    if (!(await confirmDialog({
+      title: 'Resend announcement alert?',
+      message: `This will send a fresh notification alert for "${ann.title}" to all targeted recipients.`,
+      confirmLabel: 'Resend',
+    }))) return;
+    setRowBusyId(ann.id);
+    try {
+      const res = await institutionService.resendAnnouncement(ann.id);
+      toast.success(`Resent alert to ${res.reach_count} recipient${res.reach_count === 1 ? '' : 's'}.`);
+      await Promise.all([loadStats(true), loadAnnouncements(undefined, true)]);
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { error?: string } } };
+      toast.error(e?.response?.data?.error || 'Could not resend announcement.');
+    } finally {
+      setRowBusyId(null);
+    }
+  };
+
+  // Cancel Scheduled Announcement
+  const handleCancelScheduled = async (ann: AnnouncementItem) => {
+    if (!(await confirmDialog({
+      title: 'Cancel scheduled announcement?',
+      message: `"${ann.title}" will be removed from the delivery queue.`,
+      confirmLabel: 'Cancel Schedule',
+      danger: true,
+    }))) return;
+    setRowBusyId(ann.id);
+    try {
+      await institutionService.cancelScheduledAnnouncement(ann.id);
+      toast.success('Scheduled announcement cancelled.');
+      if (editingId === ann.id) resetForm();
+      await Promise.all([loadStats(true), loadAnnouncements(undefined, true)]);
+    } catch {
+      toast.error('Could not cancel scheduled announcement.');
+    } finally {
+      setRowBusyId(null);
     }
   };
 
   // Delete Announcement
   const handleDelete = async (id: string, name: string) => {
     if (!(await confirmDialog({ title: 'Delete announcement?', message: `"${name}" will be removed for all recipients. This cannot be undone.`, confirmLabel: 'Delete', danger: true }))) return;
+    setRowBusyId(id);
     try {
       await institutionService.deleteAnnouncement(id);
-      showToast('Announcement deleted.');
-      loadStats(true);
-      loadAnnouncements(undefined, true);
+      toast.success('Announcement deleted.');
+      if (editingId === id) resetForm();
+      await Promise.all([loadStats(true), loadAnnouncements(undefined, true)]);
     } catch {
-      showToast('Could not delete announcement.');
+      toast.error('Could not delete announcement.');
+    } finally {
+      setRowBusyId(null);
     }
   };
 
-  // View Details Modal — per-id cache entry; the list stays untouched.
+  // View Details Modal
   const openDetails = async (item: AnnouncementItem) => {
     try {
       const data = await queryClient.fetchQuery({
@@ -386,7 +668,10 @@ export default function AnnouncementsPage() {
     return announcements.filter(item => {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const matches = item.title.toLowerCase().includes(q) || item.message.toLowerCase().includes(q);
+        const matches =
+          item.title.toLowerCase().includes(q) ||
+          (item.message || '').toLowerCase().includes(q) ||
+          (item.audience_label || '').toLowerCase().includes(q);
         if (!matches) return false;
       }
       if (statusFilter !== 'all' && item.status !== statusFilter) {
@@ -395,6 +680,23 @@ export default function AnnouncementsPage() {
       return true;
     });
   }, [announcements, searchQuery, statusFilter]);
+
+  const announcementsPagination = usePagination(filteredAnnouncements, 10);
+
+  const previewAudienceLabel = useMemo(() => {
+    if (target === 'all') return 'Everyone';
+    if (target === 'students') return 'Students Only';
+    if (target === 'instructors') return 'Instructors Only';
+    const parts: string[] = [];
+    const d = departments.find((x: any) => x.id === selectedDept);
+    if (d) parts.push(d.name);
+    if (selectedYear) parts.push(`Year ${selectedYear}`);
+    const b = batches.find((x: any) => x.id === selectedBatch);
+    if (b) parts.push(b.name);
+    const s = sections.find((x: any) => x.id === selectedSection);
+    if (s) parts.push(s.name);
+    return parts.length ? parts.join(' • ') : 'Custom Audience';
+  }, [target, departments, selectedDept, selectedYear, batches, selectedBatch, sections, selectedSection]);
 
   return (
     <InstitutionShell activePage="Announcements">
@@ -415,15 +717,17 @@ export default function AnnouncementsPage() {
             <div className={styles.heroContent}>
               <p className={styles.heroHeadline}>Communicate. Engage. Keep Everyone Updated.</p>
               <p className={styles.heroDescription}>
-                Send targeted announcements to specific departments, batches, sections or everyone.
+                Send targeted announcements to specific departments, years, batches, sections, or everyone.
               </p>
             </div>
           </div>
         </div>
 
         {/* ── Metric Stat Cards Bar ── */}
+        {statsLoading ? (
+          <SkeletonKpiRow count={5} />
+        ) : (
         <div className={styles.statsRow}>
-          {/* Card 1: Total Announcements */}
           <div className={styles.statCard}>
             <div className={styles.statIconWrap} style={{ background: '#faf5ff', color: '#9333ea' }}>
               <Send size={20} />
@@ -441,7 +745,6 @@ export default function AnnouncementsPage() {
             </div>
           </div>
 
-          {/* Card 2: Students Reached */}
           <div className={styles.statCard}>
             <div className={styles.statIconWrap} style={{ background: '#f0fdf4', color: '#16a34a' }}>
               <Users size={20} />
@@ -450,12 +753,15 @@ export default function AnnouncementsPage() {
               <div className={styles.statValueRow}>
                 <span className={styles.statValue}>{stats.students_reached.toLocaleString()}</span>
               </div>
-              <p className={styles.statLabel}>Recipient deliveries</p>
-              <div><span className={`${styles.statBadge} ${styles.badgeNeutral}`} title="Across sent announcements — individual delivery receipts are not tracked">No read receipts</span></div>
+              <p className={styles.statLabel}>Recipient Deliveries</p>
+              <div>
+                <span className={`${styles.statBadge} ${styles.badgeNeutral}`} title="Total targeted recipients across sent announcements">
+                  Across sent notices
+                </span>
+              </div>
             </div>
           </div>
 
-          {/* Card 3: Total Views */}
           <div className={styles.statCard}>
             <div className={styles.statIconWrap} style={{ background: '#eff6ff', color: '#2563eb' }}>
               <Eye size={20} />
@@ -473,7 +779,6 @@ export default function AnnouncementsPage() {
             </div>
           </div>
 
-          {/* Card 4: Scheduled */}
           <div className={styles.statCard}>
             <div className={styles.statIconWrap} style={{ background: '#fffbeb', color: '#d97706' }}>
               <Clock size={20} />
@@ -485,47 +790,52 @@ export default function AnnouncementsPage() {
               <p className={styles.statLabel}>Scheduled</p>
               <div>
                 <span className={`${styles.statBadge} ${styles.badgeWarning}`}>
-                  ● Upcoming announcements
+                  ● Upcoming queue
                 </span>
               </div>
             </div>
           </div>
 
-          {/* View Analytics Button */}
-          <button className={styles.statActionBtn} onClick={() => setShowAnalyticsModal(true)}>
-            <BarChart3 size={18} />
+          <button type="button" className={styles.statActionBtn} onClick={() => setShowAnalyticsModal(true)}>
+            <BarChart3 size={20} />
             <span>View Analytics</span>
           </button>
         </div>
+        )}
 
         {/* ── Tab Navigation ── */}
         <div className={styles.tabNavRow}>
           <div className={styles.tabPills}>
             <button
+              type="button"
               className={`${styles.tabBtn} ${activeTab === 'create' ? styles.tabBtnActive : ''}`}
               onClick={() => handleTabClick('create')}
             >
-              <Send size={14} /> Create Announcement
+              <Send size={14} /> {editingId ? 'Edit Announcement' : 'Create Announcement'}
             </button>
             <button
+              type="button"
               className={`${styles.tabBtn} ${activeTab === 'scheduled' ? styles.tabBtnActive : ''}`}
               onClick={() => handleTabClick('scheduled')}
             >
               <Clock size={14} /> Scheduled ({stats.scheduled_count})
             </button>
             <button
+              type="button"
               className={`${styles.tabBtn} ${activeTab === 'sent' ? styles.tabBtnActive : ''}`}
               onClick={() => handleTabClick('sent')}
             >
               <CheckCircle2 size={14} /> Sent ({stats.total_announcements})
             </button>
             <button
+              type="button"
               className={`${styles.tabBtn} ${activeTab === 'drafts' ? styles.tabBtnActive : ''}`}
               onClick={() => handleTabClick('drafts')}
             >
               <FileText size={14} /> Drafts ({stats.drafts_count})
             </button>
             <button
+              type="button"
               className={`${styles.tabBtn} ${activeTab === 'templates' ? styles.tabBtnActive : ''}`}
               onClick={() => handleTabClick('templates')}
             >
@@ -533,26 +843,37 @@ export default function AnnouncementsPage() {
             </button>
           </div>
 
-          <button className={styles.settingsBtn} onClick={() => setShowSettingsModal(true)}>
-            <Settings size={14} /> Announcement Settings
+          <button type="button" className={styles.settingsBtn} onClick={() => setShowSettingsModal(true)}>
+            <Settings size={14} /> Delivery Channels
           </button>
         </div>
 
-        {/* ── Main 2-Column Compose & Live Preview Grid (Shown in Create/Templates mode) ── */}
+        {/* ── Main 2-Column Compose & Live Preview Grid ── */}
         {(activeTab === 'create' || activeTab === 'templates') && (
-          <div className={styles.composeGrid}>
+          <div className={styles.composeGrid} ref={composerRef}>
             {/* Left Column: Compose Announcement */}
             <div className={styles.composeCard}>
-              <div className={styles.cardHeader}>
-                <div className={styles.cardHeaderIcon}>
-                  <Megaphone size={19} />
+              <div className={styles.cardHeader} style={{ justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div className={styles.cardHeaderIcon}>
+                    <Megaphone size={19} />
+                  </div>
+                  <div>
+                    <h2 className={styles.cardHeaderTitle}>
+                      {editingId ? 'Edit Announcement' : 'Compose Announcement'}
+                    </h2>
+                    <p className={styles.cardHeaderSubtitle}>
+                      {editingId
+                        ? `Updating existing ${editingStatus || ''} announcement.`
+                        : 'Create and send announcements to keep your community informed.'}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className={styles.cardHeaderTitle}>Compose Announcement</h2>
-                  <p className={styles.cardHeaderSubtitle}>
-                    Create and send announcements to keep your community informed.
-                  </p>
-                </div>
+                {editingId && (
+                  <button type="button" className={styles.draftBtn} onClick={resetForm} style={{ padding: '6px 12px', fontSize: 12 }}>
+                    Cancel Edit
+                  </button>
+                )}
               </div>
 
               {/* Send To Selector (4 Cards) */}
@@ -601,83 +922,87 @@ export default function AnnouncementsPage() {
                     <input type="radio" checked={target === 'custom'} onChange={() => changeTarget('custom')} className={styles.targetRadio} />
                     <div>
                       <p className={styles.targetCardTitle}>Custom</p>
-                      <p className={styles.targetCardSub}>Select specific groups</p>
+                      <p className={styles.targetCardSub}>Dept, year, batch, section</p>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Scope filters are shown only when the custom audience is selected. */}
-              {target === 'custom' && <>
-              <p className={styles.formLabel} style={{ margin: '0 0 -4px' }}>Select one or more groups to define this custom audience.</p>
-              <div className={styles.scopeGrid}>
-                <div className={styles.formField}>
-                  <label className={styles.formLabel}>
-                    Department <span className={styles.formLabelOptional}>(optional)</span>
-                  </label>
-                  <select
-                    className={styles.selectInput}
-                    value={selectedDept}
-                    onChange={e => setSelectedDept(e.target.value)}
-                  >
-                    <option value="">All departments</option>
-                    {departments.map(d => (
-                      <option key={d.id} value={d.id}>{d.name}</option>
-                    ))}
-                  </select>
-                </div>
+              {/* Scope filters shown only when custom audience is selected */}
+              {target === 'custom' && (
+                <>
+                  <p className={styles.formLabel} style={{ margin: '0 0 -4px' }}>
+                    Select one or more groups to define this custom audience.
+                  </p>
+                  <div className={styles.scopeGrid}>
+                    <div className={styles.formField}>
+                      <label className={styles.formLabel}>
+                        Department <span className={styles.formLabelOptional}>(optional)</span>
+                      </label>
+                      <select
+                        className={styles.selectInput}
+                        value={selectedDept}
+                        onChange={e => onDeptChange(e.target.value)}
+                      >
+                        <option value="">All departments</option>
+                        {departments.map(d => (
+                          <option key={d.id} value={d.id}>{d.name}</option>
+                        ))}
+                      </select>
+                    </div>
 
-                <div className={styles.formField}>
-                  <label className={styles.formLabel}>
-                    Academic Year <span className={styles.formLabelOptional}>(optional)</span>
-                  </label>
-                  <select
-                    className={styles.selectInput}
-                    value={selectedYear}
-                    onChange={e => onYearChange(e.target.value)}
-                  >
-                    <option value="">All years</option>
-                    {years.map(y => (
-                      <option key={y.id} value={String(y.year_label).slice(0, 4)}>{y.year_label}</option>
-                    ))}
-                  </select>
-                </div>
+                    <div className={styles.formField}>
+                      <label className={styles.formLabel}>
+                        Academic Year <span className={styles.formLabelOptional}>(optional)</span>
+                      </label>
+                      <select
+                        className={styles.selectInput}
+                        value={selectedYear}
+                        onChange={e => void onYearChange(e.target.value)}
+                      >
+                        <option value="">All years</option>
+                        {years.map(y => (
+                          <option key={y.id} value={String(y.year_label).slice(0, 4)}>{y.year_label}</option>
+                        ))}
+                      </select>
+                    </div>
 
-                <div className={styles.formField}>
-                  <label className={styles.formLabel}>
-                    Batch <span className={styles.formLabelOptional}>(optional)</span>
-                  </label>
-                  <select
-                    className={styles.selectInput}
-                    value={selectedBatch}
-                    disabled={!batches.length}
-                    onChange={e => onBatchChange(e.target.value)}
-                  >
-                    <option value="">{batches.length ? 'All batches' : 'All batches'}</option>
-                    {batches.map(b => (
-                      <option key={b.id} value={b.id}>{b.name}</option>
-                    ))}
-                  </select>
-                </div>
+                    <div className={styles.formField}>
+                      <label className={styles.formLabel}>
+                        Batch <span className={styles.formLabelOptional}>(optional)</span>
+                      </label>
+                      <select
+                        className={styles.selectInput}
+                        value={selectedBatch}
+                        disabled={!visibleBatches.length}
+                        onChange={e => void onBatchChange(e.target.value)}
+                      >
+                        <option value="">All batches</option>
+                        {visibleBatches.map(b => (
+                          <option key={b.id} value={b.id}>{b.name}</option>
+                        ))}
+                      </select>
+                    </div>
 
-                <div className={styles.formField}>
-                  <label className={styles.formLabel}>
-                    Section <span className={styles.formLabelOptional}>(optional)</span>
-                  </label>
-                  <select
-                    className={styles.selectInput}
-                    value={selectedSection}
-                    disabled={!sections.length}
-                    onChange={e => setSelectedSection(e.target.value)}
-                  >
-                    <option value="">{sections.length ? 'All sections' : 'All sections'}</option>
-                    {sections.map(s => (
-                      <option key={s.id} value={s.id}>{s.name}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              </>}
+                    <div className={styles.formField}>
+                      <label className={styles.formLabel}>
+                        Section <span className={styles.formLabelOptional}>(optional)</span>
+                      </label>
+                      <select
+                        className={styles.selectInput}
+                        value={selectedSection}
+                        disabled={!sections.length}
+                        onChange={e => setSelectedSection(e.target.value)}
+                      >
+                        <option value="">All sections</option>
+                        {sections.map(s => (
+                          <option key={s.id} value={s.id}>{s.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </>
+              )}
 
               {/* Priority & Category Tag Selector */}
               <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
@@ -722,12 +1047,14 @@ export default function AnnouncementsPage() {
 
               {/* Title Input */}
               <div className={styles.formField}>
-                <label className={styles.formLabel}>Title *</label>
+                <label className={styles.formLabel} htmlFor="admin-ann-title">Title *</label>
                 <input
+                  id="admin-ann-title"
                   type="text"
                   className={styles.textInput}
                   placeholder="e.g. Lab cancelled tomorrow"
                   value={title}
+                  maxLength={255}
                   onChange={e => setTitle(e.target.value)}
                   required
                 />
@@ -735,21 +1062,32 @@ export default function AnnouncementsPage() {
 
               {/* Message Rich Textarea */}
               <div className={styles.formField}>
-                <label className={styles.formLabel}>Message *</label>
+                <label className={styles.formLabel} htmlFor="admin-ann-message">Message *</label>
                 <div className={styles.richContainer}>
                   <div className={styles.richToolbar}>
-                    <button type="button" className={styles.toolbarBtn} title="Bold"><Bold size={13} /></button>
-                    <button type="button" className={styles.toolbarBtn} title="Italic"><Italic size={13} /></button>
-                    <button type="button" className={styles.toolbarBtn} title="Underline"><Underline size={13} /></button>
+                    <button type="button" className={styles.toolbarBtn} title="Bold" onClick={() => applyFormat('bold')}><Bold size={13} /></button>
+                    <button type="button" className={styles.toolbarBtn} title="Italic" onClick={() => applyFormat('italic')}><Italic size={13} /></button>
+                    <button type="button" className={styles.toolbarBtn} title="Underline" onClick={() => applyFormat('underline')}><Underline size={13} /></button>
                     <div style={{ width: 1, height: 16, background: '#e5e7eb', margin: '0 4px' }} />
-                    <button type="button" className={styles.toolbarBtn} title="Bullet List"><List size={13} /></button>
-                    <button type="button" className={styles.toolbarBtn} title="Numbered List"><ListOrdered size={13} /></button>
-                    <button type="button" className={styles.toolbarBtn} title="Insert Link"><LinkIcon size={13} /></button>
-                    <button type="button" className={styles.toolbarBtn} title="Insert Image"><ImageIcon size={13} /></button>
-                    <button type="button" className={styles.toolbarBtn} title="Expand Editor" style={{ marginLeft: 'auto' }}><Maximize2 size={13} /></button>
+                    <button type="button" className={styles.toolbarBtn} title="Bullet List" onClick={() => applyFormat('bullet')}><List size={13} /></button>
+                    <button type="button" className={styles.toolbarBtn} title="Numbered List" onClick={() => applyFormat('numbered')}><ListOrdered size={13} /></button>
+                    <button type="button" className={styles.toolbarBtn} title="Insert Link" onClick={() => applyFormat('link')}><LinkIcon size={13} /></button>
+                    <button type="button" className={styles.toolbarBtn} title="Attach Media or File" onClick={() => fileInputRef.current?.click()}><ImageIcon size={13} /></button>
+                    <button
+                      type="button"
+                      className={styles.toolbarBtn}
+                      title={expandedEditor ? 'Collapse Editor' : 'Expand Editor'}
+                      style={{ marginLeft: 'auto' }}
+                      onClick={() => setExpandedEditor(v => !v)}
+                    >
+                      {expandedEditor ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                    </button>
                   </div>
                   <textarea
+                    id="admin-ann-message"
+                    ref={textareaRef}
                     className={styles.richTextarea}
+                    style={expandedEditor ? { minHeight: 260 } : undefined}
                     placeholder="Write your announcement here..."
                     value={message}
                     maxLength={2000}
@@ -760,15 +1098,17 @@ export default function AnnouncementsPage() {
                 </div>
               </div>
 
-              {/* Attach Files */}
+              {/* Attach Files & Media */}
               <div className={styles.attachBox}>
                 <div className={styles.attachInfo}>
                   <div className={styles.attachIconWrap}>
                     <Paperclip size={18} />
                   </div>
                   <div>
-                    <p className={styles.attachTextTitle}>Attach Files (optional)</p>
-                    <p className={styles.attachTextSub}>Upload documents, images or other resources (Max 10 MB each)</p>
+                    <p className={styles.attachTextTitle}>Attach File or Media (optional)</p>
+                    <p className={styles.attachTextSub}>
+                      PDF, images, video, audio, Office docs, CSV, or ZIP (Max {MAX_ANNOUNCEMENT_FILE_MB} MB)
+                    </p>
                   </div>
                 </div>
 
@@ -776,8 +1116,8 @@ export default function AnnouncementsPage() {
                   type="file"
                   ref={fileInputRef}
                   style={{ display: 'none' }}
-                  onChange={handleFileUpload}
-                  accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.zip"
+                  onChange={e => void handleFileUpload(e)}
+                  accept={ACCEPTED_ANNOUNCEMENT_FILES}
                 />
 
                 {attachment ? (
@@ -787,7 +1127,10 @@ export default function AnnouncementsPage() {
                     <button
                       type="button"
                       className={styles.removeAttachmentBtn}
-                      onClick={() => setAttachment(null)}
+                      onClick={() => {
+                        setAttachment(null);
+                        if (fileInputRef.current) fileInputRef.current.value = '';
+                      }}
                       title="Remove attachment"
                     >
                       <X size={13} />
@@ -797,68 +1140,95 @@ export default function AnnouncementsPage() {
                   <button
                     type="button"
                     className={styles.uploadBtn}
+                    disabled={uploading}
                     onClick={() => fileInputRef.current?.click()}
                   >
-                    Upload File
+                    {uploading ? (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <Loader2 size={13} className="animate-spin" /> Uploading…
+                      </span>
+                    ) : (
+                      'Upload File'
+                    )}
                   </button>
                 )}
               </div>
 
-              {/* Schedule for later Switch */}
+              {/* Pin & Schedule Switches */}
               <div className={styles.scheduleRow}>
                 <div className={styles.scheduleLabelWrap}>
-                  <p className={styles.scheduleTitle}>Schedule for later</p>
-                  <p className={styles.scheduleSub}>Choose date and time to send</p>
+                  <p className={styles.scheduleTitle}>Pin to top of feed</p>
+                  <p className={styles.scheduleSub}>Keep this announcement highlighted at the top for recipients</p>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <input
-                    type="checkbox"
-                    checked={isScheduled}
-                    onChange={e => setIsScheduled(e.target.checked)}
-                    style={{ width: 18, height: 18, accentColor: '#7c3aed', cursor: 'pointer' }}
-                  />
-                  {isScheduled && (
-                    <input
-                      type="datetime-local"
-                      className={styles.textInput}
-                      style={{ width: 220, padding: '6px 10px', fontSize: 12.5 }}
-                      value={sendAtLocal}
-                      onChange={e => setSendAtLocal(e.target.value)}
-                    />
-                  )}
-                </div>
+                <input
+                  type="checkbox"
+                  checked={isPinned}
+                  onChange={e => setIsPinned(e.target.checked)}
+                  aria-label="Pin to top of feed"
+                  style={{ width: 18, height: 18, accentColor: '#7c3aed', cursor: 'pointer' }}
+                />
               </div>
+
+              {(!editingId || editingStatus !== 'sent') && (
+                <div className={styles.scheduleRow}>
+                  <div className={styles.scheduleLabelWrap}>
+                    <p className={styles.scheduleTitle}>Schedule for later</p>
+                    <p className={styles.scheduleSub}>Choose date and time to send automatically</p>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                    <input
+                      type="checkbox"
+                      checked={isScheduled}
+                      onChange={e => setIsScheduled(e.target.checked)}
+                      aria-label="Schedule for later"
+                      style={{ width: 18, height: 18, accentColor: '#7c3aed', cursor: 'pointer' }}
+                    />
+                    {isScheduled && (
+                      <input
+                        type="datetime-local"
+                        className={styles.textInput}
+                        style={{ width: 220, padding: '6px 10px', fontSize: 12.5 }}
+                        value={sendAtLocal}
+                        onChange={e => setSendAtLocal(e.target.value)}
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Bottom Actions */}
               <div className={styles.formActionRow}>
-                <button
-                  type="button"
-                  className={styles.draftBtn}
-                  disabled={sending || !title.trim()}
-                  onClick={() => handleSend(true)}
-                >
-                  Save as Draft
-                </button>
+                {(!editingId || editingStatus !== 'sent') && (
+                  <button
+                    type="button"
+                    className={styles.draftBtn}
+                    disabled={sending || uploading || !title.trim()}
+                    onClick={() => void handleSend(true)}
+                  >
+                    {editingId ? 'Save Draft' : 'Save as Draft'}
+                  </button>
+                )}
                 <button
                   type="button"
                   className={styles.sendBtn}
-                  disabled={sending || !title.trim() || !message.trim()}
-                  onClick={() => handleSend(false)}
+                  disabled={sending || uploading || !title.trim() || !message.trim()}
+                  onClick={() => void handleSend(false)}
                 >
                   {sending ? (
                     <><Loader2 size={16} className="animate-spin" /> Processing...</>
+                  ) : editingId && editingStatus === 'sent' ? (
+                    <><Check size={16} /> Save Changes</>
                   ) : isScheduled ? (
-                    <><Clock size={16} /> Schedule Announcement</>
+                    <><Clock size={16} /> {editingId ? 'Update Schedule' : 'Schedule Announcement'}</>
                   ) : (
-                    <><Send size={16} /> Send Announcement</>
+                    <><Send size={16} /> {editingId ? 'Publish Now' : 'Send Announcement'}</>
                   )}
                 </button>
               </div>
             </div>
 
-            {/* Right Column: Preview & Quick Templates */}
+            {/* Right Column: Live Preview & Quick Templates */}
             <div className={styles.previewSidebar}>
-              {/* Card 1: Live Preview */}
               <div className={styles.previewBox}>
                 <div className={styles.previewHeader}>
                   <div className={styles.previewHeaderLeft}>
@@ -867,7 +1237,9 @@ export default function AnnouncementsPage() {
                     </div>
                     <div>
                       <h3 className={styles.previewTitle}>Preview</h3>
-                      <p className={styles.previewSub}>How it will appear to recipients</p>
+                      <p className={styles.previewSub}>
+                        {previewRole === 'student' ? 'Student Portal card view' : 'Instructor Portal feed view'}
+                      </p>
                     </div>
                   </div>
 
@@ -889,52 +1261,68 @@ export default function AnnouncementsPage() {
                   </div>
                 </div>
 
-                {/* Actual Real Looking Card Preview */}
-                <div className={styles.mockCard}>
-                  <div className={styles.mockCardAuthorRow}>
-                    <div className={styles.mockAvatar}>NL</div>
-                    <div className={styles.mockAuthorMeta}>
-                      <span>NexLab</span>
-                      <span className={styles.mockTime}>• Just now</span>
+                <div
+                  className={styles.mockCard}
+                  style={previewRole === 'instructor' ? {
+                    borderLeft: `3px solid ${priority === 'urgent' ? '#dc2626' : priority === 'important' ? '#f59e0b' : '#8b5cf6'}`,
+                    background: '#fcfaff',
+                  } : undefined}
+                >
+                  <div className={styles.mockCardAuthorRow} style={{ justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <div className={styles.mockAvatar}>{getAvatarInitials(user?.full_name || user?.institution_name, 'IA')}</div>
+                      <div className={styles.mockAuthorMeta}>
+                        <span>{user?.full_name || user?.institution_name || 'Institution Admin'}</span>
+                        <span className={styles.mockTime}>• {isScheduled && sendAtLocal ? 'Scheduled' : 'Just now'}</span>
+                      </div>
                     </div>
+                    <span className={styles.audienceBadge} style={{ fontSize: 10.5, padding: '2px 7px' }}>
+                      {previewAudienceLabel}
+                    </span>
                   </div>
 
-                  {priority !== 'normal' && (
-                    <div
-                      className={styles.mockPriorityPill}
-                      style={{
-                        background: priority === 'urgent' ? '#fee2e2' : '#fef2f2',
-                        color: priority === 'urgent' ? '#b91c1c' : '#dc2626',
-                        border: priority === 'urgent' ? '1px solid #fca5a5' : '1px solid #fecaca',
-                      }}
-                    >
-                      {priority === 'urgent' ? '🔥 Urgent' : '! Important'}
-                    </div>
-                  )}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    {isPinned && (
+                      <span className={styles.mockPriorityPill} style={{ background: '#f3e8ff', color: '#6d28d9', border: '1px solid #d8b4fe' }}>
+                        <Pin size={10} /> Pinned
+                      </span>
+                    )}
+                    {priority !== 'normal' && (
+                      <span
+                        className={styles.mockPriorityPill}
+                        style={{
+                          background: priority === 'urgent' ? '#fee2e2' : '#fef2f2',
+                          color: priority === 'urgent' ? '#b91c1c' : '#dc2626',
+                          border: priority === 'urgent' ? '1px solid #fca5a5' : '1px solid #fecaca',
+                        }}
+                      >
+                        {priority === 'urgent' ? '🔥 Urgent' : '! Important'}
+                      </span>
+                    )}
+                    <span className={styles.mockPriorityPill} style={{ background: '#f3f4f6', color: '#4b5563' }}>
+                      {category.charAt(0).toUpperCase() + category.slice(1)}
+                    </span>
+                  </div>
 
                   <h4 className={styles.mockTitle} style={!title.trim() ? { color: '#94a3b8', fontStyle: 'italic' } : undefined}>
                     {title.trim() || 'Your announcement title will appear here'}
                   </h4>
 
                   <p className={styles.mockBody} style={!message.trim() ? { color: '#94a3b8', fontStyle: 'italic' } : undefined}>
-                    {message.trim() || 'Start typing a message above to preview how recipients will see this announcement.'}
+                    {message.trim() || 'Start typing your announcement to preview it here.'}
                   </p>
 
                   {attachment && (
-                    <div className={styles.mockAttachment}>
-                      <Paperclip size={14} color="#7c3aed" />
-                      <span>{attachment.name}</span>
-                      <span style={{ color: '#9ca3af', fontSize: 11 }}>({attachment.size})</span>
-                    </div>
+                    <AttachmentPreview name={attachment.name} url={attachment.url} size={attachment.size} compact />
                   )}
 
                   <div className={styles.mockActionsRow}>
-                    <button type="button" className={styles.mockActionBtn}>
+                    <span className={styles.mockActionBtn} style={{ cursor: 'default' }}>
                       <ThumbsUp size={13} /> Like
-                    </button>
-                    <button type="button" className={styles.mockActionBtn}>
-                      <Check size={13} /> Mark as Read
-                    </button>
+                    </span>
+                    <span className={styles.mockActionBtn} style={{ cursor: 'default' }}>
+                      <Check size={13} /> {previewRole === 'student' ? 'Mark as Read' : 'Mark Read'}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -951,13 +1339,6 @@ export default function AnnouncementsPage() {
                       <p className={styles.previewSub}>Use predefined templates for common announcements.</p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    style={{ background: 'none', border: 'none', color: '#7c3aed', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
-                    onClick={() => applyTemplate('cancellation')}
-                  >
-                    View All
-                  </button>
                 </div>
 
                 <div className={styles.templatesGrid}>
@@ -996,10 +1377,10 @@ export default function AnnouncementsPage() {
                 </h3>
                 <p className={styles.cardHeaderSubtitle}>
                   {activeTab === 'drafts'
-                    ? 'Review, publish, or delete saved draft announcements.'
+                    ? 'Review, edit, publish, or delete saved draft announcements.'
                     : activeTab === 'scheduled'
-                      ? 'Upcoming announcements queued for delivery.'
-                      : 'View and manage previously sent announcements.'}
+                      ? 'Upcoming announcements queued for automated delivery.'
+                      : 'View, pin, edit, resend, or manage announcements.'}
                 </p>
               </div>
             </div>
@@ -1021,6 +1402,7 @@ export default function AnnouncementsPage() {
                 style={{ width: 'auto', padding: '7px 12px', fontSize: 12.5 }}
                 value={statusFilter}
                 onChange={e => setStatusFilter(e.target.value as any)}
+                aria-label="Filter announcements by status"
               >
                 <option value="all">All Status</option>
                 <option value="sent">Sent</option>
@@ -1030,13 +1412,28 @@ export default function AnnouncementsPage() {
             </div>
           </div>
 
+          {listError && (
+            <div style={{ padding: '12px 16px' }}>
+              <ErrorRetryBanner
+                message={listError}
+                onRetry={() => void loadAnnouncements(undefined, true)}
+              />
+            </div>
+          )}
+
+          {loading && announcements.length === 0 ? (
+            <div style={{ padding: '16px' }}>
+              <SkeletonTable rows={6} cols={7} />
+            </div>
+          ) : (
+          <>
           <div className={styles.tableResponsive}>
             <table className={styles.announcementsTable}>
               <thead>
                 <tr>
                   <th>Title</th>
                   <th>Target Audience</th>
-                  <th>Sent On</th>
+                  <th>Sent / Scheduled</th>
                   <th>Reach</th>
                   <th>Views</th>
                   <th>Status</th>
@@ -1044,34 +1441,31 @@ export default function AnnouncementsPage() {
                 </tr>
               </thead>
               <tbody>
-                {filteredAnnouncements.length === 0 ? (
+                {announcementsPagination.totalItems === 0 ? (
                   <tr>
                     <td colSpan={7} style={{ textAlign: 'center', padding: '40px 20px', color: '#6b7280' }}>
-                      {loading ? (
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                          <Loader2 size={18} className="animate-spin" /> Loading announcements...
-                        </div>
-                      ) : (
-                        'No announcements found.'
-                      )}
+                      No announcements found.
                     </td>
                   </tr>
                 ) : (
-                  filteredAnnouncements.map(ann => {
+                  announcementsPagination.pageItems.map(ann => {
                     const sentDate = ann.sent_at || ann.created_at;
                     const dateFormatted = sentDate
                       ? new Date(sentDate).toLocaleDateString('en-IN', {
                           day: 'numeric', month: 'short', year: 'numeric',
-                          hour: '2-digit', minute: '2-digit'
+                          hour: '2-digit', minute: '2-digit',
                         })
                       : '—';
+                    const busy = rowBusyId === ann.id;
 
                     return (
                       <tr key={ann.id} className={styles.tableRow}>
                         <td>
                           <div className={styles.rowTitle}>
+                            {ann.is_pinned && <Pin size={13} color="#7c3aed" />}
                             {ann.priority === 'urgent' && <span style={{ color: '#dc2626' }}>🔥</span>}
-                            {ann.title}
+                            <span>{ann.title}</span>
+                            {ann.attachment_name && <Paperclip size={12} color="#6b7280" />}
                           </div>
                           <p className={styles.rowSubtitle}>{ann.message}</p>
                         </td>
@@ -1118,20 +1512,22 @@ export default function AnnouncementsPage() {
                           </span>
                         </td>
 
-                        <td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
                           {ann.status === 'draft' && (
                             <button
                               type="button"
                               className={styles.actionIconBtn}
+                              disabled={busy}
                               onClick={async () => {
+                                setRowBusyId(ann.id);
                                 try {
                                   await institutionService.updateAnnouncement(ann.id, { status: 'sent' });
-                                  showToast(`Published "${ann.title}" to recipients.`);
-                                  queryClient.invalidateQueries({ queryKey: ['institution', 'announcements'] });
-                                  loadStats();
-                                  loadAnnouncements();
+                                  toast.success(`Published "${ann.title}" to recipients.`);
+                                  await Promise.all([loadStats(true), loadAnnouncements(undefined, true)]);
                                 } catch {
-                                  showToast('Failed to publish draft.');
+                                  toast.error('Failed to publish draft.');
+                                } finally {
+                                  setRowBusyId(null);
                                 }
                               }}
                               title="Publish Draft Now"
@@ -1143,7 +1539,48 @@ export default function AnnouncementsPage() {
                           <button
                             type="button"
                             className={styles.actionIconBtn}
-                            onClick={() => openDetails(ann)}
+                            disabled={busy}
+                            onClick={() => void handleTogglePin(ann)}
+                            title={ann.is_pinned ? 'Unpin Announcement' : 'Pin to Top'}
+                            style={ann.is_pinned ? { background: '#f3e8ff', borderColor: '#c4b5fd', color: '#7c3aed' } : undefined}
+                          >
+                            <Pin size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.actionIconBtn}
+                            disabled={busy}
+                            onClick={() => void startEdit(ann)}
+                            title="Edit Announcement"
+                          >
+                            <Pencil size={14} />
+                          </button>
+                          {ann.status === 'sent' && (
+                            <button
+                              type="button"
+                              className={styles.actionIconBtn}
+                              disabled={busy}
+                              onClick={() => void handleResend(ann)}
+                              title="Resend Notification Alert"
+                            >
+                              <RefreshCw size={14} />
+                            </button>
+                          )}
+                          {ann.status === 'scheduled' && (
+                            <button
+                              type="button"
+                              className={styles.actionIconBtn}
+                              disabled={busy}
+                              onClick={() => void handleCancelScheduled(ann)}
+                              title="Cancel Scheduled Delivery"
+                            >
+                              <XCircle size={14} color="#d97706" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className={styles.actionIconBtn}
+                            onClick={() => void openDetails(ann)}
                             title="View Details & Analytics"
                           >
                             <Eye size={14} />
@@ -1151,7 +1588,8 @@ export default function AnnouncementsPage() {
                           <button
                             type="button"
                             className={styles.actionIconBtn}
-                            onClick={() => handleDelete(ann.id, ann.title)}
+                            disabled={busy}
+                            onClick={() => void handleDelete(ann.id, ann.title)}
                             title="Delete Announcement"
                           >
                             <Trash2 size={14} color="#dc2626" />
@@ -1164,12 +1602,22 @@ export default function AnnouncementsPage() {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={announcementsPagination.page}
+            totalItems={announcementsPagination.totalItems}
+            pageSize={announcementsPagination.pageSize}
+            onPageChange={announcementsPagination.setPage}
+            onPageSizeChange={announcementsPagination.setPageSize}
+            itemLabel="announcements"
+          />
+          </>
+          )}
         </div>
       </div>
 
       {/* ── Modal: Announcement Details & Reader List ── */}
       {detailModalItem && (
-        <div className={styles.modalBackdrop} onClick={() => setDetailModalItem(null)}>
+        <div className={styles.modalBackdrop} onClick={() => setDetailModalItem(null)} role="dialog" aria-modal="true" aria-label="Announcement details">
           <div className={styles.modalCard} onClick={e => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -1183,13 +1631,12 @@ export default function AnnouncementsPage() {
                   </span>
                 </div>
               </div>
-              <button type="button" className={styles.closeModalBtn} onClick={() => setDetailModalItem(null)}>
+              <button type="button" className={styles.closeModalBtn} onClick={() => setDetailModalItem(null)} aria-label="Close modal">
                 <X size={18} />
               </button>
             </div>
 
-            {/* Metrics Breakdown in Modal */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 }}>
+            <div className={styles.modalMetricsGrid}>
               <div style={{ background: '#f9fafb', padding: '12px', borderRadius: 10, textAlign: 'center' }}>
                 <p style={{ margin: 0, fontSize: 11, color: '#6b7280' }}>Reach</p>
                 <p style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#111827' }}>{detailModalItem.reach_count}</p>
@@ -1212,25 +1659,19 @@ export default function AnnouncementsPage() {
 
             <div>
               <p style={{ fontSize: 12.5, fontWeight: 700, color: '#374151', margin: '0 0 6px' }}>Announcement Body</p>
-              <div style={{ background: '#fafafa', border: '1px solid #e5e7eb', borderRadius: 10, padding: 14, fontSize: 13.5, lineHeight: 1.5, color: '#1f2937' }}>
+              <div style={{ background: '#fafafa', border: '1px solid #e5e7eb', borderRadius: 10, padding: 14, fontSize: 13.5, lineHeight: 1.55, color: '#1f2937', whiteSpace: 'pre-wrap' }}>
                 {detailModalItem.message}
               </div>
             </div>
 
-            {detailModalItem.attachment_name && safeUrl(detailModalItem.attachment_url || '') && (
+            {detailModalItem.attachment_name && detailModalItem.attachment_url && (
               <div>
-                <p style={{ fontSize: 12.5, fontWeight: 700, color: '#374151', margin: '0 0 6px' }}>Attachment</p>
-                <a
-                  href={safeUrl(detailModalItem.attachment_url || '')}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={styles.mockAttachment}
-                  style={{ textDecoration: 'none' }}
-                >
-                  <Paperclip size={14} color="#7c3aed" />
-                  <span>{detailModalItem.attachment_name}</span>
-                  <span style={{ color: '#9ca3af', fontSize: 11 }}>({detailModalItem.attachment_size || 'File'})</span>
-                </a>
+                <p style={{ fontSize: 12.5, fontWeight: 700, color: '#374151', margin: '0 0 8px' }}>Attachment</p>
+                <AttachmentPreview
+                  name={detailModalItem.attachment_name}
+                  url={detailModalItem.attachment_url}
+                  size={detailModalItem.attachment_size}
+                />
               </div>
             )}
 
@@ -1261,14 +1702,14 @@ export default function AnnouncementsPage() {
 
       {/* ── Modal: View Analytics Overview ── */}
       {showAnalyticsModal && (
-        <div className={styles.modalBackdrop} onClick={() => setShowAnalyticsModal(false)}>
+        <div className={styles.modalBackdrop} onClick={() => setShowAnalyticsModal(false)} role="dialog" aria-modal="true" aria-label="Announcements analytics">
           <div className={styles.modalCard} onClick={e => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <BarChart3 size={20} color="#7c3aed" />
                 <h3 className={styles.modalTitle}>Announcements Performance & Reach Analytics</h3>
               </div>
-              <button type="button" className={styles.closeModalBtn} onClick={() => setShowAnalyticsModal(false)}>
+              <button type="button" className={styles.closeModalBtn} onClick={() => setShowAnalyticsModal(false)} aria-label="Close modal">
                 <X size={18} />
               </button>
             </div>
@@ -1276,9 +1717,9 @@ export default function AnnouncementsPage() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 14 }}>
                 <div style={{ border: '1px solid #ede8f5', borderRadius: 12, padding: 16, background: '#faf8ff' }}>
-                  <p style={{ margin: 0, fontSize: 12, color: '#6b7280', fontWeight: 600 }}>Delivery confirmations</p>
-                  <p style={{ margin: '4px 0', fontSize: 20, fontWeight: 700, color: '#7c3aed' }}>{stats.delivery_rate_pct == null ? 'Not tracked' : `${stats.delivery_rate_pct}%`}</p>
-                  <p style={{ margin: 0, fontSize: 11.5, color: '#6b7280' }}>The app does not store channel-delivery receipts, so no delivery rate is shown.</p>
+                  <p style={{ margin: 0, fontSize: 12, color: '#6b7280', fontWeight: 600 }}>Recipient Deliveries</p>
+                  <p style={{ margin: '4px 0', fontSize: 24, fontWeight: 700, color: '#7c3aed' }}>{stats.students_reached.toLocaleString()}</p>
+                  <p style={{ margin: 0, fontSize: 11.5, color: '#6b7280' }}>Targeted user deliveries recorded across sent announcements.</p>
                 </div>
                 <div style={{ border: '1px solid #ede8f5', borderRadius: 12, padding: 16, background: '#f0fdf4' }}>
                   <p style={{ margin: 0, fontSize: 12, color: '#6b7280', fontWeight: 600 }}>Average Open Rate</p>
@@ -1290,13 +1731,22 @@ export default function AnnouncementsPage() {
               <div style={{ border: '1px solid #e5e7eb', borderRadius: 12, padding: 16 }}>
                 <h4 style={{ margin: '0 0 10px', fontSize: 14, fontWeight: 700, color: '#111827' }}>Top Viewed Announcements</h4>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {announcements.filter(a => a.status === 'sent').length === 0 ? <p style={{ margin: 0, color: '#7b7488', fontSize: 12 }}>No sent announcements to measure yet.</p> :
-                    [...announcements].filter(a => a.status === 'sent').sort((a, b) => b.views_count - a.views_count).slice(0, 4).map(a => (
-                      <div key={a.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13 }}>
-                        <span style={{ fontWeight: 600, color: '#1f2937' }}>{a.title}</span>
-                        <span style={{ fontWeight: 700, color: '#7c3aed' }}>{a.views_count.toLocaleString()} reads ({a.open_rate_pct}%)</span>
-                      </div>
-                    ))}
+                  {announcements.filter(a => a.status === 'sent').length === 0 ? (
+                    <p style={{ margin: 0, color: '#7b7488', fontSize: 12 }}>No sent announcements to measure yet.</p>
+                  ) : (
+                    [...announcements]
+                      .filter(a => a.status === 'sent')
+                      .sort((a, b) => b.views_count - a.views_count)
+                      .slice(0, 5)
+                      .map(a => (
+                        <div key={a.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13, gap: 12 }}>
+                          <span style={{ fontWeight: 600, color: '#1f2937' }}>{a.title}</span>
+                          <span style={{ fontWeight: 700, color: '#7c3aed', whiteSpace: 'nowrap' }}>
+                            {a.views_count.toLocaleString()} reads ({a.open_rate_pct}%)
+                          </span>
+                        </div>
+                      ))
+                  )}
                 </div>
               </div>
             </div>
@@ -1304,47 +1754,62 @@ export default function AnnouncementsPage() {
         </div>
       )}
 
-      {/* ── Modal: Announcement Settings ── */}
+      {/* ── Modal: Delivery Channels Info (truthful, no fake local checkboxes) ── */}
       {showSettingsModal && (
-        <div className={styles.modalBackdrop} onClick={() => setShowSettingsModal(false)}>
-          <div className={styles.modalCard} onClick={e => e.stopPropagation()} style={{ maxWidth: 500 }}>
+        <div className={styles.modalBackdrop} onClick={() => setShowSettingsModal(false)} role="dialog" aria-modal="true" aria-label="Delivery channels">
+          <div className={styles.modalCard} onClick={e => e.stopPropagation()} style={{ maxWidth: 520 }}>
             <div className={styles.modalHeader}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <Settings size={20} color="#7c3aed" />
-                <h3 className={styles.modalTitle}>Announcement Settings</h3>
+                <h3 className={styles.modalTitle}>Delivery Channels & Security</h3>
               </div>
-              <button type="button" className={styles.closeModalBtn} onClick={() => setShowSettingsModal(false)}>
+              <button type="button" className={styles.closeModalBtn} onClick={() => setShowSettingsModal(false)} aria-label="Close modal">
                 <X size={18} />
               </button>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13.5, fontWeight: 600, color: '#374151', cursor: 'pointer' }}>
-                <span>Send real-time WebSockets toast alerts</span>
-                <input type="checkbox" defaultChecked style={{ accentColor: '#7c3aed', width: 18, height: 18 }} />
-              </label>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', gap: 12, padding: 14, borderRadius: 12, background: '#faf8ff', border: '1px solid #ede8f5' }}>
+                <Radio size={18} color="#7c3aed" style={{ flexShrink: 0, marginTop: 2 }} />
+                <div>
+                  <p style={{ margin: 0, fontSize: 13.5, fontWeight: 700, color: '#1a1528' }}>Scoped Real-Time Alerts (Active)</p>
+                  <p style={{ margin: '3px 0 0', fontSize: 12.5, color: '#6b7280', lineHeight: 1.45 }}>
+                    Published announcements emit live Socket.IO alerts only to matched recipients in the selected department, year, batch, or section.
+                  </p>
+                </div>
+              </div>
 
-              <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13.5, fontWeight: 600, color: '#374151', cursor: 'pointer' }}>
-                <span>Email digests for Urgent and Important notices</span>
-                <input type="checkbox" defaultChecked style={{ accentColor: '#7c3aed', width: 18, height: 18 }} />
-              </label>
+              <div style={{ display: 'flex', gap: 12, padding: 14, borderRadius: 12, background: '#f0fdf4', border: '1px solid #dcfce7' }}>
+                <ShieldCheck size={18} color="#16a34a" style={{ flexShrink: 0, marginTop: 2 }} />
+                <div>
+                  <p style={{ margin: 0, fontSize: 13.5, fontWeight: 700, color: '#1a1528' }}>Authenticated Media & File Delivery (Active)</p>
+                  <p style={{ margin: '3px 0 0', fontSize: 12.5, color: '#6b7280', lineHeight: 1.45 }}>
+                    Attachments up to {MAX_ANNOUNCEMENT_FILE_MB} MB (PDF, images, video, audio, Office docs, ZIP) are tenant-isolated and served only to authorized recipients.
+                  </p>
+                </div>
+              </div>
 
-              <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13.5, fontWeight: 600, color: '#374151', cursor: 'pointer' }}>
-                <span>Allow student like reactions</span>
-                <input type="checkbox" defaultChecked style={{ accentColor: '#7c3aed', width: 18, height: 18 }} />
-              </label>
+              <div style={{ display: 'flex', gap: 12, padding: 14, borderRadius: 12, background: '#fffbeb', border: '1px solid #fde68a' }}>
+                <Clock size={18} color="#d97706" style={{ flexShrink: 0, marginTop: 2 }} />
+                <div>
+                  <p style={{ margin: 0, fontSize: 13.5, fontWeight: 700, color: '#1a1528' }}>Automated Scheduled Dispatch (Active)</p>
+                  <p style={{ margin: '3px 0 0', fontSize: 12.5, color: '#6b7280', lineHeight: 1.45 }}>
+                    Scheduled notices are dispatched automatically in UTC when their delivery timestamp arrives.
+                  </p>
+                </div>
+              </div>
 
-              <button
-                type="button"
-                className={styles.sendBtn}
-                style={{ width: '100%', justifyContent: 'center', marginTop: 10 }}
-                onClick={() => {
-                  setShowSettingsModal(false);
-                  showToast('Announcement settings saved.');
-                }}
-              >
-                Save Settings
-              </button>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+                <Link
+                  href="/institution/settings"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, color: '#7c3aed', textDecoration: 'none' }}
+                >
+                  Open Institution Settings <ExternalLink size={13} />
+                </Link>
+                <button type="button" className={styles.draftBtn} onClick={() => setShowSettingsModal(false)}>
+                  Close
+                </button>
+              </div>
             </div>
           </div>
         </div>

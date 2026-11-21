@@ -1,11 +1,14 @@
 'use client';
 
 import React, { useEffect, useState, useRef } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import InstitutionShell from '@/components/layout/InstitutionShell';
 import { toast } from '@/components/ui/toast';
 import { promptDialog } from '@/components/ui/confirm';
+import { SkeletonBlock, ErrorRetryBanner } from '@/components/ui/Skeleton';
+import { getAvatarInitials } from '@/lib/name-utils';
 import { useAuthStore } from '@/store/auth-store';
 import { authService } from '@/services/auth.service';
 import TwoFactorSetupModal from '@/components/shared/TwoFactorSetupModal';
@@ -112,8 +115,16 @@ export default function ProfilePage() {
   const [showSessionsModal, setShowSessionsModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showPublicModal, setShowPublicModal] = useState(false);
-  const [showFaqModal, setShowFaqModal] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+
+  const buildEditForm = (u?: InstitutionProfileResponse['user']) => ({
+    fullName: u?.full_name || '',
+    phone: u?.phone || '',
+    bio: u?.bio || '',
+    timezone: u?.timezone || '(GMT+05:30) Asia/Kolkata',
+    language: u?.language || 'English (India)',
+  });
   const [supportMessage, setSupportMessage] = useState('');
   const [submittingSupport, setSubmittingSupport] = useState(false);
 
@@ -137,12 +148,18 @@ export default function ProfilePage() {
             ? { ...prev, user: { ...prev.user, profile_pic_url: res.profile_pic_url } }
             : prev
         );
+        queryClient.setQueryData(['institution', 'profile'],
+          (old: InstitutionProfileResponse | undefined) =>
+            old ? { ...old, user: { ...old.user, profile_pic_url: res.profile_pic_url } } : old);
         if (res.user) {
           setAuthUser(res.user);
+        } else if (authUser) {
+          setAuthUser({ ...authUser, profile_pic_url: res.profile_pic_url });
         }
         toast.success('Profile photo updated successfully.');
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Failed to upload profile photo.';
+        const backendMsg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
+        const msg = backendMsg || (err instanceof Error ? err.message : 'Failed to upload profile photo.');
         toast.error(msg);
       } finally {
         setUploadingAvatar(false);
@@ -201,6 +218,9 @@ export default function ProfilePage() {
       setTwoFactorEnabled(res.two_factor_enabled);
       if (authUser) setAuthUser({ ...authUser, two_factor_enabled: res.two_factor_enabled });
       setProfileData(prev => prev ? { ...prev, user: { ...prev.user, two_factor_enabled: res.two_factor_enabled } } : prev);
+      queryClient.setQueryData(['institution', 'profile'],
+        (old: InstitutionProfileResponse | undefined) =>
+          old ? { ...old, user: { ...old.user, two_factor_enabled: res.two_factor_enabled } } : old);
       showToast('Two-factor authentication disabled.');
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Failed to disable two-factor authentication.';
@@ -216,23 +236,22 @@ export default function ProfilePage() {
 
   // Load profile data from backend — through the react-query cache (shared
   // with the settings page's 'auth/me'). Revisiting renders from cache.
-  const loadProfile = async () => {
+  const loadProfile = async (forceRefresh = false) => {
+    setLoadError(null);
+    if (forceRefresh) setLoading(true);
     try {
       const data = await queryClient.fetchQuery({
         queryKey: ['institution', 'profile'],
         queryFn: () => institutionService.getProfile(),
-        staleTime: 30 * 1000,
+        staleTime: forceRefresh ? 0 : 30 * 1000,
       });
       setProfileData(data);
-      setEditForm({
-        fullName: data.user.full_name || '',
-        phone: data.user.phone || '',
-        bio: data.user.bio || '',
-        timezone: data.user.timezone || '(GMT+05:30) Asia/Kolkata',
-        language: data.user.language || 'English (India)',
-      });
-    } catch (err) {
+      setEditForm(buildEditForm(data.user));
+    } catch (err: unknown) {
       console.error('Failed to load profile details:', err);
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not load your profile details.';
+      setLoadError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -264,7 +283,7 @@ export default function ProfilePage() {
         });
       }
       if (authUser) {
-        setAuthUser({ ...authUser, full_name: res.user.full_name });
+        setAuthUser({ ...authUser, full_name: res.user.full_name, phone: res.user.phone ?? undefined, bio: res.user.bio ?? undefined, timezone: res.user.timezone ?? undefined, language: res.user.language ?? undefined, profile_pic_url: res.user.profile_pic_url ?? authUser.profile_pic_url });
       }
       // Refresh the shared profile cache so a revisit shows saved values.
       queryClient.setQueryData(['institution', 'profile'],
@@ -288,6 +307,14 @@ export default function ProfilePage() {
     }
     if (pwForm.newPw.length < 8) {
       showToast('New password must be at least 8 characters.', 'error');
+      return;
+    }
+    if (new TextEncoder().encode(pwForm.newPw).length > 72) {
+      showToast('New password must be 72 bytes or fewer.', 'error');
+      return;
+    }
+    if (!/[A-Z]/.test(pwForm.newPw) || !/[a-z]/.test(pwForm.newPw) || !/\d/.test(pwForm.newPw)) {
+      showToast('New password must include an uppercase letter, a lowercase letter, and a number.', 'error');
       return;
     }
     if (pwForm.newPw !== pwForm.confirm) {
@@ -326,30 +353,16 @@ export default function ProfilePage() {
   };
 
   // Initials for avatar
-  const initials = profileData?.user?.full_name
-    ? profileData.user.full_name
-        .split(' ')
-        .map(w => w[0])
-        .join('')
-        .slice(0, 2)
-        .toUpperCase()
-    : 'IA';
+  const initials = getAvatarInitials(profileData?.user?.full_name || user?.full_name, 'IA');
 
   return (
     <InstitutionShell activePage="Profile">
       <div className={styles.pageContainer}>
-        {/* ── Breadcrumb Navigation ────────────────────────────────────────────── */}
-        <div className={styles.breadcrumbRow}>
-          <span className={styles.breadcrumbLink} onClick={() => router.push('/institution/dashboard')}>
-            Institution
-          </span>
-          <span className={styles.breadcrumbSeparator}>&gt;</span>
-          <span className={styles.breadcrumbLink} onClick={() => router.push('/institution/settings')}>
-            Settings
-          </span>
-          <span className={styles.breadcrumbSeparator}>&gt;</span>
-          <span className={styles.breadcrumbCurrent}>Profile & Security</span>
-        </div>
+        {loadError && !profileData && (
+          <div style={{ marginBottom: 16 }}>
+            <ErrorRetryBanner message={loadError} onRetry={() => void loadProfile(true)} />
+          </div>
+        )}
 
         {/* ── Top Header ────────────────────────────────────────────────────────── */}
         <div className={styles.headerRow}>
@@ -419,6 +432,46 @@ export default function ProfilePage() {
         </div>
 
         {/* ── Main Content Split ─────────────────────────────────────────────────── */}
+        {loading && !profileData ? (
+          <div className={styles.contentGrid} aria-busy="true" aria-label="Loading profile">
+            <div className={styles.leftColumn}>
+              <div className={styles.heroCard} style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
+                <SkeletonBlock width="72px" height="72px" borderRadius="999px" />
+                <div style={{ flex: 1, display: 'grid', gap: 10 }}>
+                  <SkeletonBlock width="38%" height="22px" />
+                  <SkeletonBlock width="28%" height="14px" />
+                  <SkeletonBlock width="52%" height="13px" />
+                </div>
+              </div>
+              <div className={styles.sectionCard} style={{ display: 'grid', gap: 14 }}>
+                <SkeletonBlock width="34%" height="18px" />
+                <div className={styles.infoGrid}>
+                  <SkeletonBlock width="100%" height="44px" />
+                  <SkeletonBlock width="100%" height="44px" />
+                  <SkeletonBlock width="100%" height="44px" />
+                  <SkeletonBlock width="100%" height="44px" />
+                  <SkeletonBlock width="100%" height="44px" />
+                  <SkeletonBlock width="100%" height="44px" />
+                </div>
+              </div>
+            </div>
+            <div className={styles.rightColumn}>
+              <div className={styles.sectionCard} style={{ display: 'grid', gap: 12 }}>
+                <SkeletonBlock width="52%" height="18px" />
+                <SkeletonBlock width="100%" height="22px" />
+                <SkeletonBlock width="100%" height="22px" />
+                <SkeletonBlock width="100%" height="22px" />
+                <SkeletonBlock width="100%" height="22px" />
+              </div>
+              <div className={styles.sectionCard} style={{ display: 'grid', gap: 10 }}>
+                <SkeletonBlock width="46%" height="18px" />
+                <SkeletonBlock width="100%" height="42px" />
+                <SkeletonBlock width="100%" height="42px" />
+                <SkeletonBlock width="100%" height="42px" />
+              </div>
+            </div>
+          </div>
+        ) : (
         <div className={styles.contentGrid}>
           {/* ── Left Column ───────────────────────────────────────────────────────── */}
           <div className={styles.leftColumn}>
@@ -437,19 +490,22 @@ export default function ProfilePage() {
                       initials
                     )}
                   </div>
-                  <div
+                  <button
+                    type="button"
                     className={styles.avatarCameraBadge}
                     title={uploadingAvatar ? 'Uploading photo…' : 'Change Profile Photo'}
+                    aria-label={uploadingAvatar ? 'Uploading profile photo' : 'Change profile photo'}
+                    disabled={uploadingAvatar}
                     onClick={triggerAvatarUpload}
                   >
                     <Camera size={13} />
-                  </div>
+                  </button>
                 </div>
 
                 <div className={styles.identityInfo}>
                   <div className={styles.identityTitleRow}>
                     <h2 className={styles.heroName}>
-                      {loading ? '...' : profileData?.user?.full_name || 'Institution Admin'}
+                      {profileData?.user?.full_name || 'Institution Admin'}
                     </h2>
                     <span className={styles.roleBadge}>Administrator</span>
                   </div>
@@ -473,8 +529,11 @@ export default function ProfilePage() {
               </div>
 
               <div className={styles.heroRight}>
-                <p className={styles.heroQuote}>
-                  &ldquo; {profileData?.user?.bio || 'No bio added yet.'} &rdquo;
+                <p
+                  className={styles.heroQuote}
+                  style={!profileData?.user?.bio ? { fontStyle: 'italic', color: '#64748b' } : undefined}
+                >
+                  {profileData?.user?.bio ? `“${profileData.user.bio.trim()}”` : 'No bio added yet.'}
                 </p>
 
                 <button
@@ -522,13 +581,7 @@ export default function ProfilePage() {
                         onClick={() => {
                           setIsEditing(false);
                           if (profileData) {
-                            setEditForm({
-                              fullName: profileData.user.full_name || '',
-                              phone: profileData.user.phone || '',
-                              bio: profileData.user.bio || '',
-                              timezone: profileData.user.timezone || '',
-                              language: profileData.user.language || '',
-                            });
+                            setEditForm(buildEditForm(profileData.user));
                           }
                         }}
                       >
@@ -719,6 +772,9 @@ export default function ProfilePage() {
                         {showNewPw ? <EyeOff size={15} /> : <Eye size={15} />}
                       </button>
                     </div>
+                    <p style={{ margin: '4px 0 0', fontSize: 11.5, color: '#64748b' }}>
+                      At least 8 characters with an uppercase letter, a lowercase letter, and a number.
+                    </p>
                   </div>
 
                   <div className={styles.passwordField}>
@@ -984,6 +1040,7 @@ export default function ProfilePage() {
             </div>
           </div>
         </div>
+        )}
 
         {/* ── Active Sessions Modal ──────────────────────────────────────────────── */}
         {showSessionsModal && (
@@ -1105,7 +1162,8 @@ export default function ProfilePage() {
                         setSupportMessage('');
                         setShowDeleteModal(false);
                       } catch (err: unknown) {
-                        const msg = err instanceof Error ? err.message : 'Failed to submit support ticket.';
+                        const backendMsg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
+                        const msg = backendMsg || (err instanceof Error ? err.message : 'Failed to submit support ticket.');
                         toast.error(msg);
                       } finally {
                         setSubmittingSupport(false);
@@ -1172,54 +1230,6 @@ export default function ProfilePage() {
           </div>
         )}
 
-        {/* ── Help & FAQ Modal ───────────────────────────────────────────────────── */}
-        {showFaqModal && (
-          <div className={styles.modalOverlay} onClick={() => setShowFaqModal(false)}>
-            <div className={styles.modalContent} onClick={e => e.stopPropagation()}>
-              <div className={styles.modalHeader}>
-                <h3 className={styles.modalTitle}>Help & Frequently Asked Questions</h3>
-                <button
-                  type="button"
-                  className={styles.modalCloseBtn}
-                  onClick={() => setShowFaqModal(false)}
-                >
-                  <X size={16} />
-                </button>
-              </div>
-
-              <div className={styles.modalBody}>
-                <div>
-                  <h4 style={{ margin: '0 0 4px', fontSize: 13.5, fontWeight: 700, color: '#1e1b4b' }}>
-                    How do I update my institution's name or domain?
-                  </h4>
-                  <p style={{ margin: 0, fontSize: 12.5, color: '#64748b', lineHeight: 1.45 }}>
-                    Head to Institution Settings in the left navigation to configure branding, custom domains, and contact email.
-                  </p>
-                </div>
-
-                <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: 12 }}>
-                  <h4 style={{ margin: '0 0 4px', fontSize: 13.5, fontWeight: 700, color: '#1e1b4b' }}>
-                    Is multi-factor authentication available?
-                  </h4>
-                  <p style={{ margin: 0, fontSize: 12.5, color: '#64748b', lineHeight: 1.45 }}>
-                    Yes — enable TOTP 2FA under Profile Security to require a 6-digit authenticator app code at login.
-                  </p>
-                </div>
-
-                <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: 12 }}>
-                  <h4 style={{ margin: '0 0 4px', fontSize: 13.5, fontWeight: 700, color: '#1e1b4b' }}>
-                    Need enterprise support?
-                  </h4>
-                  <p style={{ margin: 0, fontSize: 12.5, color: '#64748b', lineHeight: 1.45 }}>
-                    Reach our engineering team anytime at support@nexlab.io or consult the platform documentation.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ── Toast Notification ─────────────────────────────────────────────────── */}
       </div>
       <TwoFactorSetupModal
         open={twoFaModalOpen}
@@ -1230,6 +1240,9 @@ export default function ProfilePage() {
           setTwoFactorEnabled(true);
           if (authUser) setAuthUser({ ...authUser, two_factor_enabled: true });
           setProfileData(prev => prev ? { ...prev, user: { ...prev.user, two_factor_enabled: true } } : prev);
+          queryClient.setQueryData(['institution', 'profile'],
+            (old: InstitutionProfileResponse | undefined) =>
+              old ? { ...old, user: { ...old.user, two_factor_enabled: true } } : old);
         }}
       />
     </InstitutionShell>
