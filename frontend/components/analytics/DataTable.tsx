@@ -93,7 +93,7 @@ export function DataTable<T extends Record<string, any>>({
           {subtitle && <p style={{ margin: '2px 0 0', fontSize: '0.775rem', color: '#6b7280' }}>{subtitle}</p>}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <div style={{ position: 'relative' }}>
             <Search size={14} style={{ position: 'absolute', left: 10, top: 10, color: '#9ca3af' }} />
             <input
@@ -111,7 +111,7 @@ export function DataTable<T extends Record<string, any>>({
           <button
             type="button"
             className={`${styles.actionBtn} ${styles.outlineBtn}`}
-            onClick={() => exportCSV(rows, exportFilename)}
+            onClick={() => exportCSV(rows.map(r => Object.fromEntries(columns.map(c => [c.header, r[c.key as keyof T] ?? '']))), exportFilename)}
             title="Export CSV"
           >
             <Download size={14} />

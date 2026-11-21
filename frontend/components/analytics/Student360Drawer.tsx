@@ -63,11 +63,14 @@ export function Student360Drawer({
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = 'hidden';
+      document.body.setAttribute('data-drawer-open', 'true');
     } else {
       document.body.style.overflow = '';
+      document.body.removeAttribute('data-drawer-open');
     }
     return () => {
       document.body.style.overflow = '';
+      document.body.removeAttribute('data-drawer-open');
     };
   }, [isOpen]);
 
@@ -148,8 +151,14 @@ export function Student360Drawer({
 
   const riskBadge = riskBandLabel(risk?.risk_band);
 
+  const totalConductFlags = (proctorFlagCount ?? 0) + (plagiarismFlagCount ?? 0);
+  const focusMeasured = Boolean(risk?.components && (risk.components as any).focus && ((risk.components as any).focus.value ?? (risk.components as any).focus) != null);
+
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      data-modal-overlay="true"
       style={{
         position: 'fixed',
         inset: 0,
@@ -193,7 +202,7 @@ export function Student360Drawer({
             top: 0,
             background: '#ffffff',
             borderBottom: '1px solid #ede9fe',
-            padding: '18px 24px',
+            padding: '12px 20px',
             zIndex: 10,
             display: 'flex',
             alignItems: 'center',
@@ -203,8 +212,8 @@ export function Student360Drawer({
           <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
             <div
               style={{
-                width: 46,
-                height: 46,
+                width: 40,
+                height: 40,
                 borderRadius: '50%',
                 background: 'linear-gradient(135deg, #7c3aed 0%, #a855f7 100%)',
                 color: '#ffffff',
@@ -223,21 +232,7 @@ export function Student360Drawer({
                 <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#111827' }}>
                   {studentName || 'Loading Student...'}
                 </h2>
-                {risk && (
-                  <span
-                    style={{
-                      background: riskBadge.bg,
-                      color: riskBadge.color,
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      padding: '2px 8px',
-                      borderRadius: 9999,
-                      border: `1px solid ${riskBadge.color}40`,
-                    }}
-                  >
-                    {riskBadge.label}
-                  </span>
-                )}
+                {/* Risk band badge shown prominently inside Unified Risk Index gauge below */}
               </div>
               <div style={{ fontSize: '0.775rem', color: '#6b7280', marginTop: 2 }}>
                 {student?.roll_number ? `${student.roll_number} · ` : ''}
@@ -255,19 +250,22 @@ export function Student360Drawer({
                 router.push(`/institution/students/${studentId}`);
               }}
               style={{
-                border: 'none',
-                background: '#f3e8ff',
-                color: '#7c3aed',
-                width: 32,
+                border: '1px solid #ddd6fe',
+                background: '#faf5ff',
+                color: '#6d28d9',
                 height: 32,
+                padding: '0 10px',
                 borderRadius: 8,
                 cursor: 'pointer',
-                display: 'flex',
+                display: 'inline-flex',
                 alignItems: 'center',
-                justifyContent: 'center',
+                gap: 5,
+                fontSize: '0.74rem',
+                fontWeight: 600,
               }}
             >
-              <ExternalLink size={15} />
+              <ExternalLink size={13} />
+              <span>Full Profile</span>
             </button>
             <button
               type="button"
@@ -303,7 +301,7 @@ export function Student360Drawer({
           {[
             { key: 'overview', label: 'Overview & Risk' },
             { key: 'trajectory', label: 'Trajectory & Forecast' },
-            { key: 'integrity', label: 'Integrity & Conduct' },
+            { key: 'integrity', label: integrityHasEvidence ? `Integrity & Conduct (${totalConductFlags})` : 'Integrity & Conduct' },
             { key: 'interventions', label: `Interventions (${interventions.length})` },
           ].map((t) => {
             const active = activeTab === t.key;
@@ -313,7 +311,7 @@ export function Student360Drawer({
                 type="button"
                 onClick={() => setActiveTab(t.key as any)}
                 style={{
-                  padding: '12px 4px',
+                  padding: '9px 4px',
                   background: 'none',
                   border: 'none',
                   borderBottom: active ? '2px solid #7c3aed' : '2px solid transparent',
@@ -331,7 +329,7 @@ export function Student360Drawer({
         </div>
 
         {/* Drawer Body */}
-        <div style={{ padding: '24px', flex: 1 }}>
+        <div style={{ padding: '14px 20px', flex: 1 }}>
           {loadingProfile ? (
             <div style={{ textAlign: 'center', padding: '60px 0', color: '#9ca3af' }}>
               Loading comprehensive 360 profile...
@@ -347,39 +345,44 @@ export function Student360Drawer({
                 style={{
                   display: 'grid',
                   gridTemplateColumns: 'repeat(4, 1fr)',
-                  gap: 10,
-                  marginBottom: 20,
+                  gap: 8,
+                  marginBottom: 10,
                 }}
               >
-                <div style={{ background: '#f8fafc', padding: '12px', borderRadius: 10, textAlign: 'center' }}>
+                <div style={{ background: '#f8fafc', padding: '8px 10px', borderRadius: 10, textAlign: 'center' }}>
                   <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
                     Mastery
                   </div>
-                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#7c3aed', marginTop: 2 }}>
+                  <div style={{ fontSize: '1.12rem', fontWeight: 800, color: '#7c3aed', marginTop: 2 }}>
                     {mastery?.scope_avg == null ? '—' : `${Math.round(mastery.scope_avg)}%`}
                   </div>
+                  {mastery?.scope_avg == null && (
+                    <div style={{ fontSize: '0.62rem', color: '#94a3b8', fontWeight: 600, marginTop: 1 }}>
+                      Unmapped
+                    </div>
+                  )}
                 </div>
-                <div style={{ background: '#f8fafc', padding: '12px', borderRadius: 10, textAlign: 'center' }}>
+                <div style={{ background: '#f8fafc', padding: '8px 10px', borderRadius: 10, textAlign: 'center' }}>
                   <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
                     Final Submissions
                   </div>
-                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#06b6d4', marginTop: 2 }}>
+                  <div style={{ fontSize: '1.12rem', fontWeight: 800, color: '#06b6d4', marginTop: 2 }}>
                     {completion?.completed ?? 0}/{completion?.assigned ?? 0}
                   </div>
                 </div>
-                <div style={{ background: '#f8fafc', padding: '12px', borderRadius: 10, textAlign: 'center' }}>
+                <div style={{ background: '#f8fafc', padding: '8px 10px', borderRadius: 10, textAlign: 'center' }}>
                   <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
                     Attendance
                   </div>
-                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#10b981', marginTop: 2 }}>
+                  <div style={{ fontSize: '1.12rem', fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: attendance?.attendance_rate == null ? '#94a3b8' : attendance.attendance_rate >= 75 ? '#059669' : attendance.attendance_rate >= 50 ? '#d97706' : '#dc2626', marginTop: 2 }}>
                     {attendance?.attendance_rate == null ? '—' : `${Math.round(attendance.attendance_rate)}%`}
                   </div>
                 </div>
-                <div style={{ background: '#f8fafc', padding: '12px', borderRadius: 10, textAlign: 'center' }}>
+                <div style={{ background: '#f8fafc', padding: '8px 10px', borderRadius: 10, textAlign: 'center' }}>
                   <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
                     Avg Grade
                   </div>
-                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#f59e0b', marginTop: 2 }}>
+                  <div style={{ fontSize: '1.12rem', fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: grades?.average == null ? '#94a3b8' : grades.average >= 70 ? '#059669' : grades.average >= 50 ? '#d97706' : '#dc2626', marginTop: 2 }}>
                     {grades?.average == null ? '—' : `${Math.round(grades.average)}%`}
                   </div>
                 </div>
@@ -391,9 +394,9 @@ export function Student360Drawer({
                   style={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 8,
-                    marginBottom: 24,
-                    padding: '10px 14px',
+                    gap: 6,
+                    marginBottom: 12,
+                    padding: '7px 12px',
                     background: '#faf5ff',
                     border: '1px solid #ede9fe',
                     borderRadius: 10,
@@ -401,28 +404,32 @@ export function Student360Drawer({
                   }}
                 >
                   <Award size={16} style={{ color: '#7c3aed' }} />
-                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#5b21b6' }}>
-                    Cohort Standings
-                    <span style={{ fontWeight: 500, color: '#7c3aed' }}> (composite: mastery · engagement · effort · efficiency · consistency)</span>:
+                  <span
+                    style={{ fontSize: '0.74rem', fontWeight: 700, color: '#5b21b6' }}
+                    title="Ranks compare enrolled peers in cohorts with ≥3 scheduled sessions (composite: mastery, engagement, effort, efficiency, consistency). Risk Index evaluates all recorded activity."
+                  >
+                    Cohort Standings:
                   </span>
-                  <span style={{ flexBasis: '100%', marginLeft: 24, fontSize: 11, color: '#64748b' }}>
-                    Attendance is included only when every student in the cohort has at least 3 sessions. Missing signals are left out, not counted as zero.
-                  </span>
-                  {Object.entries(ranks).map(([scope, r]) => (
+                  {Object.entries(ranks).filter(([scope, r]) => {
+                    if (scope === 'platform' && ranks.institution && r.position === ranks.institution.position && r.cohort_size === ranks.institution.cohort_size) return false;
+                    if (scope === 'section' && ranks.department && r.position === ranks.department.position && r.cohort_size === ranks.department.cohort_size) return false;
+                    return true;
+                  }).map(([scope, r]) => (
                     <span
                       key={scope}
+                      title="Mid-rank percentile: (students below + 0.5) / cohort size"
                       style={{
                         background: '#ffffff',
-                        border: '1px solid #ddd6fe',
+                        border: '1px solid #e2e8f0',
                         padding: '3px 8px',
                         borderRadius: 6,
                         fontSize: '0.725rem',
-                        color: '#4c1d95',
+                        color: '#334155',
                         fontWeight: 600,
                       }}
                     >
                       <strong style={{ textTransform: 'capitalize' }}>{scope}:</strong> #{r.position} of {r.cohort_size}{' '}
-                      {r.percentile == null ? '(n/a)' : `(${Math.round(r.percentile)}th %ile)`}
+                      {r.percentile == null ? '(n/a)' : (() => { const n = Math.round(r.percentile); const mod100 = n % 100; const suf = (mod100 >= 11 && mod100 <= 13) ? 'th' : (n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th'); return `(${n}${suf} %ile)`; })()}
                     </span>
                   ))}
                 </div>
@@ -430,7 +437,7 @@ export function Student360Drawer({
 
               {/* ── TAB 1: OVERVIEW ── */}
               {activeTab === 'overview' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {/* Unified Risk details */}
                   {risk && (
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
@@ -439,58 +446,196 @@ export function Student360Drawer({
                         band={risk.risk_band}
                         primaryReason={risk.primary_reason}
                         title="Unified Risk Index"
-                        size={170}
+                        size={140}
                       />
                       <div
                         className={styles.card}
-                        style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
+                        style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 12 }}
                       >
-                        <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#6b7280', textTransform: 'uppercase' }}>
-                          Primary Risk Driver
+                        <div>
+                          <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                            Recommended Action
+                          </div>
+                          <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0f172a', marginTop: 6 }}>
+                            {risk.risk_band === 'critical' || risk.risk_band === 'high' ? 'Schedule Advisor Check-In' : 'Monitor Next 2 Lab Sessions'}
+                          </div>
+                          <p style={{ fontSize: '0.76rem', color: '#475569', marginTop: 6, lineHeight: 1.45, marginBottom: 0 }}>
+                            {risk.risk_band === 'critical' || risk.risk_band === 'high'
+                              ? `Schedule an academic advisor check-in and review attendance gaps, low-scoring assessments${totalConductFlags > 0 ? `, and ${totalConductFlags} proctored conduct ${totalConductFlags === 1 ? 'flag' : 'flags'}` : ''}.`
+                              : totalConductFlags > 0
+                                ? `Monitor next 2 lab sessions and review ${totalConductFlags} proctored conduct ${totalConductFlags === 1 ? 'flag' : 'flags'}.`
+                                : 'Monitor progress over the next 2 lab sessions; no immediate escalation required.'}
+                          </p>
                         </div>
-                        <div style={{ fontSize: '0.95rem', fontWeight: 700, color: '#111827', marginTop: 6 }}>
-                          {risk.primary_reason || 'No acute failure risk detected'}
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'nowrap', alignItems: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('interventions')}
+                            style={{
+                              padding: '6px 10px',
+                              borderRadius: 7,
+                              border: 'none',
+                              background: '#7c3aed',
+                              color: '#ffffff',
+                              fontSize: '0.72rem',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            Log Intervention
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab(totalConductFlags > 0 ? 'integrity' : 'trajectory')}
+                            style={{
+                              padding: '6px 9px',
+                              borderRadius: 7,
+                              border: '1px solid #e2e8f0',
+                              background: '#ffffff',
+                              color: '#334155',
+                              fontSize: '0.72rem',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {totalConductFlags > 0 ? `Conduct (${totalConductFlags})` : 'Trajectory'}
+                          </button>
+                          {student?.email && (
+                            <a
+                              href={`mailto:${student.email}?subject=Academic%20Advisor%20Check-In`}
+                              style={{
+                                padding: '6px 9px',
+                                borderRadius: 7,
+                                border: '1px solid #e2e8f0',
+                                background: '#f8fafc',
+                                color: '#334155',
+                                fontSize: '0.72rem',
+                                fontWeight: 600,
+                                textDecoration: 'none',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              Email
+                            </a>
+                          )}
                         </div>
-                        <p style={{ fontSize: '0.775rem', color: '#6b7280', marginTop: 8, lineHeight: 1.4 }}>
-                          Unified risk is derived from real-time mastery deficits, recent grade downward slope,
-                          missed lab attendance, and low active engagement signals.
-                        </p>
                       </div>
                     </div>
                   )}
 
                   {/* Risk breakdown bar if components exist */}
-                  {risk?.components && Object.keys(risk.components).length > 0 && (
-                    <RiskBreakdownBar
-                      title="Risk Penalty Attribution"
-                      subtitle="Specific factor weights causing risk inflation"
-                      components={Object.entries(risk.components)
-                        // A factor with no sample is not "0 / healthy" — it was
-                        // never measured, so it must not appear in the breakdown.
-                        .filter(([k, v]: [string, any]) => {
-                          if (['attendance_sample', 'attendance_thin'].includes(k)) return false;
-                          if (v == null) return false;
-                          if (typeof v === 'object' && (v.value ?? null) == null) return false;
-                          return true;
-                        })
-                        .map(([k, v]: [string, any]) => {
-                        const val = typeof v === 'number' ? v : (v?.value ?? 0);
-                        const penalty = typeof v === 'object' && v?.penalty !== undefined 
-                          ? v.penalty 
-                          : ((risk as any).risk_contributions?.[k] ?? 0);
-                        const weight = typeof v === 'object' && v?.contribution !== undefined
-                          ? v.contribution
-                          : ((risk as any).weights?.[k] ?? 0.2);
-                        return {
+                  {risk?.components && Object.keys(risk.components).length > 0 && (() => {
+                    const CANONICAL_SIGNAL_LABELS: Record<string, string> = {
+                      grade: 'Academic Grades',
+                      grades: 'Academic Grades',
+                      attendance: 'Session Attendance',
+                      mastery: 'Concept Mastery',
+                      focus: 'Focus Telemetry',
+                      recency: 'Submission Recency',
+                    };
+                    const allEntries = Object.entries(risk.components).filter(([k]) => !['attendance_sample', 'attendance_thin', 'days_idle'].includes(k));
+                    const measuredEntries = allEntries.filter(([, v]: [string, any]) => v != null && (typeof v !== 'object' || (v.value ?? null) != null));
+                    const excludedNames = allEntries
+                      .filter(([, v]: [string, any]) => v == null || (typeof v === 'object' && (v.value ?? null) == null))
+                      .map(([k]) => {
+                        const base = CANONICAL_SIGNAL_LABELS[k] || k.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+                        if (k === 'focus') return `${base} (offline)`;
+                        if (k === 'recency') return (completion?.completed ?? 0) === 0 ? `${base} (0 final submissions)` : `${base} (<3 records)`;
+                        if (k === 'mastery') return `${base} (unmapped)`;
+                        return base;
+                      });
+                    const rawList = measuredEntries.map(([k, v]: [string, any]) => {
+                      const val = typeof v === 'number' ? v : (v?.value ?? 0);
+                      const penalty = typeof v === 'object' && v?.penalty !== undefined
+                        ? v.penalty
+                        : ((risk as any).risk_contributions?.[k] ?? 0);
+                      const weight = typeof v === 'object' && v?.contribution !== undefined
+                        ? v.contribution
+                        : ((risk as any).weights?.[k] ?? 0.2);
+                      return { k, val, penalty, weight };
+                    });
+                    const activeWeightSum = rawList.reduce((acc, item) => acc + item.weight, 0);
+                    return (
+                      <RiskBreakdownBar
+                        title="Risk Penalty Attribution"
+                        subtitle={
+                          excludedNames.length > 0
+                            ? `Measured signals rescaled to 100% · Excluded: ${excludedNames.join(', ')}`
+                            : 'Weighted point contributions to the Unified Risk Index'
+                        }
+                        components={rawList.map(({ k, val, penalty, weight }) => ({
                           name: k.replace(/_/g, ' '),
                           weight,
+                          effectiveWeight: activeWeightSum > 0 && activeWeightSum < 0.99 ? weight / activeWeightSum : undefined,
                           value: val,
                           penalty,
                           contribution_pct: Math.round(((penalty || 0) / Math.max(1, risk.unified_risk_score || (risk as any).risk_score || 100)) * 100),
-                        };
-                      })}
-                    />
-                  )}
+                        }))}
+                      />
+                    );
+                  })()}
+
+                  {/* Assessment & Attendance Diagnostic Breakdown */}
+                  <div
+                    className={styles.card}
+                    style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <div>
+                        <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#0f172a' }}>
+                          Assessment &amp; Attendance Breakdown
+                        </div>
+                        <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                          Underlying lab records driving the current risk profile
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('trajectory')}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          color: '#6d28d9',
+                          fontSize: '0.73rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        Full History →
+                      </button>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <div style={{ padding: '9px 11px', borderRadius: 9, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                        <div style={{ fontSize: '0.67rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Attendance Gaps</div>
+                        <div style={{ fontSize: '0.84rem', fontWeight: 700, color: (attendance?.attendance_rate ?? 0) < 75 ? '#dc2626' : '#059669', marginTop: 3, fontVariantNumeric: 'tabular-nums' }}>
+                          {attendance?.attendance_rate == null ? 'No records' : `${Math.round(attendance.attendance_rate)}% attended`}
+                        </div>
+                        <div style={{ fontSize: '0.69rem', color: '#64748b', marginTop: 2 }}>
+                          {(() => {
+                            const p = Number((attendance as any)?.present ?? 0);
+                            const a = Number((attendance as any)?.absent ?? 0);
+                            const l = Number((attendance as any)?.late ?? 0);
+                            const tot = Number((attendance as any)?.total_sessions ?? (attendance as any)?.total ?? 0) || (p + a + l);
+                            return `${p} present · ${a} absent across ${tot} ${tot === 1 ? 'session' : 'sessions'}`;
+                          })()}
+                        </div>
+                      </div>
+                      <div style={{ padding: '9px 11px', borderRadius: 9, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                        <div style={{ fontSize: '0.67rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Graded Assessments</div>
+                        <div style={{ fontSize: '0.84rem', fontWeight: 700, color: (grades?.average ?? 0) < 50 ? '#dc2626' : '#0f172a', marginTop: 3, fontVariantNumeric: 'tabular-nums' }}>
+                          {grades?.average == null ? 'Not yet graded' : `${Math.round(grades.average)}% avg (Pass ≥ 50%)`}
+                        </div>
+                        <div style={{ fontSize: '0.69rem', color: '#64748b', marginTop: 2 }}>
+                          {grades?.recent?.length ? `${grades.recent.length} recent graded ${grades.recent.length === 1 ? 'lab' : 'labs'} · ${completion?.completed ?? 0}/${completion?.assigned ?? 0} final submissions` : `${completion?.completed ?? 0}/${completion?.assigned ?? 0} final submissions recorded`}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
 
                   {/* Concept Mastery Radar */}
                   {mastery?.concepts && mastery.concepts.length > 0 && (
@@ -540,7 +685,7 @@ export function Student360Drawer({
 
               {/* ── TAB 2: TRAJECTORY & FORECAST ── */}
               {activeTab === 'trajectory' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                   {forecast ? (
                     <ForecastBand data={forecast} height={260} />
                   ) : loadingForecast ? (
@@ -606,7 +751,7 @@ export function Student360Drawer({
 
               {/* ── TAB 3: INTEGRITY & CONDUCT ── */}
               {activeTab === 'integrity' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                   <div
                     style={{
                       display: 'grid',
@@ -711,7 +856,7 @@ export function Student360Drawer({
 
               {/* ── TAB 4: INTERVENTIONS ── */}
               {activeTab === 'interventions' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                   {/* Log new intervention form */}
                   <div className={styles.card} style={{ background: '#fbfbfe' }}>
                     <h4 style={{ margin: '0 0 10px', fontSize: '0.9rem', fontWeight: 700, color: '#111827' }}>
