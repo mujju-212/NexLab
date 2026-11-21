@@ -4,6 +4,9 @@ import { useEffect, useState, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import InstitutionShell from '@/components/layout/InstitutionShell';
+import RouteSkeleton from '@/components/layout/RouteSkeleton';
+import { TablePagination, usePagination } from '@/components/ui/TablePagination';
+import { getAvatarInitials } from '@/lib/name-utils';
 import { institutionService, type InstitutionUser, type UserEnrolment, type SectionSubjectDetail } from '@/services/institution.service';
 import {
   User, Mail, Phone, Hash, GraduationCap, BookOpen,
@@ -43,7 +46,7 @@ export default function UserDetailPage() {
   // One call returns the profile, section enrolments, and teaching load.
   // Shares the ['institution','users','record',id] cache key with the users
   // list drawer — opening a profile right after browsing the list is instant.
-  const { data, isPending: loading, isError } = useQuery({
+  const { data, isPending: loading, isError, refetch } = useQuery({
     queryKey: ['institution', 'users', 'record', id],
     queryFn: () => institutionService.getUser(id),
     staleTime: 30 * 1000,
@@ -51,18 +54,25 @@ export default function UserDetailPage() {
   });
 
   const isInstructor = data?.user?.role === 'instructor';
-  const { data: sessions = [] } = useQuery({
+  const { data: sessionsPayload = { sessions: [], total: 0 } } = useQuery({
     queryKey: ['institution', 'users', id, 'sessions'],
     queryFn: async () => {
       try {
         return await institutionService.getInstructorSessions(id);
       } catch {
-        return [];
+        return { sessions: [], total: 0 };
       }
     },
     enabled: Boolean(isInstructor),
     staleTime: 30 * 1000,
   });
+  const sessions = sessionsPayload.sessions;
+  const totalSessionsCount = sessionsPayload.total;
+  const sessionsPg = usePagination(sessions, 10);
+
+  useEffect(() => {
+    setActiveOverride(null);
+  }, [id]);
 
   const user = useMemo(() => {
     if (!data?.user) return null;
@@ -75,11 +85,6 @@ export default function UserDetailPage() {
   const sections = data?.enrolments ?? [];
   const teaching = data?.teaching ?? [];
 
-  // A failed load (deleted/foreign user) bounces back to the list.
-  useEffect(() => {
-    if (isError) router.push('/institution/users');
-  }, [isError, router]);
-
   const toggleActive = async () => {
     if (!user) return;
     try {
@@ -88,7 +93,9 @@ export default function UserDetailPage() {
       // keep list + record caches honest
       queryClient.invalidateQueries({ queryKey: ['institution', 'users'] });
       toast3(`${user.full_name} ${user.is_active ? 'deactivated' : 'activated'}.`);
-    } catch { toast3('Action failed.'); }
+    } catch (err: any) {
+      toast3(err?.response?.data?.error ?? 'Action failed.');
+    }
   };
 
   const forceLogout = async () => {
@@ -130,25 +137,43 @@ export default function UserDetailPage() {
   const handleCopyCredentials = () => {
     if (!user || !resetSuccessPassword) return;
     const loginUrl = typeof window !== 'undefined' ? `${window.location.origin}/login` : 'https://nexlab.app/login';
-    const text = `NexLab Account Credentials\nName: ${user.full_name}\nEmail: ${user.email}\nRole: ${user.role}\nPassword: ${resetSuccessPassword}\nLogin Portal: ${loginUrl}\nNote: Please change your password upon first login.`;
-    navigator.clipboard.writeText(text);
+    const note = mustChangePassword ? '\nNote: Please change your password upon first login.' : '';
+    const text = `NexLab Account Credentials\nName: ${user.full_name}\nEmail: ${user.email}\nRole: ${user.role}\nPassword: ${resetSuccessPassword}\nLogin Portal: ${loginUrl}${note}`;
+    navigator.clipboard?.writeText(text).catch(() => {});
     setCopiedResetCreds(true);
     setTimeout(() => setCopiedResetCreds(false), 2500);
   };
 
-  const initials = user?.full_name?.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() ?? '??';
+  const initials = getAvatarInitials(user?.full_name, '??');
   const avatarBg = user?.role === 'student' ? '#9333ea' : user?.role === 'institution_admin' ? '#ea580c' : '#10b981';
 
   if (loading) return (
-    <InstitutionShell activePage="Users" title="Loading…">
-      <div className={styles.emptyState}>Loading profile…</div>
+    <InstitutionShell activePage="Users" activeSubPageLabel="Loading profile">
+      <RouteSkeleton variant="detail" label="Loading user profile…" />
     </InstitutionShell>
   );
 
-  if (!user) return null;
+  if (isError || !user) return (
+    <InstitutionShell activePage="Users" title="User Not Found">
+      <div className={styles.emptyState} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+        <p style={{ margin: 0, color: '#475569', fontWeight: 600 }}>
+          We couldn&apos;t load this user profile. The account may have been removed or you may not have access.
+        </p>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+          <button type="button" className={styles.btnSecondary} onClick={() => router.push('/institution/users')}>
+            <ArrowLeft size={14} /> Back to Users
+          </button>
+          <button type="button" className={styles.btnPrimary} onClick={() => refetch()}>
+            <RefreshCw size={14} /> Retry
+          </button>
+        </div>
+      </div>
+    </InstitutionShell>
+  );
 
   return (
     <InstitutionShell activePage="Users"
+      activeSubPageLabel={user.full_name}
       title={user.full_name}
       subtitle={user.role === 'student' ? 'Student Profile' : user.role === 'institution_admin' ? 'Institution Admin Profile' : 'Instructor Profile'}>
 
@@ -182,7 +207,7 @@ export default function UserDetailPage() {
               {[
                 { Icon: Mail,  label: 'Email',       value: user.email },
                 { Icon: Phone, label: 'Phone',       value: user.phone ?? '—' },
-                { Icon: Hash,  label: 'Roll No.',    value: user.roll_number ?? '—' },
+                ...(user.role === 'student' ? [{ Icon: Hash, label: 'Roll No.', value: user.roll_number ?? '—' }] : []),
               ].map(({ Icon, label, value }) => (
                 <div key={label} style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', background:'rgba(245,243,255,0.5)', borderRadius:10 }}>
                   <Icon size={14} style={{ color:'#9333ea', flexShrink:0 }} />
@@ -331,7 +356,7 @@ export default function UserDetailPage() {
                 </div>
                 <div>
                   <p style={{ margin:0, fontFamily:'Space Grotesk,sans-serif', fontSize:15, fontWeight:700, color:'#201b2e' }}>Sessions Conducted</p>
-                  <p style={{ margin:0, fontSize:12, color:'#9891a6' }}>{sessions.length} total sessions</p>
+                  <p style={{ margin:0, fontSize:12, color:'#9891a6' }}>{totalSessionsCount} total session{totalSessionsCount === 1 ? '' : 's'}</p>
                 </div>
               </div>
 
@@ -340,22 +365,32 @@ export default function UserDetailPage() {
                   No sessions conducted yet.
                 </div>
               ) : (
-                <div className={styles.tableWrap}>
-                  <table className={styles.table}>
-                    <thead><tr><th>Session</th><th>Status</th><th>Date</th></tr></thead>
-                    <tbody>
-                      {sessions.slice(0, 10).map((s: any) => (
-                        <tr key={s.id}>
-                          <td style={{ fontWeight:600, color:'#201b2e' }}>{s.title ?? 'Lab Session'}</td>
-                          <td><span className={s.status==='active'?styles.badgeActive:styles.badgeInactive}>{s.status}</span></td>
-                          <td style={{ color:'#726a85', fontSize:13 }}>
-                            {new Date(s.scheduled_at).toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' })}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <>
+                  <div className={styles.tableWrap}>
+                    <table className={styles.table}>
+                      <thead><tr><th>Session</th><th>Status</th><th>Date</th></tr></thead>
+                      <tbody>
+                        {sessionsPg.pageItems.map((s: any) => (
+                          <tr key={s.id}>
+                            <td style={{ fontWeight:600, color:'#201b2e' }}>{s.title ?? 'Lab Session'}</td>
+                            <td><span className={s.status==='active'?styles.badgeActive:styles.badgeInactive}>{s.status ? s.status.charAt(0).toUpperCase() + s.status.slice(1).toLowerCase() : '—'}</span></td>
+                            <td style={{ color:'#726a85', fontSize:13 }}>
+                              {new Date(s.scheduled_at).toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' })}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <TablePagination
+                    page={sessionsPg.page}
+                    totalItems={sessionsPg.totalItems}
+                    pageSize={sessionsPg.pageSize}
+                    onPageChange={sessionsPg.setPage}
+                    onPageSizeChange={sessionsPg.setPageSize}
+                    itemLabel="sessions"
+                  />
+                </>
               )}
             </div>
           )}
@@ -481,7 +516,7 @@ export default function UserDetailPage() {
                       className={styles.input}
                       value={resetPasswordInput}
                       onChange={e => setResetPasswordInput(e.target.value)}
-                      placeholder="Enter new password (min. 6 characters)"
+                      placeholder="Min. 8 chars (upper, lower, digit)"
                       required
                       style={{
                         fontFamily: 'JetBrains Mono, monospace', fontSize: 13.5,
@@ -500,7 +535,7 @@ export default function UserDetailPage() {
                     </button>
                   </div>
                   <p style={{ margin: '6px 0 0', fontSize: 11.5, color: '#94a3b8' }}>
-                    Must be at least 6 characters. Leave as generated or type a custom one.
+                    Must be at least 8 characters with uppercase, lowercase, and a number.
                   </p>
                 </div>
 
@@ -532,7 +567,13 @@ export default function UserDetailPage() {
                   <button
                     type="submit"
                     className={styles.btnPrimary}
-                    disabled={isResetting || !resetPasswordInput.trim()}
+                    disabled={
+                      isResetting ||
+                      resetPasswordInput.trim().length < 8 ||
+                      !/[A-Z]/.test(resetPasswordInput) ||
+                      !/[a-z]/.test(resetPasswordInput) ||
+                      !/\d/.test(resetPasswordInput)
+                    }
                   >
                     {isResetting ? 'Resetting…' : 'Apply Password Reset'}
                   </button>
