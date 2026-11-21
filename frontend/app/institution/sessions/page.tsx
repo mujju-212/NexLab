@@ -41,6 +41,8 @@ import {
 import styles from '../dashboard/page.module.css';
 import liveStyles from './sessions.module.css';
 import { toast } from '@/components/ui/toast';
+import { SkeletonKpiRow, SkeletonTable, ErrorRetryBanner } from '@/components/ui/Skeleton';
+import { TablePagination, usePagination } from '@/components/ui/TablePagination';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -76,6 +78,14 @@ const fmt = (d?: string) =>
 const fmtTime = (d?: string) =>
   d ? new Date(d).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '—';
 
+function toLocalDateTimeInput(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function computeOccurrences(startDate: string, endDate: string, dayOfWeek: number): string[] {
   if (!startDate || !endDate || dayOfWeek < 0 || dayOfWeek > 6) return [];
   const result: string[] = [];
@@ -84,7 +94,8 @@ function computeOccurrences(startDate: string, endDate: string, dayOfWeek: numbe
   let cur = new Date(startDate + 'T00:00:00');
   while (cur <= end) {
     if (cur.getDay() === targetJsDay) {
-      result.push(cur.toISOString().slice(0, 10));
+      const pad = (n: number) => String(n).padStart(2, '0');
+      result.push(`${cur.getFullYear()}-${pad(cur.getMonth() + 1)}-${pad(cur.getDate())}`);
     }
     cur.setDate(cur.getDate() + 1);
   }
@@ -360,11 +371,15 @@ interface EditModalProps {
 
 function EditModal({ session, onClose, onSaved, toast3 }: EditModalProps) {
   const [title, setTitle] = useState(session.title ?? '');
-  const [scheduledAt, setScheduledAt] = useState(
-    session.scheduled_at ? session.scheduled_at.slice(0, 16) : ''
-  );
+  const [scheduledAt, setScheduledAt] = useState(toLocalDateTimeInput(session.scheduled_at));
   const [duration, setDuration] = useState(String(session.duration_minutes ?? 60));
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   const save = async () => {
     setSaving(true);
@@ -484,7 +499,7 @@ function SessionsPageContent() {
   const [historySubject, setHistorySubject] = useState<string>('all');
   const [historyInstructor, setHistoryInstructor] = useState<string>('all');
   const [historySearch, setHistorySearch] = useState<string>('');
-  const [historyDateRange, setHistoryDateRange] = useState<string>('Last 30 Days');
+  const [historyDateRange, setHistoryDateRange] = useState<string>('All Time');
 
   // Popover menus
   const [openHistoryDeptMenu, setOpenHistoryDeptMenu] = useState(false);
@@ -515,6 +530,7 @@ function SessionsPageContent() {
     attendance_trend: [],
   });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   // Live View switch: cards vs list
@@ -1067,20 +1083,27 @@ function SessionsPageContent() {
     return map;
   }, [filteredCalSessions]);
 
-  // Navigation handlers
+  // Navigation handlers — keep calSelectedDate and weekStart synchronized across all views
   const handleNavPrev = () => {
     if (calMode === 'day') {
       const d = new Date(calSelectedDate);
       d.setDate(d.getDate() - 1);
       setCalSelectedDate(d);
+      const diffDays = (d.getTime() - weekStart.getTime()) / 86400000;
+      if (diffDays < -5 || diffDays > 38) {
+        const mon = new Date(d);
+        mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+        setWeekStart(mon);
+      }
     } else if (calMode === 'month') {
-      const d = new Date(weekStart);
-      d.setMonth(d.getMonth() - 1);
+      const d = new Date(calSelectedDate.getFullYear(), calSelectedDate.getMonth() - 1, 1);
+      setCalSelectedDate(d);
       setWeekStart(d);
     } else {
       const d = new Date(weekStart);
       d.setDate(d.getDate() - 7);
       setWeekStart(d);
+      setCalSelectedDate(d);
     }
   };
 
@@ -1089,14 +1112,21 @@ function SessionsPageContent() {
       const d = new Date(calSelectedDate);
       d.setDate(d.getDate() + 1);
       setCalSelectedDate(d);
+      const diffDays = (d.getTime() - weekStart.getTime()) / 86400000;
+      if (diffDays < -5 || diffDays > 38) {
+        const mon = new Date(d);
+        mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
+        setWeekStart(mon);
+      }
     } else if (calMode === 'month') {
-      const d = new Date(weekStart);
-      d.setMonth(d.getMonth() + 1);
+      const d = new Date(calSelectedDate.getFullYear(), calSelectedDate.getMonth() + 1, 1);
+      setCalSelectedDate(d);
       setWeekStart(d);
     } else {
       const d = new Date(weekStart);
       d.setDate(d.getDate() + 7);
       setWeekStart(d);
+      setCalSelectedDate(d);
     }
   };
 
@@ -1330,16 +1360,20 @@ function SessionsPageContent() {
       if (historySubject !== 'all') params.subject_id = historySubject;
       if (historyInstructor !== 'all') params.instructor_id = historyInstructor;
       if (historySearch) params.search = historySearch;
-      if (historyDateRange && historyDateRange !== 'all') {
-        const days = historyDateRange === '7d' ? 7 : historyDateRange === '90d' ? 90 : 30;
+      if (historyDateRange && historyDateRange !== 'all' && historyDateRange !== 'All Time') {
+        const days =
+          historyDateRange === 'Last 7 Days' || historyDateRange === '7d' ? 7 :
+          historyDateRange === 'Last 60 Days' || historyDateRange === '60d' ? 60 :
+          historyDateRange === 'Last 90 Days' || historyDateRange === '90d' ? 90 : 30;
         const fromDt = new Date(Date.now() - days * 86400000);
-        params.date_from = fromDt.toISOString().slice(0, 10);
+        const pad = (n: number) => String(n).padStart(2, '0');
+        params.start_date = `${fromDt.getFullYear()}-${pad(fromDt.getMonth() + 1)}-${pad(fromDt.getDate())}`;
       }
 
       const data = await cachedFetch(
         ['history', pageToLoad, perPageToLoad, historyDateRange,
          params.department_id ?? '', params.batch_id ?? '', params.section_id ?? '',
-         params.subject_id ?? '', params.instructor_id ?? '', params.search ?? ''],
+         params.subject_id ?? '', params.instructor_id ?? '', params.search ?? '', params.start_date ?? ''],
         () => institutionService.getSessionHistory(params),
       );
       if (data && data.sessions) {
@@ -1460,6 +1494,7 @@ function SessionsPageContent() {
 
   useEffect(() => {
     setLoading(true);
+    setLoadError(null);
     const initialTabLoad = tab === 'live' ? loadLive()
       : tab === 'upcoming' ? loadUpcoming()
       : tab === 'calendar' ? loadWeek(weekStart)
@@ -1467,6 +1502,7 @@ function SessionsPageContent() {
       : loadPlanner();
 
     Promise.all([loadAcademic(), initialTabLoad])
+      .catch(() => setLoadError('Failed to load sessions data. Please try again.'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -1477,10 +1513,13 @@ function SessionsPageContent() {
   }, [tab, upcomingSessions.length]);
 
   useEffect(() => {
-    if (tab === 'history' && historySessions.length === 0) {
-      loadHistory();
+    if (tab === 'history') {
+      const timer = setTimeout(() => {
+        loadHistory(1, historyPerPage);
+      }, historySearch ? 250 : 0);
+      return () => clearTimeout(timer);
     }
-  }, [tab, historySessions.length]);
+  }, [tab, historyDateRange, historyDept, historyBatch, historySection, historySubject, historyInstructor, historySearch, historyPerPage]);
 
   // Planner section subjects
   useEffect(() => {
@@ -1526,10 +1565,17 @@ function SessionsPageContent() {
 
   useEffect(() => {
     if (tab === 'planner') {
-      loadPlanner();
       handleLoadTemplates();
       handleLoadConflicts();
     }
+  }, [tab]);
+
+  useEffect(() => {
+    if (tab !== 'planner') return;
+    const timer = setTimeout(() => {
+      loadPlanner();
+    }, plannerSearch ? 280 : 0);
+    return () => clearTimeout(timer);
   }, [tab, plannerStatus, plannerDept, plannerBatch, plannerSearch]);
 
   const handleSavePlan = async () => {
@@ -1910,6 +1956,11 @@ function SessionsPageContent() {
     );
   }, [rosterData, rosterSearch]);
 
+  const livePagination = usePagination(filteredLiveSessions, 10);
+  const activityPagination = usePagination(recentActivity, 10);
+  const generatedPagination = usePagination(upcomingSessions, 10);
+  const historyRosterPagination = usePagination(historyRosterStudents, 10);
+
   const StatusBadge = ({ status }: { status: string }) => (
     <span style={{
       padding: '3px 10px', borderRadius: 20, fontSize: 11, fontWeight: 700,
@@ -1967,9 +2018,22 @@ function SessionsPageContent() {
                             : 'Live Lab Sessions'}
                   </h1>
                   {tab === 'live' && (
-                    <span className={liveStyles.liveBadgeHeader}>
-                      <span className={liveStyles.pulsingDot} /> Live
-                    </span>
+                    liveSessions.length > 0 ? (
+                      <span className={liveStyles.liveBadgeHeader}>
+                        <span className={liveStyles.pulsingDot} /> Live
+                      </span>
+                    ) : (
+                      <span
+                        className={liveStyles.liveBadgeHeader}
+                        style={{
+                          background: '#f1f5f9',
+                          color: '#64748b',
+                          border: '1px solid #e2e8f0',
+                        }}
+                      >
+                        Idle &middot; 0 Live
+                      </span>
+                    )
                   )}
                 </div>
                 <p className={liveStyles.pageSubtitle}>
@@ -2158,7 +2222,15 @@ function SessionsPageContent() {
                   </span>
                   <div className={liveStyles.kpiLabelRow}>
                     <span className={liveStyles.kpiLabel}>Live Sessions</span>
-                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e', display: 'inline-block' }} />
+                    <span
+                      style={{
+                        width: 6,
+                        height: 6,
+                        borderRadius: '50%',
+                        background: (liveSummary?.total_live_sessions ?? liveSessions.length) > 0 ? '#10b981' : '#94a3b8',
+                        display: 'inline-block',
+                      }}
+                    />
                   </div>
                   <span className={liveStyles.kpiSubtext}>
                     Currently running <RotateCw size={10} style={{ display: 'inline', marginLeft: 2 }} />
@@ -2204,10 +2276,18 @@ function SessionsPageContent() {
                   </span>
                   <div className={liveStyles.kpiLabelRow}>
                     <span className={liveStyles.kpiLabel}>Instructors Active</span>
-                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e', display: 'inline-block' }} />
+                    <span
+                      style={{
+                        width: 6,
+                        height: 6,
+                        borderRadius: '50%',
+                        background: (liveSummary?.active_instructors_count ?? new Set(liveSessions.map(s => s.instructor_id).filter(Boolean)).size) > 0 ? '#10b981' : '#94a3b8',
+                        display: 'inline-block',
+                      }}
+                    />
                   </div>
                   <span className={liveStyles.kpiSubtext}>
-                    All systems running <RotateCw size={10} style={{ display: 'inline', marginLeft: 2 }} />
+                    Conducting live labs
                   </span>
                 </div>
               </div>
@@ -2436,7 +2516,9 @@ function SessionsPageContent() {
                 <div>
                   <h2 className={liveStyles.sectionTitle}>
                     Live Sessions ({filteredLiveSessions.length})
-                    <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#22c55e', display: 'inline-block' }} />
+                    {filteredLiveSessions.length > 0 && (
+                      <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#22c55e', display: 'inline-block' }} />
+                    )}
                   </h2>
                   <p className={liveStyles.sectionSubtitle}>Sessions that are currently in progress</p>
                 </div>
@@ -2477,35 +2559,56 @@ function SessionsPageContent() {
             </div>
 
             {/* ── Live Sessions Cards / List ── */}
+            {loadError && (
+              <div style={{ marginBottom: 16 }}>
+                <ErrorRetryBanner
+                  message={loadError}
+                  onRetry={() => {
+                    setLoadError(null);
+                    setLoading(true);
+                    void loadLive().catch(() => setLoadError('Failed to load live sessions.')).finally(() => setLoading(false));
+                  }}
+                />
+              </div>
+            )}
             {loading ? (
-              <div className={liveStyles.emptyStateContainer}>
-                <RotateCw size={28} className={styles.spin} color="#7c3aed" />
-                <p className={liveStyles.emptyStateTitle}>Loading Live Lab Sessions…</p>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <SkeletonKpiRow count={4} />
+                <SkeletonTable rows={6} cols={6} />
               </div>
-            ) : filteredLiveSessions.length === 0 ? (
-              <div className={liveStyles.emptyStateContainer}>
-                <Radio size={36} color="#c084fc" strokeWidth={1.5} />
-                <p className={liveStyles.emptyStateTitle}>No live sessions match your filters</p>
-                <p className={liveStyles.emptyStateSubtitle}>
-                  Start a new session immediately using the &ldquo;Start New Session&rdquo; button above or adjust your filters.
-                </p>
-                <button
-                  className={liveStyles.btnStartSession}
-                  style={{ marginTop: 10 }}
-                  onClick={() => setShowStartModal(true)}
-                >
-                  <Plus size={15} /> Start New Session
-                </button>
-              </div>
-            ) : viewMode === 'cards' ? (
+            ) : filteredLiveSessions.length === 0 ? (() => {
+              const hasLiveFilters = Boolean(
+                liveSearch.trim() || selectedYear || selectedDept || selectedBatch || selectedSection || selectedSubject
+              );
+              return (
+                <div className={liveStyles.emptyStateContainer}>
+                  <Radio size={36} color="#c084fc" strokeWidth={1.5} />
+                  <p className={liveStyles.emptyStateTitle}>
+                    {hasLiveFilters ? 'No live sessions match your filters.' : 'No live sessions are currently running.'}
+                  </p>
+                  <p className={liveStyles.emptyStateSubtitle}>
+                    {hasLiveFilters
+                      ? 'Adjust your filters or start a new session immediately using the “Start New Session” button above.'
+                      : 'Start a new session immediately using the “Start New Session” button above.'}
+                  </p>
+                  <button
+                    className={liveStyles.btnStartSession}
+                    style={{ marginTop: 10 }}
+                    onClick={() => setShowStartModal(true)}
+                  >
+                    <Plus size={15} /> Start New Session
+                  </button>
+                </div>
+              );
+            })() : viewMode === 'cards' ? (
               <div className={liveStyles.liveSessionsGrid}>
                 {filteredLiveSessions.map((s, idx) => {
                   const accent = getAccentColor(idx);
                   const timeAgo = getTimeAgo(s.started_at, s.elapsed_minutes);
                   const { elapsedStr, durationStr } = getElapsedDisplay(s.started_at, s.duration_minutes, s.elapsed_minutes);
-                  const onlineCount = s.students_online_count ?? 26;
-                  const totalCount = s.students_total_count ?? 30;
-                  const pct = Math.round(s.students_online_percent ?? (totalCount > 0 ? (onlineCount / totalCount) * 100 : 85));
+                  const onlineCount = s.students_online_count ?? 0;
+                  const totalCount = s.students_total_count ?? 0;
+                  const pct = Math.round(s.students_online_percent ?? (totalCount > 0 ? (onlineCount / totalCount) * 100 : 0));
                   const initials = s.instructor_name?.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'IN';
 
                   return (
@@ -2528,11 +2631,15 @@ function SessionsPageContent() {
                       </div>
 
                       <div className={liveStyles.tagsRow}>
-                        <span className={liveStyles.tagPill}>{s.department_code || 'CSE'}</span>
-                        <span className={liveStyles.tagPill}>{s.batch_name || s.academic_year_label || '2026'}</span>
-                        <span className={`${liveStyles.tagPill} ${liveStyles.tagPillPurple}`}>
-                          {s.section_name ? `Section ${s.section_name}` : 'Section A'}
-                        </span>
+                        {s.department_code && <span className={liveStyles.tagPill}>{s.department_code}</span>}
+                        {(s.batch_name || s.academic_year_label) && (
+                          <span className={liveStyles.tagPill}>{s.batch_name || s.academic_year_label}</span>
+                        )}
+                        {s.section_name && (
+                          <span className={`${liveStyles.tagPill} ${liveStyles.tagPillPurple}`}>
+                            {s.section_name.toLowerCase().startsWith('section') ? s.section_name : `Section ${s.section_name}`}
+                          </span>
+                        )}
                       </div>
 
                       <div className={liveStyles.instructorRow}>
@@ -2545,9 +2652,9 @@ function SessionsPageContent() {
                           </div>
                           <div className={liveStyles.instructorMeta}>
                             <span className={liveStyles.instructorName}>{s.instructor_name || 'Faculty Member'}</span>
-                            <span className={liveStyles.instructorEmail}>
-                              {s.instructor_email || `${(s.instructor_name || 'instructor').toLowerCase().replace(/\s+/g, '.')}@greenwood.edu`}
-                            </span>
+                            {s.instructor_email && (
+                              <span className={liveStyles.instructorEmail}>{s.instructor_email}</span>
+                            )}
                           </div>
                         </div>
                         <span className={liveStyles.instructorOnlineBadge}>
@@ -2630,11 +2737,11 @@ function SessionsPageContent() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredLiveSessions.map(s => {
+                    {livePagination.pageItems.map(s => {
                       const { elapsedStr, durationStr } = getElapsedDisplay(s.started_at, s.duration_minutes, s.elapsed_minutes);
-                      const onlineCount = s.students_online_count ?? 26;
-                      const totalCount = s.students_total_count ?? 30;
-                      const pct = Math.round(s.students_online_percent ?? (totalCount > 0 ? (onlineCount / totalCount) * 100 : 85));
+                      const onlineCount = s.students_online_count ?? 0;
+                      const totalCount = s.students_total_count ?? 0;
+                      const pct = Math.round(s.students_online_percent ?? (totalCount > 0 ? (onlineCount / totalCount) * 100 : 0));
 
                       return (
                         <tr key={s.id}>
@@ -2704,6 +2811,14 @@ function SessionsPageContent() {
                     })}
                   </tbody>
                 </table>
+                <TablePagination
+                  page={livePagination.page}
+                  totalItems={livePagination.totalItems}
+                  pageSize={livePagination.pageSize}
+                  onPageChange={livePagination.setPage}
+                  onPageSizeChange={livePagination.setPageSize}
+                  itemLabel="sessions"
+                />
               </div>
             )}
 
@@ -2738,14 +2853,14 @@ function SessionsPageContent() {
                     </tr>
                   </thead>
                   <tbody>
-                    {recentActivity.length === 0 ? (
+                    {activityPagination.totalItems === 0 ? (
                       <tr>
                         <td colSpan={4} style={{ textAlign: 'center', color: '#94a3b8', padding: 24 }}>
                           No recent live activity logged yet.
                         </td>
                       </tr>
                     ) : (
-                      recentActivity.map(act => {
+                      activityPagination.pageItems.map(act => {
                         const isStudentLeft = act.event_label?.toLowerCase().includes('left') || act.event_type === 'student_left';
                         return (
                           <tr key={act.id}>
@@ -2771,6 +2886,14 @@ function SessionsPageContent() {
                   </tbody>
                 </table>
               </div>
+              <TablePagination
+                page={activityPagination.page}
+                totalItems={activityPagination.totalItems}
+                pageSize={activityPagination.pageSize}
+                onPageChange={activityPagination.setPage}
+                onPageSizeChange={activityPagination.setPageSize}
+                itemLabel="events"
+              />
             </div>
           </>
         )}
@@ -3061,7 +3184,20 @@ function SessionsPageContent() {
                           </tr>
                         </thead>
                         <tbody>
-                          {[8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18].map(hour => {
+                          {(() => {
+                            let minH = 8;
+                            let maxH = 18;
+                            for (const d of weekDays) {
+                              for (const s of (sessionsByDay[dayKey(d)] || [])) {
+                                const h = new Date(s.scheduled_at).getHours();
+                                if (!Number.isNaN(h)) {
+                                  if (h < minH) minH = h;
+                                  if (h > maxH) maxH = h;
+                                }
+                              }
+                            }
+                            return Array.from({ length: maxH - minH + 1 }, (_, i) => minH + i);
+                          })().map(hour => {
                             const timeLabel = hour === 12 ? '12:00 PM' : hour > 12 ? `${hour - 12}:00 PM` : `${hour}:00 AM`;
                             return (
                               <tr key={hour} className={liveStyles.timeRow}>
@@ -3080,7 +3216,8 @@ function SessionsPageContent() {
                                     <td
                                       key={`${k}-${hour}`}
                                       className={`${liveStyles.daySlotCell} ${isToday ? liveStyles.daySlotCellToday : ''}`}
-                                      onDoubleClick={() => openScheduleSlot(k, `${hour}:00`)}
+                                      onClick={() => { if (sessionsInSlot.length === 0) openScheduleSlot(k, `${String(hour).padStart(2, '0')}:00`); }}
+                                      title={sessionsInSlot.length === 0 ? 'Click to schedule a session in this slot' : undefined}
                                     >
                                       {sessionsInSlot.map((s, sIdx) => {
                                         const pastel = getSessionPastel(s, sIdx);
@@ -3097,7 +3234,7 @@ function SessionsPageContent() {
                                               borderColor: pastel.border,
                                               borderLeftColor: pastel.accent,
                                             }}
-                                            onClick={() => setSelectedSessionDetails(s)}
+                                            onClick={e => { e.stopPropagation(); setSelectedSessionDetails(s); }}
                                             title={`${s.title || s.subject_name}\n${timeRangeStr}\nInstructor: ${s.instructor_name || '—'}\nRoom: ${s.room || 'Lab 1'}`}
                                           >
                                             <span className={liveStyles.sessionChipTitle}>{s.subject_name || s.title}</span>
@@ -3213,7 +3350,13 @@ function SessionsPageContent() {
                             {daySessions.slice(0, 2).map((s, sIdx) => {
                               const pastel = getSessionPastel(s, sIdx);
                               return (
-                                <div key={s.id} className={liveStyles.monthSessionPill} style={{ background: pastel.bg, color: pastel.text, border: `1px solid ${pastel.border}` }}>
+                                <div
+                                  key={s.id}
+                                  className={liveStyles.monthSessionPill}
+                                  style={{ background: pastel.bg, color: pastel.text, border: `1px solid ${pastel.border}`, cursor: 'pointer' }}
+                                  onClick={e => { e.stopPropagation(); setSelectedSessionDetails(s); }}
+                                  title={`${s.subject_name || s.title} — ${fmtTime(s.scheduled_at)}`}
+                                >
                                   {s.subject_code || s.subject_name || 'Lab'}
                                 </div>
                               );
@@ -3231,6 +3374,17 @@ function SessionsPageContent() {
                 {/* ── AGENDA VIEW ── */}
                 {calMode === 'agenda' && (
                   <div className={liveStyles.agendaContainer}>
+                    {weekDays.every(d => (sessionsByDay[dayKey(d)] || []).length === 0) && (
+                      <div style={{ textAlign: 'center', padding: '40px 20px', color: '#64748b' }}>
+                        <p style={{ fontSize: 14, fontWeight: 600, marginBottom: 12 }}>No lab sessions scheduled in this week.</p>
+                        <button
+                          className={liveStyles.btnPrimary}
+                          onClick={() => openScheduleSlot(dayKey(weekDays[0] || new Date()), '10:00')}
+                        >
+                          + Schedule Session
+                        </button>
+                      </div>
+                    )}
                     {weekDays.map(d => {
                       const k = dayKey(d);
                       const sessions = sessionsByDay[k] || [];
@@ -4034,7 +4188,7 @@ function SessionsPageContent() {
 
                   {/* List / Groups */}
                   {loading ? (
-                    <div className={styles.emptyState}>Loading upcoming sessions…</div>
+                    <SkeletonTable rows={5} cols={5} />
                   ) : filteredUpcomingSessions.length === 0 ? (
                     <div className={styles.emptyState}>
                       <Clock size={36} strokeWidth={1.4} style={{ color: '#d8b4fe', marginBottom: 10 }} />
@@ -5539,7 +5693,7 @@ function SessionsPageContent() {
                       </tr>
                     </thead>
                     <tbody>
-                      {upcomingSessions.slice(0, 10).map(s => (
+                      {generatedPagination.pageItems.map(s => (
                         <tr key={s.id} className={liveStyles.plannerTr}>
                           <td className={liveStyles.plannerTd}>
                             <strong>{s.title || s.subject_name}</strong>
@@ -5557,32 +5711,89 @@ function SessionsPageContent() {
                     </tbody>
                   </table>
                 </div>
+                <TablePagination
+                  page={generatedPagination.page}
+                  totalItems={generatedPagination.totalItems}
+                  pageSize={generatedPagination.pageSize}
+                  onPageChange={generatedPagination.setPage}
+                  onPageSizeChange={generatedPagination.setPageSize}
+                  itemLabel="sessions"
+                />
               </div>
             )}
 
             {/* Sub-Tab 3: Conflicts View */}
             {plannerSubTab === 'conflicts' && (
               <div className={liveStyles.plannerTableCard}>
-                <div style={{ textAlign: 'center', padding: '40px 20px' }}>
-                  <div style={{
-                    width: 56, height: 56, borderRadius: '50%', background: '#f0fdf4',
-                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: 14
-                  }}>
-                    <CheckCircle size={32} color="#16a34a" />
+                {planConflicts?.has_conflicts && (planConflicts.conflicts?.length ?? 0) > 0 ? (
+                  <div style={{ padding: '20px 24px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <AlertTriangle size={22} color="#dc2626" />
+                        <div>
+                          <h3 style={{ fontSize: 16, fontWeight: 800, color: '#991b1b', margin: 0 }}>
+                            {planConflicts.conflict_count} Timetable Conflict{planConflicts.conflict_count === 1 ? '' : 's'} Detected
+                          </h3>
+                          <p style={{ fontSize: 12.5, color: '#64748b', margin: '2px 0 0' }}>
+                            {planConflicts.message}
+                          </p>
+                        </div>
+                      </div>
+                      <button className={liveStyles.btnCreatePlan} onClick={() => handleLoadConflicts()}>
+                        Re-scan Conflicts
+                      </button>
+                    </div>
+                    <div style={{ display: 'grid', gap: 10 }}>
+                      {planConflicts.conflicts.map((c: any, idx: number) => (
+                        <div
+                          key={idx}
+                          style={{
+                            border: '1px solid #fecaca',
+                            background: '#fef2f2',
+                            borderRadius: 10,
+                            padding: '12px 16px',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 12,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: 13.5, color: '#991b1b' }}>{c.reason}</div>
+                            <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+                              {c.session_1?.title || 'Session 1'} ({fmtTime(c.session_1?.scheduled_at)}) vs {c.session_2?.title || 'Session 2'} ({fmtTime(c.session_2?.scheduled_at)})
+                            </div>
+                          </div>
+                          <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: '#b91c1c', background: '#fee2e2', padding: '4px 10px', borderRadius: 999 }}>
+                            {c.type === 'instructor_clash' ? 'Instructor Clash' : 'Section Clash'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                  <h3 style={{ fontSize: 18, fontWeight: 800, color: '#0f172a', margin: '0 0 6px' }}>
-                    {plannerStats.total_plans === 0 ? 'No Recurring Plans Scheduled Yet' : 'No Timetable Conflicts Detected'}
-                  </h3>
-                  <p style={{ fontSize: 13, color: '#64748b', maxWidth: 500, margin: '0 auto 20px' }}>
-                    {planConflicts?.message ||
-                      (plannerStats.total_plans === 0
-                        ? 'Create a recurring lab plan to automatically check room, section, and instructor schedules for conflicts.'
-                        : 'All active recurring lab sessions are scheduled without overlapping slots.')}
-                  </p>
-                  <button className={liveStyles.btnCreatePlan} onClick={() => setPlannerSubTab('recurring')}>
-                    Back to Recurring Plans
-                  </button>
-                </div>
+                ) : (
+                  <div style={{ textAlign: 'center', padding: '40px 20px' }}>
+                    <div style={{
+                      width: 56, height: 56, borderRadius: '50%', background: '#f0fdf4',
+                      display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: 14
+                    }}>
+                      <CheckCircle size={32} color="#16a34a" />
+                    </div>
+                    <h3 style={{ fontSize: 18, fontWeight: 800, color: '#0f172a', margin: '0 0 6px' }}>
+                      {plannerStats.total_plans === 0 ? 'No Recurring Plans Scheduled Yet' : 'No Timetable Conflicts Detected'}
+                    </h3>
+                    <p style={{ fontSize: 13, color: '#64748b', maxWidth: 500, margin: '0 auto 20px' }}>
+                      {planConflicts?.message ||
+                        (plannerStats.total_plans === 0
+                          ? 'Create a recurring lab plan to automatically check room, section, and instructor schedules for conflicts.'
+                          : 'All active recurring lab sessions are scheduled without overlapping slots.')}
+                    </p>
+                    <button className={liveStyles.btnCreatePlan} onClick={() => setPlannerSubTab('recurring')}>
+                      Back to Recurring Plans
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -5762,10 +5973,11 @@ function SessionsPageContent() {
                       }}
                     >
                       {[
-                        '1 Sep 2026 – 30 Sep 2026',
+                        'Last 7 Days',
                         'Last 30 Days',
                         'Last 60 Days',
-                        'All Semester (Fall 2026)',
+                        'Last 90 Days',
+                        'All Time',
                       ].map(dr => (
                         <div
                           key={dr}
@@ -5779,7 +5991,6 @@ function SessionsPageContent() {
                           onClick={() => {
                             setHistoryDateRange(dr);
                             setOpenHistoryDateRangeMenu(false);
-                            loadHistory(1, historyPerPage);
                           }}
                         >
                           {dr}
@@ -6212,7 +6423,7 @@ function SessionsPageContent() {
                       {historyLoading ? (
                         <tr>
                           <td colSpan={10} style={{ textAlign: 'center', color: '#94a3b8', padding: 48 }}>
-                            <RotateCw className={liveStyles.spin} size={20} style={{ margin: '0 auto 8px', color: '#7c3aed' }} />
+                            <RotateCw className={styles.spin} size={20} style={{ margin: '0 auto 8px', color: '#7c3aed' }} />
                             <div>Loading session history from database…</div>
                           </td>
                         </tr>
@@ -6297,20 +6508,20 @@ function SessionsPageContent() {
                                 <div className={liveStyles.historyAttendanceCol}>
                                   <div className={liveStyles.historyAttendanceNumbers}>
                                     <span className={liveStyles.historyAttendanceCount}>
-                                      {sess.attendance_attended ?? (sess.status === 'cancelled' ? 0 : 28)}/{sess.attendance_total ?? 30}
+                                      {sess.attendance_attended ?? 0}/{sess.attendance_total ?? 0}
                                     </span>
                                     <span
                                       className={liveStyles.historyAttendancePct}
                                       style={{ color: sess.status === 'cancelled' ? '#ef4444' : '#10b981' }}
                                     >
-                                      {sess.attendance_percent ?? (sess.status === 'cancelled' ? 0 : 93)}%
+                                      {sess.attendance_percent ?? 0}%
                                     </span>
                                   </div>
                                   <div className={liveStyles.historyAttendanceProgressBar}>
                                     <div
                                       className={liveStyles.historyAttendanceProgressFill}
                                       style={{
-                                        width: `${sess.attendance_percent ?? (sess.status === 'cancelled' ? 0 : 93)}%`,
+                                        width: `${sess.attendance_percent ?? 0}%`,
                                         background: sess.status === 'cancelled' ? '#ef4444' : '#10b981'
                                       }}
                                     />
@@ -6520,7 +6731,7 @@ function SessionsPageContent() {
                       <div className={liveStyles.historyDrawerMetaText}>
                         <span className={liveStyles.historyDrawerMetaLabel}>Department</span>
                         <span className={liveStyles.historyDrawerMetaValue}>
-                          {historySelectedSession.department_name || 'Computer Science & Engineering'}
+                          {historySelectedSession.department_name || '—'}
                         </span>
                       </div>
                     </div>
@@ -6531,7 +6742,7 @@ function SessionsPageContent() {
                       <div className={liveStyles.historyDrawerMetaText}>
                         <span className={liveStyles.historyDrawerMetaLabel}>Batch</span>
                         <span className={liveStyles.historyDrawerMetaValue}>
-                          {historySelectedSession.batch_name || '2026'} ({historySelectedSession.program || 'B.Tech'})
+                          {historySelectedSession.batch_name || '—'}{historySelectedSession.program ? ` (${historySelectedSession.program})` : ''}
                         </span>
                       </div>
                     </div>
@@ -6542,7 +6753,7 @@ function SessionsPageContent() {
                       <div className={liveStyles.historyDrawerMetaText}>
                         <span className={liveStyles.historyDrawerMetaLabel}>Section</span>
                         <span className={liveStyles.historyDrawerMetaValue}>
-                          Section {historySelectedSession.section_name || 'A'}
+                          {historySelectedSession.section_name || '—'}
                         </span>
                       </div>
                     </div>
@@ -6553,11 +6764,13 @@ function SessionsPageContent() {
                       <div className={liveStyles.historyDrawerMetaText}>
                         <span className={liveStyles.historyDrawerMetaLabel}>Instructor</span>
                         <span className={liveStyles.historyDrawerMetaValue}>
-                          {historySelectedSession.instructor_name || 'Dr. Rohan Kulkarni'}
+                          {historySelectedSession.instructor_name || '—'}
                         </span>
-                        <span className={liveStyles.historyDrawerMetaSub}>
-                          {historySelectedSession.instructor_email || 'rohan.k@greenwood.edu'}
-                        </span>
+                        {historySelectedSession.instructor_email && (
+                          <span className={liveStyles.historyDrawerMetaSub}>
+                            {historySelectedSession.instructor_email}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -6567,7 +6780,7 @@ function SessionsPageContent() {
                       <div className={liveStyles.historyDrawerMetaText}>
                         <span className={liveStyles.historyDrawerMetaLabel}>Lab</span>
                         <span className={liveStyles.historyDrawerMetaValue}>
-                          {historySelectedSession.room || 'Lab 1 (Main Block)'}
+                          {historySelectedSession.room || 'Virtual Lab'}
                         </span>
                       </div>
                     </div>
@@ -6578,7 +6791,7 @@ function SessionsPageContent() {
                       <div className={liveStyles.historyDrawerMetaText}>
                         <span className={liveStyles.historyDrawerMetaLabel}>Duration</span>
                         <span className={liveStyles.historyDrawerMetaValue}>
-                          {Math.round((historySelectedSession.duration_minutes || 120) / 60)} hours
+                          {historySelectedSession.duration_minutes ? `${historySelectedSession.duration_minutes} mins` : '—'}
                         </span>
                       </div>
                     </div>
@@ -6590,14 +6803,14 @@ function SessionsPageContent() {
                       <span className={liveStyles.historyDrawerAttendanceLbl}>Attendance</span>
                       <div>
                         <span className={liveStyles.historyDrawerAttendanceFraction}>
-                          {historySelectedSession.attendance_attended ?? (historySelectedSession.status === 'cancelled' ? 0 : 28)} / {historySelectedSession.attendance_total ?? 30}
+                          {historySelectedSession.attendance_attended ?? 0} / {historySelectedSession.attendance_total ?? 0}
                         </span>
                         {' '}
                         <span
                           className={liveStyles.historyDrawerAttendancePct}
                           style={{ color: historySelectedSession.status === 'cancelled' ? '#ef4444' : '#10b981' }}
                         >
-                          {historySelectedSession.attendance_percent ?? (historySelectedSession.status === 'cancelled' ? 0 : 93)}%
+                          {historySelectedSession.attendance_percent ?? 0}%
                         </span>
                       </div>
                     </div>
@@ -6606,7 +6819,7 @@ function SessionsPageContent() {
                       <div
                         className={liveStyles.historyDrawerAttendanceFill}
                         style={{
-                          width: `${historySelectedSession.attendance_percent ?? (historySelectedSession.status === 'cancelled' ? 0 : 93)}%`,
+                          width: `${historySelectedSession.attendance_percent ?? 0}%`,
                           background: historySelectedSession.status === 'cancelled' ? '#ef4444' : '#10b981'
                         }}
                       />
@@ -6621,20 +6834,18 @@ function SessionsPageContent() {
                   </div>
 
                   {/* Session Notes */}
-                  <div className={liveStyles.historyDrawerNotesBox}>
-                    <span className={liveStyles.historyDrawerNotesLbl}>Session Notes</span>
-                    <p className={liveStyles.historyDrawerNotesText}>
-                      {historySelectedSession.notes || 'Covered basic concepts of linked lists, implementation in Python. Good participation from students.'}
-                    </p>
-                  </div>
+                  {historySelectedSession.notes && (
+                    <div className={liveStyles.historyDrawerNotesBox}>
+                      <span className={liveStyles.historyDrawerNotesLbl}>Session Notes</span>
+                      <p className={liveStyles.historyDrawerNotesText}>{historySelectedSession.notes}</p>
+                    </div>
+                  )}
 
                   {/* Resources */}
+                  {historySelectedSession.resources && historySelectedSession.resources.length > 0 && (
                   <div className={liveStyles.historyDrawerResourcesBox}>
                     <span className={liveStyles.historyDrawerResourcesLbl}>Resources</span>
-                    {(historySelectedSession.resources && historySelectedSession.resources.length > 0 ? historySelectedSession.resources : [
-                      { name: 'Lab Manual - Linked Lists.pdf', type: 'pdf', size: '2.4 MB' },
-                      { name: 'Sample Code.zip', type: 'zip', size: '1.1 MB' },
-                    ]).map((res: any, idx: number) => (
+                    {historySelectedSession.resources.map((res: any, idx: number) => (
                       <div key={idx} className={liveStyles.historyResourceItem}>
                         <div className={liveStyles.historyResourceName}>
                           {res.type === 'pdf' ? (
@@ -6644,16 +6855,21 @@ function SessionsPageContent() {
                           )}
                           <span>{res.name}</span>
                         </div>
-                        <button
-                          className={liveStyles.historyResourceDownloadBtn}
-                          title="Download Resource"
-                          onClick={() => toast3(`Downloaded ${res.name}`)}
-                        >
-                          <Download size={13} />
-                        </button>
+                        {res.url && (
+                          <a
+                            href={res.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={liveStyles.historyResourceDownloadBtn}
+                            title="Download Resource"
+                          >
+                            <Download size={13} />
+                          </a>
+                        )}
                       </div>
                     ))}
                   </div>
+                  )}
 
                   {/* Footer Actions: Edit and Delete */}
                   <div className={liveStyles.historyDrawerFooterActions}>
@@ -6698,7 +6914,7 @@ function SessionsPageContent() {
                   <div style={{ maxHeight: 420, overflowY: 'auto', padding: '0 4px' }}>
                     {historyRosterLoading ? (
                       <div style={{ textAlign: 'center', padding: 36, color: '#94a3b8' }}>
-                        <RotateCw className={liveStyles.spin} size={20} style={{ margin: '0 auto 8px', color: '#7c3aed' }} />
+                        <RotateCw className={styles.spin} size={20} style={{ margin: '0 auto 8px', color: '#7c3aed' }} />
                         <div>Loading student records…</div>
                       </div>
                     ) : historyRosterStudents.length === 0 ? (
@@ -6718,7 +6934,7 @@ function SessionsPageContent() {
                           </tr>
                         </thead>
                         <tbody>
-                          {historyRosterStudents.map((st, i) => (
+                          {historyRosterPagination.pageItems.map((st, i) => (
                             <tr key={st.student_id || i}>
                               <td style={{ fontWeight: 700, color: '#0f172a', fontSize: 11.5 }}>
                                 {st.roll_number}
@@ -6751,6 +6967,17 @@ function SessionsPageContent() {
                       </table>
                     )}
                   </div>
+                  {historyRosterStudents.length > 0 && (
+                    <TablePagination
+                      page={historyRosterPagination.page}
+                      totalItems={historyRosterPagination.totalItems}
+                      pageSize={historyRosterPagination.pageSize}
+                      onPageChange={historyRosterPagination.setPage}
+                      onPageSizeChange={historyRosterPagination.setPageSize}
+                      itemLabel="students"
+                      compact
+                    />
+                  )}
 
                   <div className={liveStyles.modalFooter}>
                     <button className={liveStyles.btnCancel} onClick={() => setHistoryRosterOpen(false)}>
@@ -7457,8 +7684,9 @@ function HistoryDonut({ data, centerValue, centerLabel }: {
 export default function SessionsPage() {
   return (
     <Suspense fallback={
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f8fafc' }}>
-        <p style={{ color: '#64748b', fontSize: 14 }}>Loading Sessions…</p>
+      <div style={{ minHeight: '100vh', padding: '32px', display: 'flex', flexDirection: 'column', gap: 20, background: '#f8fafc' }}>
+        <SkeletonKpiRow count={4} />
+        <SkeletonTable rows={6} cols={6} />
       </div>
     }>
       <SessionsPageContent />

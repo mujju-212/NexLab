@@ -1,11 +1,17 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import Image from 'next/image';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import InstitutionShell from '@/components/layout/InstitutionShell';
 import { confirmDialog } from '@/components/ui/confirm';
 import { toast } from '@/components/ui/toast';
+import SubjectIconPicker from '@/components/ui/SubjectIconPicker';
+import { getSubjectIconDef } from '@/lib/subject-icons';
+import { TablePagination, usePagination } from '@/components/ui/TablePagination';
+import { SkeletonTable, SkeletonBlock, ErrorRetryBanner } from '@/components/ui/Skeleton';
+import { getAvatarInitials } from '@/lib/name-utils';
 import {
   institutionService,
   type AcademicYear,
@@ -29,7 +35,14 @@ type AcademicTab = 'years' | 'departments' | 'sections' | 'subjects' | 'enroll';
 
 export default function AcademicPage() {
   return (
-    <Suspense fallback={<div style={{ padding: 40, textAlign: 'center', color: '#64748b' }}>Loading Academic Suite…</div>}>
+    <Suspense
+      fallback={
+        <div style={{ padding: '28px 24px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <SkeletonBlock width="240px" height="26px" />
+          <SkeletonTable rows={6} cols={6} />
+        </div>
+      }
+    >
       <AcademicPageContent />
     </Suspense>
   );
@@ -74,6 +87,7 @@ function AcademicPageContent() {
   const [allAssignments, setAllAssignments] = useState<SectionSubjectDetail[]>([]);
   const [totalStudentsCount, setTotalStudentsCount] = useState<number>(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [studentsLoading, setStudentsLoading] = useState(false);
 
   const showToast = (msg: string, type: 'success' | 'error' = 'success') =>
@@ -84,9 +98,14 @@ function AcademicPageContent() {
   // instead of refetching (same key the sessions page uses).
   const loadAll = useCallback(async (forceFresh = true) => {
     if (forceFresh) {
+      institutionService.invalidateAcademicCache();
       queryClient.removeQueries({ queryKey: ['institution', 'academic-structure'] });
+      queryClient.invalidateQueries({ queryKey: ['institution', 'users', 'all-students'] });
+      queryClient.invalidateQueries({ queryKey: ['institution', 'dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['institution', 'analytics'] });
     }
     setLoading(true);
+    setLoadError(null);
     try {
       const struct = await queryClient.fetchQuery({
         queryKey: ['institution', 'academic-structure'],
@@ -102,7 +121,9 @@ function AcademicPageContent() {
       setAllAssignments(struct.assignments || []);
       setTotalStudentsCount((struct.stats as any)?.total_enrolled_students ?? 0);
     } catch {
-      showToast('Failed to load academic data. Please check connection.', 'error');
+      const msg = 'Failed to load academic data. Please check your connection and try again.';
+      setLoadError(msg);
+      showToast(msg, 'error');
     } finally {
       setLoading(false);
     }
@@ -237,6 +258,7 @@ function AcademicPageContent() {
     year_id: '',
     name: '',
     program: 'B.Tech - Computer Science',
+    department_id: '',
     total_sections: 2,
   });
 
@@ -250,11 +272,12 @@ function AcademicPageContent() {
         year_id: batchModalForm.year_id,
         name: batchModalForm.name.trim(),
         program: batchModalForm.program,
+        department_id: batchModalForm.department_id || null,
         total_sections: batchModalForm.total_sections,
       });
       showToast('Batch created successfully!');
       setShowBatchModal(false);
-      setBatchModalForm({ year_id: '', name: '', program: 'B.Tech - Computer Science', total_sections: 2 });
+      setBatchModalForm({ year_id: '', name: '', program: 'B.Tech - Computer Science', department_id: '', total_sections: 2 });
       loadAll();
     } catch (e: any) {
       showToast(e?.response?.data?.error ?? 'Failed to create batch.', 'error');
@@ -268,6 +291,7 @@ function AcademicPageContent() {
     year_id: '',
     name: '',
     program: '',
+    department_id: '',
   });
 
   const openEditBatch = (b: Batch) => {
@@ -276,6 +300,7 @@ function AcademicPageContent() {
       year_id: b.year_id || '',
       name: b.name,
       program: b.program || '',
+      department_id: b.department_id || '',
     });
     setShowEditBatchModal(true);
   };
@@ -290,6 +315,7 @@ function AcademicPageContent() {
         name: editBatchForm.name.trim(),
         program: editBatchForm.program.trim(),
         year_id: editBatchForm.year_id || undefined,
+        department_id: editBatchForm.department_id || null,
       });
       showToast('Batch updated successfully!');
       setShowEditBatchModal(false);
@@ -453,7 +479,7 @@ function AcademicPageContent() {
   };
 
   const handleDeleteSection = async (id: string, name: string) => {
-    if (!(await confirmDialog({ title: 'Delete section?', message: `"${name}" and its student enrollments will be removed. This cannot be undone.`, confirmLabel: 'Delete', danger: true }))) return;
+    if (!(await confirmDialog({ title: 'Delete section?', message: `Delete section "${name}"? Sections with enrolled students or assigned subjects cannot be deleted until emptied.`, confirmLabel: 'Delete', danger: true }))) return;
     try {
       await institutionService.deleteSection(id);
       showToast('Section deleted successfully.');
@@ -543,7 +569,7 @@ function AcademicPageContent() {
   };
 
   const handleDeleteSubject = async (id: string, name: string) => {
-    if (!(await confirmDialog({ title: 'Delete subject?', message: `"${name}" will be removed from all sections. This cannot be undone.`, confirmLabel: 'Delete', danger: true }))) return;
+    if (!(await confirmDialog({ title: 'Delete subject?', message: `Delete subject "${name}"? Subjects with active section assignments or lab experiments cannot be deleted.`, confirmLabel: 'Delete', danger: true }))) return;
     try {
       await institutionService.deleteSubject(id);
       showToast('Subject deleted.');
@@ -574,53 +600,70 @@ function AcademicPageContent() {
     return () => window.removeEventListener('click', handleOutsideClick);
   }, []);
 
-  // Filter batches by selected Academic Year
+  // Filter batches by selected Academic Year and Department (strict: never leak other years'/departments' batches)
   const availableBatches = useMemo(() => {
-    if (!enrollYearId) return batches;
-    const filtered = batches.filter(b => b.year_id === enrollYearId);
-    return filtered.length > 0 ? filtered : batches;
-  }, [batches, enrollYearId]);
+    return batches.filter(b => {
+      if (enrollYearId && b.year_id !== enrollYearId) return false;
+      if (enrollDeptId) {
+        if (b.department_id) {
+          if (b.department_id !== enrollDeptId) return false;
+        } else {
+          const hasMatchingSection = sections.some(
+            s => s.batch_id === b.id && s.department_id === enrollDeptId
+          );
+          if (!hasMatchingSection) return false;
+        }
+      }
+      return true;
+    });
+  }, [batches, sections, enrollYearId, enrollDeptId]);
 
-  // Filter sections by selected Batch
+  // Filter sections by selected Batch (strict: never leak other batches' sections)
   const availableSections = useMemo(() => {
-    if (!enrollBatchId) return sections;
-    const filtered = sections.filter(s => s.batch_id === enrollBatchId);
-    return filtered.length > 0 ? filtered : sections;
+    if (!enrollBatchId) return [];
+    return sections.filter(s => s.batch_id === enrollBatchId);
   }, [sections, enrollBatchId]);
 
   // Initial selection
   useEffect(() => {
-    if (years.length > 0 && !enrollYearId) {
-      setEnrollYearId(years[0].id);
+    const activeYr = years.find(y => y.is_active) || years[0];
+    if (years.length > 0 && !enrollYearId && activeYr) {
+      setEnrollYearId(activeYr.id);
     }
     if (departments.length > 0 && !enrollDeptId) {
-      setEnrollDeptId(departments[0].id);
+      const targetYearId = enrollYearId || activeYr?.id;
+      const deptWithBatch = departments.find(d =>
+        batches.some(b => {
+          if (targetYearId && b.year_id !== targetYearId) return false;
+          if (b.department_id) return b.department_id === d.id;
+          return sections.some(s => s.batch_id === b.id && s.department_id === d.id);
+        })
+      );
+      setEnrollDeptId((deptWithBatch || departments[0]).id);
     }
-  }, [years, departments, enrollYearId, enrollDeptId]);
+  }, [years, departments, batches, sections, enrollYearId, enrollDeptId]);
 
-  // Cascading sync: when availableBatches changes or enrollYearId changes, ensure valid batch is selected
+  // Cascading sync: when availableBatches changes, keep enrollBatchId strictly aligned
   useEffect(() => {
     if (availableBatches.length > 0) {
-      const isSelectedBatchValid = availableBatches.some(b => b.id === enrollBatchId);
-      if (!isSelectedBatchValid) {
+      if (!availableBatches.some(b => b.id === enrollBatchId)) {
         setEnrollBatchId(availableBatches[0].id);
       }
-    } else if (batches.length > 0 && !enrollBatchId) {
-      setEnrollBatchId(batches[0].id);
+    } else if (enrollBatchId) {
+      setEnrollBatchId('');
     }
-  }, [availableBatches, batches, enrollBatchId]);
+  }, [availableBatches, enrollBatchId]);
 
-  // Cascading sync: when availableSections changes or enrollBatchId changes, ensure valid section is selected
+  // Cascading sync: when availableSections changes, keep enrollSectionId strictly aligned
   useEffect(() => {
     if (availableSections.length > 0) {
-      const isSelectedSectionValid = availableSections.some(s => s.id === enrollSectionId);
-      if (!isSelectedSectionValid) {
+      if (!availableSections.some(s => s.id === enrollSectionId)) {
         setEnrollSectionId(availableSections[0].id);
       }
-    } else if (sections.length > 0 && !enrollSectionId) {
-      setEnrollSectionId(sections[0].id);
+    } else if (enrollSectionId) {
+      setEnrollSectionId('');
     }
-  }, [availableSections, sections, enrollSectionId]);
+  }, [availableSections, enrollSectionId]);
 
   // When selected section changes in enroll & assign, load its specific enrolled students and assigned subjects
   const [enrolledStudentsMap, setEnrolledStudentsMap] = useState<Record<string, boolean>>({});
@@ -631,9 +674,8 @@ function AcademicPageContent() {
 
   const [assignSubjectId, setAssignSubjectId] = useState('');
   const [assignInstructorId, setAssignInstructorId] = useState('');
-  const [sendNotification, setSendNotification] = useState(true);
-  const [replaceExisting, setReplaceExisting] = useState(false);
   const [assigningLoading, setAssigningLoading] = useState(false);
+  const [reassigningId, setReassigningId] = useState<string | null>(null);
   const [assignmentSearch, setAssignmentSearch] = useState('');
 
   // Multi-section assignment & copy state for Tab 5
@@ -654,22 +696,137 @@ function AcademicPageContent() {
   const [assignModalLoading, setAssignModalLoading] = useState(false);
 
   useEffect(() => {
-    if (enrollSectionId && targetBatchSectionIds.length === 0) {
-      setTargetBatchSectionIds([enrollSectionId]);
+    setTargetBatchSectionIds(enrollSectionId ? [enrollSectionId] : []);
+    setSelectedForEnrollment([]);
+    setStudentPage(1);
+    if (!enrollSectionId) {
+      setEnrolledStudentsMap({});
     }
-  }, [enrollSectionId, targetBatchSectionIds.length]);
+  }, [enrollSectionId]);
 
   const loadSectionEnrollments = useCallback(async (secId: string) => {
-    if (!secId) return;
+    if (!secId) {
+      setEnrolledStudentsMap({});
+      return;
+    }
+    setEnrolledStudentsMap({});
     try {
       const studs = await institutionService.getSectionStudents(secId);
       const map: Record<string, boolean> = {};
       studs.forEach(s => { map[s.id] = true; });
       setEnrolledStudentsMap(map);
     } catch {
-      // ignore
+      setEnrolledStudentsMap({});
     }
   }, []);
+
+  // Derived filtered lists with automatic pagination resets
+  const filteredBatches = useMemo(() => {
+    const q = yearSearch.trim().toLowerCase();
+    return batches.filter(b => {
+      const parentYr = years.find(y => y.id === b.year_id);
+      if (yearStatusFilter === 'active' && parentYr && !parentYr.is_active) return false;
+      if (yearStatusFilter === 'completed' && parentYr && parentYr.is_active) return false;
+      if (q && !b.name.toLowerCase().includes(q) && !(b.program || '').toLowerCase().includes(q) && !(b.year_label || '').toLowerCase().includes(q) && !(b.department_name || '').toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [batches, years, yearSearch, yearStatusFilter]);
+
+  const filteredSections = useMemo(() => {
+    const q = sectionSearch.trim().toLowerCase();
+    return sections.filter(s => {
+      if (sectionBatchFilter !== 'all' && s.batch_id !== sectionBatchFilter) return false;
+      if (sectionYearFilter !== 'all' && s.year_id !== sectionYearFilter) return false;
+      if (sectionStatusFilter === 'active' && s.is_active === false) return false;
+      if (sectionStatusFilter === 'inactive' && s.is_active !== false) return false;
+      if (q && !s.name.toLowerCase().includes(q) && !(s.batch_name || '').toLowerCase().includes(q) && !(s.section_code || '').toLowerCase().includes(q) && !(s.department_name || '').toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [sections, sectionBatchFilter, sectionYearFilter, sectionStatusFilter, sectionSearch]);
+
+  const filteredSubjects = useMemo(() => {
+    const q = subjectSearch.trim().toLowerCase();
+    return subjects.filter(s => {
+      if (subjectTab === 'active' && s.is_active === false) return false;
+      if (subjectTab === 'inactive' && s.is_active !== false) return false;
+      if (subjectDeptFilter !== 'all' && s.department_id !== subjectDeptFilter) return false;
+      if (q && !s.name.toLowerCase().includes(q) && !(s.code || '').toLowerCase().includes(q) && !(s.department_name || '').toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [subjects, subjectTab, subjectDeptFilter, subjectSearch]);
+
+  const filteredStudents = useMemo(() => {
+    const q = studentSearch.trim().toLowerCase();
+    return students.filter(s => {
+      const isEnrolled = !!enrolledStudentsMap[s.id];
+      if (studentEnrollFilter === 'enrolled' && !isEnrolled) return false;
+      if (studentEnrollFilter === 'not_enrolled' && isEnrolled) return false;
+      if (q) {
+        return (s.full_name || '').toLowerCase().includes(q) || (s.email || '').toLowerCase().includes(q) || (s.roll_number || '').toLowerCase().includes(q);
+      }
+      return true;
+    });
+  }, [students, enrolledStudentsMap, studentEnrollFilter, studentSearch]);
+
+  const filteredDepartments = useMemo(() => {
+    const q = deptSearch.trim().toLowerCase();
+    return departments.filter(d => {
+      if (deptTab === 'active' && d.is_active === false) return false;
+      if (deptTab === 'inactive' && d.is_active !== false) return false;
+      if (q && !d.name.toLowerCase().includes(q) && !d.code?.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [departments, deptTab, deptSearch]);
+
+  const filteredAssignments = useMemo(() => {
+    const q = assignmentSearch.trim().toLowerCase();
+    return allAssignments.filter(a => {
+      if (enrollSectionId && a.section_id !== enrollSectionId) return false;
+      if (q) {
+        return (a.subject_name || '').toLowerCase().includes(q) || (a.instructor_name || '').toLowerCase().includes(q);
+      }
+      return true;
+    });
+  }, [allAssignments, enrollSectionId, assignmentSearch]);
+
+  const allBatchesPg = usePagination(filteredBatches, 10);
+  const departmentsPg = usePagination(filteredDepartments, 10);
+  const assignmentsPg = usePagination(filteredAssignments, 10);
+  const [yearBatchPages, setYearBatchPages] = useState<Record<string, number>>({});
+  const YEAR_BATCHES_PAGE_SIZE = 5;
+
+  const STUDENTS_PER_PAGE = 6;
+  const studentTotalPages = Math.max(1, Math.ceil(filteredStudents.length / STUDENTS_PER_PAGE));
+  const sectionTotalPages = Math.max(1, Math.ceil(filteredSections.length / SECTIONS_PER_PAGE));
+  const subjectTotalPages = Math.max(1, Math.ceil(filteredSubjects.length / SUBJECTS_PER_PAGE));
+  const enrolledInVisibleRosterCount = useMemo(
+    () => students.filter(s => !!enrolledStudentsMap[s.id]).length,
+    [students, enrolledStudentsMap]
+  );
+
+  useEffect(() => { setSectionPage(1); }, [sectionBatchFilter, sectionYearFilter, sectionStatusFilter, sectionSearch]);
+  useEffect(() => { setSubjectPage(1); }, [subjectTab, subjectDeptFilter, subjectSearch]);
+  useEffect(() => { setStudentPage(1); }, [studentEnrollFilter, studentSearch, enrollSectionId]);
+
+  // Close open drawers/modals on Escape
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (showCopyModal) setShowCopyModal(false);
+      else if (showAssignSubjectModal) setShowAssignSubjectModal(false);
+      else if (showEditBatchModal) setShowEditBatchModal(false);
+      else if (showEditYearModal) setShowEditYearModal(false);
+      else if (showBatchModal) setShowBatchModal(false);
+      else if (showSubjectDrawer) setShowSubjectDrawer(false);
+      else if (showSectionDrawer) setShowSectionDrawer(false);
+      else if (showDeptDrawer) setShowDeptDrawer(false);
+      else if (showYearDrawer) setShowYearDrawer(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showCopyModal, showAssignSubjectModal, showEditBatchModal, showEditYearModal, showBatchModal, showSubjectDrawer, showSectionDrawer, showDeptDrawer, showYearDrawer]);
 
   useEffect(() => {
     if (enrollSectionId) {
@@ -773,17 +930,15 @@ function AcademicPageContent() {
     }
   };
 
-  // Filter batches and sections for Tab 4 assign modal
+  // Filter batches and sections for Tab 4 assign modal (strict)
   const assignModalBatches = useMemo(() => {
     if (!assignModalYearId) return batches;
-    const filtered = batches.filter(b => b.year_id === assignModalYearId);
-    return filtered.length > 0 ? filtered : batches;
+    return batches.filter(b => b.year_id === assignModalYearId);
   }, [batches, assignModalYearId]);
 
   const assignModalSections = useMemo(() => {
     if (!assignModalBatchId) return sections;
-    const filtered = sections.filter(s => s.batch_id === assignModalBatchId);
-    return filtered.length > 0 ? filtered : sections;
+    return sections.filter(s => s.batch_id === assignModalBatchId);
   }, [sections, assignModalBatchId]);
 
   const openAssignSubjectToSectionsModal = (sub: Subject) => {
@@ -874,6 +1029,12 @@ function AcademicPageContent() {
 
         {/* Global Toast */}
 
+        {loadError && (
+          <div style={{ marginBottom: 16 }}>
+            <ErrorRetryBanner message={loadError} onRetry={() => loadAll(true)} />
+          </div>
+        )}
+
         {/* ═══════════════════════════════════════════════════════════════════════
             VIEW 1: ACADEMIC YEARS & BATCHES
         ═══════════════════════════════════════════════════════════════════════ */}
@@ -883,7 +1044,11 @@ function AcademicPageContent() {
             <div className={styles.headerRow}>
               <div className={styles.headerInfo}>
                 <h1 className={styles.pageTitle}>Academic Years & Batches</h1>
-                <p className={styles.pageSubtitle}>Create and manage academic years with their batches.</p>
+                <p className={styles.pageSubtitle}>
+                  {yearSubTab === 'batches'
+                    ? 'Manage batches across academic years and departments.'
+                    : 'Create and manage academic years with their batches.'}
+                </p>
               </div>
             </div>
 
@@ -899,7 +1064,7 @@ function AcademicPageContent() {
                   <div className={styles.kpiMetaSub}>
                     {years.length === 0
                       ? 'No academic years yet'
-                      : `${years.filter(y => y.is_active !== false).length} active${years.filter(y => y.is_active === false).length > 0 ? ` · ${years.filter(y => y.is_active === false).length} inactive` : ''}`}
+                      : `${years.filter(y => y.is_active !== false).length} active${years.filter(y => y.is_active === false).length > 0 ? ` · ${years.filter(y => y.is_active === false).length} completed` : ''}`}
                   </div>
                 </div>
               </div>
@@ -914,7 +1079,10 @@ function AcademicPageContent() {
                   <div className={styles.kpiMetaSub}>
                     {batches.length === 0
                       ? 'No batches yet'
-                      : `Across ${years.length} ${years.length === 1 ? 'academic year' : 'academic years'}`}
+                      : (() => {
+                          const distinctBatchYears = new Set(batches.map(b => b.year_id).filter(Boolean)).size || 1;
+                          return `Across ${distinctBatchYears} ${distinctBatchYears === 1 ? 'academic year' : 'academic years'}`;
+                        })()}
                   </div>
                 </div>
               </div>
@@ -957,7 +1125,7 @@ function AcademicPageContent() {
                   <Search size={15} className={styles.searchIcon} />
                   <input
                     type="text"
-                    placeholder="Search years or batches..."
+                    placeholder={yearSubTab === 'batches' ? 'Search batches...' : 'Search years or batches...'}
                     value={yearSearch}
                     onChange={e => setYearSearch(e.target.value)}
                     className={styles.searchInput}
@@ -969,14 +1137,32 @@ function AcademicPageContent() {
                   onChange={e => setYearStatusFilter(e.target.value)}
                   className={styles.selectInput}
                 >
-                  <option value="all">All Status</option>
+                  <option value="all">All Statuses</option>
                   <option value="active">Active</option>
                   <option value="completed">Completed</option>
                 </select>
 
-                <button className={styles.btnPrimary} onClick={() => { setYearStep(1); setShowYearDrawer(true); }}>
-                  <Plus size={15} /> Create Academic Year
-                </button>
+                {yearSubTab === 'batches' ? (
+                  <button
+                    className={styles.btnPrimary}
+                    onClick={() => {
+                      setBatchModalForm({
+                        year_id: years.find(y => y.is_active)?.id || years[0]?.id || '',
+                        name: '',
+                        program: 'B.Tech - Computer Science',
+                        department_id: '',
+                        total_sections: 2,
+                      });
+                      setShowBatchModal(true);
+                    }}
+                  >
+                    <Plus size={15} /> Create Batch
+                  </button>
+                ) : (
+                  <button className={styles.btnPrimary} onClick={() => { setYearStep(1); setShowYearDrawer(true); }}>
+                    <Plus size={15} /> Create Academic Year
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1024,7 +1210,7 @@ function AcademicPageContent() {
                                 className={styles.btnSecondary}
                                 style={{ padding: '6px 12px', fontSize: 12 }}
                                 onClick={() => {
-                                  setBatchModalForm({ year_id: yr.id, name: '', program: 'B.Tech - Computer Science', total_sections: 2 });
+                                  setBatchModalForm({ year_id: yr.id, name: '', program: 'B.Tech - Computer Science', department_id: '', total_sections: 2 });
                                   setShowBatchModal(true);
                                 }}
                               >
@@ -1065,7 +1251,7 @@ function AcademicPageContent() {
                                   <span
                                     style={{ color: '#7c3aed', fontWeight: 700, cursor: 'pointer' }}
                                     onClick={() => {
-                                      setBatchModalForm({ year_id: yr.id, name: '', program: 'B.Tech - Computer Science', total_sections: 2 });
+                                      setBatchModalForm({ year_id: yr.id, name: '', program: 'B.Tech - Computer Science', department_id: '', total_sections: 2 });
                                       setShowBatchModal(true);
                                     }}
                                   >
@@ -1073,6 +1259,7 @@ function AcademicPageContent() {
                                   </span>
                                 </p>
                               ) : (
+                                <>
                                 <table className={styles.table}>
                                   <thead>
                                     <tr>
@@ -1085,18 +1272,21 @@ function AcademicPageContent() {
                                     </tr>
                                   </thead>
                                   <tbody>
-                                    {yrBatches.map(b => {
+                                    {(() => {
+                                      const yrPage = yearBatchPages[yr.id] || 1;
+                                      const yrStart = (yrPage - 1) * YEAR_BATCHES_PAGE_SIZE;
+                                      return yrBatches.slice(yrStart, yrStart + YEAR_BATCHES_PAGE_SIZE).map(b => {
                                       const bSections = sections.filter(s => s.batch_id === b.id);
                                       const bStudentsCount = bSections.reduce((acc, s) => acc + (s.students_count || 0), 0);
                                       return (
                                         <tr key={b.id}>
                                           <td style={{ fontWeight: 700, color: '#1e1b4b' }}>{b.name}</td>
-                                          <td>{b.program || 'B.Tech'}</td>
+                                          <td>{b.program || b.department_name || '—'}</td>
                                           <td>{bSections.length}</td>
                                           <td>{bStudentsCount}</td>
                                           <td>
-                                            <span className={styles.statusActive}>
-                                              <span className={styles.dotGreen} /> Active
+                                            <span className={yr.is_active ? styles.statusActive : styles.statusInactive}>
+                                              <span className={yr.is_active ? styles.dotGreen : styles.dotGray} /> {yr.is_active ? 'Active' : 'Archived'}
                                             </span>
                                           </td>
                                           <td>
@@ -1132,9 +1322,22 @@ function AcademicPageContent() {
                                           </td>
                                         </tr>
                                       );
-                                    })}
+                                      });
+                                    })()}
                                   </tbody>
                                 </table>
+                                {yrBatches.length > YEAR_BATCHES_PAGE_SIZE && (
+                                  <TablePagination
+                                    page={yearBatchPages[yr.id] || 1}
+                                    totalItems={yrBatches.length}
+                                    pageSize={YEAR_BATCHES_PAGE_SIZE}
+                                    onPageChange={(next) => setYearBatchPages(prev => ({ ...prev, [yr.id]: next }))}
+                                    itemLabel="batches"
+                                    compact
+                                    hideIfSinglePage
+                                  />
+                                )}
+                                </>
                               )}
                             </div>
                           )}
@@ -1146,6 +1349,10 @@ function AcademicPageContent() {
             ) : (
               /* All Batches Flat Table */
               <div className={styles.tableCard}>
+                {loading ? (
+                  <SkeletonTable rows={5} cols={7} />
+                ) : (
+                  <>
                 <table className={styles.table}>
                   <thead>
                     <tr>
@@ -1159,19 +1366,22 @@ function AcademicPageContent() {
                     </tr>
                   </thead>
                   <tbody>
-                    {batches.length === 0 ? (
-                      <tr><td colSpan={7} style={{ textAlign: 'center', padding: 30 }}>No batches found.</td></tr>
+                    {filteredBatches.length === 0 ? (
+                      <tr><td colSpan={7} style={{ textAlign: 'center', padding: 30, color: '#64748b' }}>No batches match the current filters.</td></tr>
                     ) : (
-                      batches.map(b => (
+                      allBatchesPg.pageItems.map(b => {
+                        const parentYr = years.find(y => y.id === b.year_id);
+                        const isBatchActive = parentYr ? parentYr.is_active : true;
+                        return (
                         <tr key={b.id}>
                           <td style={{ fontWeight: 700, color: '#1e1b4b' }}>{b.name}</td>
                           <td>{b.year_label || '—'}</td>
-                          <td>{b.program || 'B.Tech'}</td>
+                          <td>{b.program || b.department_name || '—'}</td>
                           <td>{b.sections_count ?? 0}</td>
                           <td>{b.students_count ?? 0}</td>
                           <td>
-                            <span className={styles.statusActive}>
-                              <span className={styles.dotGreen} /> Active
+                            <span className={isBatchActive ? styles.statusActive : styles.statusInactive}>
+                              <span className={isBatchActive ? styles.dotGreen : styles.dotGray} /> {isBatchActive ? 'Active' : 'Archived'}
                             </span>
                           </td>
                           <td>
@@ -1194,10 +1404,10 @@ function AcademicPageContent() {
                                 className={styles.btnIcon}
                                 title="Delete Batch"
                                 onClick={async () => {
-                                  if (await confirmDialog({ title: 'Delete batch?', message: `Batch "${b.name}" and its sections will be removed. This cannot be undone.`, confirmLabel: 'Delete', danger: true })) {
+                                  if (await confirmDialog({ title: 'Delete batch?', message: `Delete batch "${b.name}"? Batches with sections cannot be deleted until their sections are removed.`, confirmLabel: 'Delete', danger: true })) {
                                     institutionService.deleteBatch(b.id)
                                       .then(() => { showToast('Batch deleted'); loadAll(); })
-                                      .catch(e => showToast(e?.response?.data?.error ?? 'Cannot delete', 'error'));
+                                      .catch(e => showToast(e?.response?.data?.error ?? 'Cannot delete batch with existing sections.', 'error'));
                                   }
                                 }}
                               >
@@ -1206,10 +1416,21 @@ function AcademicPageContent() {
                             </div>
                           </td>
                         </tr>
-                      ))
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
+                <TablePagination
+                  page={allBatchesPg.page}
+                  totalItems={allBatchesPg.totalItems}
+                  pageSize={allBatchesPg.pageSize}
+                  onPageChange={allBatchesPg.setPage}
+                  onPageSizeChange={allBatchesPg.setPageSize}
+                  itemLabel="batches"
+                />
+                  </>
+                )}
               </div>
             )}
           </>
@@ -1340,6 +1561,10 @@ function AcademicPageContent() {
 
             {/* Departments Table */}
             <div className={styles.tableCard}>
+              {loading ? (
+                <SkeletonTable rows={5} cols={7} />
+              ) : (
+                <>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -1353,16 +1578,15 @@ function AcademicPageContent() {
                   </tr>
                 </thead>
                 <tbody>
-                  {departments
-                    .filter(d => {
-                      if (deptTab === 'active' && d.is_active === false) return false;
-                      if (deptTab === 'inactive' && d.is_active !== false) return false;
-                      if (deptSearch && !d.name.toLowerCase().includes(deptSearch.toLowerCase()) && !d.code?.toLowerCase().includes(deptSearch.toLowerCase())) return false;
-                      return true;
-                    })
-                    .map((d, idx) => (
+                  {departmentsPg.pageItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} style={{ textAlign: 'center', padding: 30, color: '#64748b' }}>
+                        No departments match the current filters.
+                      </td>
+                    </tr>
+                  ) : departmentsPg.pageItems.map((d, idx) => (
                       <tr key={d.id}>
-                        <td style={{ color: '#94a3b8', fontWeight: 600 }}>{idx + 1}</td>
+                        <td style={{ color: '#94a3b8', fontWeight: 600 }}>{(departmentsPg.page - 1) * departmentsPg.pageSize + idx + 1}</td>
                         <td>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                             <div
@@ -1409,6 +1633,16 @@ function AcademicPageContent() {
                     ))}
                 </tbody>
               </table>
+              <TablePagination
+                page={departmentsPg.page}
+                totalItems={departmentsPg.totalItems}
+                pageSize={departmentsPg.pageSize}
+                onPageChange={departmentsPg.setPage}
+                onPageSizeChange={departmentsPg.setPageSize}
+                itemLabel="departments"
+              />
+                </>
+              )}
             </div>
           </>
         )}
@@ -1493,7 +1727,10 @@ function AcademicPageContent() {
                   <div className={styles.kpiMetaSub}>
                     {batches.length === 0
                       ? 'No batches yet'
-                      : `Across ${years.length} ${years.length === 1 ? 'academic year' : 'academic years'}`}
+                      : (() => {
+                          const distinctBatchYears = new Set(batches.map(b => b.year_id).filter(Boolean)).size || 1;
+                          return `Across ${distinctBatchYears} ${distinctBatchYears === 1 ? 'academic year' : 'academic years'}`;
+                        })()}
                   </div>
                 </div>
               </div>
@@ -1529,7 +1766,7 @@ function AcademicPageContent() {
                   onChange={e => setSectionStatusFilter(e.target.value)}
                   className={styles.selectInput}
                 >
-                  <option value="all">All Status</option>
+                  <option value="all">All Statuses</option>
                   <option value="active">Active</option>
                   <option value="inactive">Inactive</option>
                 </select>
@@ -1558,16 +1795,6 @@ function AcademicPageContent() {
               <table className={styles.table}>
                 <thead>
                   <tr>
-                    <th style={{ width: 36 }}>
-                      <input
-                        type="checkbox"
-                        checked={selectedSectionIds.length > 0 && selectedSectionIds.length === sections.length}
-                        onChange={e => {
-                          if (e.target.checked) setSelectedSectionIds(sections.map(s => s.id));
-                          else setSelectedSectionIds([]);
-                        }}
-                      />
-                    </th>
                     <th>Section Name</th>
                     <th>Department / Batch</th>
                     <th>Year</th>
@@ -1577,15 +1804,22 @@ function AcademicPageContent() {
                   </tr>
                 </thead>
                 <tbody>
-                  {sections
-                    .filter(s => {
-                      if (sectionBatchFilter !== 'all' && s.batch_id !== sectionBatchFilter) return false;
-                      if (sectionYearFilter !== 'all' && s.year_id !== sectionYearFilter) return false;
-                      if (sectionStatusFilter === 'active' && s.is_active === false) return false;
-                      if (sectionStatusFilter === 'inactive' && s.is_active !== false) return false;
-                      if (sectionSearch && !s.name.toLowerCase().includes(sectionSearch.toLowerCase()) && !s.batch_name?.toLowerCase().includes(sectionSearch.toLowerCase())) return false;
-                      return true;
-                    })
+                  {loading ? (
+                    Array.from({ length: 5 }).map((_, i) => (
+                      <tr key={`sec-skel-${i}`}>
+                        {Array.from({ length: 6 }).map((__, c) => (
+                          <td key={c}><SkeletonBlock width={c === 0 ? '80%' : '60%'} height="14px" /></td>
+                        ))}
+                      </tr>
+                    ))
+                  ) : filteredSections.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} style={{ textAlign: 'center', padding: 32, color: '#64748b' }}>
+                        No sections match the current filters.
+                      </td>
+                    </tr>
+                  ) : (
+                  filteredSections
                     .slice((sectionPage - 1) * SECTIONS_PER_PAGE, sectionPage * SECTIONS_PER_PAGE)
                     .map(s => {
                       const circleColors = ['#ede9fe', '#dbeafe', '#fce7f3', '#dcfce7', '#fef3c7'];
@@ -1594,17 +1828,6 @@ function AcademicPageContent() {
 
                       return (
                         <tr key={s.id}>
-                          <td>
-                            <input
-                              type="checkbox"
-                              checked={selectedSectionIds.includes(s.id)}
-                              onChange={() => {
-                                setSelectedSectionIds(prev =>
-                                  prev.includes(s.id) ? prev.filter(x => x !== s.id) : [...prev, s.id]
-                                );
-                              }}
-                            />
-                          </td>
                           <td>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                               <div
@@ -1623,11 +1846,13 @@ function AcademicPageContent() {
                           </td>
                           <td>
                             <div>
-                              <span style={{ fontWeight: 600, color: '#1e293b' }}>{s.batch_name || 'CSE (B.Tech)'}</span>
-                              <div style={{ fontSize: 11, color: '#94a3b8' }}>{s.section_code || `SEC-${s.name}`}</div>
+                              <span style={{ fontWeight: 600, color: '#1e293b' }}>{s.batch_name || '—'}</span>
+                              <div style={{ fontSize: 11, color: '#94a3b8' }}>
+                                {s.section_code || `SEC-${s.name}`}{s.department_name ? ` • ${s.department_name}` : ''}
+                              </div>
                             </div>
                           </td>
-                          <td>{s.year_label || '2026-2027'}</td>
+                          <td>{s.year_label || '—'}</td>
                           <td>{s.students_count ?? 0}</td>
                           <td>
                             <span className={s.is_active !== false ? styles.statusActive : styles.statusInactive}>
@@ -1657,15 +1882,15 @@ function AcademicPageContent() {
                           </td>
                         </tr>
                       );
-                    })}
+                    }))}
                 </tbody>
               </table>
 
               <div className={styles.tableFooter}>
                 <span>
-                  {sections.length === 0
+                  {filteredSections.length === 0
                     ? 'Showing 0 of 0 sections'
-                    : `Showing ${(sectionPage - 1) * 8 + 1}-${Math.min(sectionPage * 8, sections.length)} of ${sections.length} ${sections.length === 1 ? 'section' : 'sections'}`}
+                    : `Showing ${(sectionPage - 1) * SECTIONS_PER_PAGE + 1}-${Math.min(sectionPage * SECTIONS_PER_PAGE, filteredSections.length)} of ${filteredSections.length} ${filteredSections.length === 1 ? 'section' : 'sections'}`}
                 </span>
                 <div className={styles.pagination}>
                   <button
@@ -1675,7 +1900,7 @@ function AcademicPageContent() {
                   >
                     &lt;
                   </button>
-                  {[...Array(Math.ceil(sections.length / SECTIONS_PER_PAGE) || 1)].map((_, i) => (
+                  {[...Array(sectionTotalPages)].map((_, i) => (
                     <button
                       key={i}
                       className={`${styles.pageBtn} ${sectionPage === i + 1 ? styles.pageBtnActive : ''}`}
@@ -1686,8 +1911,8 @@ function AcademicPageContent() {
                   ))}
                   <button
                     className={styles.pageBtn}
-                    disabled={sectionPage >= Math.ceil(sections.length / SECTIONS_PER_PAGE)}
-                    onClick={() => setSectionPage(p => p + 1)}
+                    disabled={sectionPage >= sectionTotalPages}
+                    onClick={() => setSectionPage(p => Math.min(sectionTotalPages, p + 1))}
                   >
                     &gt;
                   </button>
@@ -1777,7 +2002,10 @@ function AcademicPageContent() {
                   <div className={styles.kpiMetaSub}>
                     {batches.length === 0
                       ? 'No batches yet'
-                      : `Across ${years.length} ${years.length === 1 ? 'academic year' : 'academic years'}`}
+                      : (() => {
+                          const distinctBatchYears = new Set(batches.map(b => b.year_id).filter(Boolean)).size || 1;
+                          return `Across ${distinctBatchYears} ${distinctBatchYears === 1 ? 'academic year' : 'academic years'}`;
+                        })()}
                   </div>
                 </div>
               </div>
@@ -1811,7 +2039,7 @@ function AcademicPageContent() {
                   <Search size={15} className={styles.searchIcon} />
                   <input
                     type="text"
-                    placeholder="Search subjects by name, code or department..."
+                    placeholder="Search by name or code…"
                     value={subjectSearch}
                     onChange={e => setSubjectSearch(e.target.value)}
                     className={styles.searchInput}
@@ -1851,9 +2079,6 @@ function AcademicPageContent() {
               <table className={styles.table}>
                 <thead>
                   <tr>
-                    <th style={{ width: 36 }}>
-                      <input type="checkbox" />
-                    </th>
                     <th>Subject</th>
                     <th>Code</th>
                     <th>Department</th>
@@ -1864,37 +2089,36 @@ function AcademicPageContent() {
                   </tr>
                 </thead>
                 <tbody>
-                  {subjects
-                    .filter(s => {
-                      if (subjectTab === 'active' && s.is_active === false) return false;
-                      if (subjectTab === 'inactive' && s.is_active !== false) return false;
-                      if (subjectDeptFilter !== 'all' && s.department_id !== subjectDeptFilter) return false;
-                      if (subjectSearch && !s.name.toLowerCase().includes(subjectSearch.toLowerCase()) && !s.code?.toLowerCase().includes(subjectSearch.toLowerCase())) return false;
-                      return true;
-                    })
+                  {loading ? (
+                    Array.from({ length: 5 }).map((_, i) => (
+                      <tr key={`subj-skel-${i}`}>
+                        {Array.from({ length: 7 }).map((__, c) => (
+                          <td key={c}><SkeletonBlock width={c === 0 ? '80%' : '58%'} height="14px" /></td>
+                        ))}
+                      </tr>
+                    ))
+                  ) : filteredSubjects.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} style={{ textAlign: 'center', padding: 32, color: '#64748b' }}>
+                        No subjects match the current filters.
+                      </td>
+                    </tr>
+                  ) : (
+                  filteredSubjects
                     .slice((subjectPage - 1) * SUBJECTS_PER_PAGE, subjectPage * SUBJECTS_PER_PAGE)
-                    .map(sub => (
+                    .map(sub => {
+                      const iconDef = getSubjectIconDef(sub.icon || sub.code || sub.name);
+                      return (
                       <tr key={sub.id}>
                         <td>
-                          <input type="checkbox" />
-                        </td>
-                        <td>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                            <div
-                              style={{
-                                width: 36, height: 36, borderRadius: 10,
-                                background: sub.color ? `${sub.color}18` : '#ede9fe',
-                                color: sub.color || '#7c3aed',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                flexShrink: 0
-                              }}
-                            >
-                              <BookOpen size={18} />
+                            <div className={styles.subjectIconThumb} title={iconDef.name}>
+                              <Image src={iconDef.src} alt={sub.name} fill unoptimized={Boolean(iconDef.isCustom)} sizes="36px" style={{ objectFit: 'cover' }} />
                             </div>
                             <div>
                               <div style={{ fontWeight: 700, color: '#1e1b4b' }}>{sub.name}</div>
                               <div style={{ fontSize: 11.5, color: '#64748b' }}>
-                                {sub.description || 'Core curriculum subject modules'}
+                                {sub.description || 'No description'}
                               </div>
                             </div>
                           </div>
@@ -1902,7 +2126,7 @@ function AcademicPageContent() {
                         <td>
                           <span className={styles.codeBadge}>{sub.code || '—'}</span>
                         </td>
-                        <td>{sub.department_name || 'Computer Science'}</td>
+                        <td>{sub.department_name || 'Unassigned'}</td>
                         <td>
                           {(() => {
                             const assigned = allAssignments.filter(a => a.subject_id === sub.id);
@@ -1960,15 +2184,16 @@ function AcademicPageContent() {
                           </div>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    }))}
                 </tbody>
               </table>
 
               <div className={styles.tableFooter}>
                 <span>
-                  {subjects.length === 0
+                  {filteredSubjects.length === 0
                     ? 'Showing 0 of 0 subjects'
-                    : `Showing ${(subjectPage - 1) * 8 + 1}-${Math.min(subjectPage * 8, subjects.length)} of ${subjects.length} ${subjects.length === 1 ? 'subject' : 'subjects'}`}
+                    : `Showing ${(subjectPage - 1) * SUBJECTS_PER_PAGE + 1}-${Math.min(subjectPage * SUBJECTS_PER_PAGE, filteredSubjects.length)} of ${filteredSubjects.length} ${filteredSubjects.length === 1 ? 'subject' : 'subjects'}`}
                 </span>
                 <div className={styles.pagination}>
                   <button
@@ -1978,7 +2203,7 @@ function AcademicPageContent() {
                   >
                     &lt;
                   </button>
-                  {[...Array(Math.ceil(subjects.length / SUBJECTS_PER_PAGE) || 1)].map((_, i) => (
+                  {[...Array(subjectTotalPages)].map((_, i) => (
                     <button
                       key={i}
                       className={`${styles.pageBtn} ${subjectPage === i + 1 ? styles.pageBtnActive : ''}`}
@@ -1989,8 +2214,8 @@ function AcademicPageContent() {
                   ))}
                   <button
                     className={styles.pageBtn}
-                    disabled={subjectPage >= Math.ceil(subjects.length / SUBJECTS_PER_PAGE)}
-                    onClick={() => setSubjectPage(p => p + 1)}
+                    disabled={subjectPage >= subjectTotalPages}
+                    onClick={() => setSubjectPage(p => Math.min(subjectTotalPages, p + 1))}
                   >
                     &gt;
                   </button>
@@ -2302,17 +2527,17 @@ function AcademicPageContent() {
                       className={`${styles.tabBtn} ${studentEnrollFilter === 'enrolled' ? styles.tabBtnActive : ''}`}
                       onClick={() => setStudentEnrollFilter('enrolled')}
                     >
-                      Enrolled ({Object.keys(enrolledStudentsMap).length})
+                      Enrolled ({enrolledInVisibleRosterCount})
                     </button>
                     <button
                       className={`${styles.tabBtn} ${studentEnrollFilter === 'not_enrolled' ? styles.tabBtnActive : ''}`}
                       onClick={() => setStudentEnrollFilter('not_enrolled')}
                     >
-                      Not Enrolled ({students.length - Object.keys(enrolledStudentsMap).length})
+                      Not Enrolled ({Math.max(0, students.length - enrolledInVisibleRosterCount)})
                     </button>
                   </div>
 
-                  <div className={styles.searchBox} style={{ minWidth: 200 }}>
+                  <div className={styles.searchBox}>
                     <Search size={14} className={styles.searchIcon} />
                     <input
                       type="text"
@@ -2332,9 +2557,10 @@ function AcademicPageContent() {
                         <th style={{ width: 30 }}>
                           <input
                             type="checkbox"
-                            checked={selectedForEnrollment.length > 0}
+                            aria-label="Select all filtered students"
+                            checked={filteredStudents.length > 0 && filteredStudents.every(s => selectedForEnrollment.includes(s.id))}
                             onChange={e => {
-                              if (e.target.checked) setSelectedForEnrollment(students.map(s => s.id));
+                              if (e.target.checked) setSelectedForEnrollment(filteredStudents.map(s => s.id));
                               else setSelectedForEnrollment([]);
                             }}
                           />
@@ -2346,18 +2572,19 @@ function AcademicPageContent() {
                       </tr>
                     </thead>
                     <tbody>
-                      {students
-                        .filter(s => {
-                          const isEnrolled = !!enrolledStudentsMap[s.id];
-                          if (studentEnrollFilter === 'enrolled' && !isEnrolled) return false;
-                          if (studentEnrollFilter === 'not_enrolled' && isEnrolled) return false;
-                          if (studentSearch) {
-                            const q = studentSearch.toLowerCase();
-                            return s.full_name?.toLowerCase().includes(q) || s.email?.toLowerCase().includes(q) || s.roll_number?.toLowerCase().includes(q);
-                          }
-                          return true;
-                        })
-                        .slice((studentPage - 1) * 6, studentPage * 6)
+                      {studentsLoading ? (
+                        Array.from({ length: 5 }).map((_, i) => (
+                          <tr key={`stud-skel-${i}`}>
+                            {Array.from({ length: 5 }).map((__, c) => (
+                              <td key={c}><SkeletonBlock width={c === 0 ? '20px' : '70%'} height="14px" /></td>
+                            ))}
+                          </tr>
+                        ))
+                      ) : filteredStudents.length === 0 ? (
+                        <tr><td colSpan={5} style={{ textAlign: 'center', padding: 28, color: '#64748b' }}>No students match the current filters.</td></tr>
+                      ) : (
+                      filteredStudents
+                        .slice((studentPage - 1) * STUDENTS_PER_PAGE, studentPage * STUDENTS_PER_PAGE)
                         .map((s, idx) => {
                           const isEnrolled = !!enrolledStudentsMap[s.id];
                           const initials = s.full_name?.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'ST';
@@ -2402,9 +2629,43 @@ function AcademicPageContent() {
                               </td>
                             </tr>
                           );
-                        })}
+                        }))}
                     </tbody>
                   </table>
+                  {filteredStudents.length > STUDENTS_PER_PAGE && (
+                    <div className={styles.enrollPaginationBar}>
+                      <span style={{ fontSize: 12, color: '#64748b' }}>
+                        Showing {(studentPage - 1) * STUDENTS_PER_PAGE + 1}–{Math.min(studentPage * STUDENTS_PER_PAGE, filteredStudents.length)} of {filteredStudents.length} students
+                      </span>
+                      <div className={styles.pagination}>
+                        <button
+                          className={styles.pageBtn}
+                          aria-label="Previous student page"
+                          disabled={studentPage <= 1}
+                          onClick={() => setStudentPage(p => Math.max(1, p - 1))}
+                        >
+                          &lt;
+                        </button>
+                        {[...Array(studentTotalPages)].map((_, i) => (
+                          <button
+                            key={i}
+                            className={`${styles.pageBtn} ${studentPage === i + 1 ? styles.pageBtnActive : ''}`}
+                            onClick={() => setStudentPage(i + 1)}
+                          >
+                            {i + 1}
+                          </button>
+                        ))}
+                        <button
+                          className={styles.pageBtn}
+                          aria-label="Next student page"
+                          disabled={studentPage >= studentTotalPages}
+                          onClick={() => setStudentPage(p => Math.min(studentTotalPages, p + 1))}
+                        >
+                          &gt;
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className={styles.enrollActionBar} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -2547,17 +2808,17 @@ function AcademicPageContent() {
                   return (
                     <div className={styles.previewInfoCard}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div style={{ width: 32, height: 32, borderRadius: 8, background: '#ede9fe', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                          <BookOpen size={16} />
+                        <div className={styles.subjectIconThumbSm}>
+                          <Image src={getSubjectIconDef(pickedSub.icon || pickedSub.code || pickedSub.name).src} alt={pickedSub.name} fill unoptimized={Boolean(getSubjectIconDef(pickedSub.icon || pickedSub.code || pickedSub.name).isCustom)} sizes="28px" style={{ objectFit: 'cover' }} />
                         </div>
                         <div>
                           <div style={{ fontSize: 12.5, fontWeight: 700, color: '#1e1b4b' }}>{pickedSub.name}</div>
-                          <div style={{ fontSize: 11, color: '#64748b' }}>Code: {pickedSub.code}</div>
+                          <div style={{ fontSize: 11, color: '#64748b' }}>Code: {pickedSub.code || '—'}</div>
                         </div>
                       </div>
                       <div className={styles.previewDetails}>
-                        <span>Max Marks: {pickedSub.total_marks || 100}</span>
-                        <span>Credits: 4</span>
+                        <span>Max Marks: {pickedSub.total_marks ?? 100}</span>
+                        <span>Type: {pickedSub.subject_type || 'Theory'}</span>
                       </div>
                     </div>
                   );
@@ -2595,31 +2856,11 @@ function AcademicPageContent() {
                         </div>
                       </div>
                       <div className={styles.previewDetails}>
-                        <span>Dept: Computer Science</span>
+                        <span>Dept: {pickedInst.department_name || 'Faculty'}</span>
                       </div>
                     </div>
                   );
                 })()}
-
-                {/* Assignment Options Checkboxes */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: '#475569', cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={sendNotification}
-                      onChange={e => setSendNotification(e.target.checked)}
-                    />
-                    Send notification to students and instructor
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: '#475569', cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={replaceExisting}
-                      onChange={e => setReplaceExisting(e.target.checked)}
-                    />
-                    Replace existing assignment (if any)
-                  </label>
-                </div>
 
                 {/* Action Submit */}
                 <button
@@ -2643,7 +2884,7 @@ function AcademicPageContent() {
               <div className={styles.toolbar} style={{ marginBottom: 16 }}>
                 <div>
                   <h3 className={styles.cardTitle}>
-                    Current Assignments for Section {sections.find(s => s.id === enrollSectionId)?.name || 'B'}
+                    Current Assignments for {sections.find(s => s.id === enrollSectionId) ? `Section ${sections.find(s => s.id === enrollSectionId)?.name}` : 'Selected Section'}
                   </h3>
                   <p className={styles.cardSubtitle}>View and manage already assigned subjects and instructors. You can edit or remove assignments anytime.</p>
                 </div>
@@ -2699,30 +2940,29 @@ function AcademicPageContent() {
                   </tr>
                 </thead>
                 <tbody>
-                  {allAssignments
-                    .filter(a => {
-                      if (enrollSectionId && a.section_id !== enrollSectionId) return false;
-                      if (assignmentSearch) {
-                        const q = assignmentSearch.toLowerCase();
-                        return a.subject_name?.toLowerCase().includes(q) || a.instructor_name?.toLowerCase().includes(q);
-                      }
-                      return true;
-                    })
+                  {assignmentsPg.pageItems
                     .map((assign, i) => {
-                      const instInitials = assign.instructor_name?.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'IN';
+                      const instInitials = getAvatarInitials(assign.instructor_name, 'IN');
                       return (
                         <tr key={assign.id || i}>
-                          <td style={{ color: '#94a3b8' }}>{i + 1}</td>
+                          <td style={{ color: '#94a3b8' }}>{(assignmentsPg.page - 1) * assignmentsPg.pageSize + i + 1}</td>
                           <td>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                              <div style={{ width: 32, height: 32, borderRadius: 8, background: '#ede9fe', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                <BookOpen size={16} />
+                              <div className={styles.subjectIconThumbSm}>
+                                <Image
+                                  src={getSubjectIconDef(subjects.find(s => s.id === assign.subject_id)?.icon || assign.subject_code || assign.subject_name).src}
+                                  alt={assign.subject_name || 'Subject'}
+                                  fill
+                                  unoptimized={Boolean(getSubjectIconDef(subjects.find(s => s.id === assign.subject_id)?.icon || assign.subject_code || assign.subject_name).isCustom)}
+                                  sizes="28px"
+                                  style={{ objectFit: 'cover' }}
+                                />
                               </div>
                               <span style={{ fontWeight: 700, color: '#1e1b4b' }}>{assign.subject_name}</span>
                             </div>
                           </td>
                           <td>
-                            <span className={styles.codeBadge}>{assign.subject_code || 'CS102'}</span>
+                            <span className={styles.codeBadge}>{assign.subject_code || '—'}</span>
                           </td>
                           <td>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -2741,15 +2981,19 @@ function AcademicPageContent() {
                               <select
                                 aria-label={`Reassign instructor for ${assign.subject_name}`}
                                 value={assign.instructor_id || ''}
+                                disabled={reassigningId === assign.id}
                                 onChange={async (e) => {
                                   const nextInstId = e.target.value;
                                   if (!nextInstId || nextInstId === assign.instructor_id) return;
+                                  setReassigningId(assign.id);
                                   try {
                                     await institutionService.updateSectionSubject(assign.id, { instructor_id: nextInstId });
                                     showToast('Instructor assignment updated.');
-                                    loadAll(true);
-                                  } catch {
-                                    showToast('Failed to update instructor assignment.', 'error');
+                                    await loadAll(true);
+                                  } catch (err: any) {
+                                    showToast(err?.response?.data?.error ?? 'Failed to update instructor assignment.', 'error');
+                                  } finally {
+                                    setReassigningId(null);
                                   }
                                 }}
                                 style={{
@@ -2778,15 +3022,25 @@ function AcademicPageContent() {
                         </tr>
                       );
                     })}
-                  {allAssignments.filter(a => a.section_id === enrollSectionId).length === 0 && (
+                  {filteredAssignments.length === 0 && (
                     <tr>
                       <td colSpan={6} style={{ textAlign: 'center', padding: 30, color: '#94a3b8' }}>
-                        No subjects assigned to this section yet. Use panel above to assign.
+                        {allAssignments.filter(a => a.section_id === enrollSectionId).length === 0
+                          ? 'No subjects assigned to this section yet. Use panel above to assign.'
+                          : 'No assignments match the current search.'}
                       </td>
                     </tr>
                   )}
                 </tbody>
               </table>
+              <TablePagination
+                page={assignmentsPg.page}
+                totalItems={assignmentsPg.totalItems}
+                pageSize={assignmentsPg.pageSize}
+                onPageChange={assignmentsPg.setPage}
+                onPageSizeChange={assignmentsPg.setPageSize}
+                itemLabel="assignments"
+              />
             </div>
           </>
         )}
@@ -2871,24 +3125,13 @@ function AcademicPageContent() {
                         </div>
 
                         <div
-                          className={`${styles.radioCard} ${yearForm.status === 'upcoming' ? styles.radioCardSelected : ''}`}
-                          onClick={() => setYearForm(f => ({ ...f, status: 'upcoming' }))}
-                        >
-                          <div className={styles.dotBlue} />
-                          <div>
-                            <div style={{ fontSize: 13, fontWeight: 700, color: '#1e1b4b' }}>Upcoming</div>
-                            <div style={{ fontSize: 11, color: '#64748b' }}>Prepare in advance (not visible to students yet)</div>
-                          </div>
-                        </div>
-
-                        <div
-                          className={`${styles.radioCard} ${yearForm.status === 'completed' ? styles.radioCardSelected : ''}`}
+                          className={`${styles.radioCard} ${yearForm.status !== 'active' ? styles.radioCardSelected : ''}`}
                           onClick={() => setYearForm(f => ({ ...f, status: 'completed' }))}
                         >
                           <div className={styles.dotGray} />
                           <div>
-                            <div style={{ fontSize: 13, fontWeight: 700, color: '#1e1b4b' }}>Completed</div>
-                            <div style={{ fontSize: 11, color: '#64748b' }}>Year has ended and archived</div>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: '#1e1b4b' }}>Archived</div>
+                            <div style={{ fontSize: 11, color: '#64748b' }}>Inactive / past or draft academic cycle</div>
                           </div>
                         </div>
                       </div>
@@ -3511,7 +3754,7 @@ function AcademicPageContent() {
                       <span>Academic Settings</span>
                     </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div className={styles.twoColFields}>
                       <div className={styles.fieldGroup}>
                         <label className={styles.fieldLabel}>Total Marks *</label>
                         <input
@@ -3564,8 +3807,14 @@ function AcademicPageContent() {
                       </div>
                     </div>
 
+                    <SubjectIconPicker
+                      value={subjectForm.icon}
+                      onChange={(iconId) => setSubjectForm(f => ({ ...f, icon: iconId }))}
+                      label="Subject 3D Icon"
+                    />
+
                     <div className={styles.fieldGroup}>
-                      <label className={styles.fieldLabel}>Color Theme</label>
+                      <label className={styles.fieldLabel}>Accent Color</label>
                       <div className={styles.colorSwatches}>
                         {DEPT_COLORS.map(c => (
                           <div
@@ -3591,8 +3840,8 @@ function AcademicPageContent() {
 
                     <div className={styles.previewInfoCard} style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div style={{ width: 34, height: 34, borderRadius: 8, background: subjectForm.color, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                          <BookOpen size={18} />
+                        <div className={styles.subjectIconThumb}>
+                          <Image src={getSubjectIconDef(subjectForm.icon).src} alt={subjectForm.name || 'Subject'} fill unoptimized={Boolean(getSubjectIconDef(subjectForm.icon).isCustom)} sizes="36px" style={{ objectFit: 'cover' }} />
                         </div>
                         <div>
                           <div style={{ fontSize: 14, fontWeight: 700, color: '#1e1b4b' }}>{subjectForm.name}</div>
@@ -3674,6 +3923,20 @@ function AcademicPageContent() {
                     value={batchModalForm.name}
                     onChange={e => setBatchModalForm(f => ({ ...f, name: e.target.value }))}
                   />
+                </div>
+
+                <div className={styles.fieldGroup}>
+                  <label className={styles.fieldLabel}>Department</label>
+                  <select
+                    className={styles.fieldInput}
+                    value={batchModalForm.department_id}
+                    onChange={e => setBatchModalForm(f => ({ ...f, department_id: e.target.value }))}
+                  >
+                    <option value="">All / Unassigned</option>
+                    {departments.map(d => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className={styles.fieldGroup}>
@@ -3813,6 +4076,20 @@ function AcademicPageContent() {
                     value={editBatchForm.name}
                     onChange={e => setEditBatchForm(f => ({ ...f, name: e.target.value }))}
                   />
+                </div>
+
+                <div className={styles.fieldGroup}>
+                  <label className={styles.fieldLabel}>Department</label>
+                  <select
+                    className={styles.fieldInput}
+                    value={editBatchForm.department_id}
+                    onChange={e => setEditBatchForm(f => ({ ...f, department_id: e.target.value }))}
+                  >
+                    <option value="">All / Unassigned</option>
+                    {departments.map(d => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className={styles.fieldGroup}>
@@ -4080,9 +4357,11 @@ function AcademicPageContent() {
                     onChange={e => {
                       const srcId = e.target.value;
                       setCopySourceSectionId(srcId);
-                      if (enrollSectionId && enrollSectionId !== srcId) {
-                        setCopyTargetSectionIds([enrollSectionId]);
-                      }
+                      setCopyTargetSectionIds(prev => {
+                        const cleaned = prev.filter(id => id !== srcId);
+                        if (cleaned.length > 0) return cleaned;
+                        return enrollSectionId && enrollSectionId !== srcId ? [enrollSectionId] : [];
+                      });
                     }}
                   >
                     <option value="">Select section to copy subjects from...</option>

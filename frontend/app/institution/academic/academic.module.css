@@ -542,6 +542,7 @@
 }
 
 .contextCard {
+  position: relative;
   background: #ffffff;
   border: 1px solid #ede9fe;
   border-radius: 14px;
@@ -1077,15 +1078,15 @@
   .workspaceGrid { grid-template-columns: 1fr !important; }
   .contextStrip { flex-wrap: wrap !important; gap: 8px !important; }
   .radioCardsGrid { grid-template-columns: repeat(2, 1fr) !important; }
-  .tableContainer, .tableWrapper { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  .tableContainer table, .tableWrapper table { min-width: 680px; }
+  .tableCard, .tableWrap, .nestedTableWrap, .tableContainer, .tableWrapper { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+  .tableCard table, .tableWrap table, .nestedTableWrap table, .tableContainer table, .tableWrapper table { min-width: 640px; }
 }
 
 /* ══ MOBILE DESIGN (≤640px): compact app-native KPI tiles ══ */
 @media (max-width: 640px) {
   .kpiCard { padding: 13px 14px !important; border-radius: 16px !important; gap: 10px !important; }
   .kpiIconWrap { width: 36px !important; height: 36px !important; border-radius: 11px !important; }
-  .kpiValue { font-size: 1.3rem !important; }
+  .kpiNumber, .kpiValue { font-size: 1.35rem !important; }
   .kpiLabel { font-size: 11px !important; }
   .kpiGrid { gap: 10px !important; }
 }
@@ -1120,7 +1121,7 @@
 /* Scope toggle + enroll action bar: wrap on phones */
 @media (max-width: 640px) {
   .scopeToggleRow { flex-wrap: wrap !important; }
-  .scopeToggleRow > button { flex: '1 1 auto' !important; white-space: normal !important; line-height: 1.3 !important; min-width: 0; }
+  .scopeToggleRow > button { flex: 1 1 auto !important; white-space: normal !important; line-height: 1.3 !important; min-width: 0; }
   .enrollActionBar { flex-wrap: wrap !important; gap: 10px !important; }
   .enrollActionBar > button { flex-shrink: 0; }
 }
@@ -1138,4 +1139,143 @@
 @media (max-width: 768px) {
   .btnPrimary, .btnSecondary, .tabBtn, .searchInput, .selectInput, .fieldInput, .pageBtn, .btnIcon { min-height: 44px; }
   .accordionActions button { min-height: 40px; }
+}
+
+
+/* ── Executive SaaS Utilities & Polish ────────────────────────────────────── */
+.subjectIconThumb {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: #0f172a;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+}
+
+.subjectIconThumbSm {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: #0f172a;
+}
+
+.twoColFields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.emptyStateBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 40px 20px;
+  gap: 10px;
+  color: #64748b;
+  background: #faf9ff;
+  border: 1px dashed #ddd6fe;
+  border-radius: 14px;
+}
+
+.emptyStateTitle {
+  font-size: 15px;
+  font-weight: 700;
+  color: #1e1b4b;
+  margin: 0;
+}
+
+.emptyStateSub {
+  font-size: 13px;
+  color: #64748b;
+  margin: 0;
+  max-width: 360px;
+}
+
+.loadingStateBox {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  background: #ffffff;
+  border: 1px solid #ede9fe;
+  border-radius: 16px;
+}
+
+.skeletonRow {
+  height: 44px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, #f3f4f6 25%, #ede9fe 50%, #f3f4f6 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s infinite;
+}
+
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.enrollPaginationBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-top: 1px solid #ede9fe;
+  background: #faf8ff;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .twoColFields {
+    grid-template-columns: 1fr !important;
+  }
+  .headerRow {
+    flex-direction: column;
+    align-items: stretch !important;
+    gap: 12px !important;
+  }
+  .headerActions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .toolbarCard, .filterBar {
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+  }
+  .searchWrap, .searchInput, .selectInput {
+    min-width: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  .accordionHeader {
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+  }
+  .accordionActions {
+    margin-left: 0 !important;
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+  .drawerPanel {
+    width: 100vw !important;
+    max-width: 100vw !important;
+  }
+  .modalCard {
+    width: calc(100vw - 24px) !important;
+    max-width: calc(100vw - 24px) !important;
+  }
+  .paginationBar, .enrollPaginationBar {
+    flex-direction: column;
+    align-items: flex-start !important;
+  }
 }
