@@ -27,8 +27,8 @@ export interface InstitutionUser {
   role: 'student' | 'instructor' | 'institution_admin';
   roll_number?: string;
   staff_id?: string | null;
-  department_id?: string | null;
-  department_name?: string | null;
+  department_id?: string;
+  department_name?: string;
   batch_section_name?: string | null;
   section_id?: string | null;
   location?: string | null;
@@ -113,6 +113,8 @@ export interface Batch {
   program?: string;
   year_id: string;
   year_label?: string;
+  department_id?: string;
+  department_name?: string;
   sections_count?: number;
   students_count?: number;
 }
@@ -130,6 +132,8 @@ export interface Section {
   program?: string;
   year_id?: string;
   year_label?: string;
+  department_id?: string;
+  department_name?: string;
   students_count?: number;
 }
 
@@ -165,6 +169,7 @@ export interface DashboardSystemStatusItem {
   name: string;
   status: string;
   healthy: boolean;
+  detail?: string;
 }
 
 export interface DashboardRecentActivityItem {
@@ -189,6 +194,8 @@ export interface DashboardUpcomingSession {
 export interface InstitutionDashboard {
   institution_name?: string;
   plan?: string;
+  departments?: { id: string; name: string; code: string }[];
+  selected_department_id?: string | null;
   stats: {
     instructors: number;
     instructors_growth?: string;
@@ -1093,37 +1100,37 @@ export interface Student360Data {
     full_name: string;
     email: string;
     roll_number: string;
-    department_id?: string;
+    department_id?: string | null;
     department_name: string;
-    section_id?: string;
+    section_id?: string | null;
     section_name: string;
-    year_of_study?: number;
-    semester?: number;
-    profile_pic_url?: string;
+    batch_name?: string | null;
+    academic_year?: string | null;
+    year_of_study?: number | null;
+    semester?: number | null;
+    profile_pic_url?: string | null;
     is_active: boolean;
-    created_at?: string;
+    created_at?: string | null;
   };
   kpis: {
-    current_mastery: number;
-    institution_rank: number;
+    current_mastery: number | null;
+    institution_rank: number | null;
     total_institution_students: number;
-    platform_rank: number;
+    platform_rank: number | null;
     total_platform_students: number;
     completion_pct: number;
     completed_count: number;
     total_assigned: number;
-    grade_avg: number;
-    attendance_rate: number;
-    focus_avg: number;
+    grade_avg: number | null;
+    attendance_rate: number | null;
+    focus_avg: number | null;
   };
   risk: {
-    risk_score: number;
+    risk_score: number | null;
     risk_band: 'critical' | 'high' | 'watch' | 'ok';
     is_at_risk: boolean;
     primary_reason: string;
-    // Backend (app/analytics/risk.py) returns plain penalty numbers here,
-    // plus per-component 0–100 values and normalized weights alongside.
-    risk_contributions: Record<string, number>;
+    risk_contributions: Record<string, number | null>;
     components?: Record<string, number | null>;
     weights?: Record<string, number>;
     coverage?: number;
@@ -1134,12 +1141,15 @@ export interface Student360Data {
     trend_arrow?: string;
   };
   metrics: Record<string, { value: number | null; sample_size: number; is_sufficient: boolean }>;
-  radar: Array<{ concept: string; mastery_score: number; attempts: number; last_practiced?: string }>;
+  radar: Array<{ concept: string; mastery_score: number; attempts: number; last_practiced?: string | null }>;
   grades: Array<{
     id: string;
-    experiment_id?: string;
+    experiment_id?: string | null;
+    exam_id?: string | null;
     title: string;
     type: string;
+    subject_id?: string | null;
+    subject_name?: string | null;
     final_grade: number;
     max_marks: number;
     auto_grade?: number | null;
@@ -1148,25 +1158,141 @@ export interface Student360Data {
     quality_score?: number | null;
     hint_penalty?: number | null;
     is_passing: boolean;
-    graded_at?: string;
+    graded_at?: string | null;
   }>;
+  exams?: Array<{
+    id: string;
+    exam_id: string;
+    title: string;
+    exam_type: string;
+    subject_id?: string | null;
+    subject_name?: string | null;
+    score: number | null;
+    total_points?: number | null;
+    max_points?: number | null;
+    pass_threshold: number;
+    passed: boolean;
+    status: string;
+    submitted_at?: string | null;
+  }>;
+  subjects?: Array<{
+    subject_id: string;
+    subject_name: string;
+    subject_code: string;
+    subject_color?: string | null;
+    section_id: string;
+    section_name: string;
+    academic_year?: string | null;
+    is_current: boolean;
+    instructor_name?: string | null;
+    total_assigned: number;
+    completed_count: number;
+    completion_pct: number | null;
+    avg_grade: number | null;
+    exam_count: number;
+    exam_avg: number | null;
+    attendance_rate: number | null;
+    sessions_attended: number;
+    sessions_total: number;
+  }>;
+  academic_history?: Array<{
+    section_id: string;
+    section_name: string;
+    batch_id?: string | null;
+    batch_name?: string | null;
+    program?: string | null;
+    academic_year?: string | null;
+    is_current: boolean;
+    enrolled_at?: string | null;
+    subjects: Array<{
+      subject_id: string;
+      subject_name: string;
+      subject_code: string;
+      instructor_name?: string | null;
+    }>;
+  }>;
+  practice?: {
+    total_xp: number;
+    level: number;
+    level_name: string;
+    current_level_xp?: number;
+    next_level_xp?: number | null;
+    streak_days: number;
+    problems_solved: number;
+    easy_solved: number;
+    medium_solved: number;
+    hard_solved: number;
+    total_submissions: number;
+    accepted_submissions: number;
+    acceptance_rate: number | null;
+    rating?: {
+      rating: number;
+      global_rank?: number | null;
+      global_percentile?: number | null;
+      problems_solved?: number;
+    } | null;
+    courses: Array<{
+      course_id: string;
+      slug: string;
+      title: string;
+      difficulty: string;
+      language: string;
+      solved_count: number;
+      attempted_count: number;
+      total_exercises: number;
+      completion_pct: number;
+      xp_earned: number;
+      last_activity_at?: string | null;
+    }>;
+    study_plans: Array<{
+      plan_id: string;
+      slug: string;
+      title: string;
+      difficulty_mix: string;
+      solved_count: number;
+      total_problems: number;
+      completion_pct: number;
+      started_at?: string | null;
+      completed_at?: string | null;
+    }>;
+    badges: Array<{
+      id?: string;
+      badge_id: string;
+      name?: string;
+      description?: string;
+      icon?: string;
+      earned_at?: string | null;
+    }>;
+  };
   attendance: {
-    rate: number;
+    rate: number | null;
     present_count: number;
+    late_count?: number;
+    partial_count?: number;
+    absent_count?: number;
     total_count: number;
-    records: Array<{ session_id: string; session_title: string; scheduled_at?: string; status: string; joined_at?: string }>;
+    records: Array<{
+      session_id: string;
+      session_title: string;
+      subject_name?: string | null;
+      scheduled_at?: string | null;
+      status: string;
+      joined_at?: string | null;
+    }>;
   };
   integrity: {
     total_violations: number;
-    events: Array<{ id: string; session_id: string; event_type: string; severity: string; recorded_at?: string; payload?: any }>;
+    sessions_monitored?: number;
+    integrity_score?: number | null;
+    events: Array<{ id: string; session_id: string; event_type: string; severity: string; recorded_at?: string | null; payload?: any }>;
   };
   trends: Array<{
     date: string;
-    risk_score: number;
-    grade_avg: number;
-    mastery_avg: number;
-    attendance_rate: number;
-    focus_avg: number;
+    risk_score: number | null;
+    grade_avg: number | null;
+    mastery_avg: number | null;
+    attendance_rate: number | null;
+    focus_avg: number | null;
   }>;
 }
 
@@ -1185,9 +1311,75 @@ export interface AnalyticsConfig {
     high: number;
     watch: number;
   };
+  pass_threshold?: number;
   mastery_halflife_days: number;
   min_sample_size: number;
   updated_at?: string;
+}
+
+export interface AcademicYearCompareRow {
+  id: string;
+  name: string;
+  year_label: string;
+  is_active: boolean;
+  is_current: boolean;
+  is_archived: boolean;
+  created_at: string | null;
+  batches: number;
+  sections: number;
+  students: number;
+  sessions: number;
+  avg_score: number | null;
+  pass_rate: number | null;
+  attendance_rate: number | null;
+  completion_rate: number | null;
+  at_risk_pct: number | null;
+}
+
+export interface AcademicYearsCompareReport {
+  years: AcademicYearCompareRow[];
+  pass_threshold: number;
+}
+
+export interface SectionDetailReport {
+  section: {
+    id: string;
+    name: string;
+    batch_name: string | null;
+    department_name: string | null;
+    student_count: number;
+  };
+  kpis: {
+    avg_score: number | null;
+    lab_avg: number | null;
+    exam_avg: number | null;
+    lab_count: number;
+    exam_count: number;
+    pass_rate: number | null;
+    attendance_rate: number | null;
+    at_risk_count: number;
+    pass_threshold: number;
+  };
+  subjects: Array<{
+    subject_id: string;
+    name: string;
+    code: string;
+    instructor_name: string;
+    avg_score: number | null;
+    pass_rate: number | null;
+    graded_count: number;
+  }>;
+  students: Array<{
+    student_id: string;
+    full_name: string;
+    roll_number: string;
+    email: string;
+    grade_avg: number | null;
+    attendance_rate: number | null;
+    mastery_avg: number | null;
+    risk_score: number | null;
+    risk_band: string;
+  }>;
 }
 
 /** Feature keys toggleable via AIPolicy.features_enabled */
@@ -1386,7 +1578,7 @@ export interface AuditLogStats {
   };
   activity_overview: Array<{
     date: string;
-    day: number;
+    day: string | number;
     count: number;
   }>;
   events_by_module: Array<{
@@ -1545,6 +1737,7 @@ export interface PlanUsageBreakdown {
   students: PlanUsageMetric;
   instructors: PlanUsageMetric;
   subjects: PlanUsageMetric;
+  ai_tokens?: PlanUsageMetric;
 }
 
 export interface BillingContactInfo {
@@ -1594,13 +1787,45 @@ export interface PlanCatalogItem {
   features: string[];
 }
 
+export interface PlanChangeRequestItem {
+  id: string;
+  institution_id: string;
+  institution_name?: string | null;
+  requested_by?: string | null;
+  requester_name?: string | null;
+  current_plan: string;
+  requested_plan: string;
+  billing_cycle: string;
+  notes: string;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled' | string;
+  review_note?: string;
+  decided_at?: string | null;
+  created_at?: string | null;
+}
+
+export interface PlanHistoryItem {
+  id: string;
+  date: string;
+  action: string;
+  details: string;
+  status: string;
+}
+
 export interface BillingOverviewResponse {
-  plan: BillingPlanInfo;
+  plan: BillingPlanInfo & {
+    price_monthly?: number | null;
+    price_yearly?: number | null;
+    price_label?: string | null;
+    groq_daily_limit?: number;
+  };
   usage: PlanUsageBreakdown;
   billing_info: BillingContactInfo;
   payment_methods: PaymentMethodItem[];
   recent_invoices: InvoiceItem[];
   plans_catalog: PlanCatalogItem[];
+  plan_requests?: PlanChangeRequestItem[];
+  pending_requests?: PlanChangeRequestItem[];
+  plan_history?: PlanHistoryItem[];
 }
 
 export interface HelpTopicItem {
@@ -1643,18 +1868,54 @@ export interface HelpfulResourceItem {
   link: string;
 }
 
+export interface InAppAlertPreferences {
+  support_updates: boolean;
+  billing_alerts: boolean;
+  environment_updates: boolean;
+  session_alerts: boolean;
+  announcements: boolean;
+  security_alerts: boolean;
+}
+
+export interface SupportTicketReplyItem {
+  id: string;
+  ticket_id: string;
+  sender_id: string;
+  sender_role: 'institution_admin' | 'platform_admin' | string;
+  sender_name: string;
+  body: string;
+  is_internal: boolean;
+  created_at: string | null;
+  formatted_date: string;
+}
+
 export interface SupportTicketItem {
   id: string;
   ticket_number: string;
   institution_id: string;
   user_id: string;
+  assigned_to_user_id?: string | null;
+  created_by_name?: string;
   subject: string;
   category: string;
   priority: string;
   message: string;
   status: string;
-  created_at?: string;
+  resolution_note?: string | null;
+  resolved_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
   formatted_date: string;
+  reply_count?: number;
+  replies?: SupportTicketReplyItem[];
+}
+
+export interface SupportTicketCounts {
+  all: number;
+  open: number;
+  in_progress: number;
+  resolved: number;
+  closed: number;
 }
 
 export interface HelpOverviewResponse {
@@ -2184,6 +2445,7 @@ export interface AcademicStructureResponse {
   instructors: InstitutionUser[];
   stats: {
     total_students: number;
+    total_enrolled_students?: number;
     total_instructors: number;
     total_sections: number;
     total_batches: number;
@@ -2232,8 +2494,10 @@ export const institutionService = {
 
   // ── Dashboard ────────────────────────────────────────────────────────────────
 
-  async getDashboard(): Promise<InstitutionDashboard> {
-    const { data } = await apiClient.get<InstitutionDashboard>('/institution/dashboard');
+  async getDashboard(departmentId?: string): Promise<InstitutionDashboard> {
+    const { data } = await apiClient.get<InstitutionDashboard>('/institution/dashboard', {
+      params: departmentId ? { department_id: departmentId } : undefined,
+    });
     return data;
   },
 
@@ -2371,7 +2635,7 @@ export const institutionService = {
     return data.batches;
   },
 
-  async createBatch(dto: { year_id: string; name: string; program?: string; total_sections?: number; max_students?: number }): Promise<Batch> {
+  async createBatch(dto: { year_id: string; name: string; program?: string; department_id?: string | null; total_sections?: number; max_students?: number }): Promise<Batch> {
     const { data } = await apiClient.post<{ batch: Batch }>('/institution/batches', dto);
     return data.batch;
   },
@@ -2383,12 +2647,12 @@ export const institutionService = {
     return data.sections;
   },
 
-  async createSection(dto: { batch_id: string; name: string; section_code?: string; max_students?: number; is_active?: boolean }): Promise<Section> {
+  async createSection(dto: { batch_id: string; name: string; section_code?: string; max_students?: number; is_active?: boolean; class_teacher_id?: string | null }): Promise<Section> {
     const { data } = await apiClient.post<{ section: Section }>('/institution/sections', dto);
     return data.section;
   },
 
-  async enrollStudents(sectionId: string, studentIds: string[]): Promise<{ enrolled: number }> {
+  async enrollStudents(sectionId: string, studentIds: string[]): Promise<{ enrolled: number; rejected?: string[] }> {
     const { data } = await apiClient.post(`/institution/sections/${sectionId}/enroll`, { student_ids: studentIds });
     return data;
   },
@@ -2424,13 +2688,13 @@ export const institutionService = {
 
   // ── Analytics ─────────────────────────────────────────────────────────────────
 
-  async getAnalyticsOverview(params?: { days?: number; department_id?: string; section_id?: string; from?: string; to?: string } | number): Promise<AnalyticsOverview> {
+  async getAnalyticsOverview(params?: { days?: number; academic_year_id?: string; department_id?: string; section_id?: string; batch_id?: string; subject_id?: string; compare?: boolean; from?: string; to?: string } | number): Promise<AnalyticsOverview> {
     const queryParams = typeof params === 'number' ? { days: params } : (params || { days: 30 });
     const resp = await apiClient.get('/institution/analytics/overview', { params: queryParams });
     return resp.data as AnalyticsOverview;
   },
 
-  async getAtRiskStudents(params?: { threshold?: number; days?: number; band?: string; department_id?: string; section_id?: string } | number): Promise<AtRiskStudent[]> {
+  async getAtRiskStudents(params?: { threshold?: number; days?: number; band?: string; academic_year_id?: string; department_id?: string; section_id?: string; batch_id?: string } | number): Promise<AtRiskStudent[]> {
     const queryParams = typeof params === 'number' ? { threshold: params } : (params || {});
     const { data } = await apiClient.get<{ at_risk_students: AtRiskStudent[] }>(
       '/institution/analytics/students-at-risk',
@@ -2439,7 +2703,7 @@ export const institutionService = {
     return data.at_risk_students;
   },
 
-  async getSectionComparison(params?: { days?: number; from?: string; to?: string; department_id?: string }): Promise<SectionComparison[]> {
+  async getSectionComparison(params?: { days?: number; from?: string; to?: string; academic_year_id?: string; department_id?: string; batch_id?: string }): Promise<SectionComparison[]> {
     const { data } = await apiClient.get<{ sections: SectionComparison[] }>(
       '/institution/analytics/section-comparison',
       { params },
@@ -2451,7 +2715,7 @@ export const institutionService = {
     days?: number;
     from?: string;
     to?: string;
-    department_id?: string;
+    academic_year_id?: string; department_id?: string;
     section_id?: string;
     batch_id?: string;
     subject_id?: string;
@@ -2465,7 +2729,7 @@ export const institutionService = {
     days?: number;
     from?: string;
     to?: string;
-    department_id?: string;
+    academic_year_id?: string; department_id?: string;
     section_id?: string;
     batch_id?: string;
     subject_id?: string;
@@ -2476,19 +2740,19 @@ export const institutionService = {
     return data;
   },
 
-  async getAnalyticsExperiments(params?: { days?: number; from?: string; to?: string }): Promise<ExperimentUsage> {
+  async getAnalyticsExperiments(params?: { academic_year_id?: string; days?: number; from?: string; to?: string }): Promise<ExperimentUsage> {
     const { data } = await apiClient.get<ExperimentUsage>('/institution/analytics/experiment-usage', { params });
     return data;
   },
 
-  async getAnalyticsTrends(params?: { grain?: string; days?: number; weeks?: number; from?: string; to?: string }): Promise<AnalyticsTrend> {
+  async getAnalyticsTrends(params?: { grain?: string; days?: number; academic_year_id?: string; department_id?: string; section_id?: string; batch_id?: string; subject_id?: string; weeks?: number; from?: string; to?: string }): Promise<AnalyticsTrend> {
     const { data } = await apiClient.get<AnalyticsTrend>('/institution/analytics/trends', { params });
     return data;
   },
 
   async getAnalyticsInstructors(params?: {
     days?: number;
-    department_id?: string;
+    academic_year_id?: string; department_id?: string;
     section_id?: string;
     batch_id?: string;
     subject_id?: string;
@@ -2509,7 +2773,7 @@ export const institutionService = {
     days?: number;
     from?: string;
     to?: string;
-    department_id?: string;
+    academic_year_id?: string; department_id?: string;
     section_id?: string;
     batch_id?: string;
     subject_id?: string;
@@ -2521,7 +2785,7 @@ export const institutionService = {
 
   async getAnalyticsAIUsage(params?: {
     days?: number;
-    department_id?: string;
+    academic_year_id?: string; department_id?: string;
     section_id?: string;
     batch_id?: string;
     subject_id?: string;
@@ -2533,32 +2797,33 @@ export const institutionService = {
     return data as AIUsageReport;
   },
 
-  async getRiskOverview(params?: { days?: number; department_id?: string; section_id?: string; threshold?: number }): Promise<RiskOverviewReport> {
+  async getRiskOverview(params?: { days?: number; academic_year_id?: string; department_id?: string; section_id?: string; batch_id?: string; subject_id?: string; threshold?: number }): Promise<RiskOverviewReport> {
     const { data } = await apiClient.get<RiskOverviewReport>('/institution/analytics/risk/overview', { params });
     return data;
   },
 
-  async getRiskTrends(params?: { weeks?: number; department_id?: string; section_id?: string }): Promise<RiskTrendsReport> {
+  async getRiskTrends(params?: { weeks?: number; academic_year_id?: string; department_id?: string; section_id?: string; batch_id?: string }): Promise<RiskTrendsReport> {
     const { data } = await apiClient.get<RiskTrendsReport>('/institution/analytics/risk/trends', { params });
     return data;
   },
 
-  async getFunnel(params?: { days?: number; department_id?: string; section_id?: string; batch_id?: string }): Promise<FunnelReport> {
+  async getFunnel(params?: { days?: number; academic_year_id?: string; department_id?: string; section_id?: string; batch_id?: string; subject_id?: string }): Promise<FunnelReport> {
     const { data } = await apiClient.get<FunnelReport>('/institution/analytics/funnel', { params });
     return data;
   },
 
-  async getBenchmark(params?: { entity_type?: string; days?: number; department_id?: string }): Promise<BenchmarkReport> {
+  async getBenchmark(params?: { entity_type?: string; days?: number; academic_year_id?: string; department_id?: string; batch_id?: string }): Promise<BenchmarkReport> {
     const { data } = await apiClient.get<BenchmarkReport>('/institution/analytics/benchmark', { params });
     return data;
   },
 
-  async getIntegrity(params?: { days?: number; department_id?: string; section_id?: string }): Promise<IntegrityReport> {
+  async getIntegrity(params?: { days?: number; academic_year_id?: string; department_id?: string; section_id?: string; batch_id?: string }): Promise<IntegrityReport> {
     const { data } = await apiClient.get<IntegrityReport>('/institution/analytics/integrity', { params });
     return data;
   },
 
   async getOutcomes(params?: {
+    academic_year_id?: string;
     department_id?: string;
     dept?: string;
     section?: string;
@@ -2593,6 +2858,16 @@ export const institutionService = {
     const { data } = await apiClient.post('/institution/analytics/snapshots/run', null, {
       params: { backfill, days },
     });
+    return data;
+  },
+
+  async getAcademicYearsCompare(): Promise<AcademicYearsCompareReport> {
+    const { data } = await apiClient.get<AcademicYearsCompareReport>('/institution/analytics/academic-years-compare');
+    return data;
+  },
+
+  async getSectionDetail(sectionId: string, params?: { days?: number; academic_year_id?: string; from?: string; to?: string }): Promise<SectionDetailReport> {
+    const { data } = await apiClient.get<SectionDetailReport>(`/institution/analytics/section-detail/${sectionId}`, { params });
     return data;
   },
 
@@ -2665,6 +2940,7 @@ export const institutionService = {
     attachment_size?: string;
     status?: 'sent' | 'scheduled' | 'draft';
     send_at?: string;
+    is_pinned?: boolean;
   }): Promise<{ announcement: any; sent_to: number }> {
     const { data } = await apiClient.post('/institution/announcements', dto);
     return data;
@@ -2917,6 +3193,22 @@ export const institutionService = {
     phone: string;
     website: string;
     plan: string;
+    onboarding_status?: string;
+    operational_settings?: {
+      enforce_email_domain: boolean;
+      require_password_reset_first_login: boolean;
+      default_timezone: string;
+      default_language: string;
+      default_session_duration_mins: number;
+      allow_late_submissions: boolean;
+      late_grace_minutes: number;
+      default_passing_score: number;
+      auto_close_session_mins: number;
+      default_strict_exam_mode: boolean;
+      plagiarism_threshold_pct: number;
+      allow_student_certificates: boolean;
+      require_resubmission_approval: boolean;
+    };
   }> {
     const { data } = await apiClient.get('/institution/settings');
     return data;
@@ -2931,12 +3223,41 @@ export const institutionService = {
     billing_email: string;
     phone: string;
     website: string;
-  }>): Promise<{ message: string; changed: string[]; institution: any }> {
+    operational_settings: Partial<{
+      enforce_email_domain: boolean;
+      require_password_reset_first_login: boolean;
+      default_timezone: string;
+      default_language: string;
+      default_session_duration_mins: number;
+      allow_late_submissions: boolean;
+      late_grace_minutes: number;
+      default_passing_score: number;
+      auto_close_session_mins: number;
+      default_strict_exam_mode: boolean;
+      plagiarism_threshold_pct: number;
+      allow_student_certificates: boolean;
+      require_resubmission_approval: boolean;
+    }>;
+  }>): Promise<{ message: string; changed: string[]; institution: any; operational_settings?: any }> {
     const { data } = await apiClient.patch('/institution/settings', dto);
     return data;
   },
 
-  async updateSectionSubject(ssId: string, dto: { instructor_id: string }): Promise<SectionSubjectDetail> {
+  async uploadInstitutionLogo(file: File): Promise<{ message: string; logo_url: string; institution: any }> {
+    const fd = new FormData();
+    fd.append('file', file);
+    const { data } = await apiClient.post('/institution/settings/logo', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return data;
+  },
+
+  async resetOperationalSettings(): Promise<{ message: string; operational_settings: any; institution: any }> {
+    const { data } = await apiClient.post('/institution/settings/reset-defaults');
+    return data;
+  },
+
+  async updateSectionSubject(ssId: string, dto: { instructor_id?: string; co_instructor_id?: string | null }): Promise<SectionSubjectDetail> {
     const { data } = await apiClient.patch<{ section_subject: SectionSubjectDetail }>(`/institution/section-subjects/${ssId}`, dto);
     return data.section_subject;
   },
@@ -2958,11 +3279,13 @@ export const institutionService = {
     return data;
   },
 
-  async getInstructorSessions(instructorId: string) {
+  async getInstructorSessions(instructorId: string): Promise<{ sessions: any[]; total: number }> {
     const resp = await apiClient.get('/institution/sessions', {
-      params: { instructor_id: instructorId },
-    }).catch(() => ({ data: { sessions: [] } }));
-    return (resp.data as any).sessions ?? [];
+      params: { instructor_id: instructorId, per_page: 50 },
+    }).catch(() => ({ data: { sessions: [], total: 0 } }));
+    const payload = resp.data as any;
+    const sessions = payload?.sessions ?? [];
+    return { sessions, total: typeof payload?.total === 'number' ? payload.total : sessions.length };
   },
 
   // ── Sessions ──────────────────────────────────────────────────────────────────
@@ -3028,13 +3351,22 @@ export const institutionService = {
     return data;
   },
 
-  async updateBatch(batchId: string, dto: { name?: string; program?: string; year_id?: string }): Promise<Batch> {
+  async updateBatch(batchId: string, dto: { name?: string; program?: string; year_id?: string; department_id?: string | null }): Promise<Batch> {
     const { data } = await apiClient.patch<{ batch: Batch }>(`/institution/batches/${batchId}`, dto);
     return data.batch;
   },
 
   async deleteBatch(batchId: string): Promise<{ message: string }> {
     const { data } = await apiClient.delete(`/institution/batches/${batchId}`);
+    return data;
+  },
+
+  async uploadSubjectIcon(file: File): Promise<{ url: string }> {
+    const formData = new FormData();
+    formData.append('icon_file', file);
+    const { data } = await apiClient.post<{ url: string }>('/institution/subjects/upload-icon', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
     return data;
   },
 
@@ -3076,11 +3408,11 @@ export const institutionService = {
 
   // ── Global search (shell search bar) ───────────────────────────────────────
 
-  async globalSearch(q: string, types = 'users,sections,sessions', limit = 8): Promise<GlobalSearchHit[]> {
+  async globalSearch(q: string, types = 'users,sections,sessions', limit = 8, signal?: AbortSignal): Promise<GlobalSearchHit[]> {
     const { data } = await apiClient.get<{ results: GlobalSearchHit[] }>(
       '/institution/search',
-      { params: { q, types, limit } },
-    ).catch(() => ({ data: { results: [] as GlobalSearchHit[] } }));
+      { params: { q, types, limit }, signal },
+    );
     return data.results ?? [];
   },
 
@@ -3110,8 +3442,16 @@ export const institutionService = {
 
   async bulkUserAction(dto: {
     user_ids: string[];
-    action: 'activate' | 'deactivate' | 'force_logout' | 'delete';
-  }): Promise<{ results?: Array<{ user_id: string; ok: boolean; detail?: string }>; [k: string]: unknown }> {
+    action: 'activate' | 'deactivate' | 'force_logout' | 'change_role' | 'section_assign' | 'delete';
+    role?: 'student' | 'instructor';
+    section_id?: string;
+  }): Promise<{
+    processed: number;
+    skipped: number;
+    not_found: string[];
+    errors: Array<{ user_id: string; reason: string }>;
+    self_skipped: boolean;
+  }> {
     const { data } = await apiClient.post('/institution/users/bulk-action', dto);
     return data;
   },
@@ -3119,24 +3459,8 @@ export const institutionService = {
   // ── Recurring Timetable Planner ───────────────────────────────────────────
 
   async getRecurringPlans(params?: Record<string, string | number | boolean>): Promise<{ plans: RecurringPlan[]; total: number; stats: PlannerStats }> {
-    try {
-      const { data } = await apiClient.get('/institution/recurring-plans', { params });
-      return data;
-    } catch (e) {
-      console.warn('getRecurringPlans network fallback:', e);
-      return {
-        plans: [],
-        total: 0,
-        stats: {
-          total_plans: 12,
-          active_plans: 12,
-          sessions_generated: 84,
-          sections_covered: 6,
-          conflict_rate: 0,
-          on_track_pct: 100,
-        },
-      };
-    }
+    const { data } = await apiClient.get('/institution/recurring-plans', { params });
+    return data;
   },
 
   async createRecurringPlan(payload: Partial<RecurringPlan>): Promise<{ plan: RecurringPlan; message: string }> {
@@ -3174,18 +3498,8 @@ export const institutionService = {
   },
 
   async getPlanConflicts(): Promise<PlanConflict> {
-    try {
-      const { data } = await apiClient.get('/institution/recurring-plans/conflicts');
-      return data;
-    } catch {
-      return {
-        has_conflicts: false,
-        conflicts: [],
-        conflict_count: 0,
-        on_track_pct: 98,
-        message: 'All 84 generated lab sessions are running cleanly without conflicts.',
-      };
-    }
+    const { data } = await apiClient.get('/institution/recurring-plans/conflicts');
+    return data;
   },
 
   // ── Session History & Analytics ──────────────────────────────────────────
@@ -3210,49 +3524,8 @@ export const institutionService = {
       attendance_trend: { label: string; rate: number }[];
     };
   }> {
-    try {
-      const { data } = await apiClient.get('/institution/sessions/history', { params });
-      return data;
-    } catch (e) {
-      console.warn('getSessionHistory network fallback:', e);
-      return {
-        sessions: [],
-        total: 128,
-        page: 1,
-        pages: 18,
-        per_page: 7,
-        stats: {
-          total_sessions: 128,
-          completed: 112,
-          cancelled: 8,
-          rescheduled: 8,
-          success_rate: 87.5,
-          cancelled_percent: 6.2,
-          rescheduled_percent: 6.2,
-          avg_attendance: 82,
-          by_subject: [
-            { name: 'Data Structures', count: 28, color: '#7c3aed' },
-            { name: 'Python Programming', count: 24, color: '#0284c7' },
-            { name: 'Database Systems', count: 20, color: '#16a34a' },
-            { name: 'Computer Networks', count: 18, color: '#2563eb' },
-            { name: 'OOP Concepts', count: 16, color: '#f59e0b' },
-            { name: 'Others', count: 22, color: '#94a3b8' },
-          ],
-          by_status: [
-            { status: 'Completed', count: 112, color: '#16a34a' },
-            { status: 'Cancelled', count: 8, color: '#ef4444' },
-            { status: 'Rescheduled', count: 8, color: '#3b82f6' },
-          ],
-          attendance_trend: [
-            { label: '1 Sep', rate: 80 },
-            { label: '8 Sep', rate: 83 },
-            { label: '15 Sep', rate: 78 },
-            { label: '22 Sep', rate: 85 },
-            { label: '30 Sep', rate: 84 },
-          ],
-        },
-      };
-    }
+    const { data } = await apiClient.get('/institution/sessions/history', { params });
+    return data;
   },
 
   async deleteSession(sessionId: string): Promise<{ message: string }> {
@@ -3323,8 +3596,25 @@ export const institutionService = {
     return data;
   },
 
-  async updateBillingPlan(payload: { plan: string; billing_cycle?: 'monthly' | 'yearly' }): Promise<{ message: string; plan: string; billing_cycle: string }> {
+  async updateBillingPlan(payload: { plan?: string; billing_cycle?: 'monthly' | 'yearly'; notes?: string }): Promise<{
+    status?: string;
+    message: string;
+    plan: string;
+    requested_plan?: string;
+    billing_cycle: string;
+    request?: PlanChangeRequestItem;
+  }> {
     const { data } = await apiClient.patch('/institution/billing/plan', payload);
+    return data;
+  },
+
+  async cancelPlanChangeRequest(reqId: string): Promise<{ message: string }> {
+    const { data } = await apiClient.delete(`/institution/billing/requests/${reqId}`);
+    return data;
+  },
+
+  async getBillingInvoices(status?: string): Promise<{ invoices: InvoiceItem[]; total: number }> {
+    const { data } = await apiClient.get('/institution/billing/invoices', { params: status ? { status } : undefined });
     return data;
   },
 
@@ -3348,8 +3638,25 @@ export const institutionService = {
     return data;
   },
 
-  async downloadInvoice(invoiceId: string, invoiceNumber: string): Promise<void> {
-    const resp = await apiClient.get(`/institution/billing/invoices/${invoiceId}/download`, { responseType: 'blob' });
+  async downloadInvoice(invoiceId: string, invoiceNumber: string, format: 'html' | 'json' = 'html'): Promise<void> {
+    if (format === 'html' && typeof window !== 'undefined') {
+      const resp = await apiClient.get(`/institution/billing/invoices/${invoiceId}/download`, {
+        params: { format: 'html' },
+        responseType: 'text',
+      });
+      const blob = new Blob([resp.data], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const win = window.open(url, '_blank', 'noopener,noreferrer');
+      if (!win) {
+        downloadBlob(blob, `${invoiceNumber}.html`);
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      return;
+    }
+    const resp = await apiClient.get(`/institution/billing/invoices/${invoiceId}/download`, {
+      params: { format: 'json' },
+      responseType: 'blob',
+    });
     const blob = new Blob([resp.data], { type: 'application/json' });
     downloadBlob(blob, `${invoiceNumber}.json`);
   },
@@ -3371,8 +3678,38 @@ export const institutionService = {
     return data;
   },
 
-  async getSupportTickets(): Promise<{ tickets: SupportTicketItem[] }> {
-    const { data } = await apiClient.get<{ tickets: SupportTicketItem[] }>('/institution/help/tickets');
+  async getInAppAlertPreferences(): Promise<{ preferences: InAppAlertPreferences }> {
+    const { data } = await apiClient.get<{ preferences: InAppAlertPreferences }>('/institution/notifications/preferences');
+    return data;
+  },
+
+  async updateInAppAlertPreferences(payload: Partial<InAppAlertPreferences>): Promise<{ preferences: InAppAlertPreferences; message: string }> {
+    const { data } = await apiClient.patch<{ preferences: InAppAlertPreferences; message: string }>('/institution/notifications/preferences', payload);
+    return data;
+  },
+
+  async resetInAppAlertPreferences(): Promise<{ preferences: InAppAlertPreferences; message: string }> {
+    const { data } = await apiClient.post<{ preferences: InAppAlertPreferences; message: string }>('/institution/notifications/preferences/reset');
+    return data;
+  },
+
+  async getSupportTickets(params?: { status?: string; q?: string }): Promise<{ tickets: SupportTicketItem[]; counts?: SupportTicketCounts }> {
+    const { data } = await apiClient.get<{ tickets: SupportTicketItem[]; counts?: SupportTicketCounts }>('/institution/help/tickets', { params });
+    return data;
+  },
+
+  async getSupportTicketDetail(ticketId: string): Promise<{ ticket: SupportTicketItem }> {
+    const { data } = await apiClient.get<{ ticket: SupportTicketItem }>(`/institution/help/tickets/${ticketId}`);
+    return data;
+  },
+
+  async replySupportTicket(ticketId: string, body: string): Promise<{ message: string; reply: SupportTicketReplyItem; ticket: SupportTicketItem }> {
+    const { data } = await apiClient.post(`/institution/help/tickets/${ticketId}/replies`, { body });
+    return data;
+  },
+
+  async updateSupportTicketStatus(ticketId: string, status: 'open' | 'closed'): Promise<{ message: string; ticket: SupportTicketItem }> {
+    const { data } = await apiClient.patch(`/institution/help/tickets/${ticketId}/status`, { status });
     return data;
   },
 
@@ -3433,7 +3770,7 @@ export const institutionService = {
     return data;
   },
 
-  async getAILogs(params?: { feature?: string; status?: string; q?: string; page?: number; per_page?: number }): Promise<AILogsResponse> {
+  async getAILogs(params?: { feature?: string; status?: string; user_id?: string; q?: string; page?: number; per_page?: number }): Promise<AILogsResponse> {
     const { data } = await apiClient.get<AILogsResponse>('/institution/ai/logs', { params });
     return data;
   },

@@ -6,11 +6,11 @@ write audit rows without importing each other (they are registered separately
 in app/__init__.py and must stay independent).
 
 Every mutating admin action should call this. It deliberately swallows its own
-exceptions: an audit failure must never turn a successful operation into a 500.
-Note it commits — call it *after* the real work is committed, so a failed audit
-cannot roll back the change it was describing.
+exceptions (while logging a warning): an audit failure must never turn a
+successful operation into a 500. Note it commits — call it *after* the real
+work is committed, so a failed audit cannot roll back the change it describes.
 """
-from flask import has_request_context, request
+from flask import current_app, has_app_context, has_request_context, request
 from app.extensions import db
 
 
@@ -24,10 +24,17 @@ MODULE_MAP = {
     'section_subject': 'Academic',
     'experiment': 'Academic',
     'announcement': 'Announcements',
+    'environment_profile': 'Environments',
+    'environment': 'Environments',
     'institution': 'Settings',
     'settings': 'Settings',
+    'notification': 'Settings',
     'billing': 'Billing & Plan',
+    'billing_info': 'Billing & Plan',
+    'payment_method': 'Billing & Plan',
     'plan': 'Billing & Plan',
+    'plan_request': 'Billing & Plan',
+    'invoice': 'Billing & Plan',
     'analytics': 'Analytics',
     'system': 'System',
 }
@@ -47,7 +54,7 @@ def _infer_module(target_type, action):
 def _infer_severity(action):
     act = (action or '').lower()
     high_keywords = ['delete', 'destroy', 'deactivate', 'force_logout', 'failed_login', 'purge', 'drop', 'security']
-    medium_keywords = ['update_settings', 'change_user_role', 'reschedule', 'cancel', 'reset_password', 'bulk_upload', 'reassign', 'transfer']
+    medium_keywords = ['update_settings', 'change_user_role', 'reschedule', 'cancel', 'reset_password', 'bulk_upload', 'reassign', 'transfer', 'plan', 'upgrade']
 
     if any(k in act for k in high_keywords):
         return 'high'
@@ -63,7 +70,7 @@ def _infer_ip():
             return forwarded.split(',')[0].strip()
         if request.remote_addr:
             return request.remote_addr
-    return '192.168.1.24'
+    return None
 
 
 def write_audit(actor_id, institution_id, action, target_type, target_id, detail='',
@@ -73,7 +80,7 @@ def write_audit(actor_id, institution_id, action, target_type, target_id, detail
         from app.models.academic import AuditLog
         final_module = module or _infer_module(target_type, action)
         final_severity = severity or _infer_severity(action)
-        final_ip = ip_address or _infer_ip()
+        final_ip = ip_address if ip_address is not None else _infer_ip()
 
         log = AuditLog(
             institution_id=institution_id,
@@ -88,5 +95,7 @@ def write_audit(actor_id, institution_id, action, target_type, target_id, detail
         )
         db.session.add(log)
         db.session.commit()
-    except Exception:
+    except Exception as exc:
         db.session.rollback()
+        if has_app_context():
+            current_app.logger.warning('write_audit failed (action=%s): %s', action, exc)

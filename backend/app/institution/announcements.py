@@ -1,21 +1,22 @@
 """
 Institution Announcements Blueprint.
 Full first-class management of Announcements, Drafts, Scheduled Delivery,
-Target Scoping, Real Metrics, and User Interactions.
+Target Scoping, Real Metrics, Authenticated Attachments, and User Interactions.
 """
 import uuid
 import os
 from datetime import datetime
-from flask import Blueprint, request, jsonify, g
+from flask import Blueprint, request, jsonify, g, send_from_directory
 from sqlalchemy import func, or_, and_
 from werkzeug.utils import secure_filename
 
 from app.auth.utils import require_role
 from app.extensions import db, socketio
 from app.models.announcement import Announcement, AnnouncementInteraction
-from app.models.academic import Department, Batch, Section, SectionStudent, AcademicYear
+from app.models.academic import Department, Batch, Section, SectionStudent, SectionSubject, AcademicYear
 from app.models.feedback import Notification
 from app.models.user import User
+from app.services.session_utils import parse_iso_to_utc
 
 announcements_inst_bp = Blueprint('institution_announcements', __name__)
 
@@ -40,9 +41,14 @@ def _write_audit(user_id, institution_id, action, target_type, target_id, detail
     )
 
 
-
 _VALID_PRIORITIES = ('normal', 'important', 'urgent')
 _VALID_CATEGORIES = ('general', 'cancellation', 'schedule', 'exam', 'event')
+ALLOWED_ANN_EXTS = {
+    'pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp',
+    'mp4', 'webm', 'mp3', 'wav',
+    'doc', 'docx', 'ppt', 'pptx', 'txt', 'csv', 'xlsx', 'zip',
+}
+MAX_ANN_BYTES = 15 * 1024 * 1024  # 15 MB
 
 
 def _validate_attachment_url(url):
@@ -58,6 +64,62 @@ def _validate_attachment_url(url):
     return None, 'attachment_url must use http://, https://, or a relative / path.'
 
 
+def _extract_uploaded_filename(attachment_url):
+    if not attachment_url or not isinstance(attachment_url, str):
+        return None
+    for prefix in ('/api/institution/announcements/files/', '/static/uploads/announcements/'):
+        if attachment_url.startswith(prefix):
+            fname = attachment_url[len(prefix):].split('?', 1)[0]
+            if fname and '/' not in fname and '\\' not in fname and '..' not in fname:
+                return fname
+    return None
+
+
+def _cleanup_attachment_file(attachment_url):
+    """Delete an uploaded announcement file from disk if no remaining Announcement references it."""
+    fname = _extract_uploaded_filename(attachment_url)
+    if not fname:
+        return
+    still_used = Announcement.query.filter(
+        or_(
+            Announcement.attachment_url == f"/api/institution/announcements/files/{fname}",
+            Announcement.attachment_url == f"/static/uploads/announcements/{fname}",
+        )
+    ).first()
+    if still_used:
+        return
+    filepath = os.path.join(UPLOAD_FOLDER, fname)
+    try:
+        if os.path.isfile(filepath):
+            os.remove(filepath)
+    except OSError:
+        pass
+
+
+def _emit_announcement_to_users(announcement, recipients, author_label='Institution Admin'):
+    """Emit SocketIO new_announcement strictly to targeted users' personal rooms."""
+    payload = {
+        'id': announcement.id,
+        'title': announcement.title,
+        'message': announcement.message,
+        'priority': announcement.priority,
+        'category': announcement.category,
+        'is_pinned': bool(announcement.is_pinned),
+        'author': author_label,
+        'author_role': announcement.author_role,
+        'target': announcement.target,
+        'attachment_name': announcement.attachment_name,
+        'attachment_url': announcement.attachment_url,
+        'timestamp': datetime.utcnow().isoformat() + 'Z',
+    }
+    for u in recipients:
+        uid = u.id if hasattr(u, 'id') else u
+        try:
+            socketio.emit('new_announcement', payload, room=f"user_{uid}")
+        except Exception:
+            pass
+
+
 def _validate_scope_refs(iid, dept_id, batch_id, section_id):
     if dept_id and not Department.query.filter_by(id=dept_id, institution_id=iid).first():
         return 'Invalid department_id for this institution.'
@@ -68,10 +130,10 @@ def _validate_scope_refs(iid, dept_id, batch_id, section_id):
     return None
 
 
-def _resolve_target_users(institution_id, target, department_id=None, academic_year=None, batch_id=None, section_id=None):
+def _resolve_target_users(institution_id, target, department_id=None, academic_year=None, batch_id=None, section_id=None, section_subject_id=None):
     """Resolve an explicit audience without treating an empty custom scope as a broadcast."""
     query = User.query.filter_by(institution_id=institution_id, is_active=True)
-    if target in ('all', 'custom'):
+    if target in ('all', 'custom', 'everyone'):
         query = query.filter(User.role.in_(('student', 'instructor')))
     elif target == 'students':
         query = query.filter_by(role='student')
@@ -85,6 +147,12 @@ def _resolve_target_users(institution_id, target, department_id=None, academic_y
     # academic scopes so the recipient count matches the audience the student feed
     # later enforces. Department-only custom audiences may include all roles.
     academic_scopes = []
+    if section_subject_id:
+        ss_obj = SectionSubject.query.filter_by(id=section_subject_id, institution_id=institution_id).first()
+        academic_scopes.append(
+            {row.student_id for row in SectionStudent.query.filter_by(section_id=ss_obj.section_id).all()}
+            if ss_obj else set()
+        )
     if section_id:
         sec_obj = Section.query.filter_by(id=section_id, institution_id=institution_id).first()
         academic_scopes.append(
@@ -100,32 +168,99 @@ def _resolve_target_users(institution_id, target, department_id=None, academic_y
         year_num = str(academic_year)
         year_ids = [row.id for row in AcademicYear.query.filter_by(institution_id=institution_id).all()
                     if row.year_label and str(row.year_label).startswith(year_num)]
-        year_batches = Batch.query.filter_by(institution_id=institution_id).filter(
-            Batch.year_id.in_(year_ids)).all() if year_ids else []
-        year_section_ids = [row.id for batch in year_batches for row in Section.query.filter_by(
-            institution_id=institution_id, batch_id=batch.id).all()]
+        year_batch_ids = [b.id for b in Batch.query.filter_by(institution_id=institution_id).filter(
+            Batch.year_id.in_(year_ids)).all()] if year_ids else []
+        year_section_ids = [row.id for row in Section.query.filter(
+            Section.institution_id == institution_id,
+            Section.batch_id.in_(year_batch_ids),
+        ).all()] if year_batch_ids else []
         academic_scopes.append({row.student_id for row in SectionStudent.query.filter(
             SectionStudent.section_id.in_(year_section_ids)).all()} if year_section_ids else set())
 
     if academic_scopes:
         matching_ids = set.intersection(*academic_scopes)
+        if not matching_ids:
+            return []
         query = query.filter(User.role == 'student', User.id.in_(matching_ids))
     return query.all()
+
+
+def _build_audience_label(ann, depts, batches, sections):
+    scope_parts = []
+    if ann.department_id and ann.department_id in depts:
+        scope_parts.append(depts[ann.department_id])
+    if ann.academic_year:
+        scope_parts.append(str(ann.academic_year))
+    if ann.batch_id and ann.batch_id in batches:
+        scope_parts.append(batches[ann.batch_id])
+    if ann.section_id and ann.section_id in sections:
+        scope_parts.append(f"Section {sections[ann.section_id]}")
+
+    if scope_parts:
+        return ' • '.join(scope_parts)
+    if ann.target in ('all', 'everyone'):
+        return 'Everyone'
+    return (ann.target or 'all').replace('_', ' ').capitalize()
+
+
+def dispatch_due_announcements():
+    """
+    Publish every scheduled Announcement whose send_at <= utcnow().
+    Called by APScheduler in app/jobs.py and directly in tests.
+    """
+    now = datetime.utcnow()
+    due = (
+        Announcement.query.filter_by(status='scheduled')
+        .filter(Announcement.send_at <= now)
+        .order_by(Announcement.send_at.asc())
+        .limit(50)
+        .all()
+    )
+    if not due:
+        return 0
+
+    dispatched = 0
+    for ann in due:
+        try:
+            recipients = _resolve_target_users(
+                institution_id=ann.institution_id,
+                target=ann.target,
+                department_id=ann.department_id,
+                academic_year=ann.academic_year,
+                batch_id=ann.batch_id,
+                section_id=ann.section_id,
+                section_subject_id=ann.section_subject_id,
+            )
+            ann.status = 'sent'
+            ann.sent_at = now
+            ann.reach_count = len(recipients)
+            ann.updated_at = now
+            for u in recipients:
+                db.session.add(Notification(
+                    user_id=u.id,
+                    type='announcement',
+                    title=ann.title,
+                    message=(ann.message or '')[:200] + ('...' if len(ann.message or '') > 200 else ''),
+                ))
+            db.session.commit()
+
+            author_label = 'Your Instructor' if ann.author_role == 'instructor' else 'Institution Admin'
+            _emit_announcement_to_users(ann, recipients, author_label=author_label)
+            _write_audit(
+                ann.author_id, ann.institution_id, 'dispatch_scheduled_announcement',
+                'announcement', ann.id, f'Dispatched scheduled announcement "{ann.title}" to {len(recipients)} users'
+            )
+            dispatched += 1
+        except Exception:
+            db.session.rollback()
+    return dispatched
 
 
 @announcements_inst_bp.route('/announcements/stats', methods=['GET'])
 @require_role('institution_admin')
 def get_announcements_stats():
     """
-    Returns aggregated metrics for top cards:
-    - total_announcements
-    - new_this_month
-    - students_reached
-    - delivery_rate_pct
-    - total_views
-    - open_rate_pct
-    - scheduled_count
-    - drafts_count
+    Returns aggregated metrics for top cards.
     """
     iid = g.institution_id
     now = datetime.utcnow()
@@ -172,7 +307,7 @@ def get_announcements_stats():
 def list_announcements():
     """
     Filtered list of announcements with pagination and search.
-    Params: status ('all'|'sent'|'scheduled'|'draft'), search, category, priority
+    Params: status ('all'|'sent'|'scheduled'|'draft'), search, category, priority, target
     """
     iid = g.institution_id
     status = request.args.get('status', 'all')
@@ -203,37 +338,51 @@ def list_announcements():
             )
         )
 
-    # Order: newest first, capped at 100 rows for snappy page loads
-    query = query.order_by(Announcement.created_at.desc())
-    items = query.limit(100).all()
+    # Pinned first, then newest first
+    try:
+        page = max(1, int(request.args.get('page', 1)))
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        per_page = max(1, min(200, int(request.args.get('per_page', 100))))
+    except (TypeError, ValueError):
+        per_page = 100
 
-    # Preload scope labels
+    query = query.order_by(Announcement.is_pinned.desc(), Announcement.created_at.desc())
+    total_count = query.count()
+    items = query.offset((page - 1) * per_page).limit(per_page).all()
+
+    # Preload scope labels & current user interactions in bulk (no N+1)
     depts = {d.id: d.name for d in Department.query.filter_by(institution_id=iid).all()}
     sections = {s.id: s.name for s in Section.query.filter_by(institution_id=iid).all()}
     batches = {b.id: b.name for b in Batch.query.filter_by(institution_id=iid).all()}
+    my_interactions = {}
+    if items:
+        for it in AnnouncementInteraction.query.filter(
+            AnnouncementInteraction.announcement_id.in_([a.id for a in items]),
+            AnnouncementInteraction.user_id == g.user_id,
+        ).all():
+            my_interactions[it.announcement_id] = it
 
     results = []
     for a in items:
-        item = a.to_dict(current_user_id=g.user_id)
-        # Add friendly scope label
-        scope_parts = []
-        if a.department_id and a.department_id in depts:
-            scope_parts.append(depts[a.department_id])
-        if a.academic_year:
-            scope_parts.append(str(a.academic_year))
-        elif a.batch_id and a.batch_id in batches:
-            scope_parts.append(batches[a.batch_id])
-        if a.section_id and a.section_id in sections:
-            scope_parts.append(f"Section {sections[a.section_id]}")
-
-        item['audience_label'] = ' • '.join(scope_parts) if scope_parts else (
-            'Everyone' if a.target in ('all', 'everyone') else a.target.replace('_', ' ').capitalize()
-        )
+        item = a.to_dict(current_user_id=g.user_id, interaction=my_interactions.get(a.id))
+        item['audience_label'] = _build_audience_label(a, depts, batches, sections)
         results.append(item)
 
+    total_pages = max(1, (total_count + per_page - 1) // per_page)
     return jsonify({
         'announcements': results,
-        'total': len(results),
+        'total': total_count,
+        'page': page,
+        'per_page': per_page,
+        'total_pages': total_pages,
+        'pagination': {
+            'page': page,
+            'per_page': per_page,
+            'total': total_count,
+            'total_pages': total_pages,
+        },
     }), 200
 
 
@@ -256,14 +405,16 @@ def create_announcement():
     title = (raw_title or '').strip()
     message = (raw_message or '').strip()
     status = data.get('status') or getattr(g, '_announcement_default_status', 'sent')  # 'sent' | 'scheduled' | 'draft'
-    priority = data.get('priority', 'normal')  # 'normal' | 'important' | 'urgent'
-    category = data.get('category', 'general')  # 'general' | 'cancellation' | 'schedule' | 'exam' | 'event'
-    target = data.get('target', 'all')  # 'all' | 'students' | 'instructors' | 'custom'
+    priority = data.get('priority', 'normal')
+    category = data.get('category', 'general')
+    target = data.get('target', 'all')
+    is_pinned = bool(data.get('is_pinned', False))
+
     if status not in ('sent', 'scheduled', 'draft'):
         return jsonify({'error': 'status must be sent, scheduled, or draft.'}), 400
-    if priority not in ('normal', 'important', 'urgent'):
+    if priority not in _VALID_PRIORITIES:
         return jsonify({'error': 'priority must be normal, important, or urgent.'}), 400
-    if category not in ('general', 'cancellation', 'schedule', 'exam', 'event'):
+    if category not in _VALID_CATEGORIES:
         return jsonify({'error': 'category is not supported.'}), 400
     if target not in ('all', 'students', 'instructors', 'custom'):
         return jsonify({'error': 'target must be all, students, instructors, or custom.'}), 400
@@ -305,7 +456,6 @@ def create_announcement():
     if not message and status != 'draft':
         return jsonify({'error': 'Message is required'}), 400
 
-    # Resolve target recipients
     recipients = _resolve_target_users(
         institution_id=iid,
         target=target,
@@ -323,9 +473,8 @@ def create_announcement():
         send_at_raw = data.get('send_at')
         if not send_at_raw:
             return jsonify({'error': 'send_at datetime is required for scheduled announcements'}), 400
-        try:
-            send_at = datetime.fromisoformat(str(send_at_raw).replace('Z', ''))
-        except ValueError:
+        send_at = parse_iso_to_utc(send_at_raw)
+        if not send_at:
             return jsonify({'error': 'Invalid send_at format, use ISO datetime'}), 400
         if send_at <= datetime.utcnow():
             status = 'sent'
@@ -342,6 +491,7 @@ def create_announcement():
         message=message,
         priority=priority,
         category=category,
+        is_pinned=is_pinned,
         target=target,
         department_id=dept_id,
         academic_year=acad_year,
@@ -360,7 +510,6 @@ def create_announcement():
     db.session.add(announcement)
     db.session.commit()
 
-    # If sending immediately, fan-out notifications & emit socket event
     if status == 'sent':
         for u in recipients:
             db.session.add(Notification(
@@ -370,22 +519,7 @@ def create_announcement():
                 message=message[:200] + ('...' if len(message) > 200 else ''),
             ))
         db.session.commit()
-
-        # Emit SocketIO event to institution room
-        try:
-            socketio.emit('new_announcement', {
-                'id': announcement.id,
-                'title': title,
-                'message': message,
-                'priority': priority,
-                'category': category,
-                'author': 'Institution Admin',
-                'target': target,
-                'attachment_name': attachment_name,
-                'timestamp': datetime.utcnow().isoformat() + 'Z',
-            }, room=f"institution_{iid}")
-        except Exception:
-            pass
+        _emit_announcement_to_users(announcement, recipients, author_label='Institution Admin')
 
     _write_audit(g.user_id, iid, 'create_announcement', 'announcement', announcement.id,
                  f'Created announcement "{title}" ({status})')
@@ -405,7 +539,6 @@ def get_announcement_details(announcement_id):
     iid = g.institution_id
     ann = Announcement.query.filter_by(id=announcement_id, institution_id=iid).first_or_404()
 
-    # Preload interactions
     interactions = AnnouncementInteraction.query.filter_by(announcement_id=ann.id).all()
     user_ids = [i.user_id for i in interactions]
     users_map = {u.id: u for u in User.query.filter(User.id.in_(user_ids)).all()} if user_ids else {}
@@ -421,19 +554,12 @@ def get_announcement_details(announcement_id):
             'liked': inter.liked,
         })
 
-    # Scope labels
-    scope_label = 'Everyone'
-    if ann.department_id:
-        dept = Department.query.filter_by(id=ann.department_id, institution_id=iid).first()
-        if dept:
-            scope_label = dept.name
-    if ann.section_id:
-        sec = Section.query.filter_by(id=ann.section_id, institution_id=iid).first()
-        if sec:
-            scope_label += f" • Section {sec.name}"
+    depts = {d.id: d.name for d in Department.query.filter_by(institution_id=iid).all()}
+    batches = {b.id: b.name for b in Batch.query.filter_by(institution_id=iid).all()}
+    sections = {s.id: s.name for s in Section.query.filter_by(institution_id=iid).all()}
 
     out = ann.to_dict(current_user_id=g.user_id)
-    out['audience_label'] = scope_label
+    out['audience_label'] = _build_audience_label(ann, depts, batches, sections)
     out['readers'] = sorted(readers, key=lambda r: r['read_at'] or '', reverse=True)
 
     return jsonify({'announcement': out}), 200
@@ -443,13 +569,15 @@ def get_announcement_details(announcement_id):
 @require_role('institution_admin')
 def update_announcement(announcement_id):
     """
-    Update announcement (especially drafts or scheduled).
+    Update announcement (drafts, scheduled, pin/unpin, or edits).
     """
     iid = g.institution_id
     ann = Announcement.query.filter_by(id=announcement_id, institution_id=iid).first_or_404()
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be a JSON object.'}), 400
+
+    old_attachment_url = ann.attachment_url
 
     if 'title' in data:
         if not isinstance(data['title'], str) or not data['title'].strip():
@@ -467,6 +595,8 @@ def update_announcement(announcement_id):
         if data['category'] not in _VALID_CATEGORIES:
             return jsonify({'error': 'category is not supported.'}), 400
         ann.category = data['category']
+    if 'is_pinned' in data:
+        ann.is_pinned = bool(data['is_pinned'])
     if 'target' in data:
         if data['target'] not in ('all', 'students', 'instructors', 'custom'):
             return jsonify({'error': 'target must be all, students, instructors, or custom.'}), 400
@@ -512,26 +642,30 @@ def update_announcement(announcement_id):
     if 'attachment_size' in data:
         ann.attachment_size = data['attachment_size'] or None
 
-    # A custom audience is only deliverable with an explicit scope; never let an empty
-    # filter silently become an institution-wide broadcast.
     new_status = data.get('status')
     if new_status is not None and new_status not in ('sent', 'scheduled', 'draft'):
+        db.session.rollback()
         return jsonify({'error': 'status must be sent, scheduled, or draft.'}), 400
     effective_status = new_status or ann.status
     if effective_status in ('sent', 'scheduled') and ann.target == 'custom' and not any((ann.department_id, ann.academic_year, ann.batch_id, ann.section_id)):
+        db.session.rollback()
         return jsonify({'error': 'Choose a department, academic year, batch, or section for a custom audience.'}), 400
     if ann.target != 'custom' and any((ann.department_id, ann.academic_year, ann.batch_id, ann.section_id)):
+        db.session.rollback()
         return jsonify({'error': 'Use the custom audience option to apply department, year, batch, or section filters.'}), 400
+
     if effective_status == 'scheduled' and 'send_at' in data:
         send_at_raw = data.get('send_at')
         if not send_at_raw or not isinstance(send_at_raw, str):
             db.session.rollback()
             return jsonify({'error': 'send_at datetime is required for scheduled announcements'}), 400
-        try:
-            ann.send_at = datetime.fromisoformat(send_at_raw.replace('Z', ''))
-        except (TypeError, ValueError):
+        parsed_dt = parse_iso_to_utc(send_at_raw)
+        if not parsed_dt:
             db.session.rollback()
             return jsonify({'error': 'Invalid send_at format, use ISO datetime'}), 400
+        ann.send_at = parsed_dt
+
+    recipients_to_emit = None
     if new_status and new_status != ann.status:
         if new_status == 'sent':
             ann.status = 'sent'
@@ -545,21 +679,9 @@ def update_announcement(announcement_id):
                     user_id=u.id,
                     type='announcement',
                     title=ann.title,
-                    message=ann.message[:200],
+                    message=(ann.message or '')[:200],
                 ))
-            try:
-                socketio.emit('new_announcement', {
-                    'id': ann.id,
-                    'title': ann.title,
-                    'message': ann.message,
-                    'priority': ann.priority,
-                    'category': ann.category,
-                    'author': 'Institution Admin',
-                    'target': ann.target,
-                    'timestamp': datetime.utcnow().isoformat() + 'Z',
-                }, room=f"institution_{iid}")
-            except Exception:
-                pass
+            recipients_to_emit = recipients
         elif new_status == 'scheduled':
             if not ann.send_at:
                 db.session.rollback()
@@ -571,6 +693,12 @@ def update_announcement(announcement_id):
     ann.updated_at = datetime.utcnow()
     db.session.commit()
 
+    if recipients_to_emit is not None:
+        _emit_announcement_to_users(ann, recipients_to_emit, author_label='Institution Admin')
+
+    if old_attachment_url and old_attachment_url != ann.attachment_url:
+        _cleanup_attachment_file(old_attachment_url)
+
     _write_audit(g.user_id, iid, 'update_announcement', 'announcement', ann.id,
                  f'Updated announcement "{ann.title}"')
 
@@ -581,14 +709,18 @@ def update_announcement(announcement_id):
 @require_role('institution_admin')
 def delete_announcement(announcement_id):
     """
-    Delete an announcement.
+    Delete an announcement and clean up any unreferenced attachment file.
     """
     iid = g.institution_id
     ann = Announcement.query.filter_by(id=announcement_id, institution_id=iid).first_or_404()
     title = ann.title
+    old_url = ann.attachment_url
 
     db.session.delete(ann)
     db.session.commit()
+
+    if old_url:
+        _cleanup_attachment_file(old_url)
 
     _write_audit(g.user_id, iid, 'delete_announcement', 'announcement', announcement_id,
                  f'Deleted announcement "{title}"')
@@ -600,10 +732,12 @@ def delete_announcement(announcement_id):
 @require_role('institution_admin')
 def resend_announcement(announcement_id):
     """
-    Resend an announcement to newly enrolled users or re-broadcast.
+    Resend a sent announcement to newly enrolled users or re-broadcast.
     """
     iid = g.institution_id
     ann = Announcement.query.filter_by(id=announcement_id, institution_id=iid).first_or_404()
+    if ann.status != 'sent':
+        return jsonify({'error': 'Only sent announcements can be resent.'}), 409
 
     recipients = _resolve_target_users(
         iid, ann.target, ann.department_id, ann.academic_year, ann.batch_id, ann.section_id
@@ -614,23 +748,12 @@ def resend_announcement(announcement_id):
             user_id=u.id,
             type='announcement',
             title=f"[Update] {ann.title}",
-            message=ann.message[:200],
+            message=(ann.message or '')[:200],
         ))
-    ann.reach_count = max(ann.reach_count, len(recipients))
+    ann.reach_count = max(ann.reach_count or 0, len(recipients))
     db.session.commit()
 
-    try:
-        socketio.emit('new_announcement', {
-            'id': ann.id,
-            'title': ann.title,
-            'message': ann.message,
-            'priority': ann.priority,
-            'category': ann.category,
-            'author': 'Institution Admin',
-            'timestamp': datetime.utcnow().isoformat() + 'Z',
-        }, room=f"institution_{iid}")
-    except Exception:
-        pass
+    _emit_announcement_to_users(ann, recipients, author_label='Institution Admin')
 
     return jsonify({'message': f'Resent to {len(recipients)} users', 'reach_count': ann.reach_count}), 200
 
@@ -643,6 +766,7 @@ def get_recent_announcements():
     """
     iid = g.institution_id
     items = Announcement.query.filter_by(institution_id=iid).order_by(
+        Announcement.is_pinned.desc(),
         Announcement.created_at.desc()
     ).limit(20).all()
     return jsonify({'announcements': [a.to_dict() for a in items]}), 200
@@ -665,13 +789,18 @@ def get_scheduled_announcements():
 @require_role('institution_admin')
 def cancel_scheduled_announcement(announcement_id):
     """
-    Cancel/delete a scheduled announcement.
+    Cancel/delete a scheduled announcement and clean up its attachment.
     """
     iid = g.institution_id
     ann = Announcement.query.filter_by(id=announcement_id, institution_id=iid, status='scheduled').first_or_404()
     title = ann.title
+    old_url = ann.attachment_url
     db.session.delete(ann)
     db.session.commit()
+
+    if old_url:
+        _cleanup_attachment_file(old_url)
+
     _write_audit(g.user_id, iid, 'cancel_announcement', 'announcement', announcement_id,
                  f'Cancelled scheduled announcement "{title}"')
     return jsonify({'message': 'Scheduled announcement cancelled'}), 200
@@ -681,7 +810,8 @@ def cancel_scheduled_announcement(announcement_id):
 @require_role('institution_admin', 'instructor')
 def upload_announcement_file():
     """
-    Upload attachment for an announcement (PDF, document, image, etc.).
+    Upload attachment (document, image, audio, video, archive) for an announcement.
+    Returns an authenticated API URL so Next.js proxies it and tenant isolation is enforced.
     """
     if 'file' not in request.files:
         return jsonify({'error': 'No file part in request'}), 400
@@ -689,8 +819,6 @@ def upload_announcement_file():
     if file.filename == '':
         return jsonify({'error': 'No file selected'}), 400
 
-    ALLOWED_ANN_EXTS = {'pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'doc', 'docx', 'txt', 'csv', 'xlsx'}
-    MAX_ANN_BYTES = 10 * 1024 * 1024
     raw_name = file.filename or ''
     ext = raw_name.rsplit('.', 1)[-1].lower() if '.' in raw_name else ''
     if ext not in ALLOWED_ANN_EXTS:
@@ -702,9 +830,9 @@ def upload_announcement_file():
 
     blob = file.stream.read(MAX_ANN_BYTES + 1)
     if len(blob) > MAX_ANN_BYTES:
-        return jsonify({'error': 'File exceeds 10 MB maximum size'}), 413
+        return jsonify({'error': 'File exceeds 15 MB maximum size'}), 413
 
-    unique_name = f"{uuid.uuid4().hex[:8]}_{filename}"
+    unique_name = f"{g.institution_id}_{uuid.uuid4().hex[:8]}_{filename}"
     filepath = os.path.join(UPLOAD_FOLDER, unique_name)
     with open(filepath, 'wb') as out_f:
         out_f.write(blob)
@@ -717,9 +845,75 @@ def upload_announcement_file():
 
     return jsonify({
         'filename': filename,
-        'url': f"/static/uploads/announcements/{unique_name}",
+        'url': f"/api/institution/announcements/files/{unique_name}",
         'size': size_label,
     }), 200
+
+
+@announcements_inst_bp.route('/announcements/files/<path:filename>', methods=['GET'])
+def serve_announcement_file(filename):
+    """
+    Serve an uploaded announcement attachment with tenant & role verification.
+    Accepts either Authorization: Bearer <token> or the access_token browser cookie
+    so inline <img>/<video>/<audio>/<iframe> previews and downloads work securely.
+    """
+    from flask_jwt_extended import decode_token
+
+    raw_token = None
+    auth_header = request.headers.get('Authorization', '')
+    if auth_header.lower().startswith('bearer '):
+        raw_token = auth_header[7:].strip()
+    if not raw_token:
+        raw_token = (request.cookies.get('access_token') or '').strip()
+    if not raw_token:
+        return jsonify({'error': 'Authentication required'}), 401
+
+    try:
+        decoded = decode_token(raw_token)
+    except Exception:
+        return jsonify({'error': 'Invalid or expired token'}), 401
+
+    role = decoded.get('role')
+    iid = decoded.get('institution_id')
+    uid = decoded.get('sub')
+    if role not in ('institution_admin', 'instructor', 'student') or not iid or not uid:
+        return jsonify({'error': 'Forbidden'}), 403
+
+    g.user_id = uid
+    g.role = role
+    g.institution_id = iid
+
+    if not filename or '/' in filename or '\\' in filename or '..' in filename:
+        return jsonify({'error': 'Invalid filename'}), 400
+
+    filepath = os.path.join(UPLOAD_FOLDER, filename)
+    if not os.path.isfile(filepath):
+        return jsonify({'error': 'Attachment not found'}), 404
+
+    iid = g.institution_id
+    # Check tenant ownership via filename prefix or Announcement record
+    url_new = f"/api/institution/announcements/files/{filename}"
+    url_old = f"/static/uploads/announcements/{filename}"
+    ann = Announcement.query.filter(
+        Announcement.institution_id == iid,
+        or_(Announcement.attachment_url == url_new, Announcement.attachment_url == url_old),
+    ).first()
+
+    if not ann:
+        # Allow newly uploaded (unsaved) preview only for the uploading institution's admin/instructor
+        if g.role in ('institution_admin', 'instructor') and filename.startswith(f"{iid}_"):
+            pass
+        else:
+            return jsonify({'error': 'Attachment not found'}), 404
+    elif g.role == 'student':
+        if ann.status != 'sent':
+            return jsonify({'error': 'Attachment not found'}), 404
+        from app.student.routes import _student_can_access_announcement
+        if not _student_can_access_announcement(ann):
+            return jsonify({'error': 'Attachment not found'}), 404
+
+    as_attachment = request.args.get('download', '').lower() in ('1', 'true', 'yes')
+    return send_from_directory(UPLOAD_FOLDER, filename, as_attachment=as_attachment)
 
 
 @announcements_inst_bp.route('/announcements/targeted', methods=['POST'])
@@ -738,4 +932,3 @@ def schedule_announcement_compat():
         return create_announcement()
     finally:
         g._announcement_default_status = None
-

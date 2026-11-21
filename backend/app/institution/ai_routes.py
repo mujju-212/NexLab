@@ -147,20 +147,19 @@ def init_ai_routes(bp: Blueprint):
                 'calls': int(r.calls),
                 'color': palette[idx % len(palette)]
             })
-        if not feature_breakdown:
-            feature_breakdown = [
-                {'feature': 'Chat Assistant', 'percent': 0, 'calls': 0, 'color': '#7c3aed'},
-                {'feature': 'Code Help', 'percent': 0, 'calls': 0, 'color': '#3b82f6'},
-            ]
+
 
         # ── AI Governance Settings
         policy = AIPolicy.get_or_create(iid)
+        comp_row = ComplianceSetting.query.filter_by(institution_id=iid).first()
+        ret_rules = comp_row.get_retention() if comp_row else {}
+        data_ret_enabled = bool(ret_rules.get('enabled', False)) if isinstance(ret_rules, dict) else False
         governance = {
             'ai_master_switch': policy.ai_enabled_global,
             'allow_students': policy.ai_enabled_students,
             'allow_instructors': policy.ai_enabled_instructors,
             'content_safety_filter': getattr(policy, 'hard_stop', True),
-            'data_retention': False,
+            'data_retention': data_ret_enabled,
         }
 
         # ── Top Users by AI Usage (Genuine Database Records Only)
@@ -207,34 +206,53 @@ def init_ai_routes(bp: Blueprint):
                 'last_used': rel_time,
             })
 
-        # ── Quota Usage
-        inst_quota_total = policy.monthly_token_quota or 5000000
+        # ── Quota Usage (synced with plan catalog + real per-user quotas)
+        from app.models.institution import Institution
+        from app.institution.quota import get_plan_spec
+        inst_obj = Institution.query.get(iid)
+        plan_spec = get_plan_spec(inst_obj.plan if inst_obj else 'free')
+        inst_quota_total = policy.monthly_token_quota or int(plan_spec.get('ai_tokens_monthly') or 500000)
         quota_pct = min(100, round((display_tokens / max(inst_quota_total, 1)) * 100, 1))
 
-        stud_avg_tokens = db.session.query(func.avg(AIUserQuota.current_month_tokens))\
-            .join(User, User.id == AIUserQuota.user_id)\
-            .filter(AIUserQuota.institution_id == iid, User.role == 'student')\
-            .scalar() or 0
-        inst_avg_tokens = db.session.query(func.avg(AIUserQuota.current_month_tokens))\
-            .join(User, User.id == AIUserQuota.user_id)\
-            .filter(AIUserQuota.institution_id == iid, User.role == 'instructor')\
-            .scalar() or 0
+        stud_stats = db.session.query(
+            func.avg(AIUserQuota.current_month_tokens),
+            func.avg(AIUserQuota.monthly_token_quota),
+        ).join(User, User.id == AIUserQuota.user_id).filter(
+            AIUserQuota.institution_id == iid, User.role == 'student'
+        ).first()
+        inst_stats = db.session.query(
+            func.avg(AIUserQuota.current_month_tokens),
+            func.avg(AIUserQuota.monthly_token_quota),
+        ).join(User, User.id == AIUserQuota.user_id).filter(
+            AIUserQuota.institution_id == iid, User.role == 'instructor'
+        ).first()
+        stud_avg_tokens = float(stud_stats[0] or 0) if stud_stats else 0.0
+        stud_avg_limit = int(stud_stats[1] or (policy.per_student_daily_quota * 30 if policy.per_student_daily_quota else 50000)) if stud_stats else 50000
+        inst_avg_tokens = float(inst_stats[0] or 0) if inst_stats else 0.0
+        inst_avg_limit = int(inst_stats[1] or 200000) if inst_stats else 200000
+
+        def _fmt_tok(n: int) -> str:
+            if n >= 1_000_000:
+                return f"{n / 1_000_000:.1f}M"
+            if n >= 1_000:
+                return f"{n // 1_000}K"
+            return str(n)
 
         quota_usage = {
             'institution': {
-                'used_formatted': f"{display_tokens // 1000}K" if display_tokens < 1000000 else f"{display_tokens / 1000000:.1f}M",
-                'limit_formatted': f"{inst_quota_total // 1000000}M tokens",
+                'used_formatted': _fmt_tok(int(display_tokens)),
+                'limit_formatted': f"{_fmt_tok(int(inst_quota_total))} tokens",
                 'percent': quota_pct,
             },
             'student_avg': {
-                'used_formatted': f"Avg. {int(stud_avg_tokens) // 1000}K" if int(stud_avg_tokens) >= 1000 else f"Avg. {int(stud_avg_tokens)}",
-                'limit_formatted': '50K',
-                'percent': min(100, round((float(stud_avg_tokens) / 50000) * 100, 1)),
+                'used_formatted': f"Avg. {_fmt_tok(int(stud_avg_tokens))}",
+                'limit_formatted': _fmt_tok(stud_avg_limit),
+                'percent': min(100, round((stud_avg_tokens / max(stud_avg_limit, 1)) * 100, 1)),
             },
             'instructor_avg': {
-                'used_formatted': f"Avg. {int(inst_avg_tokens) // 1000}K" if int(inst_avg_tokens) >= 1000 else f"Avg. {int(inst_avg_tokens)}",
-                'limit_formatted': '200K',
-                'percent': min(100, round((float(inst_avg_tokens) / 200000) * 100, 1)),
+                'used_formatted': f"Avg. {_fmt_tok(int(inst_avg_tokens))}",
+                'limit_formatted': _fmt_tok(inst_avg_limit),
+                'percent': min(100, round((inst_avg_tokens / max(inst_avg_limit, 1)) * 100, 1)),
             },
         }
 
@@ -330,6 +348,17 @@ def init_ai_routes(bp: Blueprint):
         if 'content_safety_filter' in data:
             policy.hard_stop = data['content_safety_filter']
 
+        comp_row = ComplianceSetting.query.filter_by(institution_id=iid).first()
+        if 'data_retention' in data:
+            if not comp_row:
+                comp_row = ComplianceSetting(institution_id=iid)
+                db.session.add(comp_row)
+            ret_rules = comp_row.get_retention() if comp_row else {}
+            if not isinstance(ret_rules, dict):
+                ret_rules = {}
+            ret_rules['enabled'] = bool(data['data_retention'])
+            comp_row.retention_json = json.dumps(ret_rules)
+
         policy.updated_by = g.user_id
         policy.updated_at = datetime.utcnow()
         db.session.commit()
@@ -353,7 +382,7 @@ def init_ai_routes(bp: Blueprint):
                 'allow_students': policy.ai_enabled_students,
                 'allow_instructors': policy.ai_enabled_instructors,
                 'content_safety_filter': policy.hard_stop,
-                'data_retention': False,
+                'data_retention': bool((comp_row.get_retention() or {}).get('enabled', False)) if comp_row else False,
             }
         }), 200
 
@@ -370,13 +399,13 @@ def init_ai_routes(bp: Blueprint):
         # Query all users with quotas and department info
         user_query = User.query.filter_by(institution_id=iid)
         if role_filter != 'all':
-            if role_filter == 'students':
+            if role_filter in ('students', 'student'):
                 user_query = user_query.filter(User.role == 'student')
-            elif role_filter == 'instructors':
+            elif role_filter in ('instructors', 'instructor'):
                 user_query = user_query.filter(User.role == 'instructor')
-            elif role_filter == 'tas':
+            elif role_filter in ('tas', 'ta'):
                 user_query = user_query.filter(User.role.in_(['instructor', 'ta']))
-            elif role_filter == 'admins':
+            elif role_filter in ('admins', 'admin', 'institution_admin'):
                 user_query = user_query.filter(User.role == 'institution_admin')
 
         if q:
@@ -406,13 +435,14 @@ def init_ai_routes(bp: Blueprint):
                 AIUsageLog.user_id,
                 func.count(AIUsageLog.id).label('call_count'),
                 func.max(AIUsageLog.created_at).label('last_at'),
+                func.coalesce(func.sum(AIUsageLog.estimated_cost_usd), 0.0).label('cost_usd'),
             )
             .filter(AIUsageLog.institution_id == iid, AIUsageLog.user_id.in_(page_uids))
             .group_by(AIUsageLog.user_id)
             .all()
             if page_uids else []
         )
-        log_stats_map = {r.user_id: (int(r.call_count or 0), r.last_at) for r in log_stats_rows}
+        log_stats_map = {r.user_id: (int(r.call_count or 0), r.last_at, float(r.cost_usd or 0.0)) for r in log_stats_rows}
 
         now_utc = datetime.utcnow()
         user_items = []
@@ -422,8 +452,7 @@ def init_ai_routes(bp: Blueprint):
             limit_tokens = quota.monthly_token_quota if quota else 50000
             pct = min(100, round((used_tokens / max(limit_tokens, 1)) * 100))
 
-            call_count, last_at = log_stats_map.get(u.id, (0, None))
-            cost_val = _estimate_cost('openai/gpt-oss-120b', used_tokens)
+            call_count, last_at, cost_val = log_stats_map.get(u.id, (0, None, 0.0))
             dept_name = depts_map.get(u.department_id, 'General') if u.department_id else 'General'
             status = 'Blocked' if pct >= 100 else ('Warning' if pct >= 90 else 'Active')
 
@@ -484,6 +513,7 @@ def init_ai_routes(bp: Blueprint):
             if int(r.calls or 0) > 0
         ]
 
+        total_pages = max(1, (total_users + per_page - 1) // per_page)
         return jsonify({
             'kpis': {
                 'total_users': tot_inst_users,
@@ -498,7 +528,13 @@ def init_ai_routes(bp: Blueprint):
             'total': total_users,
             'page': page,
             'per_page': per_page,
-            'total_pages': max(1, (total_users + per_page - 1) // per_page),
+            'total_pages': total_pages,
+            'pagination': {
+                'page': page,
+                'per_page': per_page,
+                'total': total_users,
+                'total_pages': total_pages,
+            },
         }), 200
 
     # ── 4. Quotas Management ────────────────────────────────────────────────────
@@ -508,7 +544,10 @@ def init_ai_routes(bp: Blueprint):
         iid = g.institution_id
         policy = AIPolicy.get_or_create(iid)
 
-        inst_quota = policy.monthly_token_quota or 5000000
+        from app.models.institution import Institution
+        from app.institution.quota import get_plan_spec
+        _inst = Institution.query.get(iid)
+        inst_quota = policy.monthly_token_quota or int(get_plan_spec(_inst.plan if _inst else 'free').get('ai_tokens_monthly') or 500000)
         total_allocated = db.session.query(func.sum(AIUserQuota.monthly_token_quota)).filter_by(institution_id=iid).scalar() or 0
         remaining_quota = max(0, inst_quota - total_allocated)
         alloc_pct = min(100, round((total_allocated / max(inst_quota, 1)) * 100, 1))
@@ -540,38 +579,65 @@ def init_ai_routes(bp: Blueprint):
                 'color': role_colors.get(r.role, '#94a3b8')
             })
 
-        # Quota usage timeline from genuine log token counts
-        trend = []
+        # Quota usage timeline from genuine log token counts (single grouped query, exact 30-day window)
         now = datetime.utcnow()
-        for i in range(30, -1, -5):
+        month_start = now - timedelta(days=30)
+        quota_daily_rows = db.session.query(
+            func.date(AIUsageLog.created_at).label('log_day'),
+            func.coalesce(func.sum(AIUsageLog.total_tokens), 0).label('tokens'),
+        ).filter(
+            AIUsageLog.institution_id == iid,
+            AIUsageLog.created_at >= month_start,
+            AIUsageLog.created_at <= now,
+        ).group_by(func.date(AIUsageLog.created_at)).all()
+        quota_daily_map = {str(r.log_day)[:10]: int(r.tokens or 0) for r in quota_daily_rows if r.log_day is not None}
+
+        bucket_offsets = list(range(30, -1, -5))
+        bucket_count = max(1, len(bucket_offsets))
+        trend = []
+        for i in bucket_offsets:
             d = now - timedelta(days=i)
             d_start = d - timedelta(days=5)
-            used_in_window = db.session.query(func.sum(AIUsageLog.total_tokens))\
-                .filter(AIUsageLog.institution_id == iid, AIUsageLog.created_at >= d_start, AIUsageLog.created_at <= d)\
-                .scalar() or 0
+            used_in_window = 0
+            cur_d = d_start.date()
+            end_d = d.date()
+            while cur_d <= end_d:
+                used_in_window += quota_daily_map.get(cur_d.isoformat(), 0)
+                cur_d += timedelta(days=1)
             trend.append({
                 'label': d.strftime('%b %d'),
                 'used_tokens': int(used_in_window),
-                'allocated_tokens': inst_quota // 6,
+                'allocated_tokens': inst_quota // bucket_count,
             })
 
-        # User quota items (all users with quotas)
-        quotas_query = (
+        # User quota items (paginated, batch-loaded departments)
+        try:
+            page = max(1, int(request.args.get('page', 1)))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            per_page = max(1, min(200, int(request.args.get('per_page', 100))))
+        except (TypeError, ValueError):
+            per_page = 100
+
+        base_quotas_q = (
             db.session.query(AIUserQuota, User)
             .join(User, User.id == AIUserQuota.user_id)
             .filter(AIUserQuota.institution_id == iid)
             .order_by(desc(AIUserQuota.current_month_tokens))
-            .all()
         )
+        total_quotas = base_quotas_q.count()
+        quotas_query = base_quotas_q.offset((page - 1) * per_page).limit(per_page).all()
+
+        dept_ids = list({u.department_id for _, u in quotas_query if u.department_id})
+        dept_map = {
+            d.id: d.name for d in Department.query.filter(Department.id.in_(dept_ids)).all()
+        } if dept_ids else {}
 
         user_quotas = []
-        for idx, (q, u) in enumerate(quotas_query, 1):
+        for idx, (q, u) in enumerate(quotas_query, start=(page - 1) * per_page + 1):
             pct = q.to_dict()['usage_percent']
-            dept = 'General'
-            if u.department_id:
-                d = Department.query.get(u.department_id)
-                if d:
-                    dept = d.name
+            dept = dept_map.get(u.department_id, 'General') if u.department_id else 'General'
 
             user_quotas.append({
                 'index': idx,
@@ -588,11 +654,15 @@ def init_ai_routes(bp: Blueprint):
                 'remaining': f"{max(0, q.monthly_token_quota - q.current_month_tokens) // 1000}K",
                 'usage_percent': pct,
                 'reset_date': q.reset_date or datetime.utcnow().strftime('01 %b %Y'),
-                'status': 'Warning' if pct >= 90 else 'Active',
+                'status': 'Blocked' if pct >= 100 else ('Warning' if pct >= 90 else 'Active'),
             })
 
         allocated_users_cnt = AIUserQuota.query.filter_by(institution_id=iid).count()
-        total_active_users = db.session.query(func.count(func.distinct(AIUsageLog.user_id))).filter(AIUsageLog.institution_id == iid).scalar() or 0
+        total_active_users = db.session.query(func.count(func.distinct(AIUsageLog.user_id))).filter(
+            AIUsageLog.institution_id == iid,
+            AIUsageLog.created_at >= month_start,
+        ).scalar() or 0
+        total_pages = max(1, (total_quotas + per_page - 1) // per_page)
 
         return jsonify({
             'kpis': {
@@ -604,6 +674,16 @@ def init_ai_routes(bp: Blueprint):
             'distribution': distribution,
             'trend': trend,
             'user_quotas': user_quotas,
+            'total': total_quotas,
+            'page': page,
+            'per_page': per_page,
+            'total_pages': total_pages,
+            'pagination': {
+                'page': page,
+                'per_page': per_page,
+                'total': total_quotas,
+                'total_pages': total_pages,
+            },
         }), 200
 
     @bp.route('/ai/users/<user_id>/quota', methods=['PATCH'])
@@ -768,15 +848,46 @@ def init_ai_routes(bp: Blueprint):
         total = len(features)
         enabled_count = sum(1 for f in features if f.enabled)
         disabled_count = total - enabled_count
+        distinct_roles = set()
+        for f in features:
+            for r in (f.get_roles() or []):
+                distinct_roles.add(str(r).strip())
+
+        since_30 = datetime.utcnow() - timedelta(days=30)
+        feat_stats_rows = (
+            db.session.query(
+                func.lower(AIUsageLog.feature).label('feat'),
+                func.count(AIUsageLog.id).label('calls'),
+                func.avg(AIUsageLog.latency_ms).label('avg_latency'),
+                func.sum(case((AIUsageLog.success == False, 1), else_=0)).label('errors'),  # noqa: E712
+            )
+            .filter(AIUsageLog.institution_id == iid, AIUsageLog.created_at >= since_30)
+            .group_by(func.lower(AIUsageLog.feature))
+            .all()
+        )
+        feat_stats_map = {
+            r.feat: {
+                'calls_30d': int(r.calls or 0),
+                'avg_latency_ms': int(round(float(r.avg_latency or 0))) if r.avg_latency is not None else 0,
+                'error_rate_pct': round((int(r.errors or 0) / max(int(r.calls or 0), 1)) * 100, 1),
+            }
+            for r in feat_stats_rows
+        }
+        enriched_features = []
+        for f in features:
+            fd = f.to_dict()
+            st = feat_stats_map.get((f.feature_id or '').lower(), {'calls_30d': 0, 'avg_latency_ms': 0, 'error_rate_pct': 0.0})
+            fd['usage_stats'] = st
+            enriched_features.append(fd)
 
         return jsonify({
             'kpis': {
                 'total_features': total,
                 'enabled_features': enabled_count,
                 'disabled_features': disabled_count,
-                'role_configurations': 4,
+                'role_configurations': len(distinct_roles) or 3,
             },
-            'features': [f.to_dict() for f in features],
+            'features': enriched_features,
         }), 200
 
     @bp.route('/ai/features/<feature_id>', methods=['PATCH'])
@@ -821,7 +932,7 @@ def init_ai_routes(bp: Blueprint):
         if policy:
             flags = dict(policy.feature_flags())
             flags[feature_id] = bool(feat.enabled)
-            policy.features_enabled = flags
+            policy.features_enabled = json.dumps(flags)
         db.session.commit()
 
         write_audit(
@@ -877,7 +988,8 @@ def init_ai_routes(bp: Blueprint):
         active_users_cnt = User.query.filter_by(institution_id=iid, is_active=True).count()
         alerts_cnt = SecurityEvent.query.filter(
             SecurityEvent.institution_id == iid,
-            SecurityEvent.severity.in_(['high', 'critical'])
+            SecurityEvent.severity.in_(['high', 'critical']),
+            SecurityEvent.created_at >= (datetime.utcnow() - timedelta(days=30)),
         ).count()
         elevated_cnt = User.query.filter(User.institution_id == iid, User.role.in_(['instructor', 'institution_admin'])).count()
         admin_mfa_enabled = User.query.filter(
@@ -974,14 +1086,37 @@ def init_ai_routes(bp: Blueprint):
 
         query = AIUsageLog.query.filter_by(institution_id=iid)
         if feature and feature != 'all':
-            query = query.filter(func.lower(AIUsageLog.feature) == feature.lower())
+            feat_alias = {
+                'chat assistant': 'chat',
+                'ai chat assistant': 'chat',
+                'code help': 'code_assist',
+                'code assist': 'code_assist',
+                'ai hints': 'hint',
+                'hints': 'hint',
+                'viva question': 'viva_generate',
+                'viva generation': 'viva_generate',
+                'viva evaluation': 'viva_evaluate',
+                'agent mode': 'agent',
+            }
+            norm_feat = feat_alias.get(feature.strip().lower(), feature.strip().lower())
+            query = query.filter(func.lower(AIUsageLog.feature) == norm_feat)
         if status_filter and status_filter != 'all':
             if status_filter.lower() == 'success':
                 query = query.filter_by(success=True)
             elif status_filter.lower() in ['blocked', 'failed']:
                 query = query.filter_by(success=False)
         if user_filter and user_filter != 'all':
-            query = query.filter_by(user_id=user_filter)
+            uf_low = user_filter.strip().lower()
+            role_map = {'students': 'student', 'student': 'student', 'instructors': 'instructor', 'instructor': 'instructor', 'admins': 'institution_admin', 'admin': 'institution_admin'}
+            if uf_low in role_map:
+                target_role = role_map[uf_low]
+                role_uids = [u.id for u in User.query.filter_by(institution_id=iid, role=target_role).with_entities(User.id).all()]
+                if role_uids:
+                    query = query.filter(or_(func.lower(AIUsageLog.role) == target_role, AIUsageLog.user_id.in_(role_uids)))
+                else:
+                    query = query.filter(func.lower(AIUsageLog.role) == target_role)
+            else:
+                query = query.filter_by(user_id=user_filter)
         if event_type_filter and event_type_filter != 'all':
             et_low = event_type_filter.lower()
             if et_low in ('ai request', 'request', 'success'):
@@ -1100,6 +1235,12 @@ def init_ai_routes(bp: Blueprint):
             'page': page,
             'per_page': per_page,
             'total_pages': total_pages,
+            'pagination': {
+                'page': page,
+                'per_page': per_page,
+                'total': total_db_logs,
+                'total_pages': total_pages,
+            },
         }), 200
 
     # ── 8. Export Usage Report ──────────────────────────────────────────────────
