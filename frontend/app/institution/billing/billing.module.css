@@ -466,6 +466,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   font-size: 12.5px;
 }
 
@@ -477,11 +478,15 @@
 .meterFraction {
   font-weight: 700;
   color: #1e1b4b;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .meterLimit {
   font-weight: 500;
   color: #94a3b8;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .meterProgressBarBg {
@@ -1374,4 +1379,25 @@
 @media (max-width: 768px) {
   .tabItem, .cycleToggleBtn, .selectPlanBtn, .downloadInvoiceBtn, .managePlanBtn, .addCardBtn, .contactSalesBtn, .saveModalBtn, .currentPlanBtn, .editBtn, .cancelBtn { min-height: 44px; }
   .modalCloseBtn { width: 44px; height: 44px; }
+}
+
+
+/* Responsive safety for Current Plan hero & tabs on narrow viewports */
+@media (max-width: 640px) {
+  .planCardTop {
+    flex-direction: column;
+    align-items: flex-start !important;
+    gap: 12px;
+  }
+  .planPriceBlock,
+  .planPriceSection {
+    text-align: left !important;
+    align-items: flex-start !important;
+  }
+  .tabsBar,
+  .tabsContainer,
+  .tabRow {
+    flex-wrap: wrap !important;
+    overflow-x: visible !important;
+  }
 }

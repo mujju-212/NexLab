@@ -4,6 +4,7 @@ import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import InstitutionShell from '@/components/layout/InstitutionShell';
 import { toast } from '@/components/ui/toast';
+import { SkeletonKpiRow, SkeletonTable, SkeletonBlock, ErrorRetryBanner } from '@/components/ui/Skeleton';
 import {
   institutionService,
   type AuditLog,
@@ -128,7 +129,12 @@ export default function AuditLogPage() {
     to: isCustomRange ? customTo : undefined,
   };
 
-  const { data: stats, isPending: loadingStats } = useQuery({
+  const {
+    data: stats,
+    isPending: loadingStats,
+    error: statsError,
+    refetch: refetchStats,
+  } = useQuery({
     queryKey: ['institution', 'audit-log', 'stats', rangeParams],
     queryFn: () => institutionService.getAuditLogStats(rangeParams),
   });
@@ -144,7 +150,12 @@ export default function AuditLogPage() {
     ...rangeParams,
   };
 
-  const { data: logsPage, isPending: loadingLogs } = useQuery({
+  const {
+    data: logsPage,
+    isPending: loadingLogs,
+    error: logsError,
+    refetch: refetchLogs,
+  } = useQuery({
     queryKey: ['institution', 'audit-log', 'logs', logParams],
     queryFn: () => institutionService.getAuditLog(logParams),
     placeholderData: keepPreviousData,
@@ -167,6 +178,15 @@ export default function AuditLogPage() {
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [timeframe, setTimeframe] = useState<'Daily' | 'Weekly'>('Daily');
+
+  useEffect(() => {
+    if (!selectedEvent) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedEvent(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedEvent]);
 
   // Handle Apply Filters button
   const handleApplyFilters = () => {
@@ -213,10 +233,20 @@ export default function AuditLogPage() {
 
   // Compute Spline Path for Activity Overview Area Chart
   const splineChartData = useMemo(() => {
-    const rawData = stats?.activity_overview || [];
-    if (!rawData || rawData.length === 0) {
-      return { path: '', areaPath: '', points: [], maxY: 40 };
+    const baseData = stats?.activity_overview || [];
+    if (!baseData || baseData.length === 0) {
+      return { path: '', areaPath: '', points: [], maxY: 4 };
     }
+    const rawData = timeframe === 'Weekly'
+      ? baseData.reduce<Array<{ date: string; day: string | number; count: number }>>((acc, item, idx) => {
+          const bucketIdx = Math.floor(idx / 7);
+          if (!acc[bucketIdx]) {
+            acc[bucketIdx] = { date: item.date, day: `Wk ${bucketIdx + 1}`, count: 0 };
+          }
+          acc[bucketIdx].count += item.count;
+          return acc;
+        }, [])
+      : baseData;
 
     const width = 620;
     const height = 150;
@@ -262,7 +292,7 @@ export default function AuditLogPage() {
     const areaPath = `${path} L ${points[points.length - 1].x} ${areaBottom} L ${points[0].x} ${areaBottom} Z`;
 
     return { path, areaPath, points, maxY: maxVal };
-  }, [stats?.activity_overview]);
+  }, [stats?.activity_overview, timeframe]);
 
   // Compute Donut Segments for Events by Module Chart
   const donutSegments = useMemo(() => {
@@ -321,11 +351,12 @@ export default function AuditLogPage() {
             </div>
           </div>
 
-          <div className={styles.headerRight}>
+          <div className={styles.headerRight} style={{ position: 'relative' }}>
             <button
               className={styles.dateRangeBtn}
               onClick={() => setShowDatePicker(!showDatePicker)}
               type="button"
+              aria-expanded={showDatePicker}
             >
               <Calendar size={15} color="#64748b" />
               <span>
@@ -339,6 +370,61 @@ export default function AuditLogPage() {
               </span>
               <ChevronDown size={14} color="#64748b" />
             </button>
+            {showDatePicker && (
+              <div
+                style={{
+                  position: 'absolute', top: 'calc(100% + 8px)', right: 0, zIndex: 40,
+                  width: 260, background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12,
+                  boxShadow: '0 12px 30px rgba(15,23,42,0.12)', padding: 12, display: 'flex', flexDirection: 'column', gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {(['7', '30', '90'] as const).map(d => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => { setDateRangePreset(d); setPage(1); setShowDatePicker(false); }}
+                      style={{
+                        flex: 1, padding: '6px 8px', borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                        border: `1px solid ${dateRangePreset === d ? '#7c3aed' : '#e2e8f0'}`,
+                        background: dateRangePreset === d ? '#f5f3ff' : '#fff',
+                        color: dateRangePreset === d ? '#6d28d9' : '#475569',
+                      }}
+                    >
+                      {d}d
+                    </button>
+                  ))}
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                  <input
+                    type="date"
+                    value={customFrom}
+                    onChange={e => setCustomFrom(e.target.value)}
+                    aria-label="Start date"
+                    style={{ width: '100%', boxSizing: 'border-box', fontSize: 11.5, padding: '5px 6px', borderRadius: 7, border: '1px solid #e2e8f0' }}
+                  />
+                  <input
+                    type="date"
+                    value={customTo}
+                    onChange={e => setCustomTo(e.target.value)}
+                    aria-label="End date"
+                    style={{ width: '100%', boxSizing: 'border-box', fontSize: 11.5, padding: '5px 6px', borderRadius: 7, border: '1px solid #e2e8f0' }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={!customFrom || !customTo}
+                  onClick={() => { setDateRangePreset('custom'); setPage(1); setShowDatePicker(false); }}
+                  style={{
+                    padding: '7px 10px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#fff',
+                    fontSize: 12, fontWeight: 700, cursor: (!customFrom || !customTo) ? 'not-allowed' : 'pointer',
+                    opacity: (!customFrom || !customTo) ? 0.5 : 1,
+                  }}
+                >
+                  Apply custom range
+                </button>
+              </div>
+            )}
 
             <button
               className={styles.exportBtn}
@@ -353,6 +439,19 @@ export default function AuditLogPage() {
         </div>
 
         {/* ── Top 4 KPI Cards ───────────────────────────────────────────────────── */}
+        {statsError && (
+          <div style={{ marginBottom: 14 }}>
+            <ErrorRetryBanner
+              message="Could not load audit log metrics. Please try again."
+              onRetry={() => void refetchStats()}
+            />
+          </div>
+        )}
+        {loadingStats ? (
+          <div style={{ marginBottom: 18 }}>
+            <SkeletonKpiRow count={4} />
+          </div>
+        ) : (
         <div className={styles.kpiGrid}>
           {/* Card 1: Total Events */}
           <div className={styles.kpiCard}>
@@ -361,12 +460,12 @@ export default function AuditLogPage() {
             </div>
             <div className={styles.kpiContent}>
               <div className={styles.kpiValue}>
-                {loadingStats ? '—' : stats?.kpis?.total_events ?? 0}
+                {stats?.kpis?.total_events ?? 0}
               </div>
               <div className={styles.kpiLabel}>Total Events</div>
               <div className={`${styles.kpiNote} ${stats?.kpis?.total_events_change?.startsWith('+') ? styles.kpiNoteGreen : styles.kpiNoteGray}`}>
                 {stats?.kpis?.total_events_change?.startsWith('+') && <span>↑</span>}
-                <span>{loadingStats ? 'Loading…' : (stats?.kpis?.total_events_change || 'Current period')}</span>
+                <span>{stats?.kpis?.total_events_change || 'Current period'}</span>
               </div>
             </div>
           </div>
@@ -378,7 +477,7 @@ export default function AuditLogPage() {
             </div>
             <div className={styles.kpiContent}>
               <div className={styles.kpiValue}>
-                {loadingStats ? '—' : stats?.kpis?.active_users ?? 0}
+                {stats?.kpis?.active_users ?? 0}
               </div>
               <div className={styles.kpiLabel}>Active Users</div>
               <div className={`${styles.kpiNote} ${styles.kpiNoteGray}`}>
@@ -394,7 +493,7 @@ export default function AuditLogPage() {
             </div>
             <div className={styles.kpiContent}>
               <div className={styles.kpiValue}>
-                {loadingStats ? '—' : stats?.kpis?.modules_affected ?? 0}
+                {stats?.kpis?.modules_affected ?? 0}
               </div>
               <div className={styles.kpiLabel}>Modules</div>
               <div className={`${styles.kpiNote} ${styles.kpiNoteGray}`}>
@@ -405,21 +504,28 @@ export default function AuditLogPage() {
 
           {/* Card 4: Critical Events */}
           <div className={styles.kpiCard}>
-            <div className={`${styles.kpiIcon} ${styles.kpiIconRed}`}>
-              <AlertTriangle size={22} />
-            </div>
+            {(stats?.kpis?.critical_events ?? 0) > 0 ? (
+              <div className={`${styles.kpiIcon} ${styles.kpiIconRed}`}>
+                <AlertTriangle size={22} />
+              </div>
+            ) : (
+              <div className={styles.kpiIcon} style={{ background: '#ecfdf5', color: '#059669' }}>
+                <ShieldCheck size={22} />
+              </div>
+            )}
             <div className={styles.kpiContent}>
               <div className={styles.kpiValue}>
-                {loadingStats ? '—' : stats?.kpis?.critical_events ?? 0}
+                {stats?.kpis?.critical_events ?? 0}
               </div>
               <div className={styles.kpiLabel}>Critical Events</div>
               <div className={`${styles.kpiNote} ${(stats?.kpis?.critical_events ?? 0) > 0 ? styles.kpiNoteRed : styles.kpiNoteGreen}`}>
                 {(stats?.kpis?.critical_events ?? 0) > 0 && <span>↑</span>}
-                <span>{loadingStats ? 'Loading…' : ((stats?.kpis?.critical_events ?? 0) > 0 ? (stats?.kpis?.critical_events_badge || 'Requires attention') : 'All clear')}</span>
+                <span>{(stats?.kpis?.critical_events ?? 0) > 0 ? (stats?.kpis?.critical_events_badge || 'Requires attention') : 'All clear'}</span>
               </div>
             </div>
           </div>
         </div>
+        )}
 
         {/* ── Analytics Section (Activity Overview & Module Donut) ─────────────── */}
         <div className={styles.analyticsGrid}>
@@ -619,21 +725,6 @@ export default function AuditLogPage() {
               </select>
             </div>
 
-            {/* Date Range Select */}
-            <div className={styles.filterItem}>
-              <Calendar size={15} className={styles.filterIcon} />
-              <select
-                className={styles.filterSelect}
-                value={dateRangePreset}
-                onChange={e => { setDateRangePreset(e.target.value); setPage(1); }}
-              >
-                <option value="30">Last 30 Days</option>
-                <option value="7">Last 7 Days</option>
-                <option value="90">Last 90 Days</option>
-                <option value="custom">Custom Range...</option>
-              </select>
-            </div>
-
             {/* Severity Select */}
             <div className={styles.filterItem}>
               <ShieldCheck size={15} className={styles.filterIcon} />
@@ -724,10 +815,19 @@ export default function AuditLogPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {loadingLogs ? (
+                  {logsError ? (
                     <tr>
-                      <td colSpan={9} style={{ textAlign: 'center', padding: '40px 20px', color: '#94a3b8' }}>
-                        Loading audit logs...
+                      <td colSpan={9} style={{ padding: '16px' }}>
+                        <ErrorRetryBanner
+                          message="Could not load audit log entries. Please try again."
+                          onRetry={() => void refetchLogs()}
+                        />
+                      </td>
+                    </tr>
+                  ) : loadingLogs ? (
+                    <tr>
+                      <td colSpan={9} style={{ padding: 0 }}>
+                        <SkeletonTable rows={6} cols={7} />
                       </td>
                     </tr>
                   ) : logs.length === 0 ? (
@@ -974,12 +1074,12 @@ export default function AuditLogPage() {
                     <div className={styles.insightDetails}>
                       <span className={styles.insightLabel}>Most Active User</span>
                       <span className={styles.insightSub}>
-                        {stats?.quick_insights?.most_active_user?.name || 'Institution Admin'}
+                        {stats?.quick_insights?.most_active_user?.name || 'No activity yet'}
                       </span>
                     </div>
                   </div>
                   <span className={styles.insightValue}>
-                    {stats?.quick_insights?.most_active_user?.count ?? 48} actions
+                    {stats?.quick_insights?.most_active_user?.count ?? 0} actions
                   </span>
                 </div>
 
@@ -992,12 +1092,12 @@ export default function AuditLogPage() {
                     <div className={styles.insightDetails}>
                       <span className={styles.insightLabel}>Most Common Action</span>
                       <span className={styles.insightSub}>
-                        {stats?.quick_insights?.most_common_action?.action || 'Login'}
+                        {stats?.quick_insights?.most_common_action?.action || 'No actions yet'}
                       </span>
                     </div>
                   </div>
                   <span className={styles.insightValue}>
-                    {stats?.quick_insights?.most_common_action?.count ?? 62} times
+                    {stats?.quick_insights?.most_common_action?.count ?? 0} times
                   </span>
                 </div>
 
@@ -1010,7 +1110,7 @@ export default function AuditLogPage() {
                     <div className={styles.insightDetails}>
                       <span className={styles.insightLabel}>Peak Activity Time</span>
                       <span className={styles.insightSub}>
-                        {stats?.quick_insights?.peak_activity_time?.range || '10:00 AM – 12:00 PM'}
+                        {stats?.quick_insights?.peak_activity_time?.range || 'No activity in range'}
                       </span>
                     </div>
                   </div>
@@ -1025,12 +1125,12 @@ export default function AuditLogPage() {
                     <div className={styles.insightDetails}>
                       <span className={styles.insightLabel}>Top Module</span>
                       <span className={styles.insightSub}>
-                        {stats?.quick_insights?.top_module?.module || 'Sessions'}
+                        {stats?.quick_insights?.top_module?.module || 'None'}
                       </span>
                     </div>
                   </div>
                   <span className={styles.insightValue}>
-                    {stats?.quick_insights?.top_module?.count ?? 52} events
+                    {stats?.quick_insights?.top_module?.count ?? 0} events
                   </span>
                 </div>
               </div>
@@ -1046,6 +1146,7 @@ export default function AuditLogPage() {
                 <h3 className={styles.modalTitle}>Audit Event Details</h3>
                 <button
                   type="button"
+                  aria-label="Close modal"
                   className={styles.closeBtn}
                   onClick={() => setSelectedEvent(null)}
                 >

@@ -35,7 +35,7 @@
   height: 52px;
   border-radius: 14px;
   background: linear-gradient(135deg, #ede9fe 0%, #ddd6fe 100%);
-  color: #7c3aed;
+  color: #4f46e5;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -89,7 +89,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  background: linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%);
+  background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
   color: #ffffff;
   border: none;
   border-radius: 10px;
@@ -151,7 +151,7 @@
 
 .navPillActive {
   background: #ffffff !important;
-  color: #7c3aed !important;
+  color: #4f46e5 !important;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
@@ -335,7 +335,7 @@
 .cardAction {
   font-size: 12.5px;
   font-weight: 600;
-  color: #7c3aed;
+  color: #4f46e5;
   background: none;
   border: none;
   cursor: pointer;
@@ -543,7 +543,7 @@
 }
 
 input:checked + .slider {
-  background: #7c3aed;
+  background: #4f46e5;
 }
 
 input:checked + .slider:before {
@@ -591,7 +591,7 @@ input:disabled + .slider {
 
 .filterPillActive {
   background: #ede9fe !important;
-  color: #7c3aed !important;
+  color: #4f46e5 !important;
   border-color: #ddd6fe !important;
 }
 
@@ -677,7 +677,7 @@ input:disabled + .slider {
   height: 34px;
   border-radius: 10px;
   background: linear-gradient(135deg, #ede9fe 0%, #ddd6fe 100%);
-  color: #7c3aed;
+  color: #4f46e5;
   font-weight: 700;
   font-size: 12px;
   display: flex;
@@ -714,7 +714,7 @@ input:disabled + .slider {
 
 .roleInstructor {
   background: #f5f3ff;
-  color: #7c3aed;
+  color: #4f46e5;
 }
 
 .roleTA {
@@ -783,7 +783,7 @@ input:disabled + .slider {
 }
 
 .progressFillPurple {
-  background: #7c3aed;
+  background: #4f46e5;
 }
 
 .progressFillBlue {
@@ -803,11 +803,11 @@ input:disabled + .slider {
 }
 
 .progressFillPink {
-  background: #ec4899;
+  background: #64748b;
 }
 
 .progressFillCyan {
-  background: #06b6d4;
+  background: #0284c7;
 }
 
 /* Actions cell */
@@ -824,9 +824,9 @@ input:disabled + .slider {
 }
 
 .actionBtn:hover {
-  background: #7c3aed;
+  background: #4f46e5;
   color: #ffffff;
-  border-color: #7c3aed;
+  border-color: #4f46e5;
 }
 
 .iconBtn {
@@ -888,7 +888,7 @@ input:disabled + .slider {
   align-items: center;
   justify-content: center;
   background: #ede9fe;
-  color: #7c3aed;
+  color: #4f46e5;
 }
 
 .quickActionTitle {
@@ -996,7 +996,7 @@ input:disabled + .slider {
 
 .featureItemSelected {
   background: #f5f3ff !important;
-  border-left: 3px solid #7c3aed;
+  border-left: 3px solid #4f46e5;
 }
 
 .featureLeft {
@@ -1226,7 +1226,7 @@ input:disabled + .slider {
 .btnPrimary {
   padding: 9px 18px;
   border-radius: 10px;
-  background: #7c3aed;
+  background: #4f46e5;
   border: none;
   font-size: 13px;
   font-weight: 600;
@@ -1246,7 +1246,7 @@ input:disabled + .slider {
 }
 
 .inputField:focus {
-  border-color: #7c3aed;
+  border-color: #4f46e5;
   box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.15);
 }
 
@@ -1289,9 +1289,9 @@ input:disabled + .slider {
 }
 
 .pageBtnActive {
-  background: #7c3aed !important;
+  background: #4f46e5 !important;
   color: #ffffff !important;
-  border-color: #7c3aed !important;
+  border-color: #4f46e5 !important;
 }
 
 .pageBtnDisabled {
@@ -1314,7 +1314,7 @@ input:disabled + .slider {
   width: 32px;
   height: 32px;
   border: 3px solid #ede9fe;
-  border-top-color: #7c3aed;
+  border-top-color: #4f46e5;
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -1387,7 +1387,7 @@ input:disabled + .slider {
   border: none;
   font-size: 11px;
   font-weight: 600;
-  color: #7c3aed;
+  color: #4f46e5;
   cursor: pointer;
   padding: 2px 6px;
   border-radius: 4px;
@@ -1423,7 +1423,7 @@ input:disabled + .slider {
 
 .eventTypeAi {
   background: #f5f3ff;
-  color: #7c3aed;
+  color: #4f46e5;
 }
 
 .eventTypeQuota {
@@ -1453,7 +1453,7 @@ input:disabled + .slider {
 
 .tableRowSelected {
   background: #f5f3ff !important;
-  border-left: 3px solid #7c3aed;
+  border-left: 3px solid #4f46e5;
 }
 
 
@@ -1484,4 +1484,13 @@ input:disabled + .slider {
   .btnPrimary, .btnSecondary, .actionBtn, .cardAction, .exportBtn, .chartSelect, .filterPill, .navPill, .pageBtn, .copyBtn { min-height: 44px; }
   .iconBtn { width: 44px; height: 44px; }
   .quickActionItem { min-height: 56px; }
+}
+
+/* Added status badge variants & modal scroll safety */
+.statusSuccess { background: #dcfce7; color: #15803d; }
+.statusBlocked { background: #fef3c7; color: #b45309; }
+.statusFailed  { background: #fee2e2; color: #b91c1c; }
+.modalContent  { max-height: 90vh; overflow-y: auto; }
+@media (max-width: 640px) {
+  .donutWrapper { flex-wrap: wrap; justify-content: center; }
 }

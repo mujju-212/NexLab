@@ -1,49 +1,92 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ShieldCheck, AlertTriangle, Users, CheckCircle2, Lock,
-  Download, TrendingUp, ChevronRight
+  Download, TrendingUp, ChevronRight, RefreshCw, X, Save,
 } from 'lucide-react';
+import {
+  ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
+} from 'recharts';
 import InstitutionShell from '@/components/layout/InstitutionShell';
 import styles from '../ai-usage/ai-usage.module.css';
-import {
-  institutionService,
-  type AISecurityOverviewResponse
-} from '@/services/institution.service';
+import { institutionService } from '@/services/institution.service';
+import { SkeletonBlock, SkeletonKpiRow, SkeletonTable, ErrorRetryBanner } from '@/components/ui/Skeleton';
+import { TablePagination, usePagination } from '@/components/ui/TablePagination';
+
+const RETENTION_OPTIONS = ['30 Days', '90 Days', '180 Days', '1 Year', '2 Years', '3 Years', '5 Years', '7 Years'];
 
 export default function SecurityCompliancePage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [toast, setToast] = useState<string | null>(null);
+  const [retentionModalOpen, setRetentionModalOpen] = useState(false);
+  const [retentionDraft, setRetentionDraft] = useState<Record<string, string>>({});
+  const [savingRetention, setSavingRetention] = useState(false);
 
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 3000);
+    setTimeout(() => setToast(null), 3200);
   };
 
-  // Cached overview — shared with the AI Usage page (same query key).
-  const { data: securityData } = useQuery({
+  const {
+    data: securityData,
+    isLoading,
+    isError,
+    isFetching,
+    refetch,
+  } = useQuery({
     queryKey: ['institution', 'ai-security'],
     queryFn: () => institutionService.getAISecurity(),
     staleTime: 30 * 1000,
   });
 
+  const recentEvents = securityData?.recent_events ?? [];
+  const eventsPagination = usePagination(recentEvents, 10);
+
   const handleExportLogs = async () => {
     try {
-      showToast('Downloading compliance & security audit logs...');
-      await institutionService.downloadAIExport();
-      showToast('Security audit report downloaded!');
-    } catch (err) {
-      showToast('Failed to download security report');
+      showToast('Exporting institution security & audit logs...');
+      await institutionService.exportAuditLog();
+      showToast('Audit log CSV downloaded!');
+    } catch {
+      showToast('Failed to export audit logs');
+    }
+  };
+
+  const openRetentionModal = () => {
+    const current = securityData?.data_retention || {};
+    const draft: Record<string, string> = {};
+    Object.entries(current).forEach(([k, v]) => {
+      if (k !== 'enabled') draft[k] = String(v);
+    });
+    if (Object.keys(draft).length === 0) {
+      draft.code_submissions = '1 Year';
+      draft.ai_prompt_logs = '90 Days';
+      draft.audit_logs = '2 Years';
+    }
+    setRetentionDraft(draft);
+    setRetentionModalOpen(true);
+  };
+
+  const handleSaveRetention = async () => {
+    setSavingRetention(true);
+    try {
+      await institutionService.updateSecurityRetention(retentionDraft);
+      await queryClient.invalidateQueries({ queryKey: ['institution', 'ai-security'] });
+      setRetentionModalOpen(false);
+      showToast('Data retention policy updated!');
+    } catch {
+      showToast('Could not update data retention settings');
+    } finally {
+      setSavingRetention(false);
     }
   };
 
   return (
-    <InstitutionShell
-      activePage="Security & Compliance"
-    >
+    <InstitutionShell activePage="Security & Compliance">
       {toast && (
         <div className={styles.toast}>
           <ShieldCheck size={16} /> {toast}
@@ -64,15 +107,46 @@ export default function SecurityCompliancePage() {
           </div>
 
           <div className={styles.headerActions}>
+            <button
+              className={styles.timeframeSelector}
+              onClick={() => refetch()}
+              disabled={isFetching}
+            >
+              <RefreshCw size={14} className={isFetching ? 'animate-spin' : ''} />
+              <span>Refresh</span>
+            </button>
             <button className={styles.timeframeSelector} onClick={handleExportLogs}>
               <Download size={14} />
-              <span>Download Compliance Report</span>
+              <span>Export Audit CSV</span>
             </button>
           </div>
         </div>
 
-        {/* Single-section page: the former Access/Privacy/Compliance/Logs/Settings
-            pills had no content behind them — removed instead of showing empty tabs. */}
+        {/* ══ ERROR STATE ══ */}
+        {isError && (
+          <div style={{ marginBottom: 18 }}>
+            <ErrorRetryBanner
+              message="Failed to load Security & Compliance overview."
+              onRetry={() => refetch()}
+            />
+          </div>
+        )}
+
+        {/* ══ LOADING SKELETON ══ */}
+        {isLoading && !securityData && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+            <SkeletonKpiRow count={4} />
+            <div className={styles.dashboardMainRow}>
+              {[0, 1, 2].map(i => (
+                <div key={i} className={styles.card} style={{ minHeight: 220, display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  <SkeletonBlock width="45%" height="15px" />
+                  <SkeletonBlock width="100%" height="140px" borderRadius="12px" />
+                </div>
+              ))}
+            </div>
+            <SkeletonTable rows={6} cols={7} />
+          </div>
+        )}
 
         {/* ══ 4 SECURITY KPIS ══ */}
         {securityData && (
@@ -104,10 +178,16 @@ export default function SecurityCompliancePage() {
 
               <div className={styles.kpiCard}>
                 <div className={styles.kpiHeader}>
-                  <span className={styles.kpiLabel}>Security Alerts</span>
-                  <div className={styles.kpiIconBadge} style={{ background: '#fee2e2', color: '#dc2626' }}>
-                    <AlertTriangle size={18} />
-                  </div>
+                  <span className={styles.kpiLabel}>Security Alerts (30d)</span>
+                  {Number(securityData.kpis.security_alerts.value) > 0 ? (
+                    <div className={styles.kpiIconBadge} style={{ background: '#fee2e2', color: '#dc2626' }}>
+                      <AlertTriangle size={18} />
+                    </div>
+                  ) : (
+                    <div className={styles.kpiIconBadge} style={{ background: '#ecfdf5', color: '#059669' }}>
+                      <ShieldCheck size={18} />
+                    </div>
+                  )}
                 </div>
                 <div className={styles.kpiValue}>{securityData.kpis.security_alerts.value}</div>
                 <div className={Number(securityData.kpis.security_alerts.value) > 0 ? `${styles.kpiBadge} ${styles.kpiBadgeDanger}` : styles.kpiBadgeSubtitle}>
@@ -129,7 +209,6 @@ export default function SecurityCompliancePage() {
 
             {/* ══ ROW 2: SECURITY EVENTS TREND, LOGIN LOCATIONS, QUICK ACTIONS ══ */}
             <div className={styles.dashboardMainRow}>
-              {/* Security Events Trend */}
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
@@ -154,7 +233,6 @@ export default function SecurityCompliancePage() {
                 </div>
               </div>
 
-              {/* Login Locations */}
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
@@ -188,44 +266,43 @@ export default function SecurityCompliancePage() {
                 </div>
               </div>
 
-              {/* Quick Actions */}
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <h3 className={styles.cardTitle}>Quick Actions</h3>
                 </div>
 
                 <div className={styles.quickActionsList}>
-                  <div className={styles.quickActionItem} onClick={() => router.push('/institution/profile')}>
-                    <div className={styles.quickActionLeft}>
-                      <div className={styles.quickActionIcon}><Lock size={16} /></div>
-                      <div>
-                        <div className={styles.quickActionTitle}>Two-Factor Authentication</div>
+                  <div className={styles.quickActionItem} style={{ gap: 12 }} onClick={() => router.push('/institution/profile')}>
+                    <div className={styles.quickActionLeft} style={{ minWidth: 0, flex: 1 }}>
+                      <div className={styles.quickActionIcon} style={{ flexShrink: 0 }}><Lock size={16} /></div>
+                      <div style={{ minWidth: 0 }}>
+                        <div className={styles.quickActionTitle} style={{ lineHeight: 1.35, paddingRight: 4 }}>Two-Factor Authentication</div>
                         <div className={styles.quickActionSubtitle}>Manage MFA on your admin account</div>
                       </div>
                     </div>
-                    <ChevronRight size={14} color="#94a3b8" />
+                    <ChevronRight size={14} color="#94a3b8" style={{ flexShrink: 0 }} />
                   </div>
 
-                  <div className={styles.quickActionItem} onClick={() => router.push('/institution/users')}>
-                    <div className={styles.quickActionLeft}>
-                      <div className={styles.quickActionIcon}><Users size={16} /></div>
-                      <div>
-                        <div className={styles.quickActionTitle}>Manage User Access</div>
+                  <div className={styles.quickActionItem} style={{ gap: 12 }} onClick={() => router.push('/institution/users')}>
+                    <div className={styles.quickActionLeft} style={{ minWidth: 0, flex: 1 }}>
+                      <div className={styles.quickActionIcon} style={{ flexShrink: 0 }}><Users size={16} /></div>
+                      <div style={{ minWidth: 0 }}>
+                        <div className={styles.quickActionTitle} style={{ lineHeight: 1.35, paddingRight: 4 }}>Manage User Access</div>
                         <div className={styles.quickActionSubtitle}>Elevate or restrict privileges</div>
                       </div>
                     </div>
-                    <ChevronRight size={14} color="#94a3b8" />
+                    <ChevronRight size={14} color="#94a3b8" style={{ flexShrink: 0 }} />
                   </div>
 
-                  <div className={styles.quickActionItem} onClick={handleExportLogs}>
-                    <div className={styles.quickActionLeft}>
-                      <div className={styles.quickActionIcon}><Download size={16} /></div>
-                      <div>
-                        <div className={styles.quickActionTitle}>Export Audit Logs</div>
-                        <div className={styles.quickActionSubtitle}>Download security events</div>
+                  <div className={styles.quickActionItem} style={{ gap: 12 }} onClick={handleExportLogs}>
+                    <div className={styles.quickActionLeft} style={{ minWidth: 0, flex: 1 }}>
+                      <div className={styles.quickActionIcon} style={{ flexShrink: 0 }}><Download size={16} /></div>
+                      <div style={{ minWidth: 0 }}>
+                        <div className={styles.quickActionTitle} style={{ lineHeight: 1.35, paddingRight: 4 }}>Export Audit Logs</div>
+                        <div className={styles.quickActionSubtitle}>Download institution security CSV</div>
                       </div>
                     </div>
-                    <ChevronRight size={14} color="#94a3b8" />
+                    <ChevronRight size={14} color="#94a3b8" style={{ flexShrink: 0 }} />
                   </div>
                 </div>
               </div>
@@ -233,7 +310,6 @@ export default function SecurityCompliancePage() {
 
             {/* ══ ROW 3: RECENT SECURITY EVENTS & COMPLIANCE FRAMEWORKS ══ */}
             <div className={styles.twoColGrid}>
-              {/* Recent Security Events Table */}
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
@@ -259,24 +335,26 @@ export default function SecurityCompliancePage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {securityData.recent_events.length === 0 ? (
+                      {eventsPagination.totalItems === 0 ? (
                         <tr>
                           <td colSpan={7} style={{ textAlign: 'center', padding: '32px 16px', color: '#64748b' }}>
                             No security incidents or policy violations recorded in this period.
                           </td>
                         </tr>
-                      ) : securityData.recent_events.map((ev, i) => (
+                      ) : eventsPagination.pageItems.map((ev, i) => (
                         <tr key={ev.id}>
-                          <td>{i + 1}</td>
+                          <td>{(eventsPagination.page - 1) * eventsPagination.pageSize + i + 1}</td>
                           <td style={{ fontWeight: 600 }}>{ev.title}</td>
                           <td>{ev.user_name}</td>
                           <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{ev.ip_address}</td>
                           <td>{ev.location}</td>
                           <td>
                             <span className={`${styles.statusBadge} ${
-                              ev.severity === 'critical' ? styles.statusDanger :
-                              ev.severity === 'high' ? styles.statusDanger :
-                              ev.severity === 'medium' ? styles.statusWarning : styles.statusActive
+                              ev.severity === 'critical' || ev.severity === 'high'
+                                ? styles.statusDanger
+                                : ev.severity === 'medium'
+                                  ? styles.statusWarning
+                                  : styles.statusActive
                             }`}>
                               {ev.severity}
                             </span>
@@ -287,51 +365,67 @@ export default function SecurityCompliancePage() {
                     </tbody>
                   </table>
                 </div>
+                <TablePagination
+                  page={eventsPagination.page}
+                  totalItems={eventsPagination.totalItems}
+                  pageSize={eventsPagination.pageSize}
+                  onPageChange={eventsPagination.setPage}
+                  onPageSizeChange={eventsPagination.setPageSize}
+                  itemLabel="events"
+                />
               </div>
 
-              {/* Compliance Frameworks & Data Retention */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                 <div className={styles.card}>
                   <div className={styles.cardHeader}>
                     <h3 className={styles.cardTitle}>Compliance Frameworks</h3>
                     <button className={styles.cardAction} onClick={() => router.push('/institution/ai-usage?tab=safety')}>
-                      Manage
+                      AI Governance
                     </button>
                   </div>
 
                   <div className={styles.frameworkList}>
-                    {securityData.compliance_frameworks.map((cf, i) => (
-                      <div key={i} className={styles.frameworkItem}>
-                        <div className={styles.frameworkLeft}>
-                          <CheckCircle2 size={18} color="#16a34a" />
-                          <div>
-                            <div className={styles.frameworkName}>{cf.name}</div>
-                            <div className={styles.frameworkDesc}>{cf.title}</div>
+                    {securityData.compliance_frameworks.map((cf, i) => {
+                      const isCompliant = /compliant|active|verified/i.test(cf.status || '');
+                      return (
+                        <div key={i} className={styles.frameworkItem}>
+                          <div className={styles.frameworkLeft}>
+                            {isCompliant ? (
+                              <CheckCircle2 size={18} color="#16a34a" />
+                            ) : (
+                              <AlertTriangle size={18} color="#d97706" />
+                            )}
+                            <div>
+                              <div className={styles.frameworkName}>{cf.name}</div>
+                              <div className={styles.frameworkDesc}>{cf.title}</div>
+                            </div>
                           </div>
+                          <span className={`${styles.statusBadge} ${isCompliant ? styles.statusActive : styles.statusWarning}`}>
+                            {cf.status}
+                          </span>
                         </div>
-                        <span className={`${styles.statusBadge} ${styles.statusActive}`}>
-                          {cf.status}
-                        </span>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
                 <div className={styles.card}>
                   <div className={styles.cardHeader}>
                     <h3 className={styles.cardTitle}>Data Retention</h3>
-                    <button className={styles.cardAction} onClick={() => router.push('/institution/ai-usage?tab=safety')}>
+                    <button className={styles.cardAction} onClick={openRetentionModal}>
                       Configure
                     </button>
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {Object.entries(securityData.data_retention).map(([k, v]) => (
-                      <div key={k} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                        <span style={{ color: '#475569', textTransform: 'capitalize' }}>{k.replace(/_/g, ' ')}</span>
-                        <span style={{ fontWeight: 700, color: '#1e1b4b' }}>{v}</span>
-                      </div>
-                    ))}
+                    {Object.entries(securityData.data_retention)
+                      .filter(([k]) => k !== 'enabled')
+                      .map(([k, v]) => (
+                        <div key={k} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                          <span style={{ color: '#475569', textTransform: 'capitalize' }}>{k.replace(/_/g, ' ')}</span>
+                          <span style={{ fontWeight: 700, color: '#1e1b4b' }}>{String(v)}</span>
+                        </div>
+                      ))}
                   </div>
                 </div>
               </div>
@@ -339,62 +433,134 @@ export default function SecurityCompliancePage() {
           </>
         )}
       </div>
+
+      {/* ══ DATA RETENTION MODAL ══ */}
+      {retentionModalOpen && (
+        <div
+          className={styles.modalOverlay}
+          onClick={() => setRetentionModalOpen(false)}
+        >
+          <div
+            className={styles.modalContent}
+            style={{ maxWidth: 460 }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div className={styles.modalHeader}>
+              <h3>Configure Data Retention</h3>
+              <button className={styles.modalCloseBtn} onClick={() => setRetentionModalOpen(false)} aria-label="Close">
+                <X size={16} />
+              </button>
+            </div>
+            <div className={styles.modalBody} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>
+                Set how long your institution retains operational, AI interaction, and security audit records.
+              </p>
+              {Object.entries(retentionDraft).map(([key, val]) => (
+                <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, fontWeight: 600, color: '#1e1b4b' }}>
+                  <span style={{ textTransform: 'capitalize' }}>{key.replace(/_/g, ' ')}</span>
+                  <select
+                    value={val}
+                    onChange={e => setRetentionDraft(prev => ({ ...prev, [key]: e.target.value }))}
+                    style={{ padding: '9px 12px', borderRadius: 10, border: '1px solid #d8d2ea', fontSize: 13, background: '#fff' }}
+                  >
+                    {!RETENTION_OPTIONS.includes(val) && <option value={val}>{val}</option>}
+                    {RETENTION_OPTIONS.map(opt => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
+            <div className={styles.modalFooter}>
+              <button className={styles.btnSecondary} onClick={() => setRetentionModalOpen(false)}>
+                Cancel
+              </button>
+              <button className={styles.btnPrimary} disabled={savingRetention} onClick={handleSaveRetention}>
+                <Save size={14} /> {savingRetention ? 'Saving...' : 'Save Policy'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </InstitutionShell>
   );
 }
 
-// ── SVG Security Events Chart ────────────────────────────────────────────────
+// ── Recharts Security Events Chart ───────────────────────────────────────────
 function SecurityEventsChart({ data }: { data: { label: string; successful_logins: number; failed_logins: number; policy_violations: number }[] }) {
-  const width = 600;
-  const height = 210;
-  const padding = { top: 20, right: 20, bottom: 30, left: 40 };
-
-  const maxVal = Math.max(...data.map(d => Math.max(d.successful_logins, d.failed_logins, d.policy_violations)), 80);
-  const chartW = width - padding.left - padding.right;
-  const chartH = height - padding.top - padding.bottom;
-
-  const ptsSuccess = data.map((d, i) => ({
-    x: padding.left + (i / Math.max(data.length - 1, 1)) * chartW,
-    y: padding.top + chartH - (d.successful_logins / maxVal) * chartH
-  }));
-
-  const ptsFailed = data.map((d, i) => ({
-    x: padding.left + (i / Math.max(data.length - 1, 1)) * chartW,
-    y: padding.top + chartH - (d.failed_logins / maxVal) * chartH
-  }));
-
-  const ptsViolations = data.map((d, i) => ({
-    x: padding.left + (i / Math.max(data.length - 1, 1)) * chartW,
-    y: padding.top + chartH - (d.policy_violations / maxVal) * chartH
-  }));
-
-  const makePath = (pts: { x: number; y: number }[]) => {
-    if (pts.length === 0) return '';
-    let d = `M ${pts[0].x} ${pts[0].y}`;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const cx = (pts[i].x + pts[i + 1].x) / 2;
-      d += ` Q ${pts[i].x} ${pts[i].y}, ${cx} ${(pts[i].y + pts[i + 1].y) / 2}`;
-    }
-    d += ` L ${pts[pts.length - 1].x} ${pts[pts.length - 1].y}`;
-    return d;
-  };
-
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', height: '100%', overflow: 'visible' }}>
-      {[0, 0.5, 1].map((frac, idx) => {
-        const y = padding.top + chartH * (1 - frac);
-        return (
-          <g key={idx}>
-            <line x1={padding.left} y1={y} x2={width - padding.right} y2={y} stroke="#f1f5f9" strokeDasharray="4 4" />
-            <text x={padding.left - 6} y={y + 4} fill="#94a3b8" fontSize="10" textAnchor="end">
-              {Math.round(frac * maxVal)}
-            </text>
-          </g>
-        );
-      })}
-      <path d={makePath(ptsSuccess)} fill="none" stroke="#7c3aed" strokeWidth="2.2" />
-      <path d={makePath(ptsFailed)} fill="none" stroke="#ef4444" strokeWidth="2.2" />
-      <path d={makePath(ptsViolations)} fill="none" stroke="#f59e0b" strokeWidth="2.2" />
-    </svg>
+    <div style={{ width: '100%', height: 220 }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <AreaChart data={data} margin={{ top: 12, right: 16, left: -12, bottom: 4 }}>
+          <defs>
+            <linearGradient id="secSuccessGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.2} />
+              <stop offset="95%" stopColor="#4f46e5" stopOpacity={0} />
+            </linearGradient>
+            <linearGradient id="secFailedGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="5%" stopColor="#ef4444" stopOpacity={0.18} />
+              <stop offset="95%" stopColor="#ef4444" stopOpacity={0} />
+            </linearGradient>
+            <linearGradient id="secViolationGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.18} />
+              <stop offset="95%" stopColor="#f59e0b" stopOpacity={0} />
+            </linearGradient>
+          </defs>
+          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+          <XAxis
+            dataKey="label"
+            tick={{ fill: '#475569', fontSize: 11 }}
+            axisLine={{ stroke: '#e2e8f0' }}
+            tickLine={false}
+            interval="preserveStartEnd"
+            minTickGap={24}
+          />
+          <YAxis
+            allowDecimals={false}
+            tick={{ fill: '#475569', fontSize: 11 }}
+            axisLine={false}
+            tickLine={false}
+          />
+          <Tooltip
+            contentStyle={{
+              backgroundColor: '#ffffff',
+              border: '1px solid #e2e8f0',
+              borderRadius: '10px',
+              boxShadow: '0 8px 24px rgba(15, 23, 42, 0.08)',
+              fontSize: '12px',
+              color: '#0f172a',
+            }}
+            labelStyle={{ fontWeight: 700, color: '#0f172a', marginBottom: 4 }}
+          />
+          <Area
+            type="monotone"
+            dataKey="successful_logins"
+            name="Successful logins"
+            stroke="#4f46e5"
+            strokeWidth={2}
+            fill="url(#secSuccessGrad)"
+            activeDot={{ r: 4 }}
+          />
+          <Area
+            type="monotone"
+            dataKey="failed_logins"
+            name="Failed logins"
+            stroke="#ef4444"
+            strokeWidth={2}
+            fill="url(#secFailedGrad)"
+            activeDot={{ r: 4 }}
+          />
+          <Area
+            type="monotone"
+            dataKey="policy_violations"
+            name="Policy violations"
+            stroke="#f59e0b"
+            strokeWidth={2}
+            fill="url(#secViolationGrad)"
+            activeDot={{ r: 4 }}
+          />
+        </AreaChart>
+      </ResponsiveContainer>
+    </div>
   );
 }
