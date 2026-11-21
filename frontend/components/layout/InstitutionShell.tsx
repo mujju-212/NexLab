@@ -19,6 +19,7 @@ import { AppToaster } from '@/components/ui/toast';
 import { authService } from '@/services/auth.service';
 import { institutionService, type GlobalSearchHit } from '@/services/institution.service';
 import { useAuthStore } from '@/store/auth-store';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 const ACADEMIC_SUBNAV = [
   { id: 'years',       label: 'Years & Batches', route: '/institution/academic?tab=years' },
@@ -41,12 +42,12 @@ const ANALYTICS_SUBNAV = [
   { id: 'outcomes',    label: 'Learning Outcomes',    route: '/institution/analytics?tab=outcomes' },
   { id: 'funnel',      label: 'Student Funnel',       route: '/institution/analytics?tab=funnel' },
   { id: 'benchmark',   label: 'Cohort Benchmark',     route: '/institution/analytics?tab=benchmark' },
-  { id: 'attendance',  label: 'Attendance Matrix',    route: '/institution/analytics?tab=attendance' },
+  { id: 'attendance',  label: 'Attendance',           route: '/institution/analytics?tab=attendance' },
   { id: 'grades',      label: 'Grades & Marks',       route: '/institution/analytics?tab=grades' },
   { id: 'integrity',   label: 'Integrity Violations', route: '/institution/analytics?tab=integrity' },
   { id: 'engagement',  label: 'Engagement Signals',   route: '/institution/analytics?tab=engagement' },
   { id: 'risk',        label: 'Risk Early Warning',   route: '/institution/analytics?tab=risk' },
-  { id: 'ai-usage',    label: 'AI & Telemetry',       route: '/institution/analytics?tab=ai-usage' },
+  { id: 'ai-usage',    label: 'AI Usage',             route: '/institution/analytics?tab=ai-usage' },
   { id: 'instructors', label: 'Instructors',          route: '/institution/analytics?tab=instructors' },
 ];
 
@@ -70,7 +71,7 @@ const NAV_MANAGEMENT = [
 const NAV_AI_TOOLS = [
   { id: 'AI & Usage',            Icon: Cpu,         route: '/institution/ai-usage' },
   { id: 'Security & Compliance', Icon: ShieldCheck, route: '/institution/security' },
-  { id: 'Help & FAQ',            Icon: HelpCircle,  route: '/institution/help' },
+  { id: 'Help & Support',        Icon: HelpCircle,  route: '/institution/help' },
 ];
 
 const NAV_ACCOUNT = [
@@ -81,10 +82,10 @@ const NAV_ACCOUNT = [
 /* Mobile bottom tab bar — the five destinations an admin needs one tap away.
    Everything else lives in the "More" sheet, which mirrors the full sidebar. */
 const BOTTOM_TABS = [
-  { id: 'Dashboard', label: 'Home',      Icon: LayoutDashboard, route: '/institution/dashboard' },
+  { id: 'Dashboard', label: 'Dashboard',      Icon: LayoutDashboard, route: '/institution/dashboard' },
   { id: 'Users',     label: 'Users',     Icon: Users,           route: '/institution/users' },
   { id: 'Sessions',  label: 'Sessions',  Icon: Calendar,        route: '/institution/sessions?tab=live' },
-  { id: 'Analytics', label: 'Insights',  Icon: BarChart3,       route: '/institution/analytics?tab=overview' },
+  { id: 'Analytics', label: 'Analytics',  Icon: BarChart3,       route: '/institution/analytics?tab=overview' },
   { id: 'More',      label: 'More',      Icon: MoreHorizontal,  route: '' },
 ];
 
@@ -112,12 +113,42 @@ export default function InstitutionShell({
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
 
+  const [isMobileViewport, setIsMobileViewport] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mql = window.matchMedia('(max-width: 768px)');
+    const update = () => setIsMobileViewport(mql.matches);
+    update();
+    mql.addEventListener('change', update);
+    return () => mql.removeEventListener('change', update);
+  }, []);
+
+  // Bind Ctrl+K / Cmd+K to focus Global Search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        if (isMobileViewport) {
+          setMobileSearchOpen(true);
+          requestAnimationFrame(() => searchInputRef.current?.focus());
+        } else {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isMobileViewport]);
+
   // Auto-sync institution_name into auth storage if missing
   useEffect(() => {
     if (!user?.institution_name && user?.institution_id) {
       authService.getMe().then(updatedUser => {
         if (updatedUser?.institution_name) {
-          setUser({ ...user, ...updatedUser });
+          setUser(updatedUser);
         }
       }).catch(() => {});
     }
@@ -150,17 +181,44 @@ export default function InstitutionShell({
   // Live global search — hits the /institution/search endpoint (users,
   // sections, sessions) instead of only forwarding to the users page.
   const [searchHits, setSearchHits] = useState<GlobalSearchHit[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState(false);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchSeqRef = useRef(0);
 
   useEffect(() => {
     if (searchTimer.current) clearTimeout(searchTimer.current);
     const q = searchQuery.trim();
-    if (q.length < 2) { setSearchHits([]); return; }
+    if (q.length < 2) {
+      setSearchHits([]);
+      setSearchLoading(false);
+      setSearchError(false);
+      return;
+    }
+    const seq = ++searchSeqRef.current;
+    const controller = new AbortController();
+    setSearchLoading(true);
+    setSearchError(false);
     searchTimer.current = setTimeout(async () => {
-      const hits = await institutionService.globalSearch(q);
-      setSearchHits(hits);
-    }, 300);
-    return () => { if (searchTimer.current) clearTimeout(searchTimer.current); };
+      try {
+        const hits = await institutionService.globalSearch(q, 'users,sections,sessions', 8, controller.signal);
+        if (searchSeqRef.current === seq) {
+          setSearchHits(hits);
+          setSearchError(false);
+        }
+      } catch (err: any) {
+        if (err?.name !== 'CanceledError' && err?.code !== 'ERR_CANCELED' && searchSeqRef.current === seq) {
+          setSearchHits([]);
+          setSearchError(true);
+        }
+      } finally {
+        if (searchSeqRef.current === seq) setSearchLoading(false);
+      }
+    }, 250);
+    return () => {
+      if (searchTimer.current) clearTimeout(searchTimer.current);
+      controller.abort();
+    };
   }, [searchQuery]);
 
   const prefetchRoute = useCallback((route: string) => {
@@ -181,14 +239,16 @@ export default function InstitutionShell({
     router.push(route);
   }, [router, clearAuth]);
 
-  const navCls = useCallback((id: string, isLogout = false) =>
-    [styles.navItem, id === activePage ? styles.navItemActive : '', isLogout ? styles.navItemLogout : '']
-      .filter(Boolean).join(' '),
-  [activePage]);
+  const displayActivePage = activePage === 'Help & FAQ' ? 'Help & Support' : activePage;
 
-  const initials = useMemo(
-    () => user?.full_name?.split(' ').map((w: string) => w[0]).join('').slice(0, 2).toUpperCase() ?? 'IA',
-    [user?.full_name],
+  const navCls = useCallback((id: string, isLogout = false) =>
+    [styles.navItem, id === displayActivePage ? styles.navItemActive : '', isLogout ? styles.navItemLogout : '']
+      .filter(Boolean).join(' '),
+  [displayActivePage]);
+
+  const userInitials = useMemo(
+    () => getAvatarInitials(user?.full_name, institutionInitials),
+    [user?.full_name, institutionInitials],
   );
 
   const SEARCH_ICONS: Record<GlobalSearchHit['type'], React.ReactNode> = useMemo(() => ({
@@ -198,10 +258,17 @@ export default function InstitutionShell({
   }), []);
 
   const goSearchHit = useCallback((hit: GlobalSearchHit) => {
-    setSearchQuery(''); setSearchHits([]); setMobileOpen(false);
-    if (hit.type === 'user') router.push(`/institution/users/${hit.id}`);
-    else if (hit.type === 'section') router.push('/institution/academic?tab=sections');
-    else router.push('/institution/sessions?tab=history');
+    setSearchQuery(''); setSearchHits([]); setMobileOpen(false); setMobileSearchOpen(false); setSearchFocused(false);
+    if (hit.type === 'user') {
+      router.push(`/institution/users/${hit.id}`);
+    } else if (hit.type === 'section') {
+      router.push('/institution/academic?tab=sections');
+    } else {
+      const status = (hit.status || hit.sub_label || '').toLowerCase();
+      if (status === 'live' || status === 'active') router.push('/institution/sessions?tab=live');
+      else if (status === 'scheduled' || status === 'upcoming') router.push('/institution/sessions?tab=upcoming');
+      else router.push('/institution/sessions?tab=history');
+    }
   }, [router]);
 
   // Global search field — rendered in the desktop header and in the mobile
@@ -209,13 +276,13 @@ export default function InstitutionShell({
   const renderGlobalSearch = () => (
     <div className={styles.searchBar} style={{ ...(searchFocused ? { borderColor: '#7c3aed', boxShadow: '0 0 0 3px rgba(124,58,237,0.1)' } : {}), position: 'relative' }}>
       <Search size={14} strokeWidth={2} className={styles.searchIcon} />
-      <input type="text" placeholder="Search students, batches, subjects..." value={searchQuery}
+      <input ref={searchInputRef} type="text" placeholder="Search students, sections, sessions..." value={searchQuery}
         onChange={e => setSearchQuery(e.target.value)}
         onKeyDown={e => {
-          if (e.key === 'Escape') { setSearchQuery(''); setSearchHits([]); }
+          if (e.key === 'Escape') { setSearchQuery(''); setSearchHits([]); setSearchFocused(false); setMobileSearchOpen(false); (e.target as HTMLInputElement).blur(); }
           if (e.key === 'Enter' && searchQuery.trim()) {
             router.push(`/institution/users?search=${encodeURIComponent(searchQuery.trim())}`);
-            setSearchQuery(''); setSearchHits([]);
+            setSearchQuery(''); setSearchHits([]); setMobileSearchOpen(false);
           }
         }}
         onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
@@ -230,8 +297,16 @@ export default function InstitutionShell({
           boxShadow: '0 14px 38px -10px rgba(30,20,60,.25)', overflow: 'hidden',
           maxHeight: 320, overflowY: 'auto',
         }}>
-          {searchHits.length === 0 ? (
-            <p style={{ margin: 0, padding: '12px 14px', fontSize: 12.5, color: '#9891a6' }}>
+          {searchLoading ? (
+            <p style={{ margin: 0, padding: '12px 14px', fontSize: 12.5, color: '#6b7280' }}>
+              Searching…
+            </p>
+          ) : searchError ? (
+            <p style={{ margin: 0, padding: '12px 14px', fontSize: 12.5, color: '#dc2626' }}>
+              Search unavailable right now — press ↵ to search the user directory.
+            </p>
+          ) : searchHits.length === 0 ? (
+            <p style={{ margin: 0, padding: '12px 14px', fontSize: 12.5, color: '#64748b' }}>
               No matches — press ↵ to search the full user list.
             </p>
           ) : searchHits.map(hit => (
@@ -266,7 +341,7 @@ export default function InstitutionShell({
   );
 
   // Compact title for the mobile app bar (sub-page label wins over the section).
-  const mobileBarTitle = activeSubPageLabel || activePage;
+  const mobileBarTitle = activeSubPageLabel || displayActivePage;
 
   // Admin-issued temp password → block the entire shell until replaced.
   if (user?.must_change_password) {
@@ -579,19 +654,23 @@ export default function InstitutionShell({
               >
                 <Search size={17} strokeWidth={2.1} />
               </button>
-              <ShellNotifications buttonClass={styles.iconBtn} dotClass={styles.notifDot} role="institution_admin" />
-              <ShellProfileMenu
-                name={user?.full_name ?? institutionDisplayName}
-                email={user?.email}
-                initials={user?.full_name?.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() ?? institutionInitials}
-                roleLabel="Institution Admin"
-                profileHref="/institution/profile"
-                settingsHref="/institution/settings"
-                buttonClass={styles.profileChip}
-                avatarClass={styles.avatarLg}
-                avatarStyle={{ background: '#7c3aed', width: 32, height: 32, fontSize: 12 }}
-                onSignOut={() => go('Logout', '/login')}
-              />
+              {isMobileViewport && (
+                <>
+                  <ShellNotifications buttonClass={styles.iconBtn} dotClass={styles.notifDot} role="institution_admin" />
+                  <ShellProfileMenu
+                    name={user?.full_name ?? institutionDisplayName}
+                    email={user?.email}
+                    initials={userInitials}
+                    roleLabel="Institution Admin"
+                    profileHref="/institution/profile"
+                    settingsHref="/institution/settings"
+                    buttonClass={styles.profileChip}
+                    avatarClass={styles.avatarLg}
+                    avatarStyle={{ background: '#7c3aed', width: 32, height: 32, fontSize: 12 }}
+                    onSignOut={() => go('Logout', '/login')}
+                  />
+                </>
+              )}
             </div>
           </div>
           {mobileSearchOpen && <div className={styles.mobileSearchRow}>{renderGlobalSearch()}</div>}
@@ -625,26 +704,60 @@ export default function InstitutionShell({
                       </>
                     )}
                   </>
+                ) : activePage === 'Users' && activeSubPageLabel ? (
+                  <>
+                    <span style={{ cursor: 'pointer' }} onClick={() => router.push('/institution/users')}>Users</span>
+                    <ChevronRight size={14} className={styles.breadSep} />
+                    <strong>{activeSubPageLabel}</strong>
+                  </>
                 ) : (
-                  <strong>{activePage}</strong>
+                  <strong>{displayActivePage}</strong>
                 )}
               </div>
             </div>
             <div className={styles.headerRight}>
-              {renderGlobalSearch()}
-              <ShellNotifications buttonClass={styles.iconBtn} dotClass={styles.notifDot} role="institution_admin" />
-              <ShellProfileMenu
-                name={user?.full_name ?? institutionDisplayName}
-                email={user?.email}
-                initials={user?.full_name?.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() ?? institutionInitials}
-                roleLabel="Institution Admin"
-                profileHref="/institution/profile"
-                settingsHref="/institution/settings"
-                buttonClass={styles.profileChip}
-                avatarClass={styles.avatarLg}
-                avatarStyle={{ background: '#7c3aed', width: 32, height: 32, fontSize: 12 }}
-                onSignOut={() => go('Logout', '/login')}
-              />
+              {!isMobileViewport && renderGlobalSearch()}
+              {!isMobileViewport && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent('nexlab:toggle-copilot'))}
+                    title="Ask AI Assistant — Ctrl+/"
+                    style={{
+                      height: 36,
+                      padding: '0 12px',
+                      borderRadius: 10,
+                      border: '1px solid #e2e8f0',
+                      background: '#ffffff',
+                      color: '#334155',
+                      fontSize: '0.78rem',
+                      fontWeight: 600,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Cpu size={14} style={{ color: '#7c3aed' }} />
+                    <span>Ask AI</span>
+                  </button>
+                  <ShellNotifications buttonClass={styles.iconBtn} dotClass={styles.notifDot} role="institution_admin" />
+                  <ShellProfileMenu
+                    name={user?.full_name ?? institutionDisplayName}
+                    email={user?.email}
+                    initials={userInitials}
+                    roleLabel="Institution Admin"
+                    profileHref="/institution/profile"
+                    settingsHref="/institution/settings"
+                    buttonClass={styles.profileChip}
+                    avatarClass={styles.avatarLg}
+                    avatarStyle={{ background: '#7c3aed', width: 32, height: 32, fontSize: 12 }}
+                    onSignOut={() => go('Logout', '/login')}
+                  />
+                </>
+              )}
             </div>
           </div>
 
@@ -693,7 +806,7 @@ export default function InstitutionShell({
             <div className={styles.moreSheetBody}>
               <p className={styles.moreSheetGroup}>Academic</p>
               {ACADEMIC_SUBNAV.map(sub => (
-                <button key={sub.id} className={`${styles.moreSheetItem} ${activePage === 'Academic' && activeSubPage === sub.id ? styles.moreSheetItemActive : ''}`} onClick={() => go(sub.id, sub.route)}>
+                <button key={sub.id} className={`${styles.moreSheetItem} ${activePage === 'Academic' && (activeSubPage === sub.id || (!activeSubPage && sub.id === 'years')) ? styles.moreSheetItemActive : ''}`} onClick={() => go(sub.id, sub.route)}>
                   <GraduationCap size={16} className={styles.moreSheetIcon} />
                   {sub.label}
                 </button>
@@ -734,7 +847,7 @@ export default function InstitutionShell({
       )}
 
       <AppToaster />
-      <AgentChatPanel />
+      <AgentChatPanel hideLauncher pageContext={{ page_title: title || activePage }} />
     </div>
   );
 }
