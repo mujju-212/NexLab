@@ -31,29 +31,57 @@ class _UserCounter:
     def release(self, user_id: str):
         with self._lock:
             n = self._counts.get(user_id, 0)
-            if n > 0:
+            if n <= 1:
+                self._counts.pop(user_id, None)
+            else:
                 self._counts[user_id] = n - 1
+
+    def snapshot(self) -> dict[str, int]:
+        with self._lock:
+            return {k: v for k, v in self._counts.items() if v > 0}
 
 
 class AdmissionControl:
     """
     Singleton-ish — one instance per app, created in reaper.py init.
-    Uses a semaphore for total concurrency and a bounded wait queue.
+    Uses a semaphore for total concurrency, per-user & per-institution caps,
+    and a bounded wait queue.
     """
     def __init__(self, max_concurrent: int, queue_max: int,
                  per_user: int, wait_timeout: int):
-        self._sem         = threading.Semaphore(max_concurrent)
-        self._queue_lock  = threading.Lock()
-        self._queue_size  = 0
-        self._queue_max   = queue_max
-        self._per_user    = per_user
-        self._wait_timeout = wait_timeout
-        self._user_counter = _UserCounter()
+        self._max_concurrent = max_concurrent
+        self._sem            = threading.Semaphore(max_concurrent)
+        self._queue_lock     = threading.Lock()
+        self._queue_size     = 0
+        self._queue_max      = queue_max
+        self._active_lock    = threading.Lock()
+        self._active_runs    = 0
+        self._per_user       = per_user
+        self._wait_timeout   = wait_timeout
+        self._user_counter   = _UserCounter()
+        self._tenant_counter = _UserCounter()
+
+    def stats(self) -> dict:
+        """Thread-safe snapshot of current admission control utilization."""
+        with self._active_lock:
+            active = self._active_runs
+        with self._queue_lock:
+            queued = self._queue_size
+        return {
+            'active_runs': active,
+            'queued_runs': queued,
+            'max_concurrent': self._max_concurrent,
+            'per_institution_active': self._tenant_counter.snapshot(),
+        }
 
     @contextmanager
-    def acquire(self, user_id: str):
+    def acquire(self, user_id: str,
+                institution_id: str | None = None,
+                tenant_limit: int | None = None):
         """
         Context manager — yields inside the guard, raises AdmissionError on failure.
+        Enforces per-user cap, optional per-institution fair concurrency cap,
+        global queue cap, and global semaphore slot.
         """
         # Per-user cap
         if not self._user_counter.acquire(user_id, self._per_user):
@@ -62,7 +90,30 @@ class AdmissionControl:
                 "Wait for one to finish before submitting again.",
                 retry_after=5
             )
+        tenant_acquired = False
         try:
+            # Optional per-institution fair concurrency cap (prevents noisy-neighbor starvation)
+            if institution_id:
+                cap = None
+                if tenant_limit is not None:
+                    try:
+                        parsed = int(tenant_limit)
+                        cap = parsed if parsed > 0 else None
+                    except (TypeError, ValueError):
+                        cap = None
+                if cap is not None:
+                    if not self._tenant_counter.acquire(institution_id, cap):
+                        raise AdmissionError(
+                            f"Your institution has reached its concurrent run limit ({cap}). "
+                            "Please try again shortly.",
+                            retry_after=5
+                        )
+                    tenant_acquired = True
+                else:
+                    # Still track per-institution active count for telemetry even without a hard cap
+                    self._tenant_counter.acquire(institution_id, self._max_concurrent + self._queue_max + 1000)
+                    tenant_acquired = True
+
             # Global queue cap
             with self._queue_lock:
                 if self._queue_size >= self._queue_max:
@@ -79,14 +130,20 @@ class AdmissionControl:
                         "The lab is busy. Please try again in a few seconds.",
                         retry_after=self._wait_timeout
                     )
+                with self._active_lock:
+                    self._active_runs += 1
                 try:
                     yield
                 finally:
+                    with self._active_lock:
+                        self._active_runs = max(0, self._active_runs - 1)
                     self._sem.release()
             finally:
                 with self._queue_lock:
                     self._queue_size -= 1
         finally:
+            if tenant_acquired and institution_id:
+                self._tenant_counter.release(institution_id)
             self._user_counter.release(user_id)
 
 

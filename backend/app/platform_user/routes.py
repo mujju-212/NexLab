@@ -178,13 +178,18 @@ def get_course(course_id):
         PlatformProgress.status == 'solved',
     ).group_by(PlatformProgress.exercise_id).all()) if exercise_ids else {}
 
+    has_pro = _user_has_pro_access(user_id)
+    preview_limit = getattr(course, 'free_preview_count', 6)
+    if preview_limit is None:
+        preview_limit = 6
+
     formatted_exercises = []
     for e in exercises:
         # Course outlines need only list metadata; lesson blocks may include large HTML.
         d = e.to_dict(actual_solves=solved_counts.get(e.id, 0), include_content=False)
         is_solved = e.id in solved_ids
         is_attempted = e.id in attempted_ids
-        is_locked = (e.order_index > 6 and not is_solved)
+        is_locked = (not has_pro and e.order_index > preview_limit and not is_solved)
         d['is_solved'] = is_solved
         d['is_attempted'] = is_attempted
         d['is_locked'] = is_locked
@@ -204,6 +209,56 @@ def get_course(course_id):
     }), 200
 
 
+def _user_has_pro_access(user_id):
+    """Return True if user_id has an active/trialing non-free UserSubscription that is not expired."""
+    if not user_id:
+        return False
+    from app.models.certificates import UserSubscription
+    sub = UserSubscription.query.filter_by(user_id=user_id).first()
+    if not sub:
+        return False
+    if (sub.status or '').lower() not in ('active', 'trialing'):
+        return False
+    if (sub.plan_key or 'individual_free').lower() == 'individual_free':
+        return False
+    if sub.current_period_end is not None and sub.current_period_end <= datetime.utcnow():
+        return False
+    return True
+
+
+def _optional_jwt_user_id():
+    try:
+        from flask_jwt_extended import verify_jwt_in_request, get_jwt
+        verify_jwt_in_request(optional=True)
+        claims = get_jwt()
+        if claims and claims.get('sub'):
+            return claims.get('sub')
+    except Exception:
+        pass
+    return None
+
+
+def _pro_lock_response(exercise, user_id):
+    """Return a 403 JSON response if exercise is locked for user_id, else None."""
+    preview_limit = getattr(exercise.course, 'free_preview_count', 6)
+    if preview_limit is None:
+        preview_limit = 6
+    if (exercise.order_index or 0) <= preview_limit:
+        return None
+    if _user_has_pro_access(user_id):
+        return None
+    if user_id:
+        solved = PlatformProgress.query.filter_by(
+            user_id=user_id, exercise_id=exercise.id, status='solved'
+        ).first()
+        if solved:
+            return None
+    return jsonify({
+        'error': 'This lesson requires a NexLab Pro subscription.',
+        'upgrade_required': True,
+    }), 403
+
+
 def _ensure_learner_exercise(exercise):
     """A published exercise is available only while its containing course is live."""
     if not exercise.is_published or not exercise.course or not exercise.course.is_published:
@@ -216,6 +271,9 @@ def _ensure_learner_exercise(exercise):
 def get_exercise(exercise_id):
     """Public — single exercise detail (hidden test cases excluded)."""
     ex = _ensure_learner_exercise(PlatformExercise.query.get_or_404(exercise_id))
+    lock_resp = _pro_lock_response(ex, _optional_jwt_user_id())
+    if lock_resp:
+        return lock_resp
     return jsonify({'exercise': ex.to_dict()}), 200
 
 
@@ -253,6 +311,9 @@ def run_exercise(exercise_id):
     Each case executes in the Docker sandbox (fixed 5 s / 256 MB caps).
     """
     ex = _ensure_learner_exercise(PlatformExercise.query.get_or_404(exercise_id))
+    lock_resp = _pro_lock_response(ex, g.user_id)
+    if lock_resp:
+        return lock_resp
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'error': 'Invalid JSON payload'}), 400
@@ -320,6 +381,9 @@ def submit_exercise(exercise_id):
     Returns per-test-case results with hidden test cases masked.
     """
     ex = _ensure_learner_exercise(PlatformExercise.query.get_or_404(exercise_id))
+    lock_resp = _pro_lock_response(ex, g.user_id)
+    if lock_resp:
+        return lock_resp
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'error': 'Invalid JSON payload'}), 400
@@ -440,6 +504,9 @@ def submit_exercise(exercise_id):
 def submit_mcq(exercise_id):
     """Submit MCQ answer — reveals correct answer + explanation."""
     ex = _ensure_learner_exercise(PlatformExercise.query.get_or_404(exercise_id))
+    lock_resp = _pro_lock_response(ex, g.user_id)
+    if lock_resp:
+        return lock_resp
     if ex.exercise_type != 'mcq':
         return jsonify({'error': 'Not an MCQ exercise'}), 400
 
@@ -500,6 +567,9 @@ def submit_mcq(exercise_id):
 def complete_simulation(exercise_id):
     """Mark a simulation experiment or reading module as completed — awards XP once."""
     ex = _ensure_learner_exercise(PlatformExercise.query.get_or_404(exercise_id))
+    lock_resp = _pro_lock_response(ex, g.user_id)
+    if lock_resp:
+        return lock_resp
     if ex.exercise_type not in ('simulation', 'reading'):
         return jsonify({'error': 'Not a simulation or reading exercise'}), 400
 
@@ -548,7 +618,10 @@ def complete_simulation(exercise_id):
 def my_progress():
     """Get current user's progress across all platform courses, incorporating StudentXP and Practice solves."""
     from app.models.practice import StudentXP, PracticeSubmission
-    records = PlatformProgress.query.filter_by(user_id=g.user_id).all()
+    records = PlatformProgress.query.filter_by(user_id=g.user_id).order_by(
+        PlatformProgress.solved_at.desc().nullslast(),
+        PlatformProgress.id.desc(),
+    ).all()
 
     # Group by course
     by_course = {}
@@ -566,6 +639,9 @@ def my_progress():
     ex_map = {e.id: e.title for e in PlatformExercise.query.filter(
         PlatformExercise.id.in_([r.exercise_id for r in records])
     ).all()} if records else {}
+    course_slug_map = {c.id: c.slug for c in PlatformCourse.query.filter(
+        PlatformCourse.id.in_(list(by_course.keys()))
+    ).all()} if by_course else {}
 
     practice_solved = db.session.query(PracticeSubmission.problem_id).filter_by(
         student_id=g.user_id, status='Accepted', is_run=False
@@ -578,7 +654,7 @@ def my_progress():
         'total_xp':     max(course_xp, xp.total_xp if xp else 0),
         'total_solved': course_solved + practice_solved,
         'by_course':    by_course,
-        'records':      [{**r.to_dict(), 'exercise_title': ex_map.get(r.exercise_id, 'Exercise')} for r in records],
+        'records':      [{**r.to_dict(), 'exercise_title': ex_map.get(r.exercise_id, 'Exercise'), 'course_slug': course_slug_map.get(r.course_id)} for r in records],
     }), 200
 
 
@@ -630,11 +706,51 @@ def course_certificate(course_id):
     import html as _html
     from werkzeug.utils import secure_filename
     user = _User.query.get(g.user_id)
-    student_name = _html.escape(user.full_name if user and user.full_name else 'Learner')
+    raw_name = user.full_name if user and user.full_name else 'Learner'
+    student_name = _html.escape(raw_name)
     course_title = _html.escape(course.title or 'Course')
     course_diff = _html.escape(str(course.difficulty or ''))
-    issued = datetime.utcnow().strftime('%d %B %Y')
-    cert_id = _html.escape(f'NEX-{course.slug[:12].upper()}-{g.user_id[:8].upper()}')
+    issued_dt = datetime.utcnow()
+    issued = issued_dt.strftime('%d %B %Y')
+    from app.models.certificates import generate_certificate_code
+    cert_code = generate_certificate_code()
+
+    try:
+        from app.models.certificates import IssuedCertificate, CertificateTemplate
+        existing_cert = IssuedCertificate.query.filter_by(
+            user_id=g.user_id,
+            course_slug=course.slug,
+            track_type='course',
+        ).first()
+        if existing_cert:
+            cert_code = existing_cert.certificate_code
+            if existing_cert.issued_at:
+                issued = existing_cert.issued_at.strftime('%d %B %Y')
+        else:
+            for _ in range(10):
+                if not IssuedCertificate.query.filter_by(certificate_code=cert_code).first():
+                    break
+                cert_code = generate_certificate_code()
+            default_tpl = CertificateTemplate.query.filter_by(is_default=True, is_active=True).first()
+            cert_row = IssuedCertificate(
+                certificate_code=cert_code,
+                user_id=g.user_id,
+                institution_id=user.institution_id if user else None,
+                course_slug=course.slug,
+                course_title=course.title or 'Course',
+                track_type='course',
+                template_id=default_tpl.id if default_tpl else None,
+                status='active',
+                issued_at=issued_dt,
+                recipient_name=raw_name,
+            )
+            db.session.add(cert_row)
+            db.session.commit()
+    except Exception:
+        db.session.rollback()
+
+    cert_id = _html.escape(cert_code)
+    verify_url = f'/api/certificates/verify/{cert_code}'
 
     html = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><style>
@@ -657,7 +773,7 @@ def course_certificate(course_id):
        ({total_exercises} exercises &middot; {course_diff})</p>
     <div class="meta">
       Certificate ID: {cert_id} &middot; Issued {issued}<br/>
-      Verify at your NexLab profile.
+      Verify at {_html.escape(verify_url)}
     </div>
   </div>
 </body></html>"""
@@ -693,9 +809,15 @@ def course_certificate(course_id):
         except Exception:
             html_path = out_dir / f'course_{safe_slug}_{safe_uid}.html'
             html_path.write_text(html, encoding='utf-8')
-            return send_file(html_path, as_attachment=True, download_name=f'nexlab_certificate_{safe_slug}.html')
+            resp = send_file(html_path, as_attachment=True, download_name=f'nexlab_certificate_{safe_slug}.html')
+            resp.headers['X-Certificate-Code'] = cert_code
+            resp.headers['X-Verify-URL'] = verify_url
+            return resp
 
-    return send_file(path, as_attachment=True, download_name=f'nexlab_certificate_{safe_slug}.pdf')
+    resp = send_file(path, as_attachment=True, download_name=f'nexlab_certificate_{safe_slug}.pdf')
+    resp.headers['X-Certificate-Code'] = cert_code
+    resp.headers['X-Verify-URL'] = verify_url
+    return resp
 
 
 @platform_user_bp.route('/progress/<course_id>', methods=['GET'])
@@ -944,28 +1066,73 @@ def publish_course(course_id):
 
 # ── Platform User Billing & Pro Upgrade Requests (P2-S12) ─────────────────────
 
+def _get_individual_plans():
+    """Fetch individual-scope PlanTier rows if available, otherwise safe defaults."""
+    try:
+        from app.models.plan_catalog import PlanTier
+        rows = PlanTier.query.filter_by(scope='individual').all()
+        if rows:
+            return [r.to_dict() for r in rows]
+    except Exception:
+        pass
+    return [
+        {
+            'plan_key': 'individual_free',
+            'name': 'Free',
+            'price_monthly_inr': 0,
+            'price_yearly_inr': 0,
+            'ai_daily_calls': 10,
+        },
+        {
+            'plan_key': 'individual_pro',
+            'name': 'NexLab Pro',
+            'price_monthly_inr': 499,
+            'price_yearly_inr': 4999,
+            'ai_daily_calls': 100,
+        },
+    ]
+
+
 @platform_user_bp.route('/billing/invoices', methods=['GET'])
 @require_auth
 def list_platform_user_invoices():
-    """Return real billing invoices / upgrade requests for the signed-in learner."""
-    from app.models.academic import AuditLog
-    rows = AuditLog.query.filter_by(
-        actor_id=g.user_id,
-        action='pro_upgrade_request',
-    ).order_by(AuditLog.created_at.desc()).limit(20).all()
+    """Return live subscription, individual plan catalog, and plan upgrade requests for the signed-in learner."""
+    from app.models.certificates import UserSubscription, UserPlanRequest
+
+    sub = UserSubscription.query.filter_by(user_id=g.user_id).first()
+    plan_key = sub.plan_key if sub else 'individual_free'
+    subscription = sub.to_dict() if sub else {
+        'user_id': g.user_id,
+        'plan_key': 'individual_free',
+        'status': 'active',
+        'billing_cycle': 'monthly',
+        'current_period_start': None,
+        'current_period_end': None,
+        'auto_renew': False,
+        'custom_ai_daily_calls': None,
+    }
+
+    req_rows = UserPlanRequest.query.filter_by(user_id=g.user_id) \
+        .order_by(UserPlanRequest.created_at.desc()).limit(20).all()
 
     invoices = [{
         'id': r.id,
         'invoice_number': f'PRO-{r.id[:8].upper()}',
-        'description': r.detail or 'NexLab Pro Plan Upgrade Request',
-        'amount': '₹499/mo',
-        'status': 'pending_activation',
+        'description': f'Plan change: {r.current_plan} → {r.requested_plan} ({r.billing_cycle})',
+        'amount': f'₹{int(r.amount_inr)}' if r.amount_inr is not None else ('₹4999/yr' if r.billing_cycle == 'yearly' else '₹499/mo'),
+        'amount_inr': r.amount_inr,
+        'status': r.status,
+        'admin_note': r.admin_note,
         'date': r.created_at.isoformat() + 'Z' if r.created_at else None,
-    } for r in rows]
+    } for r in req_rows]
 
+    has_pending = any(r.status == 'pending' for r in req_rows)
     return jsonify({
-        'plan': 'free',
-        'has_pending_upgrade': len(invoices) > 0,
+        'plan': plan_key,
+        'subscription': subscription,
+        'available_plans': _get_individual_plans(),
+        'has_pending_upgrade': has_pending,
+        'requests': [r.to_dict() for r in req_rows],
         'invoices': invoices,
     }), 200
 
@@ -973,43 +1140,155 @@ def list_platform_user_invoices():
 @platform_user_bp.route('/billing/upgrade-request', methods=['POST'])
 @require_auth
 def request_pro_upgrade():
-    """Record a persisted Pro plan upgrade / checkout request for the signed-in learner."""
+    """Record a persisted UserPlanRequest for the signed-in learner."""
     from app.models.academic import AuditLog
+    from app.models.certificates import UserSubscription, UserPlanRequest
+
     data = request.get_json(silent=True)
     if data is None:
         data = {}
     elif not isinstance(data, dict):
         return jsonify({'error': 'Invalid JSON payload'}), 400
+
     billing_cycle = str(data.get('billing_cycle') or 'monthly').strip().lower()
     if billing_cycle not in ('monthly', 'yearly'):
         billing_cycle = 'monthly'
+    requested_plan = str(data.get('requested_plan') or 'individual_pro').strip()
+    notes = str(data.get('notes') or '').strip() or None
 
-    existing = AuditLog.query.filter_by(
-        actor_id=g.user_id,
-        action='pro_upgrade_request',
-    ).order_by(AuditLog.created_at.desc()).first()
+    sub = UserSubscription.query.filter_by(user_id=g.user_id).first()
+    current_plan = sub.plan_key if sub else 'individual_free'
+
+    existing = UserPlanRequest.query.filter_by(
+        user_id=g.user_id,
+        status='pending',
+    ).order_by(UserPlanRequest.created_at.desc()).first()
     if existing:
         return jsonify({
             'status': 'already_requested',
             'request_id': existing.id,
+            'request': existing.to_dict(),
             'message': 'Your NexLab Pro upgrade request is already queued. We will notify you by email once checkout activates.',
         }), 200
 
-    entry = AuditLog(
+    plan_req = UserPlanRequest(
+        user_id=g.user_id,
+        current_plan=current_plan,
+        requested_plan=requested_plan,
+        billing_cycle=billing_cycle,
+        status='pending',
+        notes=notes,
+    )
+    db.session.add(plan_req)
+    db.session.flush()
+
+    db.session.add(AuditLog(
         institution_id=g.institution_id,
         actor_id=g.user_id,
         action='pro_upgrade_request',
         module='Billing',
-        target_type='user',
-        target_id=g.user_id,
-        detail=f'NexLab Pro ({billing_cycle}) upgrade request',
+        target_type='user_plan_request',
+        target_id=plan_req.id,
+        detail=f'NexLab plan upgrade request: {current_plan} -> {requested_plan} ({billing_cycle})',
         ip_address=request.remote_addr,
         severity='low',
-    )
-    db.session.add(entry)
+    ))
     db.session.commit()
     return jsonify({
         'status': 'requested',
-        'request_id': entry.id,
+        'request_id': plan_req.id,
+        'request': plan_req.to_dict(),
         'message': 'Upgrade request recorded! Our team will activate your NexLab Pro access and send your invoice by email.',
     }), 201
+
+
+# ── Direct Individual User Support Tickets ───────────────────────────────────
+
+@platform_user_bp.route('/support/tickets', methods=['GET'])
+@require_auth
+def list_direct_user_tickets():
+    """List support tickets opened by the signed-in direct individual user."""
+    from app.models.help import SupportTicket
+    tickets = SupportTicket.query.filter_by(user_id=g.user_id) \
+        .order_by(SupportTicket.created_at.desc()).limit(50).all()
+    return jsonify({'tickets': [t.to_dict(include_replies=False) for t in tickets]}), 200
+
+
+@platform_user_bp.route('/support/tickets', methods=['POST'])
+@require_auth
+def create_direct_user_ticket():
+    """Create a support ticket as a direct individual user (institution_id=None)."""
+    import secrets
+    from app.models.help import SupportTicket
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    subject = (data.get('subject') or '').strip()
+    message = (data.get('message') or '').strip()
+    category = (data.get('category') or 'general').strip().lower()
+    priority = (data.get('priority') or 'medium').strip().lower()
+    if not subject or not message:
+        return jsonify({'error': 'subject and message are required.'}), 400
+    if category not in ('technical', 'billing', 'academic', 'general', 'security', 'ai', 'account'):
+        category = 'general'
+    if priority not in ('low', 'medium', 'high', 'urgent'):
+        priority = 'medium'
+
+    ticket_kwargs = {
+        'ticket_number': f'SUP-{secrets.token_hex(4).upper()}',
+        'institution_id': None,
+        'user_id': g.user_id,
+        'subject': subject[:255],
+        'category': category,
+        'priority': priority,
+        'message': message,
+        'status': 'open',
+    }
+    if hasattr(SupportTicket, 'requester_role'):
+        ticket_kwargs['requester_role'] = 'platform_user'
+
+    ticket = SupportTicket(**ticket_kwargs)
+    db.session.add(ticket)
+    db.session.commit()
+    return jsonify({'ticket': ticket.to_dict(include_replies=True)}), 201
+
+
+@platform_user_bp.route('/support/tickets/<tid>', methods=['GET'])
+@require_auth
+def get_direct_user_ticket(tid):
+    """Get a single support ticket belonging to the signed-in user."""
+    from app.models.help import SupportTicket
+    ticket = SupportTicket.query.filter_by(id=tid, user_id=g.user_id).first()
+    if not ticket:
+        return jsonify({'error': 'Support ticket not found.'}), 404
+    return jsonify({'ticket': ticket.to_dict(include_replies=True, include_internal=False)}), 200
+
+
+@platform_user_bp.route('/support/tickets/<tid>/replies', methods=['POST'])
+@require_auth
+def reply_direct_user_ticket(tid):
+    """Append a reply to a support ticket owned by the signed-in user."""
+    from app.models.help import SupportTicket, SupportTicketReply
+    ticket = SupportTicket.query.filter_by(id=tid, user_id=g.user_id).first()
+    if not ticket:
+        return jsonify({'error': 'Support ticket not found.'}), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    body = (data.get('body') or data.get('message') or '').strip()
+    if not body:
+        return jsonify({'error': 'body is required.'}), 400
+
+    user = User.query.get(g.user_id)
+    reply = SupportTicketReply(
+        ticket_id=ticket.id,
+        sender_id=g.user_id,
+        sender_role='platform_user',
+        sender_name=(user.full_name if user and user.full_name else 'Learner'),
+        body=body,
+        is_internal=False,
+    )
+    ticket.updated_at = datetime.utcnow()
+    db.session.add(reply)
+    db.session.commit()
+    return jsonify({'reply': reply.to_dict()}), 201
