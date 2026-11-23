@@ -65,15 +65,24 @@ def _inst_name(institution_id):
     return inst.name if inst else None
 
 
-def _dir_row(u):
+def _dir_row(u, inst_map=None, sub_map=None):
+    inst_name = inst_map.get(u.institution_id) if inst_map is not None else _inst_name(u.institution_id)
+    is_direct_learner = (not u.institution_id) and u.role == 'platform_user'
+    plan_key = None
+    plan_label = None
+    if is_direct_learner:
+        plan_key = (sub_map.get(u.id) if sub_map is not None else None) or 'individual_free'
+        plan_label = 'Pro' if 'pro' in plan_key.lower() else ('Free' if 'free' in plan_key.lower() else plan_key)
     return {
         'id': u.id,
         'full_name': u.full_name,
         'email': u.email,
         'role': u.role,
         'institution_id': u.institution_id,
-        'institution_name': _inst_name(u.institution_id),
+        'institution_name': inst_name,
         'account_type': 'institution' if u.institution_id else 'direct',
+        'plan_key': plan_key,
+        'plan': plan_label,
         'status': ('inactive' if (u.status or 'active') == 'active' and not u.is_active else (u.status or 'active')),
         'is_active': bool(u.is_active),
         'must_change_password': bool(u.must_change_password),
@@ -207,11 +216,24 @@ def list_users():
 
     total = query.count()
     rows = query.paginate(page=page, per_page=per_page, error_out=False).items
+    inst_ids = {u.institution_id for u in rows if u.institution_id}
+    inst_map = (
+        {i.id: i.name for i in Institution.query.filter(Institution.id.in_(inst_ids)).all()}
+        if inst_ids else {}
+    )
+    direct_ids = {u.id for u in rows if (not u.institution_id) and u.role == 'platform_user'}
+    sub_map = {}
+    if direct_ids:
+        from app.models.certificates import UserSubscription
+        subs = UserSubscription.query.filter(UserSubscription.user_id.in_(direct_ids)).all()
+        for s in subs:
+            if (s.status or 'active') in ('active', 'trialing'):
+                sub_map[s.user_id] = s.plan_key
     return jsonify({
         'total': total,
         'page': page,
         'pages': max(1, -(-total // per_page)),
-        'users': [_dir_row(u) for u in rows],
+        'users': [_dir_row(u, inst_map=inst_map, sub_map=sub_map) for u in rows],
     }), 200
 
 
@@ -220,15 +242,19 @@ def list_users():
 @admin_users_bp.route('/users/<user_id>', methods=['GET'])
 @require_role('platform_admin')
 def user_360(user_id):
-    """Identity header + quick activity counters for the 360 view."""
+    """Identity header + quick activity counters + enriched learner/billing/AI summary for the 360 view."""
     user, err = _user_or_404(user_id)
     if err:
         return err
 
-    from app.models.platform_content import PlatformProgress
-    from app.models.practice import PracticeSubmission, StudentXP
+    from datetime import timedelta
+    from app.models.platform_content import PlatformProgress, PlatformCourse, PlatformExercise
+    from app.models.practice import PracticeSubmission, StudentXP, StudentBadge, StudyPlanProgress
+    from app.models.practice_extras import PlaygroundSession
     from app.models.grading import Grade
     from app.models.exam import ExamAttempt
+    from app.models.ai_usage import AIUsageLog
+    from app.models.certificates import IssuedCertificate, UserSubscription
 
     solves = PlatformProgress.query.filter_by(user_id=user.id, status='solved').count()
     p_subs = PracticeSubmission.query.filter_by(student_id=user.id, is_run=False).count()
@@ -237,6 +263,78 @@ def user_360(user_id):
     xp = StudentXP.query.filter_by(student_id=user.id).first()
     grades_n = Grade.query.filter_by(student_id=user.id).count()
     exams_n = ExamAttempt.query.filter_by(student_id=user.id).count()
+
+    # Subscription
+    sub = UserSubscription.query.filter_by(user_id=user.id).first()
+    subscription_data = sub.to_dict() if sub else {
+        'user_id': user.id,
+        'plan_key': 'individual_free' if not user.institution_id else 'institution_managed',
+        'status': 'active',
+        'billing_cycle': 'monthly',
+        'current_period_start': None,
+        'current_period_end': None,
+        'auto_renew': False,
+        'custom_ai_daily_calls': None,
+    }
+
+    # Courses completed (batch queries — zero N+1)
+    course_totals = dict(db.session.query(
+        PlatformExercise.course_id, db.func.count(PlatformExercise.id)
+    ).filter(PlatformExercise.is_published.is_(True))
+     .group_by(PlatformExercise.course_id).all())
+    user_course_solves = dict(db.session.query(
+        PlatformProgress.course_id, db.func.count(db.func.distinct(PlatformProgress.exercise_id))
+    ).join(PlatformExercise, PlatformExercise.id == PlatformProgress.exercise_id)
+     .filter(
+         PlatformProgress.user_id == user.id,
+         PlatformProgress.status == 'solved',
+         PlatformExercise.is_published.is_(True),
+     ).group_by(PlatformProgress.course_id).all())
+    courses_completed = sum(
+        1 for cid, solved_n in user_course_solves.items()
+        if course_totals.get(cid, 0) > 0 and solved_n >= course_totals[cid]
+    )
+
+    study_plans_enrolled = StudyPlanProgress.query.filter_by(student_id=user.id).count()
+    study_plans_completed = StudyPlanProgress.query.filter(
+        StudyPlanProgress.student_id == user.id,
+        StudyPlanProgress.completed_at.isnot(None),
+    ).count()
+    badges = [b.to_dict() for b in StudentBadge.query.filter_by(student_id=user.id)
+              .order_by(StudentBadge.earned_at.desc()).all()]
+    shared_playgrounds = PlaygroundSession.query.filter_by(user_id=user.id, is_shared=True).count()
+    certs_count = IssuedCertificate.query.filter_by(user_id=user.id, status='active').count()
+
+    # AI usage summary (last 30 days)
+    since_30d = datetime.utcnow() - timedelta(days=30)
+    ai_row = db.session.query(
+        db.func.count(AIUsageLog.id),
+        db.func.coalesce(db.func.sum(AIUsageLog.total_tokens), 0),
+        db.func.coalesce(db.func.sum(AIUsageLog.estimated_cost_usd), 0),
+    ).filter(
+        AIUsageLog.user_id == user.id,
+        AIUsageLog.created_at >= since_30d,
+    ).first()
+    ai_usage_summary = {
+        'window_days': 30,
+        'calls': int(ai_row[0] or 0) if ai_row else 0,
+        'tokens': int(ai_row[1] or 0) if ai_row else 0,
+        'estimated_cost_usd': round(float(ai_row[2] or 0), 6) if ai_row else 0.0,
+    }
+
+    learner_progress = {
+        'courses_completed': courses_completed,
+        'study_plans_enrolled': study_plans_enrolled,
+        'study_plans_completed': study_plans_completed,
+        'total_xp': (xp.total_xp or 0) if xp else 0,
+        'level': (xp.level or 1) if xp else 1,
+        'level_name': xp.level_name if xp else 'Newcomer',
+        'streak_days': (xp.streak_days or 0) if xp else 0,
+        'problems_solved': (xp.problems_solved or 0) if xp else 0,
+        'badges': badges,
+        'profile_public': bool(xp.profile_public) if xp else False,
+        'shared_playgrounds_count': shared_playgrounds,
+    }
 
     return jsonify({
         'user': {
@@ -256,6 +354,10 @@ def user_360(user_id):
             'grades': grades_n,
             'exam_attempts': exams_n,
         },
+        'subscription': subscription_data,
+        'learner_progress': learner_progress,
+        'ai_usage_summary': ai_usage_summary,
+        'certificates_count': certs_count,
     }), 200
 
 
@@ -304,17 +406,21 @@ def user_grades(user_id):
     from app.models.experiment import Experiment
     from app.platform_user_analytics.course_stats import get_user_course_analytics
 
+    grade_rows = (Grade.query.filter_by(student_id=user.id)
+                  .order_by(Grade.graded_at.desc().nullslast()).limit(100).all())
+    exp_ids = {gr.experiment_id for gr in grade_rows if gr.experiment_id}
+    exam_ids = {gr.exam_id for gr in grade_rows if gr.exam_id}
+    exp_map = {e.id: e.title for e in Experiment.query.filter(Experiment.id.in_(exp_ids)).all()} if exp_ids else {}
+    exam_map = {e.id: e.title for e in Exam.query.filter(Exam.id.in_(exam_ids)).all()} if exam_ids else {}
+
     grades = []
-    for gr in (Grade.query.filter_by(student_id=user.id)
-               .order_by(Grade.graded_at.desc().nullslast()).limit(100).all()):
+    for gr in grade_rows:
         item = gr.to_dict() if hasattr(gr, 'to_dict') else {}
         if gr.experiment_id:
-            exp = Experiment.query.get(gr.experiment_id)
-            item['source_title'] = exp.title if exp else None
+            item['source_title'] = exp_map.get(gr.experiment_id)
             item['source_kind'] = 'experiment'
         elif gr.exam_id:
-            ex = Exam.query.get(gr.exam_id)
-            item['source_title'] = ex.title if ex else None
+            item['source_title'] = exam_map.get(gr.exam_id)
             item['source_kind'] = 'exam'
         grades.append(item)
 
@@ -554,3 +660,142 @@ def force_logout_user(user_id):
            f'Force-logged-out all sessions for {user.email}', severity='medium')
     db.session.commit()
     return jsonify({'forced': True}), 200
+
+
+# ── learner controls ───────────────────────────────────────────────────────
+
+@admin_users_bp.route('/users/<user_id>/adjust-xp', methods=['POST'])
+@require_role('platform_admin')
+def adjust_user_xp(user_id):
+    """Adjust a learner's XP by delta (positive or negative) with a mandatory reason."""
+    user, err = _user_or_404(user_id)
+    if err:
+        return err
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    delta = data.get('delta')
+    reason = (data.get('reason') or '').strip()
+    if isinstance(delta, bool) or not isinstance(delta, int) or delta == 0:
+        return jsonify({'error': 'delta must be a non-zero integer.'}), 400
+    if not reason:
+        return jsonify({'error': 'A reason is required for XP adjustments.'}), 400
+
+    from app.models.practice import StudentXP, xp_to_level
+    xp = StudentXP.query.filter_by(student_id=user.id).first()
+    if not xp:
+        xp = StudentXP(student_id=user.id, total_xp=0)
+        db.session.add(xp)
+        db.session.flush()
+
+    old_xp = xp.total_xp or 0
+    new_xp = max(0, old_xp + delta)
+    xp.total_xp = new_xp
+    xp.level, xp.level_name = xp_to_level(new_xp)
+
+    _audit(
+        'admin.user.adjust_xp',
+        user,
+        f'Adjusted XP for {user.email}: {old_xp} -> {new_xp} (delta={delta:+d}): {reason}',
+        severity='medium',
+    )
+    db.session.commit()
+    return jsonify({
+        'user_id': user.id,
+        'old_xp': old_xp,
+        'new_xp': new_xp,
+        'delta': delta,
+        'xp': xp.to_dict(),
+    }), 200
+
+
+@admin_users_bp.route('/users/<user_id>/badges', methods=['POST'])
+@require_role('platform_admin')
+def manage_user_badges(user_id):
+    """Grant or revoke a badge on StudentBadge for a user."""
+    user, err = _user_or_404(user_id)
+    if err:
+        return err
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    badge_id = (data.get('badge_id') or data.get('slug') or '').strip()
+    action = (data.get('action') or 'grant').strip().lower()
+    reason = (data.get('reason') or '').strip() or 'admin action'
+    if not badge_id:
+        return jsonify({'error': 'badge_id is required.'}), 400
+    if action not in ('grant', 'revoke'):
+        return jsonify({'error': 'action must be grant or revoke.'}), 400
+
+    from app.models.practice import StudentBadge
+    existing = StudentBadge.query.filter_by(student_id=user.id, badge_id=badge_id).first()
+    if action == 'grant':
+        if not existing:
+            existing = StudentBadge(student_id=user.id, badge_id=badge_id)
+            db.session.add(existing)
+            db.session.flush()
+            _audit('admin.user.badge_grant', user, f'Granted badge {badge_id!r} to {user.email}: {reason}', severity='low')
+            db.session.commit()
+        return jsonify({'badge': existing.to_dict(), 'action': 'granted'}), 200
+    else:
+        if existing:
+            db.session.delete(existing)
+            _audit('admin.user.badge_revoke', user, f'Revoked badge {badge_id!r} from {user.email}: {reason}', severity='medium')
+            db.session.commit()
+            return jsonify({'badge_id': badge_id, 'action': 'revoked'}), 200
+        return jsonify({'badge_id': badge_id, 'action': 'not_found'}), 200
+
+
+@admin_users_bp.route('/users/<user_id>/moderation', methods=['PATCH'])
+@require_role('platform_admin')
+def moderate_user(user_id):
+    """Toggle profile_public on StudentXP or unshare playgrounds on PlaygroundSession."""
+    user, err = _user_or_404(user_id)
+    if err:
+        return err
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+
+    from app.models.practice import StudentXP
+    from app.models.practice_extras import PlaygroundSession
+
+    changed = []
+    unshared_count = 0
+    profile_public = None
+
+    if 'profile_public' in data:
+        if not isinstance(data['profile_public'], bool):
+            return jsonify({'error': 'profile_public must be a boolean.'}), 400
+        xp = StudentXP.query.filter_by(student_id=user.id).first()
+        if not xp:
+            xp = StudentXP(student_id=user.id)
+            db.session.add(xp)
+        xp.profile_public = data['profile_public']
+        profile_public = bool(xp.profile_public)
+        changed.append(f'profile_public={profile_public}')
+
+    if data.get('unshare_playgrounds') is True:
+        unshared_count = PlaygroundSession.query.filter_by(
+            user_id=user.id, is_shared=True
+        ).update({PlaygroundSession.is_shared: False, PlaygroundSession.share_slug: None})
+        changed.append(f'unshared_playgrounds={unshared_count}')
+    elif data.get('playground_id'):
+        pg = PlaygroundSession.query.filter_by(id=str(data['playground_id']), user_id=user.id).first()
+        if not pg:
+            return jsonify({'error': 'Playground session not found.'}), 404
+        pg.is_shared = False
+        pg.share_slug = None
+        unshared_count = 1
+        changed.append(f'unshared_playground={pg.id}')
+
+    if not changed:
+        return jsonify({'error': 'Nothing to update.'}), 400
+
+    _audit('admin.user.moderation', user, f'Moderation update for {user.email}: {", ".join(changed)}', severity='medium')
+    db.session.commit()
+    return jsonify({
+        'user_id': user.id,
+        'profile_public': profile_public,
+        'unshared_playgrounds': unshared_count,
+    }), 200

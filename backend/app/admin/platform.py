@@ -10,7 +10,11 @@ from app.models.user import User
 from app.models.academic import AuditLog
 from app.models.session import LabSession
 from app.models.ai_usage import AIUsageLog
-from app.institution.quota import student_quota
+from app.institution.quota import student_quota, PLAN_CATALOG_DEFAULTS, get_plan_spec, get_plans_catalog
+from app.models.billing import Invoice, PlanChangeRequest
+from app.models.feedback import Notification
+import json as _json
+import math
 from datetime import datetime, timedelta
 from sqlalchemy import func, text
 import re
@@ -24,11 +28,71 @@ def _safe_int(raw, default: int, lo: int, hi: int) -> int:
         return default
     return max(lo, min(hi, val))
 
+
+_COMPUTE_FLOAT_FIELDS = ('cpu_limit_per_run', 'storage_gb_limit')
+_COMPUTE_INT_FIELDS = (
+    'memory_mb_per_run', 'disk_mb_per_run', 'run_timeout_sec',
+    'compile_timeout_sec', 'max_concurrent_runs', 'daily_exec_runs_limit',
+    'pids_limit',
+)
+_COMPUTE_BOOL_FIELDS = ('allow_custom_envs',)
+_ALL_COMPUTE_FIELDS = _COMPUTE_FLOAT_FIELDS + _COMPUTE_INT_FIELDS + _COMPUTE_BOOL_FIELDS
+
+
+def _parse_compute_fields(data):
+    """Validate optional PlanTier compute fields. Returns (parsed_dict, error_msg)."""
+    parsed = {}
+    for field in _COMPUTE_FLOAT_FIELDS:
+        if field not in data:
+            continue
+        raw = data[field]
+        if raw is None:
+            parsed[field] = None
+            continue
+        if isinstance(raw, bool):
+            return None, f'{field} must be a non-negative finite number or null.'
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            return None, f'{field} must be a non-negative finite number or null.'
+        if not math.isfinite(val) or val < 0:
+            return None, f'{field} must be a non-negative finite number or null.'
+        parsed[field] = val
+
+    for field in _COMPUTE_INT_FIELDS:
+        if field not in data:
+            continue
+        raw = data[field]
+        if raw is None:
+            parsed[field] = None
+            continue
+        if isinstance(raw, bool):
+            return None, f'{field} must be a non-negative integer or null.'
+        try:
+            fval = float(raw)
+            if not math.isfinite(fval) or fval < 0 or not fval.is_integer():
+                return None, f'{field} must be a non-negative integer or null.'
+            val = int(fval)
+        except (TypeError, ValueError):
+            return None, f'{field} must be a non-negative integer or null.'
+        parsed[field] = val
+
+    for field in _COMPUTE_BOOL_FIELDS:
+        if field not in data:
+            continue
+        raw = data[field]
+        if not isinstance(raw, bool):
+            return None, f'{field} must be a boolean.'
+        parsed[field] = raw
+
+    return parsed, None
+
 _NUMERIC_CONFIG_LIMITS = {
     'groq_daily_limit': 1_000_000,
     'platform_user_daily_ai_calls': 1_000_000,
     'platform_user_daily_tokens': 10_000_000,
     'max_students_free': 10_000_000,
+    'max_students_starter': 10_000_000,
     'max_students_pro': 10_000_000,
     'max_students_enterprise': 10_000_000,
 }
@@ -49,11 +113,30 @@ def _audit_platform(action, target_type, target_id, detail, severity='medium'):
 
 
 PLAN_LIMITS = {
-    'free':       {'groq': 50,  'students': 100},
-    'starter':    {'groq': 100, 'students': 250},
-    'pro':        {'groq': 200, 'students': 500},
-    'enterprise': {'groq': 500, 'students': 99999},
+    k: {'groq': v['groq_daily_default'], 'students': v['students_default']}
+    for k, v in PLAN_CATALOG_DEFAULTS.items()
 }
+
+
+def _generate_invoice_number():
+    prefix = f"INV-{datetime.utcnow().strftime('%Y%m')}-"
+    count = Invoice.query.filter(Invoice.invoice_number.like(f"{prefix}%")).count()
+    for offset in range(1, 50):
+        cand = f"{prefix}{count + offset:04d}"
+        if not Invoice.query.filter_by(invoice_number=cand).first():
+            return cand
+    import uuid
+    return f"{prefix}{uuid.uuid4().hex[:6].upper()}"
+
+
+def _notify_institution_admins(institution_id, title, message, notif_type='billing'):
+    admins = User.query.filter_by(
+        institution_id=institution_id, role='institution_admin', is_active=True
+    ).all()
+    for admin in admins:
+        db.session.add(Notification(
+            user_id=admin.id, type=notif_type, title=title, message=message,
+        ))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -65,19 +148,28 @@ PLAN_LIMITS = {
 def get_billing(iid):
     inst = Institution.query.get_or_404(iid)
     quota = student_quota(iid)
-    plan_info = PLAN_LIMITS.get(inst.plan, PLAN_LIMITS['free'])
+    spec = get_plan_spec(inst.plan)
+    invoices_count = Invoice.query.filter_by(institution_id=iid).count()
+    pending_reqs = PlanChangeRequest.query.filter_by(institution_id=iid, status='pending').count()
     return jsonify({
-        'institution_id':    iid,
-        'name':              inst.name,
-        'plan':              inst.plan,
-        'plan_updated_at':   inst.plan_updated_at.isoformat() if inst.plan_updated_at else None,
-        'billing_email':     inst.billing_email,
-        'billing_notes':     inst.billing_notes,
-        'groq_limit':        inst.groq_limit_override if inst.groq_limit_override is not None else plan_info['groq'],
-        'groq_limit_source': 'override' if inst.groq_limit_override is not None else 'plan_default',
-        'student_limit':     quota['limit'],
-        'student_count':     quota['used'],
-        'student_headroom':  quota['remaining'],
+        'institution_id':              iid,
+        'name':                        inst.name,
+        'plan':                        inst.plan,
+        'plan_name':                   spec['name'],
+        'plan_updated_at':             inst.plan_updated_at.isoformat() if inst.plan_updated_at else None,
+        'billing_email':               inst.billing_email,
+        'billing_notes':               inst.billing_notes,
+        'billing_cycle':               getattr(inst, 'billing_cycle', None) or 'monthly',
+        'auto_renewal':                False if (inst.plan or 'free') == 'free' else bool(getattr(inst, 'auto_renewal', True)),
+        'next_billing_date':           getattr(inst, 'next_billing_date', None),
+        'groq_limit':                  inst.groq_limit_override if inst.groq_limit_override is not None else spec['groq_daily_default'],
+        'groq_limit_override':         inst.groq_limit_override,
+        'groq_limit_source':           'override' if inst.groq_limit_override is not None else 'plan_default',
+        'student_limit':               quota['limit'],
+        'student_count':               quota['used'],
+        'student_headroom':            quota['remaining'],
+        'invoices_count':              invoices_count,
+        'pending_plan_requests_count': pending_reqs,
     }), 200
 
 
@@ -89,34 +181,404 @@ def update_plan(iid):
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be an object.'}), 400
     new_plan = data.get('plan')
-    if not isinstance(new_plan, str) or new_plan not in PLAN_LIMITS:
-        return jsonify({'error': f'Invalid plan. Choose from: {list(PLAN_LIMITS)}'}), 400
+    valid_plans = set(PLAN_LIMITS.keys())
+    try:
+        from app.models.plan_catalog import PlanTier
+        active_tier_keys = {
+            r[0] for r in db.session.query(PlanTier.key).filter_by(is_active=True).all()
+        }
+        valid_plans |= active_tier_keys
+    except Exception:
+        pass
+    if not isinstance(new_plan, str) or new_plan not in valid_plans:
+        return jsonify({'error': f'Invalid plan. Choose from: {sorted(valid_plans)}'}), 400
     if 'billing_email' in data:
         email = data['billing_email']
-        if not isinstance(email, str) or len(email) > 320:
+        if email is not None and (not isinstance(email, str) or len(email) > 320):
             return jsonify({'error': 'billing_email must be text up to 320 characters.'}), 400
-        email = email.strip()
+        email = (email or '').strip()
         if email and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email):
             return jsonify({'error': 'billing_email must be a valid email address or blank.'}), 400
         data['billing_email'] = email
-    if 'billing_notes' in data and (not isinstance(data['billing_notes'], str) or len(data['billing_notes']) > 4000):
+    if 'billing_notes' in data and data['billing_notes'] is not None and (not isinstance(data['billing_notes'], str) or len(data['billing_notes']) > 4000):
         return jsonify({'error': 'billing_notes must be text up to 4000 characters.'}), 400
+    if 'billing_cycle' in data and data['billing_cycle'] not in ('monthly', 'yearly'):
+        return jsonify({'error': 'billing_cycle must be monthly or yearly.'}), 400
+    if 'next_billing_date' in data and data['next_billing_date'] is not None:
+        if not isinstance(data['next_billing_date'], str) or len(data['next_billing_date']) > 50:
+            return jsonify({'error': 'next_billing_date must be text up to 50 characters.'}), 400
+
     old_plan = inst.plan
     inst.plan = new_plan
     inst.plan_updated_at = datetime.utcnow()
     if 'billing_notes' in data:
-        inst.billing_notes = data['billing_notes']
+        inst.billing_notes = data['billing_notes'] or ''
     if 'billing_email' in data:
         inst.billing_email = data['billing_email'] or None
-    _audit_platform('admin.billing.plan_update', 'institution', inst.id,
-                    f'Plan changed {old_plan} -> {new_plan}; billing fields updated.', severity='high')
+    if 'billing_cycle' in data:
+        inst.billing_cycle = data['billing_cycle']
+    if 'auto_renewal' in data:
+        inst.auto_renewal = bool(data['auto_renewal'])
+    if 'next_billing_date' in data:
+        inst.next_billing_date = data['next_billing_date'].strip() or None
+    elif new_plan != 'free' and not getattr(inst, 'next_billing_date', None):
+        days_ahead = 365 if (getattr(inst, 'billing_cycle', 'monthly') == 'yearly') else 30
+        inst.next_billing_date = (datetime.utcnow() + timedelta(days=days_ahead)).strftime('%d %b %Y')
+
+    detail_msg = f'Plan changed {old_plan} -> {new_plan} ({getattr(inst, "billing_cycle", "monthly")}); billing fields updated.'
+    _audit_platform('admin.billing.plan_update', 'institution', inst.id, detail_msg, severity='high')
+    db.session.add(AuditLog(
+        institution_id=inst.id,
+        actor_id=g.user_id,
+        action='admin.billing.plan_update',
+        target_type='plan',
+        target_id=inst.id,
+        detail=detail_msg,
+        module='Billing & Plan',
+        severity='high',
+        ip_address=request.remote_addr or None,
+    ))
+    if old_plan != new_plan:
+        spec = get_plan_spec(new_plan)
+        _notify_institution_admins(
+            inst.id,
+            f'Subscription plan updated to {spec["name"]}',
+            f'Platform Admin updated {inst.name} from {old_plan} to {spec["name"]} ({getattr(inst, "billing_cycle", "monthly")}).',
+        )
     db.session.commit()
     quota = student_quota(iid)
+    spec = get_plan_spec(new_plan)
     return jsonify({
-        'message':  f'{inst.name} plan changed {old_plan} -> {new_plan}',
-        'new_plan': new_plan,
-        'limits':   {'groq': PLAN_LIMITS[new_plan]['groq'], 'students': quota['limit']},
+        'message':       f'{inst.name} plan changed {old_plan} -> {new_plan}',
+        'new_plan':      new_plan,
+        'billing_cycle': getattr(inst, 'billing_cycle', 'monthly'),
+        'auto_renewal':  bool(getattr(inst, 'auto_renewal', True)),
+        'limits':        {'groq': spec['groq_daily_default'], 'students': quota['limit']},
     }), 200
+
+
+# ── Plan Change Requests (Platform Admin Queue) ────────────────────────────────
+
+@platform_bp.route('/billing/requests', methods=['GET'])
+@require_role('platform_admin')
+def list_plan_change_requests():
+    status_filter = (request.args.get('status') or 'pending').strip().lower()
+    institution_id = (request.args.get('institution_id') or '').strip()
+
+    q = PlanChangeRequest.query
+    if status_filter and status_filter != 'all':
+        q = q.filter_by(status=status_filter)
+    if institution_id:
+        q = q.filter_by(institution_id=institution_id)
+
+    rows = q.order_by(PlanChangeRequest.created_at.desc()).limit(100).all()
+    inst_ids = {r.institution_id for r in rows}
+    user_ids = {r.requested_by for r in rows if r.requested_by} | {r.reviewed_by for r in rows if r.reviewed_by}
+    inst_map = {i.id: i.name for i in Institution.query.filter(Institution.id.in_(inst_ids)).all()} if inst_ids else {}
+    user_map = {u.id: u.full_name for u in User.query.filter(User.id.in_(user_ids)).all()} if user_ids else {}
+
+    counts = {
+        'pending':  PlanChangeRequest.query.filter_by(status='pending').count(),
+        'approved': PlanChangeRequest.query.filter_by(status='approved').count(),
+        'rejected': PlanChangeRequest.query.filter_by(status='rejected').count(),
+    }
+    return jsonify({
+        'requests': [
+            r.to_dict(
+                institution_name=inst_map.get(r.institution_id, 'Institution'),
+                requester_name=user_map.get(r.requested_by, 'Institution Admin'),
+                reviewer_name=user_map.get(r.reviewed_by) if r.reviewed_by else None,
+            )
+            for r in rows
+        ],
+        'counts': counts,
+    }), 200
+
+
+@platform_bp.route('/billing/requests/<req_id>/approve', methods=['POST'])
+@require_role('platform_admin')
+def approve_plan_change_request(req_id):
+    req_row = PlanChangeRequest.query.get_or_404(req_id)
+    if req_row.status != 'pending':
+        return jsonify({'error': f'Only pending requests can be approved (current status: {req_row.status}).'}), 409
+
+    inst = Institution.query.get_or_404(req_row.institution_id)
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be an object.'}), 400
+
+    review_note = str(data.get('review_note') or '').strip()[:1000]
+    create_invoice = bool(data.get('create_invoice', False))
+    spec = get_plan_spec(req_row.requested_plan)
+
+    old_plan = inst.plan
+    inst.plan = req_row.requested_plan
+    override_cycle = str(data.get('billing_cycle') or '').strip().lower()
+    if override_cycle in ('monthly', 'yearly', 'custom'):
+        inst.billing_cycle = override_cycle
+    else:
+        inst.billing_cycle = req_row.billing_cycle or 'monthly'
+    inst.plan_updated_at = datetime.utcnow()
+    if inst.plan != 'free':
+        days_ahead = 365 if inst.billing_cycle == 'yearly' else 30
+        inst.next_billing_date = (datetime.utcnow() + timedelta(days=days_ahead)).strftime('%d %b %Y')
+        inst.auto_renewal = True
+
+    req_row.status = 'approved'
+    req_row.reviewed_by = g.user_id
+    req_row.review_note = review_note or None
+    req_row.decided_at = datetime.utcnow()
+
+    created_inv = None
+    if create_invoice:
+        default_price = (spec['price_yearly'] * 12) if (inst.billing_cycle == 'yearly' and spec.get('price_yearly')) else (spec.get('price_monthly') or 0)
+        raw_amt = data.get('invoice_amount') if data.get('invoice_amount') is not None else data.get('amount')
+        try:
+            amt = float(raw_amt if raw_amt is not None else default_price)
+        except (TypeError, ValueError):
+            return jsonify({'error': 'invoice_amount must be a valid number.'}), 400
+        if amt < 0:
+            return jsonify({'error': 'invoice_amount must be non-negative.'}), 400
+        inv_status = str(data.get('invoice_status') or 'pending').strip().lower()
+        if inv_status not in ('paid', 'pending', 'failed', 'void'):
+            inv_status = 'pending'
+        if data.get('due_date'):
+            try:
+                due_date = datetime.strptime(str(data['due_date'])[:10], '%Y-%m-%d')
+            except ValueError:
+                return jsonify({'error': 'due_date must be YYYY-MM-DD.'}), 400
+        else:
+            due_date = datetime.utcnow() + timedelta(days=14)
+        inv_num = _generate_invoice_number()
+        created_inv = Invoice(
+            institution_id=inst.id,
+            invoice_number=inv_num,
+            amount=amt,
+            currency='₹',
+            plan=spec['name'],
+            billing_cycle=inst.billing_cycle,
+            billing_date=datetime.utcnow(),
+            due_date=due_date,
+            status=inv_status,
+            payment_method=str(data.get('payment_method') or 'Bank Transfer').strip()[:50],
+            items_json=_json.dumps([{
+                'description': f"{spec['name']} Subscription ({inst.billing_cycle})",
+                'amount': amt,
+            }]),
+            notes=review_note or f'Issued upon approval of upgrade to {spec["name"]}',
+            issued_by_user_id=g.user_id,
+        )
+        db.session.add(created_inv)
+        db.session.flush()
+
+    detail_msg = f'Approved plan upgrade {old_plan} -> {inst.plan} ({inst.billing_cycle})' + (f'. Note: {review_note}' if review_note else '')
+    _audit_platform('admin.billing.request_approve', 'plan_request', req_row.id, detail_msg, severity='high')
+    db.session.add(AuditLog(
+        institution_id=inst.id,
+        actor_id=g.user_id,
+        action='plan_change_approved',
+        target_type='plan',
+        target_id=inst.id,
+        detail=detail_msg,
+        module='Billing & Plan',
+        severity='high',
+        ip_address=request.remote_addr or None,
+    ))
+    _notify_institution_admins(
+        inst.id,
+        f'Plan upgrade approved: {spec["name"]}',
+        review_note or f'Your request to switch {inst.name} to {spec["name"]} ({inst.billing_cycle}) has been approved.',
+    )
+    db.session.commit()
+
+    return jsonify({
+        'message': f'{inst.name} upgraded to {spec["name"]}.',
+        'request': req_row.to_dict(institution_name=inst.name),
+        'invoice': created_inv.to_dict() if created_inv else None,
+    }), 200
+
+
+@platform_bp.route('/billing/requests/<req_id>/reject', methods=['POST'])
+@require_role('platform_admin')
+def reject_plan_change_request(req_id):
+    req_row = PlanChangeRequest.query.get_or_404(req_id)
+    if req_row.status != 'pending':
+        return jsonify({'error': f'Only pending requests can be rejected (current status: {req_row.status}).'}), 409
+
+    inst = Institution.query.get_or_404(req_row.institution_id)
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be an object.'}), 400
+    review_note = str(data.get('review_note') or '').strip()[:1000]
+
+    req_row.status = 'rejected'
+    req_row.reviewed_by = g.user_id
+    req_row.review_note = review_note or None
+    req_row.decided_at = datetime.utcnow()
+
+    detail_msg = f'Rejected plan upgrade request ({req_row.current_plan} -> {req_row.requested_plan})' + (f'. Note: {review_note}' if review_note else '')
+    _audit_platform('admin.billing.request_reject', 'plan_request', req_row.id, detail_msg, severity='medium')
+    db.session.add(AuditLog(
+        institution_id=inst.id,
+        actor_id=g.user_id,
+        action='plan_change_rejected',
+        target_type='plan',
+        target_id=inst.id,
+        detail=detail_msg,
+        module='Billing & Plan',
+        severity='medium',
+        ip_address=request.remote_addr or None,
+    ))
+    _notify_institution_admins(
+        inst.id,
+        f'Plan upgrade request declined',
+        review_note or f'Your request to switch {inst.name} to {req_row.requested_plan} was declined by Platform Admin.',
+    )
+    db.session.commit()
+    return jsonify({
+        'message': 'Plan change request rejected.',
+        'request': req_row.to_dict(institution_name=inst.name),
+    }), 200
+
+
+# ── Platform Admin Invoice Management ─────────────────────────────────────────
+
+@platform_bp.route('/institutions/<iid>/invoices', methods=['GET'])
+@require_role('platform_admin')
+def list_institution_invoices(iid):
+    Institution.query.get_or_404(iid)
+    rows = Invoice.query.filter_by(institution_id=iid).order_by(Invoice.billing_date.desc()).all()
+    paid_total = sum(float(i.amount or 0) for i in rows if i.status == 'paid')
+    pending_total = sum(float(i.amount or 0) for i in rows if i.status == 'pending')
+    return jsonify({
+        'invoices': [i.to_dict() for i in rows],
+        'summary': {
+            'total_count': len(rows),
+            'paid_total': paid_total,
+            'pending_total': pending_total,
+        },
+    }), 200
+
+
+@platform_bp.route('/institutions/<iid>/invoices', methods=['POST'])
+@require_role('platform_admin')
+def create_institution_invoice(iid):
+    inst = Institution.query.get_or_404(iid)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be an object.'}), 400
+
+    spec = get_plan_spec(inst.plan)
+    try:
+        amount = float(data.get('amount'))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'amount is required and must be a number.'}), 400
+    if amount < 0 or amount > 100_000_000:
+        return jsonify({'error': 'amount must be between 0 and 100,000,000.'}), 400
+
+    status = str(data.get('status') or 'pending').strip().lower()
+    if status not in ('paid', 'pending', 'failed', 'void'):
+        return jsonify({'error': 'status must be paid, pending, failed, or void.'}), 400
+
+    billing_cycle = str(data.get('billing_cycle') or getattr(inst, 'billing_cycle', 'monthly') or 'monthly').strip().lower()
+    if billing_cycle not in ('monthly', 'yearly', 'custom'):
+        billing_cycle = 'monthly'
+
+    plan_label = str(data.get('plan') or spec['name']).strip()[:50]
+    payment_method = str(data.get('payment_method') or 'Bank Transfer').strip()[:50]
+    notes = str(data.get('notes') or '').strip()[:1000]
+    inv_num = str(data.get('invoice_number') or '').strip()[:50] or _generate_invoice_number()
+
+    if Invoice.query.filter_by(invoice_number=inv_num).first():
+        return jsonify({'error': f'Invoice number {inv_num} already exists.'}), 409
+
+    due_date = None
+    if data.get('due_date'):
+        try:
+            due_date = datetime.strptime(str(data['due_date'])[:10], '%Y-%m-%d')
+        except ValueError:
+            return jsonify({'error': 'due_date must be YYYY-MM-DD.'}), 400
+    else:
+        due_date = datetime.utcnow() + timedelta(days=14)
+
+    items = data.get('items')
+    if not isinstance(items, list) or not items:
+        items = [{'description': f'{plan_label} Subscription ({billing_cycle})', 'amount': amount}]
+
+    inv = Invoice(
+        institution_id=inst.id,
+        invoice_number=inv_num,
+        amount=amount,
+        currency=str(data.get('currency') or '₹')[:10],
+        plan=plan_label,
+        billing_cycle=billing_cycle,
+        billing_date=datetime.utcnow(),
+        due_date=due_date,
+        status=status,
+        payment_method=payment_method,
+        items_json=_json.dumps(items),
+        notes=notes or None,
+        issued_by_user_id=g.user_id,
+    )
+    db.session.add(inv)
+    db.session.flush()
+    _audit_platform(
+        'admin.billing.invoice_create', 'invoice', inv.id,
+        f'Issued invoice {inv_num} ({inv.currency}{amount:,.0f}, {status}) for {inst.name}.',
+        severity='medium',
+    )
+    _notify_institution_admins(
+        inst.id,
+        f'New invoice issued: {inv_num}',
+        f'Invoice {inv_num} for {inv.currency}{int(amount):,} ({plan_label}, status: {status}) is now available in Billing & Plan.',
+    )
+    db.session.commit()
+    return jsonify({'message': f'Invoice {inv_num} created.', 'invoice': inv.to_dict()}), 201
+
+
+@platform_bp.route('/invoices/<invoice_id>', methods=['PATCH'])
+@require_role('platform_admin')
+def update_platform_invoice(invoice_id):
+    inv = Invoice.query.get_or_404(invoice_id)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be an object.'}), 400
+
+    changes = []
+    if 'status' in data:
+        new_status = str(data['status'] or '').strip().lower()
+        if new_status not in ('paid', 'pending', 'failed', 'void'):
+            return jsonify({'error': 'status must be paid, pending, failed, or void.'}), 400
+        if inv.status == 'void' and new_status != 'void':
+            return jsonify({'error': 'A voided invoice cannot be reverted to another status.'}), 409
+        if inv.status != new_status:
+            changes.append(f'status {inv.status} -> {new_status}')
+            inv.status = new_status
+    if 'payment_method' in data and isinstance(data['payment_method'], str):
+        inv.payment_method = data['payment_method'].strip()[:50]
+        changes.append('payment_method')
+    if 'notes' in data and isinstance(data['notes'], str):
+        inv.notes = data['notes'].strip()[:1000]
+        changes.append('notes')
+    if 'amount' in data:
+        if isinstance(data['amount'], bool):
+            return jsonify({'error': 'amount must be a number.'}), 400
+        try:
+            amt = float(data['amount'])
+        except (TypeError, ValueError):
+            return jsonify({'error': 'amount must be a number.'}), 400
+        if not math.isfinite(amt) or amt < 0 or amt > 100_000_000:
+            return jsonify({'error': 'amount must be a finite number between 0 and 100,000,000.'}), 400
+        inv.amount = amt
+        changes.append(f'amount={amt}')
+
+    _audit_platform(
+        'admin.billing.invoice_update', 'invoice', inv.id,
+        f'Updated invoice {inv.invoice_number}: {", ".join(changes) or "no changes"}.',
+        severity='medium',
+    )
+    db.session.commit()
+    return jsonify({'message': f'Invoice {inv.invoice_number} updated.', 'invoice': inv.to_dict()}), 200
 
 
 @platform_bp.route('/institutions/<iid>/billing/groq-limit', methods=['PATCH'])
@@ -168,6 +630,7 @@ def global_audit_logs():
     institution_id = request.args.get('institution_id')
     action         = request.args.get('action')
     actor_id       = request.args.get('actor_id')
+    severity       = (request.args.get('severity') or '').strip().lower()
     days           = _safe_int(request.args.get('days'), 7, 1, 365)
     page           = _safe_int(request.args.get('page'), 1, 1, 100000)
     per_page       = _safe_int(request.args.get('per_page'), 50, 1, 200)
@@ -181,6 +644,8 @@ def global_audit_logs():
         q = q.filter_by(action=action)
     if actor_id:
         q = q.filter_by(actor_id=actor_id)
+    if severity in ('low', 'medium', 'high', 'critical'):
+        q = q.filter_by(severity=severity)
 
     total  = q.count()
     logs   = q.order_by(AuditLog.created_at.desc()).paginate(page=page, per_page=per_page, error_out=False)
@@ -203,13 +668,14 @@ def global_audit_logs():
 @platform_bp.route('/audit-logs/summary', methods=['GET'])
 @require_role('platform_admin')
 def audit_log_summary():
-    """Action frequency breakdown — last 30 days."""
-    since = datetime.utcnow() - timedelta(days=30)
+    """Action frequency breakdown for the requested lookback window (default 30 days)."""
+    days = _safe_int(request.args.get('days'), 30, 1, 365)
+    since = datetime.utcnow() - timedelta(days=days)
     rows = db.session.query(
         AuditLog.action,
         func.count(AuditLog.id).label('count')
     ).filter(AuditLog.created_at >= since).group_by(AuditLog.action).all()
-    return jsonify({'summary': {r[0]: r[1] for r in rows}}), 200
+    return jsonify({'days': days, 'summary': {r[0]: r[1] for r in rows}}), 200
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -232,7 +698,7 @@ def _onboarding_checklist(iid):
         text("SELECT COUNT(*) FROM experiments WHERE institution_id=:iid"), {'iid': iid}
     ).scalar()
     env_count = db.session.execute(
-        text("SELECT COUNT(*) FROM environment_profiles WHERE institution_id=:iid AND build_status='active'"), {'iid': iid}
+        text("SELECT COUNT(*) FROM environment_profiles WHERE institution_id=:iid AND build_status IN ('active', 'approved')"), {'iid': iid}
     ).scalar()
     return {
         'institution_created': True,
@@ -321,9 +787,7 @@ def analytics_overview():
     new_users          = User.query.filter(User.created_at >= since).count()
     total_sessions     = LabSession.query.count()
     sessions_in_period = LabSession.query.filter(activity_ts >= since).count()
-    active_insts       = db.session.query(func.count(func.distinct(LabSession.institution_id))).filter(
-        activity_ts >= since
-    ).scalar()
+    active_insts       = Institution.query.filter_by(is_active=True).count()
 
     return jsonify({
         'period_days':        days,
@@ -422,15 +886,13 @@ def cross_institution_analytics():
 @require_role('platform_admin')
 def cross_institution_ai_usage():
     """
-    C6 — Platform roll-up of AI consumption per institution.
-
-    Groups AIUsageLog by institution for the last `days` (default 30) and
-    reports total calls, tokens, estimated spend, and per-feature breakdown,
-    sorted by tokens desc. Institutions with no AI activity are included with
-    zeroed totals so the platform admin sees the whole tenant list at once.
+    Platform roll-up of AI consumption per institution + platform-level unscoped calls.
+    Includes calls, tokens, estimated spend, failure rate, avg latency, plan quota & utilization.
     """
+    from sqlalchemy import case
+    from app.institution.quota import get_plan_spec
+
     days = _safe_int(request.args.get('days'), 30, 1, 365)
-    days = max(1, min(days, 365))
     since = datetime.utcnow() - timedelta(days=days)
 
     rows = db.session.query(
@@ -438,8 +900,9 @@ def cross_institution_ai_usage():
         func.count(AIUsageLog.id).label('calls'),
         func.coalesce(func.sum(AIUsageLog.total_tokens), 0).label('tokens'),
         func.coalesce(func.sum(AIUsageLog.estimated_cost_usd), 0).label('cost'),
+        func.coalesce(func.sum(case((AIUsageLog.success == False, 1), else_=0)), 0).label('failed_calls'),
+        func.coalesce(func.avg(AIUsageLog.latency_ms), 0).label('avg_latency_ms'),
     ).filter(
-        AIUsageLog.institution_id.isnot(None),
         AIUsageLog.created_at >= since,
     ).group_by(AIUsageLog.institution_id).all()
 
@@ -448,35 +911,93 @@ def cross_institution_ai_usage():
         AIUsageLog.feature,
         func.count(AIUsageLog.id).label('calls'),
     ).filter(
-        AIUsageLog.institution_id.isnot(None),
         AIUsageLog.created_at >= since,
     ).group_by(AIUsageLog.institution_id, AIUsageLog.feature).all()
 
     by_inst_feature = {}
     for iid, feature, calls in feature_rows:
-        by_inst_feature.setdefault(iid, {})[feature] = calls
+        by_inst_feature.setdefault(iid, {})[feature] = int(calls or 0)
 
     inst = {i.id: i for i in Institution.query.all()}
     results = []
-    for iid, calls, tokens, cost in rows:
+    platform_unscoped = {
+        'calls': 0, 'tokens': 0, 'cost_usd': 0.0,
+        'failed_calls': 0, 'failure_rate_pct': 0.0, 'avg_latency_ms': 0, 'by_feature': {},
+    }
+
+    for iid, calls, tokens, cost, failed_calls, avg_lat in rows:
+        calls_i = int(calls or 0)
+        tokens_i = int(tokens or 0)
+        failed_i = int(failed_calls or 0)
+        fail_rate = round((failed_i / calls_i) * 100, 1) if calls_i > 0 else 0.0
+        avg_lat_i = int(round(float(avg_lat or 0)))
+
+        if iid is None:
+            platform_unscoped = {
+                'calls': calls_i,
+                'tokens': tokens_i,
+                'cost_usd': round(float(cost or 0), 4),
+                'failed_calls': failed_i,
+                'failure_rate_pct': fail_rate,
+                'avg_latency_ms': avg_lat_i,
+                'by_feature': by_inst_feature.get(None, {}),
+            }
+            continue
+
+        inst_obj = inst.get(iid)
+        plan_key = inst_obj.plan if inst_obj else 'free'
+        spec = get_plan_spec(plan_key)
+        monthly_quota = int(spec.get('ai_tokens_monthly') or 0)
+        daily_limit = int(
+            (inst_obj.groq_limit_override if inst_obj and inst_obj.groq_limit_override else None)
+            or spec.get('groq_daily_default') or 0
+        )
+        util_pct = round((tokens_i / monthly_quota) * 100, 1) if monthly_quota > 0 else 0.0
+
         results.append({
-            'institution_id': iid,
-            'name':           inst[iid].name if iid in inst else 'Deleted institution',
-            'plan':           inst[iid].plan if iid in inst else '—',
-            'calls':          calls,
-            'tokens':         tokens,
-            'cost_usd':       round(float(cost), 4),
-            'by_feature':     by_inst_feature.get(iid, {}),
+            'institution_id':      iid,
+            'name':                inst_obj.name if inst_obj else 'Deleted institution',
+            'plan':                inst_obj.plan if inst_obj else '—',
+            'calls':               calls_i,
+            'tokens':              tokens_i,
+            'cost_usd':            round(float(cost or 0), 4),
+            'failed_calls':        failed_i,
+            'failure_rate_pct':    fail_rate,
+            'avg_latency_ms':      avg_lat_i,
+            'monthly_token_quota': monthly_quota,
+            'groq_daily_limit':    daily_limit,
+            'utilization_pct':     util_pct,
+            'by_feature':          by_inst_feature.get(iid, {}),
         })
+
+    seen_ids = {r['institution_id'] for r in results}
     for iid, i in inst.items():
-        if iid not in {r['institution_id'] for r in results}:
+        if iid not in seen_ids:
+            spec = get_plan_spec(i.plan)
+            monthly_quota = int(spec.get('ai_tokens_monthly') or 0)
+            daily_limit = int(i.groq_limit_override or spec.get('groq_daily_default') or 0)
             results.append({
-                'institution_id': iid, 'name': i.name, 'plan': i.plan,
-                'calls': 0, 'tokens': 0, 'cost_usd': 0.0, 'by_feature': {},
+                'institution_id':      iid,
+                'name':                i.name,
+                'plan':                i.plan,
+                'calls':               0,
+                'tokens':              0,
+                'cost_usd':            0.0,
+                'failed_calls':        0,
+                'failure_rate_pct':    0.0,
+                'avg_latency_ms':      0,
+                'monthly_token_quota': monthly_quota,
+                'groq_daily_limit':    daily_limit,
+                'utilization_pct':     0.0,
+                'by_feature':          {},
             })
 
     results.sort(key=lambda x: x['tokens'], reverse=True)
-    return jsonify({'days': days, 'institutions': results}), 200
+    return jsonify({
+        'days': days,
+        'institutions': results,
+        'platform_unscoped': platform_unscoped,
+    }), 200
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -582,3 +1103,700 @@ def toggle_feature(flag):
                     f'{flag} set to {enabled}.', severity='high')
     db.session.commit()
     return jsonify({'flag': flag, 'enabled': enabled}), 200
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# 6. GLOBAL BILLING, PLAN CATALOG & PAYMENT GATEWAYS
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _ensure_plan_catalog_seeded():
+    from app.models.plan_catalog import PlanTier, seed_default_plan_tiers
+    if PlanTier.query.count() == 0:
+        seed_default_plan_tiers()
+
+
+def _ensure_gateways_seeded():
+    from app.models.plan_catalog import PaymentGatewayConfig, seed_default_gateways
+    if PaymentGatewayConfig.query.count() == 0:
+        seed_default_gateways()
+
+
+@platform_bp.route('/billing/plans', methods=['GET'])
+@require_role('platform_admin')
+def list_billing_plans():
+    """List all PlanTier entries (auto-seeds defaults if empty). Supports ?scope=institution|individual."""
+    from app.models.plan_catalog import PlanTier
+    _ensure_plan_catalog_seeded()
+    scope = (request.args.get('scope') or '').strip().lower()
+    q = PlanTier.query
+    if scope in ('institution', 'individual'):
+        q = q.filter_by(scope=scope)
+    rows = q.order_by(PlanTier.scope.asc(), PlanTier.sort_order.asc(), PlanTier.created_at.asc()).all()
+    return jsonify({'plans': [r.to_dict() for r in rows]}), 200
+
+
+@platform_bp.route('/billing/plans', methods=['POST'])
+@require_role('platform_admin')
+def create_billing_plan():
+    """Create a new PlanTier (institution or individual)."""
+    from app.models.plan_catalog import PlanTier
+    _ensure_plan_catalog_seeded()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be an object.'}), 400
+
+    key = str(data.get('key') or '').strip().lower()
+    if not key or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{1,48}', key):
+        return jsonify({'error': 'key must be 2-49 lowercase alphanumeric, underscore, or hyphen characters.'}), 400
+    if PlanTier.query.filter_by(key=key).first():
+        return jsonify({'error': f'Plan with key "{key}" already exists.'}), 409
+
+    scope = str(data.get('scope') or 'institution').strip().lower()
+    if scope not in ('institution', 'individual'):
+        return jsonify({'error': 'scope must be institution or individual.'}), 400
+
+    name = str(data.get('name') or '').strip()[:100]
+    if not name:
+        return jsonify({'error': 'name is required.'}), 400
+
+    price_monthly = data.get('price_monthly')
+    if price_monthly is not None:
+        try:
+            price_monthly = float(price_monthly)
+            if price_monthly < 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return jsonify({'error': 'price_monthly must be a non-negative number or null.'}), 400
+
+    price_yearly = data.get('price_yearly')
+    if price_yearly is not None:
+        try:
+            price_yearly = float(price_yearly)
+            if price_yearly < 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return jsonify({'error': 'price_yearly must be a non-negative number or null.'}), 400
+
+    compute_fields, compute_err = _parse_compute_fields(data)
+    if compute_err:
+        return jsonify({'error': compute_err}), 400
+
+    features = data.get('features') if isinstance(data.get('features'), list) else []
+    tier = PlanTier(
+        key=key,
+        scope=scope,
+        name=name,
+        description=str(data.get('description') or '').strip(),
+        price_monthly=price_monthly,
+        price_yearly=price_yearly,
+        currency=str(data.get('currency') or 'INR').strip().upper()[:10],
+        price_label=(str(data.get('price_label')).strip()[:50] if data.get('price_label') else None),
+        students_limit=(int(data['students_limit']) if data.get('students_limit') is not None else None),
+        instructors_limit=(int(data['instructors_limit']) if data.get('instructors_limit') is not None else None),
+        subjects_limit=(int(data['subjects_limit']) if data.get('subjects_limit') is not None else None),
+        ai_daily_calls=_safe_int(data.get('ai_daily_calls'), 50, 0, 1_000_000),
+        ai_tokens_monthly=_safe_int(data.get('ai_tokens_monthly'), 500_000, 0, 1_000_000_000),
+        features_json=_json.dumps([str(f) for f in features]),
+        is_public=bool(data.get('is_public', True)),
+        is_active=bool(data.get('is_active', True)),
+        sort_order=_safe_int(data.get('sort_order'), 0, 0, 10_000),
+    )
+    for k, v in compute_fields.items():
+        if hasattr(tier, k):
+            setattr(tier, k, v)
+    db.session.add(tier)
+    db.session.flush()
+    _audit_platform('admin.billing.plan_tier_create', 'plan_tier', tier.id,
+                    f'Created plan tier {tier.key} ({tier.scope}).', severity='medium')
+    db.session.commit()
+    return jsonify({'message': f'Plan tier "{tier.key}" created.', 'plan': tier.to_dict()}), 201
+
+
+@platform_bp.route('/billing/plans/<plan_id>', methods=['PATCH'])
+@require_role('platform_admin')
+def update_billing_plan(plan_id):
+    """Update a PlanTier by id (or key)."""
+    from app.models.plan_catalog import PlanTier
+    tier = PlanTier.query.get(plan_id) or PlanTier.query.filter_by(key=plan_id).first()
+    if not tier:
+        return jsonify({'error': 'Plan tier not found.'}), 404
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be an object.'}), 400
+
+    if 'scope' in data:
+        scope = str(data['scope'] or '').strip().lower()
+        if scope not in ('institution', 'individual'):
+            return jsonify({'error': 'scope must be institution or individual.'}), 400
+        tier.scope = scope
+    if 'name' in data and isinstance(data['name'], str) and data['name'].strip():
+        tier.name = data['name'].strip()[:100]
+    if 'description' in data and data['description'] is not None:
+        tier.description = str(data['description']).strip()
+    if 'price_monthly' in data:
+        pm = data['price_monthly']
+        if pm is None:
+            tier.price_monthly = None
+        else:
+            try:
+                tier.price_monthly = max(0.0, float(pm))
+            except (TypeError, ValueError):
+                return jsonify({'error': 'price_monthly must be a non-negative number or null.'}), 400
+    if 'price_yearly' in data:
+        py = data['price_yearly']
+        if py is None:
+            tier.price_yearly = None
+        else:
+            try:
+                tier.price_yearly = max(0.0, float(py))
+            except (TypeError, ValueError):
+                return jsonify({'error': 'price_yearly must be a non-negative number or null.'}), 400
+    if 'currency' in data and isinstance(data['currency'], str) and data['currency'].strip():
+        tier.currency = data['currency'].strip().upper()[:10]
+    if 'price_label' in data:
+        tier.price_label = str(data['price_label']).strip()[:50] if data['price_label'] else None
+    for int_field in ('students_limit', 'instructors_limit', 'subjects_limit'):
+        if int_field in data:
+            val = data[int_field]
+            if val is None:
+                setattr(tier, int_field, None)
+            else:
+                try:
+                    iv = int(val)
+                    if iv < 0:
+                        raise ValueError
+                    setattr(tier, int_field, iv)
+                except (TypeError, ValueError):
+                    return jsonify({'error': f'{int_field} must be a non-negative integer or null.'}), 400
+    if 'ai_daily_calls' in data:
+        tier.ai_daily_calls = _safe_int(data['ai_daily_calls'], tier.ai_daily_calls, 0, 1_000_000)
+    if 'ai_tokens_monthly' in data:
+        tier.ai_tokens_monthly = _safe_int(data['ai_tokens_monthly'], tier.ai_tokens_monthly, 0, 1_000_000_000)
+    if 'features' in data and isinstance(data['features'], list):
+        tier.features_json = _json.dumps([str(f) for f in data['features']])
+    if 'is_public' in data:
+        tier.is_public = bool(data['is_public'])
+    if 'is_active' in data:
+        tier.is_active = bool(data['is_active'])
+    if 'sort_order' in data:
+        tier.sort_order = _safe_int(data['sort_order'], tier.sort_order, 0, 10_000)
+
+    compute_fields, compute_err = _parse_compute_fields(data)
+    if compute_err:
+        return jsonify({'error': compute_err}), 400
+    for k, v in compute_fields.items():
+        if hasattr(tier, k):
+            setattr(tier, k, v)
+
+    _audit_platform('admin.billing.plan_tier_update', 'plan_tier', tier.id,
+                    f'Updated plan tier {tier.key}.', severity='medium')
+    db.session.commit()
+    return jsonify({'message': f'Plan tier "{tier.key}" updated.', 'plan': tier.to_dict()}), 200
+
+
+@platform_bp.route('/billing/plans/<plan_id>', methods=['DELETE'])
+@require_role('platform_admin')
+def delete_billing_plan(plan_id):
+    """Delete (or deactivate) a PlanTier if no active institution is assigned to it."""
+    from app.models.plan_catalog import PlanTier
+    tier = PlanTier.query.get(plan_id) or PlanTier.query.filter_by(key=plan_id).first()
+    if not tier:
+        return jsonify({'error': 'Plan tier not found.'}), 404
+
+    in_use = Institution.query.filter_by(plan=tier.key).count() if tier.scope == 'institution' else 0
+    if in_use > 0:
+        return jsonify({
+            'error': f'Cannot delete plan "{tier.key}" while {in_use} institution(s) are on it. Reassign or deactivate instead.'
+        }), 409
+
+    key = tier.key
+    tid = tier.id
+    db.session.delete(tier)
+    _audit_platform('admin.billing.plan_tier_delete', 'plan_tier', tid,
+                    f'Deleted plan tier {key}.', severity='high')
+    db.session.commit()
+    return jsonify({'message': f'Plan tier "{key}" deleted.'}), 200
+
+
+@platform_bp.route('/billing/summary', methods=['GET'])
+@require_role('platform_admin')
+def billing_summary():
+    """Global SaaS revenue & billing KPI summary: MRR, ARR, invoices, plan mix, expiring trials."""
+    _ensure_plan_catalog_seeded()
+    from app.models.plan_catalog import PlanTier
+    now = datetime.utcnow()
+    soon = now + timedelta(days=14)
+
+    tiers = {t.key: t for t in PlanTier.query.filter_by(scope='institution').all()}
+
+    plan_key_expr = func.lower(func.coalesce(Institution.plan, 'free'))
+    plan_dist_rows = db.session.query(
+        plan_key_expr, func.count(Institution.id)
+    ).group_by(plan_key_expr).all()
+    plan_distribution = {str(k): int(v or 0) for k, v in plan_dist_rows}
+    total_institutions = sum(plan_distribution.values())
+
+    expiring_trials = int(
+        db.session.query(func.count(Institution.id)).filter(
+            Institution.subscription_status == 'trialing',
+            Institution.trial_ends_at.isnot(None),
+            Institution.trial_ends_at >= now,
+            Institution.trial_ends_at <= soon,
+        ).scalar() or 0
+    )
+
+    cycle_expr = func.lower(func.coalesce(Institution.billing_cycle, 'monthly'))
+    mrr_rows = db.session.query(
+        plan_key_expr, cycle_expr, func.count(Institution.id)
+    ).filter(
+        Institution.is_active.is_(True),
+        func.coalesce(Institution.subscription_status, 'active').in_(('active', 'past_due')),
+    ).group_by(plan_key_expr, cycle_expr).all()
+
+    mrr = 0.0
+    for pkey, cycle, cnt in mrr_rows:
+        tier = tiers.get(str(pkey))
+        if tier and tier.price_monthly is not None:
+            if cycle == 'yearly' and tier.price_yearly is not None:
+                mrr += float(tier.price_yearly) * int(cnt or 0)
+            else:
+                mrr += float(tier.price_monthly) * int(cnt or 0)
+
+    is_overdue_expr = db.and_(
+        Invoice.status == 'pending',
+        Invoice.due_date.isnot(None),
+        Invoice.due_date < now,
+    )
+    inv_agg = db.session.query(
+        func.coalesce(func.sum(db.case((Invoice.status == 'paid', Invoice.amount), else_=0.0)), 0.0),
+        func.coalesce(func.sum(db.case((Invoice.status == 'pending', Invoice.amount), else_=0.0)), 0.0),
+        func.coalesce(func.sum(db.case((is_overdue_expr, Invoice.amount), else_=0.0)), 0.0),
+        func.coalesce(func.sum(db.case((is_overdue_expr, 1), else_=0)), 0),
+    ).one()
+    collected_total = float(inv_agg[0] or 0.0)
+    pending_total = float(inv_agg[1] or 0.0)
+    overdue_total = float(inv_agg[2] or 0.0)
+    overdue_count = int(inv_agg[3] or 0)
+
+    return jsonify({
+        'mrr': round(mrr, 2),
+        'arr': round(mrr * 12, 2),
+        'collected_total': round(collected_total, 2),
+        'pending_total': round(pending_total, 2),
+        'overdue_total': round(overdue_total, 2),
+        'overdue_count': overdue_count,
+        'plan_distribution': plan_distribution,
+        'expiring_trials_count': expiring_trials,
+        'total_institutions': total_institutions,
+        'currency': 'INR',
+    }), 200
+
+
+@platform_bp.route('/billing/invoices', methods=['GET'])
+@require_role('platform_admin')
+def global_billing_invoices():
+    """Paginated global cross-tenant invoice ledger with status, institution, search, and overdue filters."""
+    status_filter = (request.args.get('status') or '').strip().lower()
+    institution_id = (request.args.get('institution_id') or '').strip()
+    search = (request.args.get('search') or '').strip()
+    overdue_only = str(request.args.get('overdue_only') or '').strip().lower() in ('true', '1', 'yes')
+    page = _safe_int(request.args.get('page'), 1, 1, 100000)
+    per_page = _safe_int(request.args.get('per_page'), 25, 1, 100)
+
+    q = Invoice.query
+    if status_filter and status_filter != 'all':
+        q = q.filter(Invoice.status == status_filter)
+    if institution_id:
+        q = q.filter(Invoice.institution_id == institution_id)
+    if overdue_only:
+        q = q.filter(Invoice.status == 'pending', Invoice.due_date.isnot(None), Invoice.due_date < datetime.utcnow())
+    if search:
+        like = f'%{search}%'
+        matching_inst_ids = [
+            row.id for row in Institution.query.with_entities(Institution.id).filter(
+                db.or_(Institution.name.ilike(like), Institution.code.ilike(like))
+            ).all()
+        ]
+        if matching_inst_ids:
+            q = q.filter(db.or_(
+                Invoice.invoice_number.ilike(like),
+                Invoice.plan.ilike(like),
+                Invoice.institution_id.in_(matching_inst_ids),
+            ))
+        else:
+            q = q.filter(db.or_(
+                Invoice.invoice_number.ilike(like),
+                Invoice.plan.ilike(like),
+            ))
+
+    total = q.count()
+    paginated = q.order_by(Invoice.billing_date.desc(), Invoice.created_at.desc()).paginate(
+        page=page, per_page=per_page, error_out=False
+    )
+    inst_ids = {inv.institution_id for inv in paginated.items}
+    inst_map = {
+        i.id: i.name for i in Institution.query.filter(Institution.id.in_(inst_ids)).all()
+    } if inst_ids else {}
+
+    now = datetime.utcnow()
+    items = []
+    for inv in paginated.items:
+        d = inv.to_dict()
+        d['institution_name'] = inst_map.get(inv.institution_id, 'Unknown')
+        d['is_overdue'] = bool(inv.status == 'pending' and inv.due_date and inv.due_date < now)
+        items.append(d)
+
+    return jsonify({
+        'invoices': items,
+        'total': total,
+        'page': page,
+        'per_page': per_page,
+        'pages': max(1, paginated.pages),
+    }), 200
+
+
+@platform_bp.route('/billing/trials/<iid>/extend', methods=['POST'])
+@require_role('platform_admin')
+def extend_institution_trial(iid):
+    """Extend an institution's trial_ends_at and set subscription_status='trialing'."""
+    inst = Institution.query.get_or_404(iid)
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be an object.'}), 400
+
+    days = _safe_int(data.get('days'), 14, 1, 365)
+    now = datetime.utcnow()
+    base = inst.trial_ends_at if (inst.trial_ends_at and inst.trial_ends_at > now) else now
+    inst.trial_ends_at = base + timedelta(days=days)
+    inst.subscription_status = 'trialing'
+
+    reason = str(data.get('reason') or '').strip()[:500]
+    detail = f'Extended trial for {inst.name} by {days} day(s) to {inst.trial_ends_at.strftime("%Y-%m-%d")}.'
+    if reason:
+        detail += f' Reason: {reason}'
+    _audit_platform('admin.billing.trial_extend', 'institution', inst.id, detail, severity='medium')
+    db.session.commit()
+    return jsonify({
+        'message': f'Trial extended by {days} days.',
+        'institution_id': inst.id,
+        'subscription_status': inst.subscription_status,
+        'trial_ends_at': inst.trial_ends_at.isoformat(),
+    }), 200
+
+
+@platform_bp.route('/billing/gateways', methods=['GET'])
+@require_role('platform_admin')
+def list_payment_gateways():
+    """List configured payment gateway metadata (masked hints only, no live SDK calls)."""
+    from app.models.plan_catalog import PaymentGatewayConfig
+    _ensure_gateways_seeded()
+    rows = PaymentGatewayConfig.query.order_by(PaymentGatewayConfig.provider.asc()).all()
+    return jsonify({'gateways': [r.to_dict() for r in rows]}), 200
+
+
+@platform_bp.route('/billing/gateways', methods=['PATCH'])
+@require_role('platform_admin')
+def update_payment_gateway():
+    """Update a payment gateway configuration (Stripe / Razorpay / Manual). Never returns raw secrets."""
+    from app.models.plan_catalog import PaymentGatewayConfig
+    _ensure_gateways_seeded()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be an object.'}), 400
+
+    provider = str(data.get('provider') or '').strip().lower()
+    if provider not in ('stripe', 'razorpay', 'manual'):
+        return jsonify({'error': 'provider must be stripe, razorpay, or manual.'}), 400
+
+    gw = PaymentGatewayConfig.query.filter_by(provider=provider).first()
+    if not gw:
+        return jsonify({'error': f'Gateway "{provider}" not found.'}), 404
+
+    if 'display_name' in data and isinstance(data['display_name'], str) and data['display_name'].strip():
+        gw.display_name = data['display_name'].strip()[:80]
+
+    new_enabled = bool(data['is_enabled']) if 'is_enabled' in data else bool(gw.is_enabled)
+    new_mode = gw.mode
+    if 'mode' in data:
+        mode = str(data['mode'] or '').strip().lower()
+        if mode not in ('test', 'live'):
+            return jsonify({'error': 'mode must be test or live.'}), 400
+        new_mode = mode
+    new_has_secret = bool(data['has_secret_configured']) if 'has_secret_configured' in data else bool(gw.has_secret_configured)
+
+    if provider in ('stripe', 'razorpay') and new_enabled and new_mode == 'live' and not new_has_secret:
+        return jsonify({
+            'error': f'Cannot enable {provider} in live mode without a configured secret key.'
+        }), 400
+
+    gw.is_enabled = new_enabled
+    gw.mode = new_mode
+    gw.has_secret_configured = new_has_secret
+
+    if 'public_key_hint' in data:
+        raw_hint = data['public_key_hint']
+        if raw_hint is None or str(raw_hint).strip() == '':
+            gw.public_key_hint = None
+        else:
+            s = str(raw_hint).strip()
+            # Always mask if caller passes an unmasked long key
+            gw.public_key_hint = (f'{s[:6]}...{s[-4:]}' if len(s) > 16 and '...' not in s and '•' not in s else s[:120])
+    if 'webhook_url' in data:
+        raw_wh = data['webhook_url']
+        wh = str(raw_wh).strip()[:300] if raw_wh else ''
+        if wh and not (
+            wh.startswith('https://')
+            or wh.startswith('http://localhost:')
+            or wh.startswith('http://localhost/')
+            or wh == 'http://localhost'
+        ):
+            return jsonify({'error': 'webhook_url must be empty, start with https://, or target http://localhost.'}), 400
+        gw.webhook_url = wh or None
+    if 'supported_currencies' in data and isinstance(data['supported_currencies'], list):
+        gw.supported_currencies = _json.dumps([str(c).strip().upper()[:10] for c in data['supported_currencies'] if c])
+
+    manual_instructions_out = None
+    if provider == 'manual' and 'manual_instructions' in data:
+        raw_instr = data['manual_instructions']
+        if raw_instr is not None and not isinstance(raw_instr, str):
+            return jsonify({'error': 'manual_instructions must be text or null.'}), 400
+        instr = raw_instr.strip()[:4000] if isinstance(raw_instr, str) else ''
+        if hasattr(gw, 'config_json'):
+            try:
+                cfg = _json.loads(gw.config_json) if gw.config_json else {}
+                if not isinstance(cfg, dict):
+                    cfg = {}
+            except (ValueError, TypeError):
+                cfg = {}
+            cfg['manual_instructions'] = instr
+            gw.config_json = _json.dumps(cfg)
+        else:
+            PlatformConfig.set('payment_manual_instructions', instr, updated_by=g.user_id)
+        manual_instructions_out = instr
+
+    gw.updated_by = g.user_id
+
+    _audit_platform('admin.billing.gateway_update', 'payment_gateway', gw.id,
+                    f'Updated payment gateway {provider} (enabled={gw.is_enabled}, mode={gw.mode}).', severity='high')
+    db.session.commit()
+    gw_dict = gw.to_dict()
+    if provider == 'manual' and 'manual_instructions' not in gw_dict:
+        if manual_instructions_out is not None:
+            gw_dict['manual_instructions'] = manual_instructions_out
+        else:
+            gw_dict['manual_instructions'] = PlatformConfig.get('payment_manual_instructions', '')
+    return jsonify({'message': f'Gateway "{provider}" updated.', 'gateway': gw_dict}), 200
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# 7. MULTI-INSTITUTION HIERARCHY, CUSTOM LIMITS & AI POLICY OVERRIDES
+# ══════════════════════════════════════════════════════════════════════════════
+
+@platform_bp.route('/institutions/<iid>/ai-policy', methods=['GET'])
+@require_role('platform_admin')
+def get_institution_ai_policy(iid):
+    """View an institution's AIPolicy (auto-creates default row if absent)."""
+    from app.models.ai_usage import AIPolicy
+    Institution.query.get_or_404(iid)
+    policy = AIPolicy.get_or_create(iid, updated_by=g.user_id)
+    db.session.commit()
+    return jsonify({'ai_policy': policy.to_dict()}), 200
+
+
+@platform_bp.route('/institutions/<iid>/ai-policy', methods=['PATCH'])
+@require_role('platform_admin')
+def update_institution_ai_policy(iid):
+    """Override an institution's AIPolicy quotas and toggles."""
+    from app.models.ai_usage import AIPolicy
+    inst = Institution.query.get_or_404(iid)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be an object.'}), 400
+
+    policy = AIPolicy.get_or_create(iid, updated_by=g.user_id)
+
+    for qfield in ('monthly_token_quota', 'daily_token_quota', 'per_student_daily_quota'):
+        if qfield in data:
+            val = data[qfield]
+            if val is None:
+                setattr(policy, qfield, None)
+            else:
+                try:
+                    iv = int(val)
+                    if iv < 0 or iv > 10_000_000_000:
+                        raise ValueError
+                    setattr(policy, qfield, iv)
+                except (TypeError, ValueError):
+                    return jsonify({'error': f'{qfield} must be a non-negative integer or null.'}), 400
+
+    if 'hard_stop' in data:
+        policy.hard_stop = bool(data['hard_stop'])
+    if 'ai_enabled_global' in data:
+        policy.ai_enabled_global = bool(data['ai_enabled_global'])
+    if 'ai_enabled_students' in data:
+        policy.ai_enabled_students = bool(data['ai_enabled_students'])
+    if 'ai_enabled_instructors' in data:
+        policy.ai_enabled_instructors = bool(data['ai_enabled_instructors'])
+    if 'features_enabled' in data:
+        fe = data['features_enabled']
+        if isinstance(fe, dict):
+            merged = policy.feature_flags()
+            for k in AIPolicy.FEATURE_DEFAULTS:
+                if k in fe:
+                    merged[k] = bool(fe[k])
+            policy.features_enabled = _json.dumps(merged)
+        elif fe is None:
+            policy.features_enabled = None
+        else:
+            return jsonify({'error': 'features_enabled must be an object or null.'}), 400
+
+    policy.updated_by = g.user_id
+    _audit_platform('admin.institution.ai_policy_update', 'ai_policy', inst.id,
+                    f'Updated AI policy overrides for {inst.name}.', severity='high')
+    db.session.commit()
+    return jsonify({'message': f'AI policy updated for {inst.name}.', 'ai_policy': policy.to_dict()}), 200
+
+
+@platform_bp.route('/institutions/<iid>/custom-limits', methods=['PATCH'])
+@require_role('platform_admin')
+def update_institution_custom_limits(iid):
+    """Set enterprise custom limit overrides and optional parent_institution_id."""
+    inst = Institution.query.get_or_404(iid)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be an object.'}), 400
+
+    current_limits = inst.get_custom_limits()
+    allowed_keys = ('students_limit', 'instructors_limit', 'subjects_limit', 'ai_daily_calls', 'ai_tokens_monthly', 'storage_gb')
+    source_limits = data.get('custom_limits') if isinstance(data.get('custom_limits'), dict) else data
+    updated_limits = dict(current_limits)
+    for k in allowed_keys:
+        if k in source_limits:
+            val = source_limits[k]
+            if val is None:
+                updated_limits.pop(k, None)
+            else:
+                if isinstance(val, bool):
+                    return jsonify({'error': f'{k} must be a non-negative number or null.'}), 400
+                try:
+                    num = float(val) if k == 'storage_gb' else int(val)
+                    if not math.isfinite(float(num)) or num < 0:
+                        raise ValueError
+                    updated_limits[k] = num
+                except (TypeError, ValueError):
+                    return jsonify({'error': f'{k} must be a non-negative number or null.'}), 400
+
+    compute_fields, compute_err = _parse_compute_fields(source_limits)
+    if compute_err:
+        return jsonify({'error': compute_err}), 400
+    for k, v in compute_fields.items():
+        if v is None:
+            updated_limits.pop(k, None)
+        else:
+            updated_limits[k] = v
+
+    inst.custom_limits_json = _json.dumps(updated_limits) if updated_limits else None
+
+    if 'parent_institution_id' in data:
+        pid = data['parent_institution_id']
+        if pid is None or str(pid).strip() == '':
+            inst.parent_institution_id = None
+        else:
+            pid = str(pid).strip()
+            if pid == inst.id:
+                return jsonify({'error': 'An institution cannot be its own parent.'}), 400
+            parent = Institution.query.get(pid)
+            if not parent:
+                return jsonify({'error': 'parent_institution_id not found.'}), 404
+            inst.parent_institution_id = pid
+
+    _audit_platform('admin.institution.custom_limits_update', 'institution', inst.id,
+                    f'Updated custom limits / hierarchy for {inst.name}.', severity='medium')
+    db.session.commit()
+    return jsonify({
+        'message': f'Custom limits updated for {inst.name}.',
+        'institution_id': inst.id,
+        'parent_institution_id': inst.parent_institution_id,
+        'custom_limits': inst.get_custom_limits(),
+    }), 200
+
+
+@platform_bp.route('/institutions/<iid>/campuses', methods=['GET'])
+@require_role('platform_admin')
+def list_institution_campuses(iid):
+    """List child campus institutions belonging to a parent institution."""
+    inst = Institution.query.get_or_404(iid)
+    children = Institution.query.filter_by(parent_institution_id=iid).order_by(Institution.name.asc()).all()
+    child_ids = [c.id for c in children]
+    user_counts = {}
+    if child_ids:
+        user_counts = dict(
+            db.session.query(User.institution_id, func.count(User.id))
+            .filter(User.institution_id.in_(child_ids))
+            .group_by(User.institution_id)
+            .all()
+        )
+    campuses = []
+    for c in children:
+        d = c.to_dict()
+        d['user_count'] = int(user_counts.get(c.id, 0))
+        campuses.append(d)
+    return jsonify({
+        'parent_institution_id': inst.id,
+        'parent_name': inst.name,
+        'campuses': campuses,
+        'count': len(campuses),
+    }), 200
+
+
+@platform_bp.route('/institutions/bulk-status', methods=['POST'])
+@require_role('platform_admin')
+def bulk_institution_status():
+    """Bulk suspend or activate institutions. Requires a non-empty `reason` when suspending."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be an object.'}), 400
+
+    inst_ids = data.get('institution_ids')
+    if not isinstance(inst_ids, list) or not inst_ids:
+        return jsonify({'error': 'institution_ids must be a non-empty array.'}), 400
+    inst_ids = [str(i).strip() for i in inst_ids if str(i).strip()]
+    if not inst_ids or len(inst_ids) > 200:
+        return jsonify({'error': 'Provide between 1 and 200 institution_ids.'}), 400
+
+    action = str(data.get('action') or '').strip().lower()
+    if action not in ('suspend', 'activate'):
+        return jsonify({'error': 'action must be suspend or activate.'}), 400
+
+    reason = str(data.get('reason') or '').strip()[:500]
+    if action == 'suspend' and not reason:
+        return jsonify({'error': 'reason is required when suspending institutions.'}), 400
+
+    rows = Institution.query.filter(Institution.id.in_(inst_ids)).all()
+    if not rows:
+        return jsonify({'error': 'No matching institutions found.'}), 404
+
+    updated_ids = []
+    for inst in rows:
+        if action == 'suspend':
+            inst.is_active = False
+            inst.subscription_status = 'suspended'
+        else:
+            inst.is_active = True
+            if inst.subscription_status == 'suspended':
+                inst.subscription_status = 'active'
+        updated_ids.append(inst.id)
+
+    detail = f'Bulk {action} applied to {len(updated_ids)} institution(s).'
+    if reason:
+        detail += f' Reason: {reason}'
+    _audit_platform(f'admin.institution.bulk_{action}', 'institution', None, detail, severity='high')
+    db.session.commit()
+    return jsonify({
+        'message': detail,
+        'action': action,
+        'updated_count': len(updated_ids),
+        'updated_ids': updated_ids,
+    }), 200
+

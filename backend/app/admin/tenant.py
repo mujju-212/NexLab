@@ -41,7 +41,12 @@ def _day_series(rows, days=30):
     for dt, n in rows:
         if dt is None:
             continue
-        d = dt.date() if isinstance(dt, datetime) else dt
+        if isinstance(dt, str):
+            d = datetime.strptime(dt[:10], '%Y-%m-%d').date()
+        elif isinstance(dt, datetime):
+            d = dt.date()
+        else:
+            d = dt
         if d >= start:
             by_day[d.isoformat()] = by_day.get(d.isoformat(), 0) + (n or 0)
     out, cur = [], start
@@ -106,55 +111,78 @@ def institution_analytics(iid):
     since = datetime.utcnow() - timedelta(days=days)
     since_30 = datetime.utcnow() - timedelta(days=30)
 
-    # ── people ────────────────────────────────────────────────────────
+    # ── people (single grouped query, no N+1) ─────────────────────────
     role_counts = dict(
         db.session.query(User.role, db.func.count(User.id))
         .filter_by(institution_id=iid)
         .group_by(User.role).all()
     )
-    suspended = User.query.filter_by(institution_id=iid, status='suspended').count()
-    active_recently = User.query.filter(
-        User.institution_id == iid,
-        User.last_login >= since_30).count()
+    people_agg = db.session.query(
+        db.func.coalesce(db.func.sum(db.case((User.status == 'suspended', 1), else_=0)), 0),
+        db.func.coalesce(db.func.sum(db.case((User.last_login >= since_30, 1), else_=0)), 0),
+    ).filter(User.institution_id == iid).one()
+    suspended = int(people_agg[0] or 0)
+    active_recently = int(people_agg[1] or 0)
     total_users = sum(role_counts.values())
 
-    # ── sessions ──────────────────────────────────────────────────────
-    sessions_total = LabSession.query.filter_by(institution_id=iid).count()
-    sessions_live = LabSession.query.filter_by(institution_id=iid, status='active').count()
+    # ── campuses & governance metadata ────────────────────────────────
+    campuses_count = Institution.query.filter_by(parent_institution_id=iid).count()
+    from app.models.ai_usage import AIPolicy
+    policy_row = AIPolicy.query.get(iid)
+    ai_policy = policy_row.to_dict() if policy_row else {
+        'institution_id': iid,
+        'ai_enabled_global': True,
+        'ai_enabled_students': True,
+        'ai_enabled_instructors': True,
+        'features_enabled': dict(AIPolicy.FEATURE_DEFAULTS),
+        'daily_token_quota': None,
+        'monthly_token_quota': None,
+        'per_student_daily_quota': None,
+        'hard_stop': True,
+        'updated_at': None,
+    }
+
+    # ── sessions (single conditional aggregate + trend) ───────────────
+    sess_agg = db.session.query(
+        db.func.count(LabSession.id),
+        db.func.coalesce(db.func.sum(db.case((LabSession.status == 'active', 1), else_=0)), 0),
+    ).filter(LabSession.institution_id == iid).one()
+    sessions_total = int(sess_agg[0] or 0)
+    sessions_live = int(sess_agg[1] or 0)
     session_trend = _day_series(db.session.query(
-        LabSession.scheduled_at, db.func.count(LabSession.id)
+        db.func.date(LabSession.scheduled_at), db.func.count(LabSession.id)
     ).filter(
         LabSession.institution_id == iid,
         LabSession.scheduled_at >= since,
-    ).group_by(LabSession.scheduled_at).all(), days)
+    ).group_by(db.func.date(LabSession.scheduled_at)).all(), days)
 
     # ── AI ────────────────────────────────────────────────────────────
     ai_trend_rows = db.session.query(
-        AIUsageLog.created_at, db.func.count(AIUsageLog.id)
+        db.func.date(AIUsageLog.created_at), db.func.count(AIUsageLog.id)
     ).filter(
         AIUsageLog.institution_id == iid,
         AIUsageLog.created_at >= since,
-    ).group_by(AIUsageLog.created_at).all()
+    ).group_by(db.func.date(AIUsageLog.created_at)).all()
     ai_total = sum(n for _, n in ai_trend_rows)
 
     # ── executions (lab code runs by this tenant's users) ─────────────
     tenant_user_ids = db.session.query(User.id).filter(User.institution_id == iid)
     exec_rows = db.session.query(
-        CodeAttempt.submitted_at, db.func.count(CodeAttempt.id)
+        db.func.date(CodeAttempt.submitted_at), db.func.count(CodeAttempt.id)
     ).filter(
         CodeAttempt.student_id.in_(tenant_user_ids.subquery()),
         CodeAttempt.submitted_at >= since,
-    ).group_by(CodeAttempt.submitted_at).all()
+    ).group_by(db.func.date(CodeAttempt.submitted_at)).all()
     exec_total = sum(n for _, n in exec_rows)
 
     # ── learning (cross-tenant practice + platform courses) ───────────
     solves_rows = db.session.query(
-        PracticeSubmission.submitted_at, db.func.count(PracticeSubmission.id)
+        db.func.date(PracticeSubmission.submitted_at), db.func.count(PracticeSubmission.id)
     ).filter(
         PracticeSubmission.student_id.in_(tenant_user_ids.subquery()),
         PracticeSubmission.status == 'Accepted',
         PracticeSubmission.submitted_at >= since,
-    ).group_by(PracticeSubmission.submitted_at).all()
+    ).group_by(db.func.date(PracticeSubmission.submitted_at)).all()
     practice_solves = sum(n for _, n in solves_rows)
     course_solves = db.session.query(db.func.count(PlatformProgress.id)).filter(
         PlatformProgress.user_id.in_(tenant_user_ids.subquery()),
@@ -162,7 +190,21 @@ def institution_analytics(iid):
     ).scalar() or 0
 
     return jsonify({
-        'institution': {'id': inst.id, 'name': inst.name, 'plan': inst.plan},
+        'institution': {
+            'id': inst.id,
+            'name': inst.name,
+            'plan': inst.plan,
+            'subscription_status': inst.subscription_status or 'active',
+            'trial_ends_at': inst.trial_ends_at.isoformat() if inst.trial_ends_at else None,
+            'parent_institution_id': inst.parent_institution_id,
+            'campuses_count': campuses_count,
+            'custom_limits': inst.get_custom_limits(),
+        },
+        'campuses_count': campuses_count,
+        'ai_policy': ai_policy,
+        'custom_limits': inst.get_custom_limits(),
+        'subscription_status': inst.subscription_status or 'active',
+        'trial_ends_at': inst.trial_ends_at.isoformat() if inst.trial_ends_at else None,
         'window_days': days,
         'people': {
             'total_users': total_users,
