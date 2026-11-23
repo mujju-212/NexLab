@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import datetime
 from app.extensions import db
@@ -6,20 +7,23 @@ from app.extensions import db
 class Invoice(db.Model):
     __tablename__ = 'invoices'
 
-    id              = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    institution_id  = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=False, index=True)
-    invoice_number  = db.Column(db.String(50), nullable=False, unique=True, index=True)
-    amount          = db.Column(db.Float, nullable=False, default=4999.0)
-    currency        = db.Column(db.String(10), default='₹')
-    plan            = db.Column(db.String(50), default='NexLab Pro')
-    billing_date    = db.Column(db.DateTime, default=datetime.utcnow)
-    status          = db.Column(db.String(20), default='paid')  # paid | pending | failed
-    payment_method  = db.Column(db.String(50), default='VISA •••• 4242')
-    items_json      = db.Column(db.Text)  # JSON breakdown of line items
-    created_at      = db.Column(db.DateTime, default=datetime.utcnow)
+    id                = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    institution_id    = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=False, index=True)
+    invoice_number    = db.Column(db.String(50), nullable=False, unique=True, index=True)
+    amount            = db.Column(db.Float, nullable=False, default=4999.0)
+    currency          = db.Column(db.String(10), default='₹')
+    plan              = db.Column(db.String(50), default='NexLab Pro')
+    billing_cycle     = db.Column(db.String(20), default='monthly')  # monthly | yearly | custom
+    billing_date      = db.Column(db.DateTime, default=datetime.utcnow)
+    due_date          = db.Column(db.DateTime, nullable=True)
+    status            = db.Column(db.String(20), default='paid')  # paid | pending | failed | void
+    payment_method    = db.Column(db.String(50), default='Bank Transfer')
+    items_json        = db.Column(db.Text)  # JSON breakdown of line items
+    notes             = db.Column(db.Text, nullable=True)
+    issued_by_user_id = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=True)
+    created_at        = db.Column(db.DateTime, default=datetime.utcnow)
 
     def to_dict(self):
-        import json
         items = []
         if self.items_json:
             try:
@@ -28,20 +32,30 @@ class Invoice(db.Model):
                 items = []
 
         date_str = self.billing_date.strftime('%d %b %Y') if self.billing_date else ''
+        due_str = self.due_date.strftime('%d %b %Y') if self.due_date else None
+        amt_val = self.amount if self.amount is not None else 0.0
+        amt_fmt = f"{self.currency}{int(amt_val):,}" if (self.currency and float(amt_val).is_integer()) else (
+            f"{self.currency}{amt_val:,.2f}" if self.currency else f"{amt_val}"
+        )
         return {
-            'id':             self.id,
-            'institution_id': self.institution_id,
-            'invoice_number': self.invoice_number,
-            'amount':         self.amount,
-            'amount_formatted': f"{self.currency}{int(self.amount):,}" if self.currency else f"{self.amount}",
-            'currency':       self.currency,
-            'plan':           self.plan,
-            'billing_date':   self.billing_date.isoformat() if self.billing_date else None,
-            'date':           date_str,
-            'status':         self.status,
-            'payment_method': self.payment_method,
-            'items':          items,
-            'created_at':     self.created_at.isoformat() if self.created_at else None,
+            'id':                self.id,
+            'institution_id':    self.institution_id,
+            'invoice_number':    self.invoice_number,
+            'amount':            amt_val,
+            'amount_formatted':  amt_fmt,
+            'currency':          self.currency or '₹',
+            'plan':              self.plan,
+            'billing_cycle':     self.billing_cycle or 'monthly',
+            'billing_date':      self.billing_date.isoformat() if self.billing_date else None,
+            'date':              date_str,
+            'due_date':          self.due_date.isoformat() if self.due_date else None,
+            'due_date_formatted': due_str,
+            'status':            self.status,
+            'payment_method':    self.payment_method,
+            'items':             items,
+            'notes':             self.notes or '',
+            'issued_by_user_id': self.issued_by_user_id,
+            'created_at':        self.created_at.isoformat() if self.created_at else None,
         }
 
 
@@ -72,4 +86,41 @@ class PaymentMethod(db.Model):
             'cardholder_name': self.cardholder_name,
             'is_default':      self.is_default,
             'created_at':      self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class PlanChangeRequest(db.Model):
+    """Formal upgrade / plan-change workflow between Institution Admin and Platform Admin."""
+    __tablename__ = 'plan_change_requests'
+
+    id             = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    institution_id = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=False, index=True)
+    requested_by   = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=True)
+    current_plan   = db.Column(db.String(30), nullable=False, default='free')
+    requested_plan = db.Column(db.String(30), nullable=False)
+    billing_cycle  = db.Column(db.String(20), nullable=False, default='monthly')  # monthly | yearly
+    notes          = db.Column(db.Text, nullable=True)
+    status         = db.Column(db.String(20), nullable=False, default='pending', index=True)  # pending | approved | rejected | cancelled
+    reviewed_by    = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=True)
+    review_note    = db.Column(db.Text, nullable=True)
+    decided_at     = db.Column(db.DateTime, nullable=True)
+    created_at     = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def to_dict(self, institution_name=None, requester_name=None, reviewer_name=None):
+        return {
+            'id':               self.id,
+            'institution_id':   self.institution_id,
+            'institution_name': institution_name,
+            'requested_by':     self.requested_by,
+            'requester_name':   requester_name,
+            'current_plan':     self.current_plan,
+            'requested_plan':   self.requested_plan,
+            'billing_cycle':    self.billing_cycle or 'monthly',
+            'notes':            self.notes or '',
+            'status':           self.status,
+            'reviewed_by':      self.reviewed_by,
+            'reviewer_name':    reviewer_name,
+            'review_note':      self.review_note or '',
+            'decided_at':       self.decided_at.isoformat() if self.decided_at else None,
+            'created_at':       self.created_at.isoformat() if self.created_at else None,
         }
