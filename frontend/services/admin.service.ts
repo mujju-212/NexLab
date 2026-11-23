@@ -40,9 +40,19 @@ export interface CreateInstitutionDto {
 }
 
 export interface PlatformDashboard {
-  institutions: { total: number; active: number };
-  users: { total: number };
-  live_sessions: { active: number };
+  institutions: { total: number; active: number; inactive?: number };
+  users: { total: number; by_role?: Record<string, number> };
+  live_sessions: { active: number; scheduled_today?: number };
+  pending_approvals?: { environments: number; user_change_requests: number; plan_requests?: number; total: number };
+  sessions_trend?: { date: string; day: string; count: number }[];
+  recent_institutions?: {
+    id: string;
+    name: string;
+    code: string;
+    plan: string;
+    is_active: boolean;
+    created_at: string | null;
+  }[];
 }
 
 export interface PlatformAnalytics {
@@ -71,6 +81,127 @@ export interface AuditLogEntry {
 }
 
 // ── Admin Service ──────────────────────────────────────────────────────────────
+
+
+export interface AdminSupportTicketReply {
+  id: string;
+  ticket_id: string;
+  sender_id: string;
+  sender_role: string;
+  sender_name: string;
+  body: string;
+  is_internal: boolean;
+  created_at: string | null;
+  formatted_date: string;
+}
+
+export interface AdminSupportTicket {
+  id: string;
+  ticket_number: string;
+  institution_id: string;
+  institution_name: string;
+  institution_code: string;
+  user_id: string;
+  requester_name: string;
+  requester_email: string;
+  assigned_to_user_id?: string | null;
+  subject: string;
+  category: string;
+  priority: 'low' | 'medium' | 'high' | 'urgent';
+  message: string;
+  status: 'open' | 'in_progress' | 'resolved' | 'closed';
+  resolution_note?: string | null;
+  resolved_at?: string | null;
+  created_at: string | null;
+  updated_at?: string | null;
+  formatted_date: string;
+  reply_count?: number;
+  replies?: AdminSupportTicketReply[];
+}
+
+export interface AdminSupportCounts {
+  total: number;
+  open: number;
+  in_progress: number;
+  resolved: number;
+  closed: number;
+  urgent_open: number;
+}
+
+export interface HostTelemetry {
+  host?: {
+    cpu_percent?: number;
+    cpu_count?: number;
+    memory_used_mb?: number;
+    memory_total_mb?: number;
+    memory_percent?: number;
+    disk_used_gb?: number;
+    disk_total_gb?: number;
+    disk_percent?: number;
+    load_avg?: number[];
+    uptime_seconds?: number;
+    [key: string]: unknown;
+  };
+  execution_pool?: {
+    active_runs?: number;
+    max_concurrent?: number;
+    queued_runs?: number;
+    per_institution_active?: Record<string, number>;
+    [key: string]: unknown;
+  };
+  cpu_percent?: number;
+  cpu_count?: number;
+  memory_used_mb?: number;
+  memory_total_mb?: number;
+  memory_percent?: number;
+  disk_used_gb?: number;
+  disk_total_gb?: number;
+  disk_percent?: number;
+  load_avg?: number[];
+  admission?: {
+    active_runs?: number;
+    max_concurrent?: number;
+    queued_runs?: number;
+    per_institution_active?: Record<string, number>;
+    [key: string]: unknown;
+  };
+  timestamp?: string;
+  [key: string]: unknown;
+}
+
+export interface EnvironmentProfile {
+  id: string;
+  name: string;
+  display_name: string;
+  docker_image: string;
+  institution_id: string | null;
+  institution_name?: string | null;
+  requester_name?: string | null;
+  reviewer_name?: string | null;
+  review_note?: string | null;
+  decided_at?: string | null;
+  is_platform_default: boolean;
+  pip_packages?: string[];
+  apt_packages?: string[];
+  build_status: string;
+  cpu_limit?: number | null;
+  memory_mb?: number | null;
+  disk_mb?: number | null;
+  timeout_sec?: number | null;
+  run_timeout_sec?: number | null;
+  compile_timeout_sec?: number | null;
+  pids_limit?: number | null;
+  created_at?: string | null;
+}
+
+export interface EnvironmentResourcesPayload {
+  cpu_limit?: number | null;
+  memory_mb?: number | null;
+  disk_mb?: number | null;
+  timeout_sec?: number | null;
+  compile_timeout_sec?: number | null;
+  pids_limit?: number | null;
+}
 
 export const adminService = {
 
@@ -175,21 +306,44 @@ export const adminService = {
     return data;
   },
 
-  async getPendingEnvironments() {
-    const { data } = await apiClient.get('/admin/environments/pending');
-    return data as { pending: Array<{
-      id: string; name: string; display_name: string; docker_image: string;
-      institution_id: string | null; is_platform_default: boolean;
-      pip_packages: string[]; apt_packages: string[]; build_status: string;
-      created_at: string | null;
-    }> };
+  async getPendingEnvironments(status: 'pending' | 'approved' | 'rejected' | 'all' = 'pending') {
+    const { data } = await apiClient.get('/admin/environments/pending', { params: { status } });
+    return data as {
+      pending: Array<{
+        id: string; name: string; display_name: string; docker_image: string;
+        institution_id: string | null; institution_name?: string; requester_name?: string;
+        reviewer_name?: string | null; review_note?: string; decided_at?: string | null;
+        is_platform_default: boolean; pip_packages: string[]; apt_packages: string[];
+        build_status: string; created_at: string | null;
+      }>;
+      environments?: Array<{
+        id: string; name: string; display_name: string; docker_image: string;
+        institution_id: string | null; institution_name?: string; requester_name?: string;
+        reviewer_name?: string | null; review_note?: string; decided_at?: string | null;
+        is_platform_default: boolean; pip_packages: string[]; apt_packages: string[];
+        build_status: string; created_at: string | null;
+      }>;
+      counts?: { pending: number; approved: number; rejected: number };
+    };
   },
-  async approveEnvironment(id: string) {
-    const { data } = await apiClient.post(`/admin/environments/${id}/approve`);
+  async approveEnvironment(id: string, review_note = '') {
+    const { data } = await apiClient.post(`/admin/environments/${id}/approve`, { review_note });
     return data;
   },
-  async rejectEnvironment(id: string) {
-    const { data } = await apiClient.post(`/admin/environments/${id}/reject`);
+  async rejectEnvironment(id: string, review_note = '') {
+    const { data } = await apiClient.post(`/admin/environments/${id}/reject`, { review_note });
+    return data;
+  },
+  async getHostTelemetry(): Promise<HostTelemetry> {
+    const { data } = await apiClient.get<HostTelemetry>('/admin/telemetry/host');
+    return data;
+  },
+  async listAllEnvironments(): Promise<{ environments: EnvironmentProfile[] }> {
+    const { data } = await apiClient.get<{ environments: EnvironmentProfile[] }>('/admin/environments');
+    return data;
+  },
+  async updateEnvironmentResources(envId: string, payload: EnvironmentResourcesPayload): Promise<{ message?: string; environment?: EnvironmentProfile }> {
+    const { data } = await apiClient.patch<{ message?: string; environment?: EnvironmentProfile }>(`/admin/environments/${envId}/resources`, payload);
     return data;
   },
   async getAnnouncementPreview(): Promise<{ recipient_count: number }> {
@@ -267,11 +421,22 @@ export const adminService = {
   // ── Groq Usage ───────────────────────────────────────────────────────────────
 
   // GET /api/admin/groq-usage
-  async getGroqUsage() {    const { data } = await apiClient.get<{ date: string; usage: { institution_id: string; count: number }[] }>('/admin/groq-usage');
+  async getGroqUsage() {
+    const { data } = await apiClient.get<{
+      date: string;
+      usage: Array<{
+        institution_id: string | null;
+        institution_name?: string;
+        plan?: string;
+        count: number;
+        tokens?: number;
+        cost_usd?: number;
+      }>;
+    }>('/admin/groq-usage');
     return data;
   },
 
-  // GET /api/platform/analytics/ai-usage/cross-institution (C6 roll-up)
+  // GET /api/platform/analytics/ai-usage/cross-institution
   async getAiUsageCrossInstitution(days = 30): Promise<{
     days: number;
     institutions: Array<{
@@ -281,8 +446,23 @@ export const adminService = {
       calls: number;
       tokens: number;
       cost_usd: number;
+      failed_calls?: number;
+      failure_rate_pct?: number;
+      avg_latency_ms?: number;
+      monthly_token_quota?: number;
+      groq_daily_limit?: number;
+      utilization_pct?: number;
       by_feature: Record<string, number>;
     }>;
+    platform_unscoped?: {
+      calls: number;
+      tokens: number;
+      cost_usd: number;
+      failed_calls: number;
+      failure_rate_pct: number;
+      avg_latency_ms: number;
+      by_feature: Record<string, number>;
+    };
   }> {
     const { data } = await apiClient.get('/platform/analytics/ai-usage/cross-institution', { params: { days } });
     return data;
@@ -298,8 +478,90 @@ export const adminService = {
     const { data } = await apiClient.get(`/platform/institutions/${iid}/billing`);
     return data;
   },
-  async updateBillingPlan(iid: string, payload: { plan: 'free' | 'pro' | 'enterprise'; billing_email: string; billing_notes: string }) {
+  async updateBillingPlan(
+    iid: string,
+    payload: {
+      plan: 'free' | 'starter' | 'pro' | 'enterprise';
+      billing_email?: string;
+      billing_notes?: string;
+      billing_cycle?: 'monthly' | 'yearly';
+      auto_renewal?: boolean;
+      next_billing_date?: string;
+    },
+  ) {
     const { data } = await apiClient.patch(`/platform/institutions/${iid}/billing/plan`, payload);
+    return data;
+  },
+
+  async getPlanChangeRequests(params?: { status?: string; institution_id?: string }) {
+    const { data } = await apiClient.get('/platform/billing/requests', { params });
+    return data as {
+      requests: Array<{
+        id: string;
+        institution_id: string;
+        institution_name: string;
+        requested_by: string | null;
+        requester_name: string;
+        current_plan: string;
+        requested_plan: string;
+        billing_cycle: string;
+        notes: string;
+        status: string;
+        review_note: string;
+        decided_at: string | null;
+        created_at: string | null;
+      }>;
+      counts: { pending: number; approved: number; rejected: number };
+    };
+  },
+
+  async approvePlanChangeRequest(
+    reqId: string,
+    payload?: { review_note?: string; create_invoice?: boolean; amount?: number; invoice_status?: 'paid' | 'pending' | 'failed'; payment_method?: string },
+  ) {
+    const { data } = await apiClient.post(`/platform/billing/requests/${reqId}/approve`, payload || {});
+    return data;
+  },
+
+  async rejectPlanChangeRequest(reqId: string, review_note = '') {
+    const { data } = await apiClient.post(`/platform/billing/requests/${reqId}/reject`, { review_note });
+    return data;
+  },
+
+  async getInstitutionInvoices(iid: string) {
+    const { data } = await apiClient.get(`/platform/institutions/${iid}/invoices`);
+    return data as {
+      invoices: Array<{
+        id: string;
+        invoice_number: string;
+        amount: number;
+        amount_formatted: string;
+        currency: string;
+        plan: string;
+        billing_cycle: string;
+        date: string;
+        due_date_formatted: string | null;
+        status: string;
+        payment_method: string;
+        notes: string;
+      }>;
+      summary: { total_count: number; paid_total: number; pending_total: number };
+    };
+  },
+
+  async createInstitutionInvoice(
+    iid: string,
+    payload: { amount: number; plan?: string; billing_cycle?: string; status?: string; payment_method?: string; due_date?: string; notes?: string },
+  ) {
+    const { data } = await apiClient.post(`/platform/institutions/${iid}/invoices`, payload);
+    return data;
+  },
+
+  async updatePlatformInvoice(
+    invoiceId: string,
+    payload: { status?: 'paid' | 'pending' | 'failed' | 'void'; payment_method?: string; notes?: string; amount?: number },
+  ) {
+    const { data } = await apiClient.patch(`/platform/invoices/${invoiceId}`, payload);
     return data;
   },
   async setInstitutionGroqLimit(iid: string, limit: number | null) {
@@ -325,7 +587,7 @@ export const adminService = {
 
 
   // GET /api/platform/audit-logs
-  async getAuditLogs(params?: { institution_id?: string; actor_id?: string; action?: string; days?: number; page?: number }) {
+  async getAuditLogs(params?: { institution_id?: string; actor_id?: string; action?: string; severity?: string; days?: number; page?: number }) {
     const { data } = await apiClient.get<{ total: number; page: number; pages: number; logs: AuditLogEntry[] }>('/platform/audit-logs', { params });
     return data;
   },
@@ -335,6 +597,27 @@ export const adminService = {
     const { data } = await apiClient.get('/platform/audit-logs/summary', { params: { days } });
     return data;
   },
+
+  async listSupportTickets(params?: { status?: string; priority?: string; category?: string; q?: string }): Promise<{ tickets: AdminSupportTicket[]; counts: AdminSupportCounts }> {
+    const { data } = await apiClient.get('/admin/support/tickets', { params });
+    return data;
+  },
+
+  async getSupportTicket(ticketId: string): Promise<{ ticket: AdminSupportTicket }> {
+    const { data } = await apiClient.get(`/admin/support/tickets/${ticketId}`);
+    return data;
+  },
+
+  async replySupportTicket(ticketId: string, body: string, is_internal = false): Promise<{ message: string; reply: AdminSupportTicketReply; ticket: AdminSupportTicket }> {
+    const { data } = await apiClient.post(`/admin/support/tickets/${ticketId}/replies`, { body, is_internal });
+    return data;
+  },
+
+  async updateSupportTicket(ticketId: string, payload: { status?: string; priority?: string; resolution_note?: string }): Promise<{ message: string; ticket: AdminSupportTicket }> {
+    const { data } = await apiClient.patch(`/admin/support/tickets/${ticketId}`, payload);
+    return data;
+  },
+
 };
 
 
@@ -673,4 +956,567 @@ export const adminGovernanceService = {
     return data;
   },
 
+  async runJobNow(jobId: string): Promise<{ status: string; job_id: string; message?: string }> {
+    const { data } = await apiClient.post(`/admin/jobs/${jobId}/run`, {});
+    return data;
+  },
+
+  async toggleJob(jobId: string): Promise<{ status: string; job_id: string; paused?: boolean; message?: string }> {
+    const { data } = await apiClient.post(`/admin/jobs/${jobId}/toggle`, {});
+    return data;
+  },
+
+  async getIntegrityEscalations(params?: { status?: string; severity?: string; institution_id?: string; page?: number; per_page?: number }): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.get('/admin/integrity/escalations', { params });
+    return data;
+  },
+
+  async gdprEraseUser(userId: string): Promise<{ erased: boolean; user_id: string; message?: string }> {
+    const { data } = await apiClient.post(`/admin/users/${userId}/gdpr-erase`, {});
+    return data;
+  },
+
+  async getGovernanceFeatures(): Promise<{ features: Record<string, boolean> }> {
+    const { data } = await apiClient.get('/admin/governance/features');
+    return data;
+  },
+
+  async updateGovernanceFeatures(updates: Record<string, boolean>): Promise<{ features: Record<string, boolean> }> {
+    const { data } = await apiClient.patch('/admin/governance/features', updates);
+    return data;
+  },
 };
+
+
+// ═══ Platform Admin — Wave 1 Types & Extended Endpoints ══════════════════════
+
+export interface BillingSummary {
+  mrr_inr?: number;
+  arr_inr?: number;
+  mrr_usd?: number;
+  arr_usd?: number;
+  total_institutions?: number;
+  active_subscriptions?: number;
+  paid_revenue_total?: number;
+  pending_invoices_total?: number;
+  pending_invoices_count?: number;
+  overdue_invoices_count?: number;
+  pending_requests_count?: number;
+  plan_breakdown?: Record<string, number>;
+  [key: string]: unknown;
+}
+
+export interface BillingPlan {
+  id: string;
+  code: string;
+  name: string;
+  scope: 'institution' | 'individual' | string;
+  description?: string | null;
+  price_monthly_inr: number;
+  price_yearly_inr: number;
+  seat_limit?: number | null;
+  monthly_ai_tokens?: number | null;
+  features?: Record<string, unknown> | string[];
+  is_active: boolean;
+  is_popular?: boolean;
+  sort_order?: number;
+  created_at?: string | null;
+}
+
+export interface GlobalInvoice {
+  id: string;
+  invoice_number: string;
+  institution_id?: string | null;
+  institution_name?: string | null;
+  user_id?: string | null;
+  amount: number;
+  amount_formatted?: string;
+  currency: string;
+  plan: string;
+  billing_cycle: string;
+  status: 'paid' | 'pending' | 'failed' | 'void' | string;
+  payment_method?: string | null;
+  due_date?: string | null;
+  paid_at?: string | null;
+  notes?: string | null;
+  created_at?: string | null;
+}
+
+export interface PaymentGatewayConfig {
+  provider: string;
+  enabled: boolean;
+  mode?: 'test' | 'live' | string;
+  key_id?: string | null;
+  webhook_url?: string | null;
+  updated_at?: string | null;
+  [key: string]: unknown;
+}
+
+export interface IndividualPlanRequest {
+  id: string;
+  user_id: string;
+  user_name?: string | null;
+  user_email?: string | null;
+  current_plan?: string | null;
+  requested_plan: string;
+  billing_cycle?: string | null;
+  notes?: string | null;
+  status: 'pending' | 'approved' | 'rejected' | string;
+  review_note?: string | null;
+  decided_at?: string | null;
+  created_at?: string | null;
+}
+
+export interface PlatformCertificate {
+  id: string;
+  verification_code: string;
+  user_id: string;
+  user_name?: string | null;
+  user_email?: string | null;
+  course_id?: string | null;
+  course_title?: string | null;
+  template_id?: string | null;
+  title?: string | null;
+  status: 'valid' | 'revoked' | string;
+  issued_at?: string | null;
+  revoked_at?: string | null;
+  revoke_reason?: string | null;
+}
+
+export interface CertificateTemplate {
+  id: string;
+  name: string;
+  slug?: string | null;
+  description?: string | null;
+  issuer_name?: string | null;
+  signatory_name?: string | null;
+  signatory_title?: string | null;
+  accent_color?: string | null;
+  layout_json?: Record<string, unknown> | null;
+  is_default?: boolean;
+  is_active?: boolean;
+  created_at?: string | null;
+}
+
+export interface InstitutionBenchmarkRow {
+  institution_id: string;
+  name: string;
+  code: string;
+  plan: string;
+  is_active: boolean;
+  students: number;
+  seat_limit: number;
+  seats_pct: number;
+  ai_tokens: number;
+  ai_quota_monthly: number;
+  ai_quota_pct: number;
+  active_sessions: number;
+  sessions_in_window: number;
+  open_tickets: number;
+  health_score: number;
+  churn_risk: 'low' | 'medium' | 'high';
+}
+
+export interface UnitEconomicsResponse {
+  window_days: number;
+  currency_note: string;
+  active_institutions: number;
+  plan_mix: Record<string, number>;
+  mrr_inr: number;
+  arr_inr: number;
+  mrr_usd: number;
+  arr_usd: number;
+  ai_cost_usd_window: number;
+  ai_cost_usd_monthly_run_rate: number;
+  estimated_gross_margin_usd: number;
+  estimated_gross_margin_pct: number;
+}
+
+export interface AIPricingEntry {
+  id: string;
+  provider: string;
+  model: string;
+  input_cost_per_1m_usd: number;
+  output_cost_per_1m_usd: number;
+  is_active?: boolean;
+  updated_at?: string | null;
+}
+
+export interface SupportAgent {
+  id: string;
+  full_name: string;
+  email: string;
+  role?: string;
+}
+
+export interface CannedReply {
+  id: string;
+  title: string;
+  category?: string | null;
+  body: string;
+  is_active?: boolean;
+  created_at?: string | null;
+}
+
+export interface LiveSessionOpsRow {
+  id: string;
+  title?: string;
+  institution_id?: string | null;
+  institution_name?: string | null;
+  instructor_name?: string | null;
+  status: string;
+  participant_count?: number;
+  started_at?: string | null;
+  scheduled_at?: string | null;
+}
+
+/**
+ * Downloads a protected admin CSV/binary endpoint using the Bearer token
+ * attached by apiClient (fixing cookie-only `<a href>` downloads).
+ */
+export async function downloadAdminBlob(path: string, filename: string): Promise<void> {
+  const normalized = path.startsWith('/api/') ? path.slice(4) : path;
+  const response = await apiClient.get(normalized, { responseType: 'blob' });
+  const blob = response.data instanceof Blob
+    ? response.data
+    : new Blob([response.data], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Wave 1 Admin Operations API client.
+ * Kept as a clean exported object alongside existing `adminService`,
+ * `adminUsersService`, `adminContentService`, `adminGrowthService`, and `adminGovernanceService`.
+ */
+export const adminOpsService = {
+  // ── Billing & Plans ────────────────────────────────────────────────────────
+  async getBillingSummary(): Promise<BillingSummary> {
+    const { data } = await apiClient.get('/platform/billing/summary');
+    return data;
+  },
+
+  async getBillingPlans(scope?: 'institution' | 'individual' | 'all'): Promise<{ plans: BillingPlan[] }> {
+    const { data } = await apiClient.get('/platform/billing/plans', { params: scope && scope !== 'all' ? { scope } : undefined });
+    return data;
+  },
+
+  async createBillingPlan(payload: Partial<BillingPlan> & { code: string; name: string; scope: string }): Promise<{ plan: BillingPlan }> {
+    const { data } = await apiClient.post('/platform/billing/plans', payload);
+    return data;
+  },
+
+  async updateBillingPlan(planId: string, payload: Partial<BillingPlan>): Promise<{ plan: BillingPlan }> {
+    const { data } = await apiClient.patch(`/platform/billing/plans/${planId}`, payload);
+    return data;
+  },
+
+  async deleteBillingPlan(planId: string): Promise<void> {
+    await apiClient.delete(`/platform/billing/plans/${planId}`);
+  },
+
+  async getGlobalInvoices(params?: { status?: string; institution_id?: string; q?: string; page?: number; per_page?: number }): Promise<{ invoices: GlobalInvoice[]; total?: number; summary?: Record<string, number> }> {
+    const { data } = await apiClient.get('/platform/billing/invoices', { params });
+    return data;
+  },
+
+  async extendTrial(institutionId: string, payload: { days: number; reason?: string }): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.post(`/platform/billing/trials/${institutionId}/extend`, payload);
+    return data;
+  },
+
+  async getPaymentGateways(): Promise<{ gateways: PaymentGatewayConfig[] }> {
+    const { data } = await apiClient.get('/platform/billing/gateways');
+    return data;
+  },
+
+  async updatePaymentGateway(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.patch('/platform/billing/gateways', payload);
+    return data;
+  },
+
+  // ── Individual Plan Requests & Subscription Override ───────────────────────
+  async getIndividualPlanRequests(params?: { status?: string; page?: number; per_page?: number }): Promise<{ requests: IndividualPlanRequest[]; counts?: Record<string, number> }> {
+    const { data } = await apiClient.get('/admin/billing/individual-requests', { params });
+    return data;
+  },
+
+  async approveIndividualPlanRequest(reqId: string, payload?: { review_note?: string; duration_days?: number }): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.post(`/admin/billing/individual-requests/${reqId}/approve`, payload || {});
+    return data;
+  },
+
+  async rejectIndividualPlanRequest(reqId: string, review_note = ''): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.post(`/admin/billing/individual-requests/${reqId}/reject`, { review_note });
+    return data;
+  },
+
+  async overrideUserSubscription(userId: string, payload: { plan: string; status?: string; expires_at?: string | null; reason?: string }): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.patch(`/admin/users/${userId}/subscription`, payload);
+    return data;
+  },
+
+  // ── Certificates & Templates ───────────────────────────────────────────────
+  async getCertificates(params?: { status?: string; q?: string; course_id?: string; user_id?: string; page?: number; per_page?: number }): Promise<{ certificates: PlatformCertificate[]; total?: number }> {
+    const { data } = await apiClient.get('/admin/certificates', { params });
+    return data;
+  },
+
+  async issueCertificate(payload: { user_id: string; course_id?: string; template_id?: string; title?: string; notes?: string }): Promise<{ certificate: PlatformCertificate }> {
+    const { data } = await apiClient.post('/admin/certificates', payload);
+    return data;
+  },
+
+  async reissueCertificate(certId: string, payload?: { reason?: string }): Promise<{ certificate: PlatformCertificate }> {
+    const { data } = await apiClient.post(`/admin/certificates/${certId}/reissue`, payload || {});
+    return data;
+  },
+
+  async revokeCertificate(certId: string, reason = ''): Promise<{ certificate: PlatformCertificate }> {
+    const { data } = await apiClient.post(`/admin/certificates/${certId}/revoke`, { reason });
+    return data;
+  },
+
+  async getCertificateTemplates(): Promise<{ templates: CertificateTemplate[] }> {
+    const { data } = await apiClient.get('/admin/certificate-templates');
+    return data;
+  },
+
+  async createCertificateTemplate(payload: Partial<CertificateTemplate> & { name: string }): Promise<{ template: CertificateTemplate }> {
+    const { data } = await apiClient.post('/admin/certificate-templates', payload);
+    return data;
+  },
+
+  async updateCertificateTemplate(tplId: string, payload: Partial<CertificateTemplate>): Promise<{ template: CertificateTemplate }> {
+    const { data } = await apiClient.patch(`/admin/certificate-templates/${tplId}`, payload);
+    return data;
+  },
+
+  async deleteCertificateTemplate(tplId: string): Promise<void> {
+    await apiClient.delete(`/admin/certificate-templates/${tplId}`);
+  },
+
+  async verifyCertificatePublic(code: string): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.get(`/certificates/verify/${encodeURIComponent(code)}`);
+    return data;
+  },
+
+  // ── Content: Study Plans, Daily Schedule, Quests, Badges, Contests ─────────
+  async getStudyPlans(params?: { q?: string; difficulty?: string; is_published?: boolean }): Promise<{ study_plans: Record<string, unknown>[] }> {
+    const { data } = await apiClient.get('/admin/content/study-plans', { params });
+    return data;
+  },
+
+  async createStudyPlan(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.post('/admin/content/study-plans', payload);
+    return data;
+  },
+
+  async updateStudyPlan(planId: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.patch(`/admin/content/study-plans/${planId}`, payload);
+    return data;
+  },
+
+  async deleteStudyPlan(planId: string): Promise<void> {
+    await apiClient.delete(`/admin/content/study-plans/${planId}`);
+  },
+
+  async addStudyPlanSection(planId: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.post(`/admin/content/study-plans/${planId}/sections`, payload);
+    return data;
+  },
+
+  async deleteStudyPlanSection(planId: string, sectionId: string): Promise<void> {
+    await apiClient.delete(`/admin/content/study-plans/${planId}/sections/${sectionId}`);
+  },
+
+  async getDailySchedule(): Promise<{ schedule: Record<string, unknown>[] }> {
+    const { data } = await apiClient.get('/admin/content/daily-schedule');
+    return data;
+  },
+
+  async assignDailyChallenge(payload: { date: string; problem_id: string; bonus_xp?: number }): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.post('/admin/content/daily-schedule', payload);
+    return data;
+  },
+
+  async getQuests(): Promise<{ quests: Record<string, unknown>[] }> {
+    const { data } = await apiClient.get('/admin/content/quests');
+    return data;
+  },
+
+  async createQuest(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.post('/admin/content/quests', payload);
+    return data;
+  },
+
+  async updateQuest(questId: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.patch(`/admin/content/quests/${questId}`, payload);
+    return data;
+  },
+
+  async deleteQuest(questId: string): Promise<void> {
+    await apiClient.delete(`/admin/content/quests/${questId}`);
+  },
+
+  async getBadges(): Promise<{ badges: Record<string, unknown>[] }> {
+    const { data } = await apiClient.get('/admin/content/badges');
+    return data;
+  },
+
+  async createBadge(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.post('/admin/content/badges', payload);
+    return data;
+  },
+
+  async updateBadge(badgeId: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.patch(`/admin/content/badges/${badgeId}`, payload);
+    return data;
+  },
+
+  async deleteBadge(badgeId: string): Promise<void> {
+    await apiClient.delete(`/admin/content/badges/${badgeId}`);
+  },
+
+  async getContests(): Promise<{ contests: Record<string, unknown>[] }> {
+    const { data } = await apiClient.get('/admin/content/contests');
+    return data;
+  },
+
+  async createContest(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.post('/admin/content/contests', payload);
+    return data;
+  },
+
+  async updateContest(contestId: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.patch(`/admin/content/contests/${contestId}`, payload);
+    return data;
+  },
+
+  async deleteContest(contestId: string): Promise<void> {
+    await apiClient.delete(`/admin/content/contests/${contestId}`);
+  },
+
+  // ── User XP, Badges & Moderation ───────────────────────────────────────────
+  async adjustUserXp(userId: string, payload: { delta: number; reason?: string }): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.post(`/admin/users/${userId}/adjust-xp`, payload);
+    return data;
+  },
+
+  async manageUserBadge(userId: string, payload: { badge_id: string; action: 'grant' | 'revoke'; reason?: string }): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.post(`/admin/users/${userId}/badges`, payload);
+    return data;
+  },
+
+  async updateUserModeration(userId: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.patch(`/admin/users/${userId}/moderation`, payload);
+    return data;
+  },
+
+  // ── Support Agents & Canned Replies ────────────────────────────────────────
+  async getSupportAgents(): Promise<{ agents: SupportAgent[] }> {
+    const { data } = await apiClient.get('/admin/support/agents');
+    return data;
+  },
+
+  async getCannedReplies(): Promise<{ replies: CannedReply[] }> {
+    const { data } = await apiClient.get('/admin/support/canned-replies');
+    return data;
+  },
+
+  async createCannedReply(payload: { title: string; body: string; category?: string }): Promise<{ reply: CannedReply }> {
+    const { data } = await apiClient.post('/admin/support/canned-replies', payload);
+    return data;
+  },
+
+  async updateCannedReply(replyId: string, payload: Partial<CannedReply>): Promise<{ reply: CannedReply }> {
+    const { data } = await apiClient.patch(`/admin/support/canned-replies/${replyId}`, payload);
+    return data;
+  },
+
+  async deleteCannedReply(replyId: string): Promise<void> {
+    await apiClient.delete(`/admin/support/canned-replies/${replyId}`);
+  },
+
+  // ── Announcements, AI Telemetry, Benchmarking, Unit Economics & Live Ops ───
+  async retryAnnouncement(announcementId: string): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.post(`/admin/announcements/${announcementId}/retry`, {});
+    return data;
+  },
+
+  async getAIPricing(): Promise<{ pricing: AIPricingEntry[] }> {
+    const { data } = await apiClient.get('/admin/ai/pricing');
+    return data;
+  },
+
+  async upsertAIPricing(payload: { id?: string; provider: string; model: string; input_cost_per_1m_usd: number; output_cost_per_1m_usd: number; is_active?: boolean }): Promise<Record<string, unknown>> {
+    if (payload.id) {
+      const { id, ...rest } = payload;
+      const { data } = await apiClient.patch(`/admin/ai/pricing/${id}`, rest);
+      return data;
+    }
+    const { data } = await apiClient.post('/admin/ai/pricing', payload);
+    return data;
+  },
+
+  async getAIAgentRuns(params?: { days?: number; status?: string; provider?: string; page?: number; per_page?: number }): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.get('/admin/ai/agent-runs', { params });
+    return data;
+  },
+
+  async getAIUsageByUsers(params?: { days?: number; limit?: number; account_type?: string }): Promise<{
+    days?: number;
+    users?: Array<{
+      user_id: string;
+      full_name?: string;
+      email?: string;
+      role?: string;
+      institution_name?: string | null;
+      account_type?: string;
+      calls: number;
+      tokens: number;
+      cost_usd: number;
+    }>;
+  }> {
+    const { data } = await apiClient.get('/admin/analytics/ai-usage/users', { params });
+    return data;
+  },
+
+  async getInstitutionBenchmark(params?: { days?: number }): Promise<{ days: number; institutions: InstitutionBenchmarkRow[] }> {
+    const { data } = await apiClient.get('/admin/analytics/institutions/benchmark', { params });
+    return data;
+  },
+
+  async getUnitEconomics(params?: { days?: number }): Promise<UnitEconomicsResponse> {
+    const { data } = await apiClient.get('/admin/analytics/unit-economics', { params });
+    return data;
+  },
+
+  async getLiveSessions(): Promise<{ sessions: LiveSessionOpsRow[] }> {
+    const { data } = await apiClient.get('/admin/ops/live-sessions');
+    return data;
+  },
+
+  async forceEndLiveSession(sessionId: string): Promise<Record<string, unknown>> {
+    const { data } = await apiClient.post(`/admin/ops/live-sessions/${sessionId}/force-end`, {});
+    return data;
+  },
+
+  // ── Governance & Jobs delegates ────────────────────────────────────────────
+  runJobNow: adminGovernanceService.runJobNow,
+  toggleJob: adminGovernanceService.toggleJob,
+  getIntegrityEscalations: adminGovernanceService.getIntegrityEscalations,
+  gdprEraseUser: adminGovernanceService.gdprEraseUser,
+  getGovernanceFeatures: adminGovernanceService.getGovernanceFeatures,
+  updateGovernanceFeatures: adminGovernanceService.updateGovernanceFeatures,
+
+  // ── Bearer-authenticated download helper ───────────────────────────────────
+  downloadAdminBlob,
+};
+
