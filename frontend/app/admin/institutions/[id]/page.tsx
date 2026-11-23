@@ -1,20 +1,31 @@
 'use client';
 
-import { confirmDialog, promptDialog } from '@/components/ui/confirm';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { confirmDialog, promptDialog } from '@/components/ui/confirm';
 import AdminShell from '@/components/layout/AdminShell';
+import RouteSkeleton from '@/components/layout/RouteSkeleton';
+import { TablePagination } from '@/components/ui/TablePagination';
 import {
   ArrowLeft, Loader2, RefreshCw, Building2, Users as UsersIcon, Zap, FlaskConical,
-  Activity, Trophy, ShieldOff, ShieldCheck, KeyRound, Search, ChevronLeft, ChevronRight, Copy, Check, X,
+  Activity, Trophy, ShieldOff, ShieldCheck, KeyRound, Search, Copy, Check, X,
+  LifeBuoy, CalendarPlus, Cpu, Network, AlertTriangle, CheckCircle2, ChevronRight,
 } from 'lucide-react';
 import {
   adminService, adminTenantService,
-  type TenantAnalytics, type AdminDirectoryUser,
+  type AdminDirectoryUser,
 } from '@/services/admin.service';
-import styles from '../../users/page.module.css';
+import {
+  adminBillingService,
+  getApiErrorMessage,
+  type InstitutionAIPolicy,
+  type InstitutionCustomLimits,
+} from '@/services/admin-billing.service';
 
-type Tab = 'overview' | 'profile' | 'users' | 'usage' | 'billing' | 'onboarding' | 'danger';
+type Tab = 'overview' | 'profile' | 'users' | 'usage' | 'billing' | 'ai_policy' | 'enterprise' | 'onboarding' | 'danger';
+
 type OnboardingStatus = {
   institution_id: string;
   name: string;
@@ -23,8 +34,12 @@ type OnboardingStatus = {
   complete: boolean;
   completed_at: string | null;
 };
+
 type BillingDetails = {
-  plan: 'free' | 'pro' | 'enterprise';
+  plan: 'free' | 'starter' | 'pro' | 'enterprise';
+  billing_cycle?: 'monthly' | 'yearly';
+  auto_renewal?: boolean;
+  next_billing_date?: string | null;
   billing_email: string | null;
   billing_notes: string | null;
   groq_limit: number;
@@ -33,12 +48,28 @@ type BillingDetails = {
   student_count: number;
   student_headroom: number | null;
 };
+
+type AdminInvoice = {
+  id: string;
+  invoice_number: string;
+  amount: number;
+  currency?: string;
+  plan?: string;
+  billing_cycle?: string;
+  status: string;
+  payment_method?: string;
+  notes?: string;
+  created_at?: string;
+};
+
 const TABS: { key: Tab; label: string }[] = [
   { key: 'overview', label: 'Overview' },
   { key: 'profile', label: 'Profile' },
   { key: 'users', label: 'Users' },
   { key: 'usage', label: 'Usage' },
   { key: 'billing', label: 'Billing' },
+  { key: 'ai_policy', label: 'AI Policy' },
+  { key: 'enterprise', label: 'Limits & Campuses' },
   { key: 'onboarding', label: 'Onboarding' },
   { key: 'danger', label: 'Danger' },
 ];
@@ -53,212 +84,371 @@ const fmtDay = (iso: string) => new Date(iso).toLocaleDateString('en-US', { mont
 export default function InstitutionDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
+  const queryClient = useQueryClient();
 
-  const [detail, setDetail] = useState<{ institution: Record<string, unknown> & { name?: string; plan?: string; is_active?: boolean }; stats: Record<string, number> } | null>(null);
-  const [profileForm, setProfileForm] = useState({ name: '', contact_email: '', email_domain: '', address: '', phone: '', website: '' });
-  const [analytics, setAnalytics] = useState<TenantAnalytics | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('overview');
-
-  // users tab state
-  const [uq, setUq] = useState('');
-  const [uRole, setURole] = useState('');
-  const [uPage, setUPage] = useState(1);
-  const [uPages, setUPages] = useState(1);
-  const [uTotal, setUTotal] = useState(0);
-  const [users, setUsers] = useState<AdminDirectoryUser[]>([]);
-  const [uLoading, setULoading] = useState(false);
-
-  // billing + onboarding
-  const [billing, setBilling] = useState<BillingDetails | null>(null);
-  const [billingForm, setBillingForm] = useState({ plan: 'free' as BillingDetails['plan'], billing_email: '', billing_notes: '' });
-  const [groqLimitForm, setGroqLimitForm] = useState('');
-  const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [tempCredentials, setTempCredentials] = useState<{ email: string; password: string } | null>(null);
   const [copiedCredentials, setCopiedCredentials] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [d, a] = await Promise.all([
-        adminService.getInstitution(id).catch(() => null),
-        adminTenantService.getInstitutionAnalytics(id, 30).catch(() => null),
-      ]);
-      if (!d && !a) throw new Error('load failed');
-      setDetail(d as typeof detail);
-      setAnalytics(a);
-    } catch {
-      setError('Could not load this institution.');
-    } finally {
-      setLoading(false);
-    }
-  }, [id]);
+  // Trial extend modal state
+  const [showTrialModal, setShowTrialModal] = useState(false);
+  const [trialDays, setTrialDays] = useState('14');
+  const [trialReason, setTrialReason] = useState('');
 
-  useEffect(() => { load(); }, [load]);
+  // Profile form
+  const [profileForm, setProfileForm] = useState({ name: '', contact_email: '', email_domain: '', address: '', phone: '', website: '' });
+
+  // Users tab state
+  const [uq, setUq] = useState('');
+  const [debouncedUq, setDebouncedUq] = useState('');
+  const [uRole, setURole] = useState('');
+  const [uPage, setUPage] = useState(1);
+
+  // Billing forms
+  const [billingForm, setBillingForm] = useState({
+    plan: 'free' as BillingDetails['plan'],
+    billing_cycle: 'monthly' as 'monthly' | 'yearly',
+    auto_renewal: true,
+    billing_email: '',
+    billing_notes: '',
+  });
+  const [groqLimitForm, setGroqLimitForm] = useState('');
+  const [invoiceForm, setInvoiceForm] = useState({
+    amount: '4999',
+    billing_cycle: 'monthly' as 'monthly' | 'yearly',
+    status: 'pending' as 'pending' | 'paid',
+    payment_method: 'Bank Transfer / NEFT',
+    notes: '',
+  });
+
+  // AI policy form
+  const [aiForm, setAiForm] = useState({
+    monthly_token_quota: '',
+    daily_token_quota: '',
+    per_student_daily_quota: '',
+    hard_stop: false,
+    ai_enabled_global: true,
+    ai_enabled_students: true,
+    ai_enabled_instructors: true,
+    features_enabled: {} as Record<string, boolean>,
+  });
+
+  // Enterprise custom limits form
+  const [limitsForm, setLimitsForm] = useState({
+    students_limit: '',
+    instructors_limit: '',
+    subjects_limit: '',
+    cpu_limit_per_run: '',
+    memory_mb_per_run: '',
+    storage_gb_limit: '',
+    max_concurrent_runs: '',
+    daily_exec_runs_limit: '',
+    run_timeout_sec: '',
+    parent_institution_id: '',
+  });
 
   useEffect(() => {
-    const institution = detail?.institution;
-    if (!institution) return;
+    const t = window.setTimeout(() => setDebouncedUq(uq.trim()), 300);
+    return () => window.clearTimeout(t);
+  }, [uq]);
+
+  // Core queries
+  const { data: detail, isLoading: detailLoading, error: detailError, refetch: refetchDetail } = useQuery({
+    queryKey: ['admin', 'institution', id],
+    queryFn: async () => {
+      const res = await adminService.getInstitution(id);
+      return res as unknown as {
+        institution: Record<string, unknown> & {
+          id: string; name: string; plan: string; is_active: boolean; code?: string;
+          created_at?: string; subscription_status?: string; trial_ends_at?: string | null;
+          parent_institution_id?: string | null; custom_limits?: InstitutionCustomLimits;
+        };
+        stats: Record<string, number>;
+      };
+    },
+  });
+
+  const { data: analytics } = useQuery({
+    queryKey: ['admin', 'institution-analytics', id],
+    queryFn: () => adminTenantService.getInstitutionAnalytics(id, 30),
+  });
+
+  const { data: usersData, isLoading: uLoading } = useQuery({
+    queryKey: ['admin', 'institution-users', id, debouncedUq, uRole, uPage],
+    queryFn: () => adminTenantService.getInstitutionUsers(id, {
+      q: debouncedUq || undefined, role: uRole || undefined, page: uPage, per_page: 15,
+    }),
+    enabled: tab === 'users',
+  });
+
+  const { data: billingData } = useQuery({
+    queryKey: ['admin', 'institution-billing', id],
+    queryFn: () => adminService.getBilling(id) as Promise<BillingDetails>,
+    enabled: tab === 'billing',
+  });
+
+  const { data: invoicesData } = useQuery({
+    queryKey: ['admin', 'institution-invoices', id],
+    queryFn: () => adminService.getInstitutionInvoices(id) as Promise<{ invoices: AdminInvoice[] }>,
+    enabled: tab === 'billing',
+  });
+
+  const { data: aiPolicy } = useQuery({
+    queryKey: ['admin', 'institution-ai-policy', id],
+    queryFn: () => adminBillingService.getInstitutionAIPolicy(id),
+    enabled: tab === 'ai_policy',
+  });
+
+  const { data: campusesData } = useQuery({
+    queryKey: ['admin', 'institution-campuses', id],
+    queryFn: () => adminBillingService.listInstitutionCampuses(id),
+    enabled: tab === 'enterprise',
+  });
+
+  const { data: allInstitutions = [] } = useQuery({
+    queryKey: ['admin', 'institutions-picker'],
+    queryFn: () => adminBillingService.listInstitutions(),
+    enabled: tab === 'enterprise',
+    staleTime: 60_000,
+  });
+
+  const { data: onboarding } = useQuery({
+    queryKey: ['admin', 'institution-onboarding', id],
+    queryFn: () => adminService.getOnboardingChecklist(id) as Promise<OnboardingStatus>,
+    enabled: tab === 'onboarding',
+  });
+
+  // Sync forms from loaded data
+  useEffect(() => {
+    const inst = detail?.institution;
+    if (!inst) return;
     setProfileForm({
-      name: String(institution.name || ''),
-      contact_email: String(institution.contact_email || ''),
-      email_domain: String(institution.email_domain || ''),
-      address: String(institution.address || ''),
-      phone: String(institution.phone || ''),
-      website: String(institution.website || ''),
+      name: String(inst.name || ''),
+      contact_email: String(inst.contact_email || ''),
+      email_domain: String(inst.email_domain || ''),
+      address: String(inst.address || ''),
+      phone: String(inst.phone || ''),
+      website: String(inst.website || ''),
+    });
+    const cl = (inst.custom_limits || {}) as InstitutionCustomLimits;
+    setLimitsForm({
+      students_limit: cl.students_limit != null ? String(cl.students_limit) : '',
+      instructors_limit: cl.instructors_limit != null ? String(cl.instructors_limit) : '',
+      subjects_limit: cl.subjects_limit != null ? String(cl.subjects_limit) : '',
+      cpu_limit_per_run: cl.cpu_limit_per_run != null ? String(cl.cpu_limit_per_run) : '',
+      memory_mb_per_run: cl.memory_mb_per_run != null ? String(cl.memory_mb_per_run) : '',
+      storage_gb_limit: cl.storage_gb_limit != null ? String(cl.storage_gb_limit) : cl.storage_gb != null ? String(cl.storage_gb) : '',
+      max_concurrent_runs: cl.max_concurrent_runs != null ? String(cl.max_concurrent_runs) : '',
+      daily_exec_runs_limit: cl.daily_exec_runs_limit != null ? String(cl.daily_exec_runs_limit) : '',
+      run_timeout_sec: cl.run_timeout_sec != null ? String(cl.run_timeout_sec) : '',
+      parent_institution_id: inst.parent_institution_id || '',
     });
   }, [detail]);
 
   useEffect(() => {
-    if (tab !== 'users') return;
-    const t = setTimeout(async () => {
-      setULoading(true);
-      try {
-        const res = await adminTenantService.getInstitutionUsers(id, {
-          q: uq || undefined, role: uRole || undefined, page: uPage, per_page: 15,
-        });
-        setUsers(res.users || []);
-        setUTotal(res.total || 0);
-        setUPages(res.pages || 1);
-      } catch { setUsers([]); }
-      finally { setULoading(false); }
-    }, uq ? 350 : 0);
-    return () => clearTimeout(t);
-  }, [tab, uq, uRole, uPage, id]);
+    if (!billingData) return;
+    setBillingForm({
+      plan: billingData.plan,
+      billing_cycle: billingData.billing_cycle === 'yearly' ? 'yearly' : 'monthly',
+      auto_renewal: billingData.auto_renewal !== false,
+      billing_email: billingData.billing_email || '',
+      billing_notes: billingData.billing_notes || '',
+    });
+    setGroqLimitForm(billingData.groq_limit_source === 'override' ? String(billingData.groq_limit) : '');
+  }, [billingData]);
 
   useEffect(() => {
-    if (tab === 'billing' && !billing) adminService.getBilling(id).then((result: BillingDetails) => {
-      setBilling(result);
-      setBillingForm({ plan: result.plan, billing_email: result.billing_email || '', billing_notes: result.billing_notes || '' });
-      setGroqLimitForm(result.groq_limit_source === 'override' ? String(result.groq_limit) : '');
-    }).catch(() => setBilling(null));
-    if (tab === 'onboarding' && !onboarding) adminService.getOnboardingChecklist(id).then((r: OnboardingStatus) => setOnboarding(r)).catch(() => setOnboarding(null));
-  }, [tab, billing, onboarding, id]);
+    if (!aiPolicy) return;
+    setAiForm({
+      monthly_token_quota: aiPolicy.monthly_token_quota != null ? String(aiPolicy.monthly_token_quota) : '',
+      daily_token_quota: aiPolicy.daily_token_quota != null ? String(aiPolicy.daily_token_quota) : '',
+      per_student_daily_quota: aiPolicy.per_student_daily_quota != null ? String(aiPolicy.per_student_daily_quota) : '',
+      hard_stop: Boolean(aiPolicy.hard_stop),
+      ai_enabled_global: Boolean(aiPolicy.ai_enabled_global),
+      ai_enabled_students: Boolean(aiPolicy.ai_enabled_students),
+      ai_enabled_instructors: Boolean(aiPolicy.ai_enabled_instructors),
+      features_enabled: { ...(aiPolicy.features_enabled || {}) },
+    });
+  }, [aiPolicy]);
 
-  const act = async (fn: () => Promise<unknown>, done: string) => {
-    setBusy(true);
-    try { await fn(); setNotice(done); await load(); }
-    catch (e) { setNotice((e as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Action failed.'); }
-    finally { setBusy(false); }
-  };
+  // Helper mutations
+  const showOk = (text: string) => setNotice({ type: 'success', text });
+  const showErr = (err: unknown, fallback: string) => setNotice({ type: 'error', text: getApiErrorMessage(err, fallback) });
 
-  const resetInstitutionAdminPassword = async () => {
-    setBusy(true);
-    setNotice(null);
-    try {
-      const result = await adminService.resetAdminPassword(id);
-      setTempCredentials({ email: result.email, password: result.temp_password });
-      await load();
-    } catch (e) {
-      setNotice((e as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not reset the admin password.');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const saveProfileMut = useMutation({
+    mutationFn: () => adminService.updateInstitution(id, profileForm),
+    onSuccess: () => {
+      showOk('Institution profile saved.');
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'institution', id] });
+    },
+    onError: (e) => showErr(e, 'Could not save institution profile.'),
+  });
 
-  const saveProfile = async () => {
-    setBusy(true);
-    setNotice(null);
-    try {
-      await adminService.updateInstitution(id, profileForm);
-      await load();
-      setNotice('Institution profile saved.');
-    } catch (e) {
-      setNotice((e as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not save institution profile.');
-    } finally { setBusy(false); }
-  };
+  const saveBillingMut = useMutation({
+    mutationFn: () => adminService.updateBillingPlan(id, billingForm),
+    onSuccess: () => {
+      showOk('Plan and billing details saved.');
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'institution-billing', id] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'institution', id] });
+    },
+    onError: (e) => showErr(e, 'Could not save billing details.'),
+  });
 
-  const refreshBilling = async () => {
-    const result = await adminService.getBilling(id) as BillingDetails;
-    setBilling(result);
-    setBillingForm({ plan: result.plan, billing_email: result.billing_email || '', billing_notes: result.billing_notes || '' });
-    setGroqLimitForm(result.groq_limit_source === 'override' ? String(result.groq_limit) : '');
-  };
+  const saveGroqMut = useMutation({
+    mutationFn: (value: number | null) => adminService.setInstitutionGroqLimit(id, value),
+    onSuccess: (_d, value) => {
+      showOk(value === null ? 'AI request limit reset to plan default.' : 'AI request override saved.');
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'institution-billing', id] });
+    },
+    onError: (e) => showErr(e, 'Could not save AI request limit.'),
+  });
 
-  const saveBilling = async () => {
-    setBusy(true);
-    setNotice(null);
-    try {
-      await adminService.updateBillingPlan(id, billingForm);
-      await refreshBilling();
-      setNotice('Plan and billing details saved.');
-    } catch (e) {
-      setNotice((e as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not save billing details.');
-    } finally { setBusy(false); }
-  };
+  const issueInvoiceMut = useMutation({
+    mutationFn: (amt: number) => adminService.createInstitutionInvoice(id, {
+      amount: amt,
+      plan: billingData?.plan || billingForm.plan,
+      billing_cycle: invoiceForm.billing_cycle,
+      status: invoiceForm.status,
+      payment_method: invoiceForm.payment_method.trim() || 'Invoice',
+      notes: invoiceForm.notes.trim() || undefined,
+    }),
+    onSuccess: () => {
+      setInvoiceForm(f => ({ ...f, notes: '' }));
+      showOk('Invoice issued and synced to the institution.');
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'institution-invoices', id] });
+    },
+    onError: (e) => showErr(e, 'Could not issue invoice.'),
+  });
 
-  const saveGroqLimit = async () => {
-    const value = groqLimitForm.trim() === '' ? null : Number(groqLimitForm);
-    if (value !== null && (!Number.isInteger(value) || value < 0 || value > 1_000_000)) {
-      setNotice('AI request override must be a whole number from 0 to 1,000,000, or blank for the plan default.');
-      return;
-    }
-    setBusy(true);
-    setNotice(null);
-    try {
-      await adminService.setInstitutionGroqLimit(id, value);
-      await refreshBilling();
-      setNotice(value === null ? 'AI request limit reset to the plan default.' : 'AI request override saved.');
-    } catch (e) {
-      setNotice((e as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not save the AI request limit.');
-    } finally { setBusy(false); }
-  };
+  const invoiceStatusMut = useMutation({
+    mutationFn: ({ invoiceId, status }: { invoiceId: string; status: 'paid' | 'void' }) =>
+      adminBillingService.updateInvoiceStatus(invoiceId, status),
+    onSuccess: (_d, vars) => {
+      showOk(`Invoice marked ${vars.status}.`);
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'institution-invoices', id] });
+    },
+    onError: (e) => showErr(e, 'Could not update invoice.'),
+  });
 
-  const mutateOnboarding = async (action: 'complete' | 'reset') => {
-    setBusy(true);
-    setNotice(null);
-    try {
-      const result = action === 'complete'
-        ? await adminService.completeOnboarding(id)
-        : await adminService.resetOnboarding(id);
-      setOnboarding(await adminService.getOnboardingChecklist(id));
-      setNotice(result.message || `Onboarding ${action === 'complete' ? 'completed' : 'reset'}.`);
-    } catch (e) {
-      setNotice((e as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Onboarding action failed.');
-      const refreshed = await adminService.getOnboardingChecklist(id).catch(() => null);
-      if (refreshed) setOnboarding(refreshed);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const extendTrialMut = useMutation({
+    mutationFn: () => adminBillingService.extendTrial(id, Math.max(1, Number(trialDays) || 14), trialReason.trim() || undefined),
+    onSuccess: (res) => {
+      setShowTrialModal(false);
+      setTrialReason('');
+      showOk(`${res.message} New trial end: ${fmtDate(res.trial_ends_at)}`);
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'institution', id] });
+    },
+    onError: (e) => showErr(e, 'Could not extend trial.'),
+  });
 
-  if (loading) {
+  const saveAiPolicyMut = useMutation({
+    mutationFn: () => {
+      const parseOpt = (s: string) => (s.trim() === '' ? null : Number(s));
+      const payload: Partial<InstitutionAIPolicy> = {
+        monthly_token_quota: parseOpt(aiForm.monthly_token_quota),
+        daily_token_quota: parseOpt(aiForm.daily_token_quota),
+        per_student_daily_quota: parseOpt(aiForm.per_student_daily_quota),
+        hard_stop: aiForm.hard_stop,
+        ai_enabled_global: aiForm.ai_enabled_global,
+        ai_enabled_students: aiForm.ai_enabled_students,
+        ai_enabled_instructors: aiForm.ai_enabled_instructors,
+        features_enabled: aiForm.features_enabled,
+      };
+      return adminBillingService.updateInstitutionAIPolicy(id, payload);
+    },
+    onSuccess: (res) => {
+      showOk(res.message || 'AI policy updated.');
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'institution-ai-policy', id] });
+    },
+    onError: (e) => showErr(e, 'Could not update AI policy.'),
+  });
+
+  const saveLimitsMut = useMutation({
+    mutationFn: () => {
+      const parseOpt = (s: string) => (s.trim() === '' ? null : Number(s));
+      return adminBillingService.updateInstitutionCustomLimits(id, {
+        custom_limits: {
+          students_limit: parseOpt(limitsForm.students_limit),
+          instructors_limit: parseOpt(limitsForm.instructors_limit),
+          subjects_limit: parseOpt(limitsForm.subjects_limit),
+          cpu_limit_per_run: parseOpt(limitsForm.cpu_limit_per_run),
+          memory_mb_per_run: parseOpt(limitsForm.memory_mb_per_run),
+          storage_gb_limit: parseOpt(limitsForm.storage_gb_limit),
+          max_concurrent_runs: parseOpt(limitsForm.max_concurrent_runs),
+          daily_exec_runs_limit: parseOpt(limitsForm.daily_exec_runs_limit),
+          run_timeout_sec: parseOpt(limitsForm.run_timeout_sec),
+        },
+        parent_institution_id: limitsForm.parent_institution_id.trim() || null,
+      });
+    },
+    onSuccess: (res) => {
+      showOk(res.message || 'Enterprise limits and campus link saved.');
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'institution', id] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'institution-campuses', id] });
+    },
+    onError: (e) => showErr(e, 'Could not update custom limits.'),
+  });
+
+  const onboardingMut = useMutation({
+    mutationFn: (action: 'complete' | 'reset') =>
+      action === 'complete' ? adminService.completeOnboarding(id) : adminService.resetOnboarding(id),
+    onSuccess: (res, action) => {
+      showOk(res.message || `Onboarding ${action === 'complete' ? 'completed' : 'reset'}.`);
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'institution-onboarding', id] });
+    },
+    onError: (e) => showErr(e, 'Onboarding action failed.'),
+  });
+
+  const busy = saveProfileMut.isPending || saveBillingMut.isPending || saveGroqMut.isPending
+    || issueInvoiceMut.isPending || invoiceStatusMut.isPending || extendTrialMut.isPending
+    || saveAiPolicyMut.isPending || saveLimitsMut.isPending || onboardingMut.isPending;
+
+  if (detailLoading) {
     return (
       <AdminShell activePage="Institutions">
-        <div style={{ padding: '4rem', textAlign: 'center', color: '#64748b', fontWeight: 600, display: 'flex', gap: 8, justifyContent: 'center', alignItems: 'center' }}>
-          <Loader2 size={16} className="spin" /> Loading institution…
+        <RouteSkeleton label="Loading institution details…" variant="detail" />
+      </AdminShell>
+    );
+  }
+
+  if (detailError || !detail) {
+    return (
+      <AdminShell activePage="Institutions">
+        <div style={cardStyle}>
+          <div style={{ textAlign: 'center', padding: '2rem' }}>
+            <AlertTriangle size={32} color="#dc2626" style={{ marginBottom: 8 }} />
+            <p style={{ color: '#b91c1c', fontWeight: 700, margin: '0 0 12px' }}>Could not load this institution.</p>
+            <button type="button" style={btnSecondary} onClick={() => void refetchDetail()}><RefreshCw size={14} /> Retry</button>
+          </div>
         </div>
       </AdminShell>
     );
   }
-  if (error || !detail) {
-    return (
-      <AdminShell activePage="Institutions">
-        <div style={{ padding: '3rem', textAlign: 'center' }}>
-          <p style={{ color: '#b91c1c', fontWeight: 700 }}>{error}</p>
-          <button className={styles.btnSecondary} style={{ margin: '12px auto 0' }} onClick={load}><RefreshCw size={14} /> Retry</button>
-        </div>
-      </AdminShell>
-    );
-  }
 
-  const inst = detail.institution as { id: string; name: string; plan: string; is_active: boolean; code?: string; created_at?: string };
+  const inst = detail.institution;
   const stats = detail.stats || {};
   const people = analytics?.people;
+  const users = (usersData?.users || []) as AdminDirectoryUser[];
+  const uTotal = usersData?.total || 0;
+  const invoices = invoicesData?.invoices || [];
+  const campuses = campusesData?.campuses || [];
+  const parentCandidates = allInstitutions.filter(item => item.id !== id);
+
   const Trend = ({ data, color }: { data: { date: string; count: number }[] | undefined; color: string }) => {
-    if (!data || data.length === 0) return <span style={{ color: '#9891a6', fontSize: 12.5 }}>No data in window</span>;
-    const max = Math.max(...data.map((d) => d.count), 1);
+    if (!data || data.length === 0) return <span style={{ color: '#64748b', fontSize: 12.5 }}>No data in window</span>;
+    const max = Math.max(...data.map(d => d.count), 1);
     return (
-      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 48 }}>
-        {data.map((d) => (
-          <div key={d.date} title={`${fmtDay(d.date)}: ${d.count}`} style={{
-            flex: 1, minWidth: 3, height: `${Math.max(4, (d.count / max) * 100)}%`,
-            background: d.count ? color : 'rgba(124,58,237,.12)', borderRadius: 2,
-          }} />
+      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, height: 52 }}>
+        {data.map(d => (
+          <div
+            key={d.date}
+            title={`${fmtDay(d.date)}: ${d.count}`}
+            style={{
+              flex: 1, minWidth: 3, height: `${Math.max(4, (d.count / max) * 100)}%`,
+              background: d.count ? color : '#e2e8f0', borderRadius: 3,
+            }}
+          />
         ))}
       </div>
     );
@@ -266,350 +456,840 @@ export default function InstitutionDetailPage() {
 
   return (
     <AdminShell activePage="Institutions">
-      <button className={styles.btnSecondary} style={{ marginBottom: 16 }} onClick={() => router.push('/admin/institutions')}>
-        <ArrowLeft size={14} /> All institutions
-      </button>
-
-      {notice && (
-        <div style={{ margin: '0 0 14px', padding: '12px 16px', borderRadius: 12, background: '#f0fdf4', border: '1px solid #bbf7d0', color: '#15803d', fontSize: 13, fontWeight: 600 }}>{notice}</div>
-      )}
-
-      {/* header */}
-      <div style={{ background: 'rgba(255,255,255,.5)', border: '1px solid rgba(255,255,255,.7)', borderRadius: 20, padding: 24, marginBottom: 18, boxShadow: '0 10px 30px rgba(20,20,30,.06)' }}>
-        <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div style={{ width: 56, height: 56, borderRadius: 16, background: 'linear-gradient(135deg,#2563eb,#7c3aed)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Building2 size={24} />
-          </div>
-          <div style={{ flex: 1, minWidth: 220 }}>
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-              <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, fontFamily: 'var(--font-display)' }}>{inst.name}</h1>
-              <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: '#ede9fe', color: '#6d28d9' }}>{inst.plan || 'free'} plan</span>
-              <span style={{
-                padding: '3px 10px', borderRadius: 999, fontSize: 11, fontWeight: 700,
-                background: inst.is_active ? '#dcfce7' : '#fee2e2',
-                color: inst.is_active ? '#15803d' : '#b91c1c',
-              }}>● {inst.is_active ? 'active' : 'suspended'}</span>
-            </div>
-            <p style={{ margin: '4px 0 0', fontSize: 13, color: '#64748b', fontWeight: 600 }}>
-              {inst.code || '—'} · joined {fmtDate(inst.created_at as string | undefined)}
-            </p>
-          </div>
-          <button className={styles.btnSecondary} onClick={load}><RefreshCw size={14} /> Refresh</button>
-        </div>
-      </div>
-
-      {/* tabs */}
-      <div className={styles.tabs} style={{ marginBottom: 16 }}>
-        {TABS.map((t) => (
-          <button key={t.key} className={`${styles.tab} ${tab === t.key ? styles.tabActive : ''}`} onClick={() => setTab(t.key)}>{t.label}</button>
-        ))}
-      </div>
-
-      {/* ── Institution profile ── */}
-      {tab === 'profile' && (
-        <section style={{ background: 'rgba(255,255,255,.55)', border: '1px solid rgba(255,255,255,.75)', borderRadius: 18, padding: 24, maxWidth: 760 }}>
-          <h2 style={{ margin: 0, fontSize: 17, fontWeight: 800 }}>Institution profile</h2>
-          <p style={{ margin: '6px 0 18px', color: '#716b80', fontSize: 13 }}>Edit contact and identity details. Plan and activation controls remain in their dedicated workflows.</p>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(230px,1fr))', gap: 14 }}>
-            <label style={fieldLabel}>Institution name
-              <input value={profileForm.name} maxLength={200} onChange={e => setProfileForm(f => ({ ...f, name: e.target.value }))} style={fieldInput} />
-            </label>
-            <label style={fieldLabel}>Contact email
-              <input type="email" value={profileForm.contact_email} onChange={e => setProfileForm(f => ({ ...f, contact_email: e.target.value }))} placeholder="contact@example.edu" style={fieldInput} />
-            </label>
-            <label style={fieldLabel}>Allowed email domain
-              <input value={profileForm.email_domain} onChange={e => setProfileForm(f => ({ ...f, email_domain: e.target.value }))} placeholder="example.edu" style={fieldInput} />
-            </label>
-            <label style={fieldLabel}>Phone
-              <input value={profileForm.phone} maxLength={50} onChange={e => setProfileForm(f => ({ ...f, phone: e.target.value }))} style={fieldInput} />
-            </label>
-            <label style={fieldLabel}>Website
-              <input type="url" value={profileForm.website} maxLength={500} onChange={e => setProfileForm(f => ({ ...f, website: e.target.value }))} placeholder="https://example.edu" style={fieldInput} />
-            </label>
-            <label style={{ ...fieldLabel, gridColumn: '1 / -1' }}>Address
-              <textarea value={profileForm.address} maxLength={1000} rows={3} onChange={e => setProfileForm(f => ({ ...f, address: e.target.value }))} style={{ ...fieldInput, resize: 'vertical' }} />
-            </label>
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 18 }}>
-            <button type="button" className={styles.btnPrimary} disabled={busy} onClick={() => void saveProfile()}>{busy ? <Loader2 size={14} className="spin" /> : <Check size={14} />} Save profile</button>
-          </div>
-        </section>
-      )}
-
-      {/* ── Overview ── */}
-      {tab === 'overview' && (
-        <div className={styles.summaryGrid}>
-          <div className={styles.summaryCard}>
-            <div className={styles.summaryIcon} style={{ background: '#e0e7ff', color: '#4338ca' }}><UsersIcon size={20} /></div>
-            <div>
-              <p className={styles.summaryLabel}>Users</p>
-              <p className={styles.summaryValue}>{people?.total_users ?? stats.students + stats.instructors}</p>
-              <p style={{ margin: 0, fontSize: 11.5, color: '#9891a6', fontWeight: 600 }}>
-                {people ? Object.entries(people.role_counts).map(([r, n]) => `${n} ${r.replace(/_/g, ' ')}`).join(' · ') : `${stats.students} students · ${stats.instructors} instructors`}
-              </p>
-            </div>
-          </div>
-          <div className={styles.summaryCard}>
-            <div className={styles.summaryIcon} style={{ background: '#dcfce7', color: '#059669' }}><Activity size={20} /></div>
-            <div>
-              <p className={styles.summaryLabel}>Sessions</p>
-              <p className={styles.summaryValue}>{analytics?.sessions.total ?? stats.sessions}</p>
-              <p style={{ margin: 0, fontSize: 11.5, color: '#9891a6', fontWeight: 600 }}>{analytics?.sessions.live ?? stats.live} live now</p>
-            </div>
-          </div>
-          <div className={styles.summaryCard}>
-            <div className={styles.summaryIcon} style={{ background: '#fef3c7', color: '#d97706' }}><Zap size={20} /></div>
-            <div>
-              <p className={styles.summaryLabel}>Active users (30d)</p>
-              <p className={styles.summaryValue}>{people?.active_users_30d ?? '—'}</p>
-              <p style={{ margin: 0, fontSize: 11.5, color: '#9891a6', fontWeight: 600 }}>{people?.suspended_users ?? 0} suspended</p>
-            </div>
-          </div>
-          <div className={styles.summaryCard}>
-            <div className={styles.summaryIcon} style={{ background: '#fce7f3', color: '#be185d' }}><FlaskConical size={20} /></div>
-            <div>
-              <p className={styles.summaryLabel}>Executions (30d)</p>
-              <p className={styles.summaryValue}>{analytics?.executions.runs_in_window ?? '—'}</p>
-            </div>
-          </div>
-          <div className={styles.summaryCard}>
-            <div className={styles.summaryIcon} style={{ background: '#ede9fe', color: '#6d28d9' }}><Trophy size={20} /></div>
-            <div>
-              <p className={styles.summaryLabel}>Course solves (all time)</p>
-              <p className={styles.summaryValue}>{analytics?.learning.course_solves_total ?? '—'}</p>
-            </div>
-          </div>
-          <div className={styles.summaryCard}>
-            <div className={styles.summaryIcon} style={{ background: '#e0e7ff', color: '#4338ca' }}><Zap size={20} /></div>
-            <div>
-              <p className={styles.summaryLabel}>AI calls (30d)</p>
-              <p className={styles.summaryValue}>{analytics?.ai.calls_in_window ?? '—'}</p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── Users ── */}
-      {tab === 'users' && (
-        <>
-          <div className={styles.toolBar}>
-            <div className={styles.searchBox}>
-              <Search size={15} color="#9891a6" />
-              <input className={styles.searchInput} placeholder="Search members…" value={uq} onChange={(e) => { setUq(e.target.value); setUPage(1); }} />
-            </div>
-            <select value={uRole} onChange={(e) => { setURole(e.target.value); setUPage(1); }} style={{ padding: '9px 12px', borderRadius: 10, border: '1px solid rgba(255,255,255,.7)', background: 'rgba(255,255,255,.55)', fontWeight: 600, fontSize: 13, color: '#463f57' }}>
-              <option value="">All roles</option>
-              {['student', 'instructor', 'institution_admin'].map((r) => <option key={r} value={r}>{r.replace(/_/g, ' ')}</option>)}
-            </select>
-          </div>
-          <div className={styles.tableWrap}>
-            {uLoading ? (
-              <div style={{ padding: '2.5rem', textAlign: 'center', color: '#64748b', fontWeight: 600, display: 'flex', gap: 8, justifyContent: 'center', alignItems: 'center' }}>
-                <Loader2 size={16} className="spin" /> Loading members…
-              </div>
-            ) : users.length === 0 ? (
-              <div style={{ padding: '2.5rem', textAlign: 'center', color: '#9891a6', fontWeight: 600 }}>No members match.</div>
-            ) : (
-              <table className={styles.table}>
-                <thead><tr><th>Member</th><th>Role</th><th>Status</th><th>Last active</th><th /></tr></thead>
-                <tbody>
-                  {users.map((u) => (
-                    <tr key={u.id} style={{ cursor: 'pointer' }} onClick={() => router.push(`/admin/users/${u.id}`)}>
-                      <td>
-                        <div style={{ fontWeight: 700, color: '#201b2e' }}>{u.full_name}</div>
-                        <div style={{ fontSize: 12, color: '#9891a6', fontWeight: 600 }}>{u.email}</div>
-                      </td>
-                      <td>{u.role.replace(/_/g, ' ')}</td>
-                      <td>
-                        <span style={{ fontWeight: 700, fontSize: 12, color: u.status === 'suspended' ? '#b91c1c' : '#15803d' }}>● {u.status}</span>
-                      </td>
-                      <td>{u.last_login ? fmtDate(u.last_login) : 'never'}</td>
-                      <td><ChevronRight size={14} color="#9891a6" /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            <div className={styles.tableFooter}>
-              <span>Page {uPage} of {uPages} · {uTotal} members</span>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button className={styles.btnSecondary} disabled={uPage <= 1} onClick={() => setUPage((p) => p - 1)} style={{ opacity: uPage <= 1 ? .45 : 1 }}><ChevronLeft size={14} /> Prev</button>
-                <button className={styles.btnSecondary} disabled={uPage >= uPages} onClick={() => setUPage((p) => p + 1)} style={{ opacity: uPage >= uPages ? .45 : 1 }}>Next <ChevronRight size={14} /></button>
-              </div>
-            </div>
-          </div>
-        </>
-      )}
-
-      {/* ── Usage ── */}
-      {tab === 'usage' && analytics && (
-        <div style={{ display: 'grid', gap: 16 }}>
-          {[
-            { title: 'Lab sessions (30d)', data: analytics.sessions.trend, color: '#059669', total: analytics.sessions.total },
-            { title: 'Code executions (30d)', data: analytics.executions.trend, color: '#db2777', total: analytics.executions.runs_in_window },
-            { title: 'AI calls (30d)', data: analytics.ai.trend, color: '#d97706', total: analytics.ai.calls_in_window },
-            { title: 'Practice solves (30d)', data: analytics.learning.solves_trend, color: '#7c3aed', total: analytics.learning.practice_solves_in_window },
-          ].map((c) => (
-            <div key={c.title} style={{ background: 'rgba(255,255,255,.5)', border: '1px solid rgba(255,255,255,.7)', borderRadius: 18, padding: 20 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
-                <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 800 }}>{c.title}</h3>
-                <span style={{ fontSize: 13, fontWeight: 700, color: '#64748b' }}>{c.total.toLocaleString()} total</span>
-              </div>
-              <Trend data={c.data} color={c.color} />
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* ── Billing ── */}
-      {tab === 'billing' && (
-        billing ? (
-          <div style={{ display: 'grid', gap: 16, maxWidth: 720 }}>
-            <section style={{ background: 'rgba(255,255,255,.5)', border: '1px solid rgba(255,255,255,.7)', borderRadius: 18, padding: 24 }}>
-              <h3 style={{ margin: '0 0 6px', fontSize: 15, fontWeight: 800 }}>Plan and billing details</h3>
-              <p style={{ margin: '0 0 16px', fontSize: 12.5, color: '#777184' }}>Student capacity reflects the same plan quota used when adding students.</p>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                <label style={fieldLabel}>Plan
-                  <select value={billingForm.plan} onChange={e => setBillingForm(f => ({ ...f, plan: e.target.value as BillingDetails['plan'] }))} style={fieldInput}>
-                    <option value="free">Free</option><option value="pro">Pro</option><option value="enterprise">Enterprise</option>
-                  </select>
-                </label>
-                <label style={fieldLabel}>Billing email
-                  <input type="email" value={billingForm.billing_email} onChange={e => setBillingForm(f => ({ ...f, billing_email: e.target.value }))} placeholder="billing@example.com" style={fieldInput} />
-                </label>
-                <div style={{ ...fieldLabel, gridColumn: '1 / -1' }}>Billing notes
-                  <textarea value={billingForm.billing_notes} onChange={e => setBillingForm(f => ({ ...f, billing_notes: e.target.value }))} rows={3} maxLength={4000} style={{ ...fieldInput, resize: 'vertical' }} />
-                </div>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16, flexWrap: 'wrap', gap: 10 }}>
-                <span style={{ fontSize: 12.5, color: '#716b80' }}>Students: {billing.student_count} / {billing.student_limit ?? 'uncapped'} · {billing.student_headroom ?? '—'} seats remaining</span>
-                <button type="button" className={styles.btnPrimary} disabled={busy} onClick={() => void saveBilling()}>{busy ? <Loader2 size={14} className="spin" /> : <Check size={14} />} Save billing details</button>
-              </div>
-            </section>
-
-            <section style={{ background: 'rgba(255,255,255,.5)', border: '1px solid rgba(255,255,255,.7)', borderRadius: 18, padding: 24 }}>
-              <h3 style={{ margin: '0 0 6px', fontSize: 15, fontWeight: 800 }}>AI request allowance</h3>
-              <p style={{ margin: '0 0 14px', fontSize: 12.5, color: '#777184' }}>Blank resets to the plan default. Set 0 to disable institution AI allowance.</p>
-              <div style={{ display: 'flex', gap: 10, alignItems: 'end', flexWrap: 'wrap' }}>
-                <label style={{ ...fieldLabel, minWidth: 240, flex: 1 }}>Requests per day
-                  <input type="number" min={0} max={1000000} step={1} value={groqLimitForm} onChange={e => setGroqLimitForm(e.target.value)} placeholder={`Plan default (${billing.groq_limit})`} style={fieldInput} />
-                </label>
-                <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => void saveGroqLimit()}>{busy ? <Loader2 size={14} className="spin" /> : <Check size={14} />} Save AI limit</button>
-              </div>
-              <div style={{ fontSize: 12, color: '#716b80', marginTop: 10 }}>Effective limit: {billing.groq_limit.toLocaleString()} per day ({billing.groq_limit_source === 'override' ? 'custom override' : 'plan default'}).</div>
-            </section>
-          </div>
-        ) : (
-          <div style={{ padding: '2.5rem', textAlign: 'center', color: '#9891a6', fontWeight: 600 }}>No billing record for this institution.</div>
-        )
-      )}
-
-      {/* ── Onboarding ── */}
-      {tab === 'onboarding' && (
-        onboarding ? (
-          <div style={{ background: 'rgba(255,255,255,.5)', border: '1px solid rgba(255,255,255,.7)', borderRadius: 18, padding: 24, maxWidth: 640 }}>
-            <h3 style={{ margin: '0 0 6px', fontSize: 15, fontWeight: 800 }}>Onboarding checklist</h3>
-            <p style={{ margin: '0 0 14px', color: '#64748b', fontSize: 12.5 }}>
-              {onboarding.name} · status: <strong>{onboarding.status}</strong> · {onboarding.complete ? 'All steps complete' : 'Setup remains incomplete'}
-            </p>
-            {Object.entries(onboarding.checklist || {}).map(([key, done]) => (
-              <div key={key} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,.7)', fontSize: 13.5, fontWeight: 600, color: '#463f57' }}>
-                <span>{key.replace(/_/g, ' ')}</span>
-                <span style={{ color: done ? '#15803d' : '#b45309' }}>{done ? '✓ done' : 'pending'}</span>
-              </div>
-            ))}
-            {onboarding.completed_at && <p style={{ margin: '12px 0 0', fontSize: 12, color: '#64748b' }}>Completed {fmtDate(onboarding.completed_at)}</p>}
-            <div style={{ display: 'flex', gap: 8, marginTop: 18, flexWrap: 'wrap' }}>
-              {onboarding.status !== 'active' ? (
-                <button type="button" className={styles.btnPrimary} disabled={busy || !onboarding.complete} onClick={() => void mutateOnboarding('complete')}>
-                  {busy ? <Loader2 size={14} className="spin" /> : <Check size={14} />} Mark onboarding complete
-                </button>
-              ) : (
-                <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => void mutateOnboarding('reset')}>
-                  Reset onboarding to pending
-                </button>
-              )}
-              {!onboarding.complete && <span style={{ alignSelf: 'center', color: '#b45309', fontSize: 12 }}>Complete every checklist item before activating.</span>}
-            </div>
-          </div>
-        ) : (
-          <div style={{ padding: '2.5rem', textAlign: 'center', color: '#9891a6', fontWeight: 600 }}>Onboarding data unavailable.</div>
-        )
-      )}
-
-      {/* ── Danger ── */}
-      {tab === 'danger' && (
-        <div style={{ background: 'rgba(255,255,255,.5)', border: '1px solid rgba(255,255,255,.7)', borderRadius: 18, padding: 24, maxWidth: 640 }}>
-          <h3 style={{ margin: '0 0 6px', fontSize: 15, fontWeight: 800, color: '#b91c1c' }}>Danger zone</h3>
-          <p style={{ margin: '0 0 18px', fontSize: 13, color: '#64748b', fontWeight: 600 }}>
-            Institution-level operations affect every member of this tenant.
-          </p>
-          <div style={{ display: 'grid', gap: 12 }}>
-            {inst.is_active ? (
-              <button className={styles.btnSecondary} disabled={busy} onClick={async () => {
-                const reason = await promptDialog({
-                  title: 'Suspend institution?',
-                  message: 'This blocks logins for every member of this institution.',
-                  label: 'Suspension reason',
-                  placeholder: 'Enter reason for audit log…',
-                  confirmLabel: 'Suspend',
-                  danger: true,
-                  required: true,
-                });
-                if (reason) act(() => adminService.suspendInstitution(id, reason), 'Institution suspended — logins blocked.');
-              }}>
-                <ShieldOff size={14} /> Suspend institution (blocks all logins)
-              </button>
-            ) : (
-              <button className={styles.btnSecondary} disabled={busy} onClick={() => act(() => adminService.activateInstitution(id), 'Institution reactivated.')}>
-                <ShieldCheck size={14} /> Activate institution
-              </button>
-            )}
-            <button className={styles.btnSecondary} disabled={busy} onClick={async () => {
-              if (await confirmDialog({
-                title: 'Reset institution admin password?',
-                message: 'Issue a new one-time password and sign the institution admin out of all sessions?',
-                confirmLabel: 'Reset password',
-                danger: true,
-              })) {
-                void resetInstitutionAdminPassword();
-              }
-            }}>
-              <KeyRound size={14} /> Reset institution admin password
+      <div style={{ maxWidth: 1280, margin: '0 auto', paddingBottom: 44 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
+          <button type="button" style={btnSecondary} onClick={() => router.push('/admin/institutions')}>
+            <ArrowLeft size={14} /> All institutions
+          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Link href={`/admin/support?institution_id=${encodeURIComponent(id)}`} style={{ ...btnSecondary, textDecoration: 'none' }}>
+              <LifeBuoy size={14} /> Support Tickets
+            </Link>
+            <button type="button" style={btnSecondary} onClick={() => setShowTrialModal(true)}>
+              <CalendarPlus size={14} /> Extend Trial
+            </button>
+            <button type="button" style={btnSecondary} onClick={() => void refetchDetail()}>
+              <RefreshCw size={14} /> Refresh
             </button>
           </div>
         </div>
-      )}
 
-      {tempCredentials && (
-        <div role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setTempCredentials(null); }} style={{ position: 'fixed', inset: 0, zIndex: 120, background: 'rgba(15,10,30,.55)', display: 'grid', placeItems: 'center', padding: 16 }}>
-          <section role="dialog" aria-modal="true" aria-labelledby="temp-password-title" style={{ width: 'min(480px, 100%)', background: '#fff', borderRadius: 18, padding: 24, boxShadow: '0 24px 80px rgba(0,0,0,.25)' }}>
-            <div style={{ display: 'flex', alignItems: 'start', justifyContent: 'space-between', gap: 12 }}>
-              <div>
-                <h2 id="temp-password-title" style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#201b2e' }}>Temporary password issued</h2>
-                <p style={{ margin: '6px 0 18px', color: '#64748b', fontSize: 13 }}>Share this once with {tempCredentials.email}. They must change it at their next login.</p>
-              </div>
-              <button type="button" aria-label="Close" onClick={() => setTempCredentials(null)} style={{ border: 0, background: 'transparent', cursor: 'pointer' }}><X size={18} /></button>
+        {notice && (
+          <div
+            role={notice.type === 'error' ? 'alert' : 'status'}
+            style={{
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10,
+              margin: '0 0 14px', padding: '11px 14px', borderRadius: 10,
+              background: notice.type === 'error' ? '#fef2f2' : '#ecfdf5',
+              border: `1px solid ${notice.type === 'error' ? '#fecaca' : '#a7f3d0'}`,
+              color: notice.type === 'error' ? '#b91c1c' : '#047857',
+              fontSize: 13, fontWeight: 600,
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+              {notice.type === 'error' ? <AlertTriangle size={14} /> : <CheckCircle2 size={14} />}
+              {notice.text}
+            </span>
+            <button type="button" onClick={() => setNotice(null)} style={{ border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer' }}>
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        {/* Header Card */}
+        <div style={{ ...cardStyle, marginBottom: 18 }}>
+          <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div style={{
+              width: 52, height: 52, borderRadius: 12, background: '#eef2ff',
+              color: '#4f46e5', border: '1px solid #c7d2fe',
+              display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+            }}>
+              <Building2 size={24} />
             </div>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: 12 }}>
-              <code style={{ flex: 1, overflowWrap: 'anywhere', fontSize: 14 }}>{tempCredentials.password}</code>
-              <button type="button" onClick={async () => { await navigator.clipboard.writeText(`Email: ${tempCredentials.email}\nTemporary password: ${tempCredentials.password}`); setCopiedCredentials(true); window.setTimeout(() => setCopiedCredentials(false), 1800); }} aria-label="Copy temporary credentials" style={{ border: 0, background: '#ede9fe', color: '#6d28d9', borderRadius: 8, padding: 8, cursor: 'pointer' }}>
-                {copiedCredentials ? <Check size={15} /> : <Copy size={15} />}
+            <div style={{ flex: 1, minWidth: 220 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>{inst.name}</h1>
+                <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, background: '#eef2ff', color: '#4f46e5', border: '1px solid #c7d2fe', textTransform: 'capitalize' }}>
+                  {inst.plan || 'free'} plan
+                </span>
+                <span style={{
+                  padding: '3px 10px', borderRadius: 999, fontSize: 11.5, fontWeight: 700,
+                  background: inst.is_active ? '#ecfdf5' : '#fef2f2',
+                  color: inst.is_active ? '#047857' : '#b91c1c',
+                  border: `1px solid ${inst.is_active ? '#a7f3d0' : '#fecaca'}`,
+                }}>
+                  {inst.is_active ? 'Active' : 'Suspended'}
+                </span>
+                {inst.subscription_status === 'trialing' && (
+                  <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, background: '#fffbeb', color: '#b45309', border: '1px solid #fde68a' }}>
+                    Trial until {fmtDate(inst.trial_ends_at)}
+                  </span>
+                )}
+              </div>
+              <p style={{ margin: '5px 0 0', fontSize: 13, color: '#475569', fontWeight: 500 }}>
+                Code: <strong style={{ color: '#0f172a' }}>{inst.code || '—'}</strong> · Joined {fmtDate(inst.created_at)}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Tabs */}
+        <div style={{ display: 'flex', gap: 4, borderBottom: '1px solid #e2e8f0', marginBottom: 18, overflowX: 'auto' }}>
+          {TABS.map(t => {
+            const active = tab === t.key;
+            return (
+              <button
+                type="button"
+                key={t.key}
+                onClick={() => setTab(t.key)}
+                style={{
+                  border: 0,
+                  borderBottom: active ? '2px solid #4f46e5' : '2px solid transparent',
+                  background: 'transparent',
+                  color: active ? '#4f46e5' : '#475569',
+                  padding: '10px 14px',
+                  fontSize: 13.5,
+                  fontWeight: active ? 700 : 600,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* ── Overview Tab ── */}
+        {tab === 'overview' && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 14 }}>
+            {[
+              { label: 'Total Users', value: people?.total_users ?? (stats.students || 0) + (stats.instructors || 0), sub: people ? Object.entries(people.role_counts).map(([r, n]) => `${n} ${r.replace(/_/g, ' ')}`).join(' · ') : `${stats.students || 0} students · ${stats.instructors || 0} instructors`, icon: UsersIcon, color: '#4f46e5', bg: '#eef2ff' },
+              { label: 'Lab Sessions', value: analytics?.sessions.total ?? stats.sessions ?? 0, sub: `${analytics?.sessions.live ?? stats.live ?? 0} live now`, icon: Activity, color: '#059669', bg: '#ecfdf5' },
+              { label: 'Active Users (30d)', value: people?.active_users_30d ?? '—', sub: `${people?.suspended_users ?? 0} suspended`, icon: Zap, color: '#d97706', bg: '#fffbeb' },
+              { label: 'Executions (30d)', value: analytics?.executions.runs_in_window ?? '—', sub: 'Code & lab runs', icon: FlaskConical, color: '#be185d', bg: '#fce7f3' },
+              { label: 'Course Solves', value: analytics?.learning.course_solves_total ?? '—', sub: 'All time', icon: Trophy, color: '#4f46e5', bg: '#eef2ff' },
+              { label: 'AI Calls (30d)', value: analytics?.ai.calls_in_window ?? '—', sub: 'Model invocations', icon: Cpu, color: '#0284c7', bg: '#e0f2fe' },
+            ].map(k => {
+              const Icon = k.icon;
+              return (
+                <div key={k.label} style={{ ...cardStyle, display: 'flex', gap: 14, alignItems: 'flex-start' }}>
+                  <div style={{ width: 40, height: 40, borderRadius: 10, background: k.bg, color: k.color, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <Icon size={20} />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.03em' }}>{k.label}</div>
+                    <div style={{ fontSize: 24, fontWeight: 800, color: '#0f172a', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{k.value}</div>
+                    <div style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>{k.sub}</div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* ── Profile Tab ── */}
+        {tab === 'profile' && (
+          <section style={{ ...cardStyle, maxWidth: 780 }}>
+            <h2 style={sectionTitle}>Institution profile</h2>
+            <p style={sectionSub}>Edit contact and identity details. Plan and activation controls remain in their dedicated tabs.</p>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 14 }}>
+              <label style={fieldLabel}>Institution name
+                <input value={profileForm.name} maxLength={200} onChange={e => setProfileForm(f => ({ ...f, name: e.target.value }))} style={fieldInput} />
+              </label>
+              <label style={fieldLabel}>Contact email
+                <input type="email" value={profileForm.contact_email} onChange={e => setProfileForm(f => ({ ...f, contact_email: e.target.value }))} placeholder="contact@example.edu" style={fieldInput} />
+              </label>
+              <label style={fieldLabel}>Allowed email domain
+                <input value={profileForm.email_domain} onChange={e => setProfileForm(f => ({ ...f, email_domain: e.target.value }))} placeholder="example.edu" style={fieldInput} />
+              </label>
+              <label style={fieldLabel}>Phone
+                <input value={profileForm.phone} maxLength={50} onChange={e => setProfileForm(f => ({ ...f, phone: e.target.value }))} style={fieldInput} />
+              </label>
+              <label style={fieldLabel}>Website
+                <input type="url" value={profileForm.website} maxLength={500} onChange={e => setProfileForm(f => ({ ...f, website: e.target.value }))} placeholder="https://example.edu" style={fieldInput} />
+              </label>
+              <label style={{ ...fieldLabel, gridColumn: '1 / -1' }}>Address
+                <textarea value={profileForm.address} maxLength={1000} rows={3} onChange={e => setProfileForm(f => ({ ...f, address: e.target.value }))} style={{ ...fieldInput, resize: 'vertical' }} />
+              </label>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 18 }}>
+              <button type="button" style={btnPrimary} disabled={busy} onClick={() => saveProfileMut.mutate()}>
+                {saveProfileMut.isPending ? <Loader2 size={14} className="spin" /> : <Check size={14} />} Save profile
               </button>
             </div>
-            <button type="button" className={styles.btnPrimary} onClick={() => setTempCredentials(null)} style={{ marginTop: 18 }}>Done</button>
           </section>
-        </div>
-      )}
+        )}
+
+        {/* ── Users Tab ── */}
+        {tab === 'users' && (
+          <div>
+            <div style={{ display: 'flex', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
+              <div style={{ position: 'relative', flex: '1 1 240px' }}>
+                <Search size={15} color="#94a3b8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)' }} />
+                <input
+                  style={{ ...fieldInput, paddingLeft: 36 }}
+                  placeholder="Search members by name or email…"
+                  value={uq}
+                  onChange={e => { setUq(e.target.value); setUPage(1); }}
+                />
+              </div>
+              <select value={uRole} onChange={e => { setURole(e.target.value); setUPage(1); }} style={{ ...fieldInput, width: 180 }}>
+                <option value="">All roles</option>
+                {['student', 'instructor', 'institution_admin'].map(r => (
+                  <option key={r} value={r}>{r.replace(/_/g, ' ')}</option>
+                ))}
+              </select>
+            </div>
+            <div style={{ ...cardStyle, padding: 0, overflow: 'hidden' }}>
+              {uLoading ? (
+                <div style={{ padding: '2.5rem', textAlign: 'center', color: '#64748b', display: 'flex', justifyContent: 'center', gap: 8 }}>
+                  <Loader2 size={16} className="spin" /> Loading members…
+                </div>
+              ) : users.length === 0 ? (
+                <div style={{ padding: '2.5rem', textAlign: 'center', color: '#64748b', fontSize: 13.5 }}>No members match your filter.</div>
+              ) : (
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13.5 }}>
+                    <thead>
+                      <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                        <th style={thStyle}>Member</th>
+                        <th style={thStyle}>Role</th>
+                        <th style={thStyle}>Status</th>
+                        <th style={thStyle}>Last active</th>
+                        <th style={thStyle} />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {users.map(u => (
+                        <tr key={u.id} style={{ borderBottom: '1px solid #f1f5f9', cursor: 'pointer' }} onClick={() => router.push(`/admin/users/${u.id}`)}>
+                          <td style={tdStyle}>
+                            <div style={{ fontWeight: 700, color: '#0f172a' }}>{u.full_name}</div>
+                            <div style={{ fontSize: 12, color: '#64748b' }}>{u.email}</div>
+                          </td>
+                          <td style={{ ...tdStyle, textTransform: 'capitalize' }}>{u.role.replace(/_/g, ' ')}</td>
+                          <td style={tdStyle}>
+                            <span style={{
+                              padding: '3px 9px', borderRadius: 999, fontSize: 11.5, fontWeight: 700,
+                              background: u.status === 'suspended' ? '#fef2f2' : '#ecfdf5',
+                              color: u.status === 'suspended' ? '#b91c1c' : '#047857',
+                            }}>{u.status}</span>
+                          </td>
+                          <td style={tdStyle}>{u.last_login ? fmtDate(u.last_login) : 'Never'}</td>
+                          <td style={{ ...tdStyle, textAlign: 'right' }}><ChevronRight size={14} color="#94a3b8" /></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <TablePagination
+                page={uPage}
+                totalItems={uTotal}
+                pageSize={15}
+                onPageChange={setUPage}
+                itemLabel="members"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* ── Usage Tab ── */}
+        {tab === 'usage' && analytics && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
+            {[
+              { title: 'Lab sessions (30d)', data: analytics.sessions.trend, color: '#059669', total: analytics.sessions.total },
+              { title: 'Code executions (30d)', data: analytics.executions.trend, color: '#4f46e5', total: analytics.executions.runs_in_window },
+              { title: 'AI calls (30d)', data: analytics.ai.trend, color: '#d97706', total: analytics.ai.calls_in_window },
+              { title: 'Practice solves (30d)', data: analytics.learning.solves_trend, color: '#0284c7', total: analytics.learning.practice_solves_in_window },
+            ].map(c => (
+              <div key={c.title} style={cardStyle}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
+                  <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 800, color: '#0f172a' }}>{c.title}</h3>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: '#475569' }}>{c.total.toLocaleString()} total</span>
+                </div>
+                <Trend data={c.data} color={c.color} />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* ── Billing Tab ── */}
+        {tab === 'billing' && (
+          billingData ? (
+            <div style={{ display: 'grid', gap: 16, maxWidth: 880 }}>
+              <section style={cardStyle}>
+                <h2 style={sectionTitle}>Plan and billing details</h2>
+                <p style={sectionSub}>Manage subscription tier, cycle, renewal, and billing contact.</p>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14 }}>
+                  <label style={fieldLabel}>Plan
+                    <select value={billingForm.plan} onChange={e => setBillingForm(f => ({ ...f, plan: e.target.value as BillingDetails['plan'] }))} style={fieldInput}>
+                      <option value="free">Free (100 seats)</option>
+                      <option value="starter">Starter (250 seats)</option>
+                      <option value="pro">Pro (500 seats)</option>
+                      <option value="enterprise">Enterprise (Custom / Uncapped)</option>
+                    </select>
+                  </label>
+                  <label style={fieldLabel}>Billing cycle
+                    <select value={billingForm.billing_cycle} onChange={e => setBillingForm(f => ({ ...f, billing_cycle: e.target.value as 'monthly' | 'yearly' }))} style={fieldInput}>
+                      <option value="monthly">Monthly</option>
+                      <option value="yearly">Yearly</option>
+                    </select>
+                  </label>
+                  <label style={fieldLabel}>Billing email
+                    <input type="email" value={billingForm.billing_email} onChange={e => setBillingForm(f => ({ ...f, billing_email: e.target.value }))} placeholder="billing@example.com" style={fieldInput} />
+                  </label>
+                  <label style={{ ...fieldLabel, alignContent: 'center' }}>Auto-renewal
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0', fontWeight: 600, fontSize: 13, color: '#0f172a' }}>
+                      <input type="checkbox" checked={billingForm.auto_renewal} onChange={e => setBillingForm(f => ({ ...f, auto_renewal: e.target.checked }))} />
+                      {billingForm.auto_renewal ? 'Enabled' : 'Disabled'}
+                    </span>
+                  </label>
+                  <label style={{ ...fieldLabel, gridColumn: '1 / -1' }}>Billing notes
+                    <textarea value={billingForm.billing_notes} onChange={e => setBillingForm(f => ({ ...f, billing_notes: e.target.value }))} rows={2} maxLength={4000} style={{ ...fieldInput, resize: 'vertical' }} />
+                  </label>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16, flexWrap: 'wrap', gap: 10 }}>
+                  <span style={{ fontSize: 12.5, color: '#475569' }}>
+                    Students: <strong>{billingData.student_count}</strong> / {billingData.student_limit ?? 'uncapped'} · {billingData.student_headroom ?? '—'} seats remaining
+                    {billingData.next_billing_date ? ` · Next renewal: ${fmtDate(billingData.next_billing_date)}` : ''}
+                  </span>
+                  <button type="button" style={btnPrimary} disabled={busy} onClick={() => saveBillingMut.mutate()}>
+                    {saveBillingMut.isPending ? <Loader2 size={14} className="spin" /> : <Check size={14} />} Save billing details
+                  </button>
+                </div>
+              </section>
+
+              <section style={cardStyle}>
+                <h2 style={sectionTitle}>Quick daily AI call override</h2>
+                <p style={sectionSub}>Blank resets to the plan default. Set 0 to disable AI allowance. For token quotas and feature toggles, use the AI Policy tab.</p>
+                <div style={{ display: 'flex', gap: 10, alignItems: 'end', flexWrap: 'wrap' }}>
+                  <label style={{ ...fieldLabel, minWidth: 220, flex: 1 }}>Requests per day
+                    <input type="number" min={0} max={1000000} step={1} value={groqLimitForm} onChange={e => setGroqLimitForm(e.target.value)} placeholder={`Plan default (${billingData.groq_limit})`} style={fieldInput} />
+                  </label>
+                  <button
+                    type="button"
+                    style={btnSecondary}
+                    disabled={busy}
+                    onClick={() => {
+                      const v = groqLimitForm.trim() === '' ? null : Number(groqLimitForm);
+                      if (v !== null && (!Number.isInteger(v) || v < 0 || v > 1_000_000)) {
+                        setNotice({ type: 'error', text: 'AI limit must be a whole number from 0 to 1,000,000, or blank.' });
+                        return;
+                      }
+                      saveGroqMut.mutate(v);
+                    }}
+                  >
+                    <Check size={14} /> Save AI limit
+                  </button>
+                </div>
+                <div style={{ fontSize: 12, color: '#64748b', marginTop: 8 }}>
+                  Effective limit: <strong>{billingData.groq_limit.toLocaleString()}</strong>/day ({billingData.groq_limit_source === 'override' ? 'custom override' : 'plan default'}).
+                </div>
+              </section>
+
+              <section style={cardStyle}>
+                <h2 style={sectionTitle}>Invoices & billing ledger</h2>
+                <p style={sectionSub}>Issue invoices to this institution or mark pending invoices as paid or void.</p>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginBottom: 12 }}>
+                  <label style={fieldLabel}>Amount (₹)
+                    <input type="number" min={1} step={1} value={invoiceForm.amount} onChange={e => setInvoiceForm(f => ({ ...f, amount: e.target.value }))} style={fieldInput} />
+                  </label>
+                  <label style={fieldLabel}>Cycle
+                    <select value={invoiceForm.billing_cycle} onChange={e => setInvoiceForm(f => ({ ...f, billing_cycle: e.target.value as 'monthly' | 'yearly' }))} style={fieldInput}>
+                      <option value="monthly">Monthly</option>
+                      <option value="yearly">Yearly</option>
+                    </select>
+                  </label>
+                  <label style={fieldLabel}>Status
+                    <select value={invoiceForm.status} onChange={e => setInvoiceForm(f => ({ ...f, status: e.target.value as 'pending' | 'paid' }))} style={fieldInput}>
+                      <option value="pending">Pending</option>
+                      <option value="paid">Paid</option>
+                    </select>
+                  </label>
+                  <label style={fieldLabel}>Payment method
+                    <input type="text" value={invoiceForm.payment_method} onChange={e => setInvoiceForm(f => ({ ...f, payment_method: e.target.value }))} style={fieldInput} />
+                  </label>
+                </div>
+                <div style={{ display: 'flex', gap: 10, alignItems: 'end', flexWrap: 'wrap', marginBottom: 18 }}>
+                  <label style={{ ...fieldLabel, flex: 1, minWidth: 200 }}>Notes (optional)
+                    <input type="text" value={invoiceForm.notes} onChange={e => setInvoiceForm(f => ({ ...f, notes: e.target.value }))} placeholder="e.g. Annual Pro renewal PO #442" style={fieldInput} />
+                  </label>
+                  <button
+                    type="button"
+                    style={btnPrimary}
+                    disabled={busy}
+                    onClick={() => {
+                      const amt = Number(invoiceForm.amount);
+                      if (!Number.isFinite(amt) || amt <= 0) {
+                        setNotice({ type: 'error', text: 'Enter a valid positive invoice amount.' });
+                        return;
+                      }
+                      issueInvoiceMut.mutate(amt);
+                    }}
+                  >
+                    <Check size={14} /> Issue invoice
+                  </button>
+                </div>
+                {invoices.length === 0 ? (
+                  <div style={{ fontSize: 13, color: '#64748b', padding: '10px 0' }}>No invoices issued yet for this institution.</div>
+                ) : (
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    {invoices.map(inv => {
+                      const isPaid = inv.status === 'paid';
+                      const isPending = inv.status === 'pending';
+                      return (
+                        <div key={inv.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, padding: '11px 14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                          <div>
+                            <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a' }}>
+                              {inv.invoice_number} · ₹{Number(inv.amount || 0).toLocaleString('en-IN')}
+                            </div>
+                            <div style={{ fontSize: 12, color: '#475569' }}>
+                              {(inv.plan || 'pro').toUpperCase()} ({inv.billing_cycle || 'monthly'}) · {inv.payment_method || 'Invoice'} · {fmtDate(inv.created_at)}
+                              {inv.notes ? ` · ${inv.notes}` : ''}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{
+                              fontSize: 11.5, fontWeight: 700, padding: '3px 9px', borderRadius: 999, textTransform: 'capitalize',
+                              background: isPaid ? '#ecfdf5' : isPending ? '#fffbeb' : '#fef2f2',
+                              color: isPaid ? '#047857' : isPending ? '#b45309' : '#b91c1c',
+                            }}>{inv.status}</span>
+                            {isPending && (
+                              <button type="button" style={btnSecondary} disabled={busy} onClick={() => invoiceStatusMut.mutate({ invoiceId: inv.id, status: 'paid' })}>Mark paid</button>
+                            )}
+                            {inv.status !== 'void' && (
+                              <button type="button" style={btnSecondary} disabled={busy} onClick={() => invoiceStatusMut.mutate({ invoiceId: inv.id, status: 'void' })}>Void</button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+          ) : (
+            <div style={cardStyle}><p style={{ color: '#64748b', margin: 0 }}>Loading billing details…</p></div>
+          )
+        )}
+
+        {/* ── AI Policy Override Tab ── */}
+        {tab === 'ai_policy' && (
+          <section style={{ ...cardStyle, maxWidth: 820 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
+              <Cpu size={18} color="#4f46e5" />
+              <h2 style={{ ...sectionTitle, margin: 0 }}>AI Policy Override</h2>
+            </div>
+            <p style={sectionSub}>Override token quotas, hard-stop behavior, role access, and AI feature flags for this tenant. Leave quota fields blank to inherit plan defaults.</p>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14, marginBottom: 18 }}>
+              <label style={fieldLabel}>Monthly Token Quota
+                <input type="number" min={0} placeholder="Plan default" value={aiForm.monthly_token_quota} onChange={e => setAiForm(f => ({ ...f, monthly_token_quota: e.target.value }))} style={fieldInput} />
+              </label>
+              <label style={fieldLabel}>Daily Token Quota
+                <input type="number" min={0} placeholder="Plan default" value={aiForm.daily_token_quota} onChange={e => setAiForm(f => ({ ...f, daily_token_quota: e.target.value }))} style={fieldInput} />
+              </label>
+              <label style={fieldLabel}>Per-Student Daily Quota
+                <input type="number" min={0} placeholder="Plan default" value={aiForm.per_student_daily_quota} onChange={e => setAiForm(f => ({ ...f, per_student_daily_quota: e.target.value }))} style={fieldInput} />
+              </label>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, marginBottom: 18 }}>
+              {[
+                { key: 'ai_enabled_global', label: 'AI Enabled Globally' },
+                { key: 'ai_enabled_students', label: 'Enabled for Students' },
+                { key: 'ai_enabled_instructors', label: 'Enabled for Instructors' },
+                { key: 'hard_stop', label: 'Hard Stop at Quota Limit' },
+              ].map(item => (
+                <label key={item.key} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 9, background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: 13, fontWeight: 600, color: '#0f172a', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(aiForm[item.key as keyof typeof aiForm])}
+                    onChange={e => setAiForm(f => ({ ...f, [item.key]: e.target.checked }))}
+                  />
+                  {item.label}
+                </label>
+              ))}
+            </div>
+
+            {Object.keys(aiForm.features_enabled).length > 0 && (
+              <div style={{ marginBottom: 18 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 8 }}>Feature Toggles</div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 8 }}>
+                  {Object.entries(aiForm.features_enabled).map(([featKey, enabled]) => (
+                    <label key={featKey} style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '9px 12px', borderRadius: 8, background: '#ffffff', border: '1px solid #e2e8f0', fontSize: 12.5, fontWeight: 600, color: '#334155', cursor: 'pointer', textTransform: 'capitalize' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(enabled)}
+                        onChange={e => setAiForm(f => ({
+                          ...f,
+                          features_enabled: { ...f.features_enabled, [featKey]: e.target.checked },
+                        }))}
+                      />
+                      {featKey.replace(/_/g, ' ')}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button type="button" style={btnPrimary} disabled={saveAiPolicyMut.isPending} onClick={() => saveAiPolicyMut.mutate()}>
+                {saveAiPolicyMut.isPending ? <Loader2 size={14} className="spin" /> : <Check size={14} />} Save AI Policy
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* ── Enterprise Custom Limits & Multi-Campus Tab ── */}
+        {tab === 'enterprise' && (
+          <div style={{ display: 'grid', gap: 16, maxWidth: 880 }}>
+            <section style={cardStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
+                <Network size={18} color="#4f46e5" />
+                <h2 style={{ ...sectionTitle, margin: 0 }}>Enterprise Custom Limits & Hierarchy</h2>
+              </div>
+              <p style={sectionSub}>Override default seat/subject quotas or link this institution under a parent university/group.</p>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14 }}>
+                <label style={fieldLabel}>Students Limit Override
+                  <input type="number" min={0} placeholder="Plan default" value={limitsForm.students_limit} onChange={e => setLimitsForm(f => ({ ...f, students_limit: e.target.value }))} style={fieldInput} />
+                </label>
+                <label style={fieldLabel}>Instructors Limit Override
+                  <input type="number" min={0} placeholder="Plan default" value={limitsForm.instructors_limit} onChange={e => setLimitsForm(f => ({ ...f, instructors_limit: e.target.value }))} style={fieldInput} />
+                </label>
+                <label style={fieldLabel}>Subjects Limit Override
+                  <input type="number" min={0} placeholder="Plan default" value={limitsForm.subjects_limit} onChange={e => setLimitsForm(f => ({ ...f, subjects_limit: e.target.value }))} style={fieldInput} />
+                </label>
+                <div style={{ gridColumn: '1 / -1', borderTop: '1px solid #f1f5f9', paddingTop: 10, fontSize: 11.5, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Compute &amp; Storage Resource Overrides
+                </div>
+                <label style={fieldLabel}>CPU Cores / Run
+                  <input type="number" min={0.1} step="0.1" placeholder="Plan default" value={limitsForm.cpu_limit_per_run} onChange={e => setLimitsForm(f => ({ ...f, cpu_limit_per_run: e.target.value }))} style={{ ...fieldInput, fontVariantNumeric: 'tabular-nums' }} />
+                </label>
+                <label style={fieldLabel}>RAM (MB) / Run
+                  <input type="number" min={64} step="64" placeholder="Plan default" value={limitsForm.memory_mb_per_run} onChange={e => setLimitsForm(f => ({ ...f, memory_mb_per_run: e.target.value }))} style={{ ...fieldInput, fontVariantNumeric: 'tabular-nums' }} />
+                </label>
+                <label style={fieldLabel}>Storage (GB)
+                  <input type="number" min={0} step="0.5" placeholder="Plan default" value={limitsForm.storage_gb_limit} onChange={e => setLimitsForm(f => ({ ...f, storage_gb_limit: e.target.value }))} style={{ ...fieldInput, fontVariantNumeric: 'tabular-nums' }} />
+                </label>
+                <label style={fieldLabel}>Max Concurrent Runs
+                  <input type="number" min={1} step="1" placeholder="Plan default" value={limitsForm.max_concurrent_runs} onChange={e => setLimitsForm(f => ({ ...f, max_concurrent_runs: e.target.value }))} style={{ ...fieldInput, fontVariantNumeric: 'tabular-nums' }} />
+                </label>
+                <label style={fieldLabel}>Daily Exec Runs
+                  <input type="number" min={1} step="1" placeholder="Plan default" value={limitsForm.daily_exec_runs_limit} onChange={e => setLimitsForm(f => ({ ...f, daily_exec_runs_limit: e.target.value }))} style={{ ...fieldInput, fontVariantNumeric: 'tabular-nums' }} />
+                </label>
+                <label style={fieldLabel}>Exec Timeout (sec)
+                  <input type="number" min={1} step="1" placeholder="Plan default" value={limitsForm.run_timeout_sec} onChange={e => setLimitsForm(f => ({ ...f, run_timeout_sec: e.target.value }))} style={{ ...fieldInput, fontVariantNumeric: 'tabular-nums' }} />
+                </label>
+                <label style={{ ...fieldLabel, gridColumn: '1 / -1' }}>Parent Institution (optional)
+                  <select value={limitsForm.parent_institution_id} onChange={e => setLimitsForm(f => ({ ...f, parent_institution_id: e.target.value }))} style={fieldInput}>
+                    <option value="">None (Standalone / Top-level)</option>
+                    {parentCandidates.map(p => (
+                      <option key={p.id} value={p.id}>{p.name} ({p.code})</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+                <button type="button" style={btnPrimary} disabled={saveLimitsMut.isPending} onClick={() => saveLimitsMut.mutate()}>
+                  {saveLimitsMut.isPending ? <Loader2 size={14} className="spin" /> : <Check size={14} />} Save Limits & Hierarchy
+                </button>
+              </div>
+            </section>
+
+            <section style={cardStyle}>
+              <h2 style={sectionTitle}>Child Campuses ({campuses.length})</h2>
+              <p style={sectionSub}>Institutions linked under {inst.name} as sub-campuses.</p>
+              {campuses.length === 0 ? (
+                <div style={{ padding: '16px 0', color: '#64748b', fontSize: 13 }}>No child campuses are linked to this institution yet.</div>
+              ) : (
+                <div style={{ display: 'grid', gap: 8 }}>
+                  {campuses.map(c => (
+                    <div
+                      key={c.id}
+                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '11px 14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', cursor: 'pointer' }}
+                      onClick={() => router.push(`/admin/institutions/${c.id}`)}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: 13.5, color: '#0f172a' }}>{c.name} <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>({c.code})</span></div>
+                        <div style={{ fontSize: 12, color: '#475569' }}>{c.user_count} users · {c.plan} plan · {c.is_active ? 'active' : 'suspended'}</div>
+                      </div>
+                      <ChevronRight size={15} color="#64748b" />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* ── Onboarding Tab ── */}
+        {tab === 'onboarding' && (
+          onboarding ? (
+            <section style={{ ...cardStyle, maxWidth: 640 }}>
+              <h2 style={sectionTitle}>Onboarding checklist</h2>
+              <p style={sectionSub}>
+                {onboarding.name} · status: <strong>{onboarding.status}</strong> · {onboarding.complete ? 'All steps complete' : 'Setup remains incomplete'}
+              </p>
+              {Object.entries(onboarding.checklist || {}).map(([key, done]) => (
+                <div key={key} style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid #f1f5f9', fontSize: 13.5, fontWeight: 600, color: '#334155', textTransform: 'capitalize' }}>
+                  <span>{key.replace(/_/g, ' ')}</span>
+                  <span style={{ color: done ? '#047857' : '#b45309' }}>{done ? '✓ Done' : 'Pending'}</span>
+                </div>
+              ))}
+              {onboarding.completed_at && <p style={{ margin: '12px 0 0', fontSize: 12, color: '#64748b' }}>Completed {fmtDate(onboarding.completed_at)}</p>}
+              <div style={{ display: 'flex', gap: 8, marginTop: 18, flexWrap: 'wrap', alignItems: 'center' }}>
+                {onboarding.status !== 'active' ? (
+                  <button type="button" style={btnPrimary} disabled={busy || !onboarding.complete} onClick={() => onboardingMut.mutate('complete')}>
+                    <Check size={14} /> Mark onboarding complete
+                  </button>
+                ) : (
+                  <button type="button" style={btnSecondary} disabled={busy} onClick={() => onboardingMut.mutate('reset')}>
+                    Reset onboarding to pending
+                  </button>
+                )}
+                {!onboarding.complete && <span style={{ color: '#b45309', fontSize: 12, fontWeight: 600 }}>Complete every checklist item before activating.</span>}
+              </div>
+            </section>
+          ) : (
+            <div style={cardStyle}><p style={{ color: '#64748b', margin: 0 }}>Onboarding data unavailable.</p></div>
+          )
+        )}
+
+        {/* ── Danger Tab ── */}
+        {tab === 'danger' && (
+          <section style={{ ...cardStyle, maxWidth: 640, borderColor: '#fecaca' }}>
+            <h2 style={{ ...sectionTitle, color: '#b91c1c' }}>Danger zone</h2>
+            <p style={sectionSub}>Institution-level operations affect every member of this tenant.</p>
+            <div style={{ display: 'grid', gap: 10 }}>
+              {inst.is_active ? (
+                <button
+                  type="button"
+                  style={{ ...btnSecondary, borderColor: '#fecaca', color: '#b91c1c', justifyContent: 'flex-start' }}
+                  disabled={busy}
+                  onClick={async () => {
+                    const reason = await promptDialog({
+                      title: 'Suspend institution?',
+                      message: 'This blocks logins for every member of this institution.',
+                      label: 'Suspension reason',
+                      placeholder: 'Enter reason for audit log…',
+                      confirmLabel: 'Suspend',
+                      danger: true,
+                      required: true,
+                    });
+                    if (reason) {
+                      try {
+                        await adminBillingService.suspendInstitution(id, reason);
+                        showOk('Institution suspended — logins blocked.');
+                        void refetchDetail();
+                      } catch (e) { showErr(e, 'Could not suspend institution.'); }
+                    }
+                  }}
+                >
+                  <ShieldOff size={14} /> Suspend institution (blocks all logins)
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  style={{ ...btnSecondary, borderColor: '#a7f3d0', color: '#047857', justifyContent: 'flex-start' }}
+                  disabled={busy}
+                  onClick={async () => {
+                    try {
+                      await adminBillingService.activateInstitution(id);
+                      showOk('Institution reactivated.');
+                      void refetchDetail();
+                    } catch (e) { showErr(e, 'Could not activate institution.'); }
+                  }}
+                >
+                  <ShieldCheck size={14} /> Activate institution
+                </button>
+              )}
+              <button
+                type="button"
+                style={{ ...btnSecondary, justifyContent: 'flex-start' }}
+                disabled={busy}
+                onClick={async () => {
+                  if (await confirmDialog({
+                    title: 'Reset institution admin password?',
+                    message: 'Issue a new one-time password and sign the institution admin out of all sessions?',
+                    confirmLabel: 'Reset password',
+                    danger: true,
+                  })) {
+                    try {
+                      const result = await adminService.resetAdminPassword(id);
+                      setTempCredentials({ email: result.email, password: result.temp_password });
+                    } catch (e) { showErr(e, 'Could not reset admin password.'); }
+                  }
+                }}
+              >
+                <KeyRound size={14} /> Reset institution admin password
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* Trial Extension Modal */}
+        {showTrialModal && (
+          <div style={modalOverlay} onClick={e => e.target === e.currentTarget && setShowTrialModal(false)}>
+            <div style={modalBox} role="dialog" aria-modal="true" aria-label="Extend Trial">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <h2 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#0f172a' }}>Extend Trial</h2>
+                <button type="button" onClick={() => setShowTrialModal(false)} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: '#64748b' }}><X size={18} /></button>
+              </div>
+              <p style={{ margin: '0 0 14px', fontSize: 13, color: '#475569' }}>Extend {inst.name}&apos;s trial period and set status to <strong>trialing</strong>.</p>
+              <div style={{ display: 'grid', gap: 12 }}>
+                <label style={fieldLabel}>Days to extend
+                  <input type="number" min={1} max={365} value={trialDays} onChange={e => setTrialDays(e.target.value)} style={fieldInput} />
+                </label>
+                <label style={fieldLabel}>Reason (optional)
+                  <textarea rows={2} maxLength={500} placeholder="e.g. Evaluating enterprise labs for semester pilot" value={trialReason} onChange={e => setTrialReason(e.target.value)} style={{ ...fieldInput, resize: 'vertical' }} />
+                </label>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 18 }}>
+                <button type="button" style={btnSecondary} onClick={() => setShowTrialModal(false)}>Cancel</button>
+                <button type="button" style={btnPrimary} disabled={extendTrialMut.isPending} onClick={() => extendTrialMut.mutate()}>
+                  {extendTrialMut.isPending ? 'Extending…' : 'Extend Trial'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Temp Credentials Modal */}
+        {tempCredentials && (
+          <div style={modalOverlay} onClick={e => { if (e.target === e.currentTarget) setTempCredentials(null); }}>
+            <section role="dialog" aria-modal="true" style={modalBox}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', gap: 12 }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#0f172a' }}>Temporary password issued</h2>
+                  <p style={{ margin: '6px 0 16px', color: '#475569', fontSize: 13 }}>Share once with {tempCredentials.email}. They must change it on next login.</p>
+                </div>
+                <button type="button" onClick={() => setTempCredentials(null)} style={{ border: 0, background: 'transparent', cursor: 'pointer' }}><X size={18} /></button>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 9, padding: 12 }}>
+                <code style={{ flex: 1, overflowWrap: 'anywhere', fontSize: 14, color: '#0f172a' }}>{tempCredentials.password}</code>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(`Email: ${tempCredentials.email}\nTemporary password: ${tempCredentials.password}`);
+                    setCopiedCredentials(true);
+                    window.setTimeout(() => setCopiedCredentials(false), 1800);
+                  }}
+                  style={{ border: '1px solid #c7d2fe', background: '#eef2ff', color: '#4f46e5', borderRadius: 7, padding: 7, cursor: 'pointer' }}
+                >
+                  {copiedCredentials ? <Check size={15} /> : <Copy size={15} />}
+                </button>
+              </div>
+              <button type="button" style={{ ...btnPrimary, marginTop: 16 }} onClick={() => setTempCredentials(null)}>Done</button>
+            </section>
+          </div>
+        )}
+      </div>
     </AdminShell>
   );
 }
 
-const fieldLabel: React.CSSProperties = {
-  display: 'grid', gap: 6, color: '#625b70', fontSize: 12, fontWeight: 700,
+const cardStyle: React.CSSProperties = {
+  background: '#ffffff',
+  border: '1px solid #e2e8f0',
+  borderRadius: 12,
+  padding: 20,
 };
+
+const sectionTitle: React.CSSProperties = {
+  margin: '0 0 4px',
+  fontSize: 16,
+  fontWeight: 800,
+  color: '#0f172a',
+};
+
+const sectionSub: React.CSSProperties = {
+  margin: '0 0 16px',
+  fontSize: 13,
+  color: '#475569',
+};
+
+const fieldLabel: React.CSSProperties = {
+  display: 'grid',
+  gap: 5,
+  color: '#334155',
+  fontSize: 12,
+  fontWeight: 700,
+};
+
 const fieldInput: React.CSSProperties = {
-  width: '100%', boxSizing: 'border-box', border: '1px solid #ddd8e8', borderRadius: 9,
-  padding: '10px 11px', background: 'rgba(255,255,255,.8)', color: '#302a41',
-  font: 'inherit', fontSize: 13,
+  width: '100%',
+  boxSizing: 'border-box',
+  border: '1px solid #cbd5e1',
+  borderRadius: 8,
+  padding: '9px 11px',
+  background: '#ffffff',
+  color: '#0f172a',
+  font: 'inherit',
+  fontSize: 13,
+};
+
+const btnPrimary: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 6,
+  padding: '8px 14px',
+  borderRadius: 8,
+  border: '1px solid #4f46e5',
+  background: '#4f46e5',
+  color: '#ffffff',
+  fontSize: 13,
+  fontWeight: 600,
+  cursor: 'pointer',
+};
+
+const btnSecondary: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 6,
+  padding: '8px 13px',
+  borderRadius: 8,
+  border: '1px solid #cbd5e1',
+  background: '#ffffff',
+  color: '#334155',
+  fontSize: 12.5,
+  fontWeight: 600,
+  cursor: 'pointer',
+};
+
+const thStyle: React.CSSProperties = {
+  padding: '11px 14px',
+  textAlign: 'left',
+  fontSize: 11.5,
+  fontWeight: 700,
+  color: '#64748b',
+  textTransform: 'uppercase',
+  letterSpacing: '0.04em',
+};
+
+const tdStyle: React.CSSProperties = {
+  padding: '12px 14px',
+  color: '#334155',
+};
+
+const modalOverlay: React.CSSProperties = {
+  position: 'fixed',
+  inset: 0,
+  zIndex: 120,
+  background: 'rgba(15, 23, 42, 0.45)',
+  display: 'grid',
+  placeItems: 'center',
+  padding: 16,
+};
+
+const modalBox: React.CSSProperties = {
+  width: 'min(480px, 100%)',
+  background: '#ffffff',
+  border: '1px solid #e2e8f0',
+  borderRadius: 14,
+  padding: 22,
+  boxShadow: '0 24px 60px rgba(15, 23, 42, 0.2)',
 };
