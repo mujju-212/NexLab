@@ -229,7 +229,7 @@ export default function GradingInspectorDrawer({
                 {[
                   { key: 'test_cases', label: 'Test Cases', maxWeight: experimentMeta?.rubric?.test_cases ?? 40, autoVal: activeSubmission?.auto_grade },
                   { key: 'lab_report', label: 'Lab Report', maxWeight: experimentMeta?.rubric?.lab_report ?? 20, autoVal: null },
-                  { key: 'code_quality', label: 'Code Quality', maxWeight: experimentMeta?.rubric?.code_quality ?? 15, autoVal: activeSubmission?.quality_grade ? 85 : null },
+                  { key: 'code_quality', label: 'Code Quality', maxWeight: experimentMeta?.rubric?.code_quality ?? 15, autoVal: (activeSubmission as { code_quality_grade?: number | null })?.code_quality_grade ?? null },
                   { key: 'viva', label: 'Oral Viva', maxWeight: experimentMeta?.rubric?.viva ?? 15, autoVal: activeSubmission?.viva_grade },
                   { key: 'quiz', label: 'Pre/Post Quiz', maxWeight: experimentMeta?.rubric?.quiz ?? 10, autoVal: activeSubmission?.quiz_grade },
                 ].map(item => (
@@ -407,9 +407,15 @@ export default function GradingInspectorDrawer({
           {inspectorSubTab === 'integrity' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <span style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Integrity & Plagiarism Analysis</span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#ecfdf5', color: '#16a34a', padding: '10px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 650 }}>
-                <ShieldCheck size={16} /> AST Token Comparison: All clean. No flagged plagiarism matches.
-              </div>
+              {(activeSubmission as any)?.plagiarism_flagged ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#fef2f2', color: '#dc2626', padding: '10px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 650 }}>
+                  <ShieldCheck size={16} /> Plagiarism flag detected — review details in the Integrity tab.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#f8fafc', color: '#475569', padding: '10px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 600 }}>
+                  <ShieldCheck size={16} /> No plagiarism flags recorded for this submission.
+                </div>
+              )}
             </div>
           )}
         </div>

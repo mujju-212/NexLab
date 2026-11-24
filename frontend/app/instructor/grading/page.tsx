@@ -267,8 +267,10 @@ function GradingPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const targetSubmissionId = searchParams.get('submissionId');
-  const targetStudentId = searchParams.get('studentId');
+  const targetStudentId = searchParams.get('studentId') || searchParams.get('student');
+  const targetExperimentId = searchParams.get('experimentId') || searchParams.get('experiment');
   const [appliedDeepLink, setAppliedDeepLink] = useState(false);
+  const [appliedExpDeepLink, setAppliedExpDeepLink] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // ── 5-Level Cascading Filter States ──────────────────────────────────────────
@@ -451,6 +453,20 @@ function GradingPageContent() {
     return (allExperiments as ExpOption[]).filter(e => !e.subject_id || e.subject_id === selectedSubject);
   }, [allExperiments, selectedSubject]);
 
+  // Apply experimentId deep-link (selects matching subject + assessment)
+  useEffect(() => {
+    if (appliedExpDeepLink || !targetExperimentId || allExperiments.length === 0) return;
+    const matchExp = (allExperiments as ExpOption[]).find(e => e.id === targetExperimentId);
+    if (matchExp) {
+      if (matchExp.subject_id) {
+        setSelectedSubject(matchExp.subject_id);
+      }
+      setSelectedAssessment(matchExp.id);
+      setInspectorAssessmentId(matchExp.id);
+      setAppliedExpDeepLink(true);
+    }
+  }, [targetExperimentId, allExperiments, appliedExpDeepLink]);
+
   // Set default inspector assessment
   useEffect(() => {
     if (subjectExperiments.length > 0 && !inspectorAssessmentId) {
@@ -612,7 +628,8 @@ function GradingPageContent() {
         setAppliedDeepLink(true);
         return;
       }
-      if (targetSubmissionId && submissionsLoading) return;
+      if ((targetSubmissionId || targetExperimentId) && submissionsLoading) return;
+      if (targetExperimentId && !appliedExpDeepLink && allExperiments.length === 0) return;
       setAppliedDeepLink(true);
     }
 
@@ -749,7 +766,6 @@ function GradingPageContent() {
         experiment_id: effectiveExpId,
         components: Object.keys(components).length ? components : undefined,
         manual_feedback: manualFeedback || undefined,
-        manual_grade: liveScore.score,
         assessed,
         force: true,
       });
