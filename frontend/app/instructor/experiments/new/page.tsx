@@ -29,6 +29,7 @@ function NewExperimentForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const preselectedSubjectId = searchParams.get('subject_id') || '';
+  const templateParam = searchParams.get('template') || '';
 
   const [sectionSubjects, setSectionSubjects] = useState<SectionSubject[]>([]);
   const [languages, setLanguages] = useState<CompilerLanguage[]>([]);
@@ -40,7 +41,7 @@ function NewExperimentForm() {
 
   // Concept Tag Input state
   const [tagInput, setTagInput] = useState('');
-  const [tagsList, setTagsList] = useState<string[]>(['stacks', 'arrays']);
+  const [tagsList, setTagsList] = useState<string[]>([]);
 
   // Clean Form State with no unwanted prefilled text
   const [form, setForm] = useState({
@@ -49,7 +50,7 @@ function NewExperimentForm() {
     title: '',
     aim: '',
     difficulty_level: 2,
-    time_limit_sec: 60,
+    time_limit_sec: 10,
     weightage: 100,
     grade_scale: 100,
     delivery_mode: 'lab' as 'lab' | 'exam' | 'practice',
@@ -61,8 +62,8 @@ function NewExperimentForm() {
     shuffle_questions: false,
     experiment_type: 'coding',
     allowed_languages: ['python', 'cpp', 'java'],
-    enable_viva: true,
-    enable_lockdown: true,
+    enable_viva: false,
+    enable_lockdown: false,
     allow_ai_hints: true,
     proctor_defaults: {} as Record<string, boolean>,
     prerequisites: '',
@@ -128,10 +129,30 @@ function NewExperimentForm() {
     setLanguages((langData?.languages ?? []).filter((l: CompilerLanguage) => l.engine === 'docker'));
   }, [langData]);
 
-  // Unique subjects dropdown list
-  const subjects = sectionSubjects.filter(
-    (ss: SectionSubject, i: number) => sectionSubjects.findIndex((x: SectionSubject) => x.subject_id === ss.subject_id) === i
-  );
+  // Prefill from ?template= if routed from Template Library
+  useEffect(() => {
+    if (!templateParam) return;
+    const PRESETS: Record<string, { title: string; aim: string; tags: string[]; diff: number; langs: string[] }> = {
+      'tpl-1': { title: 'Binary Search Trees & Traversal', aim: 'Implement BST insertion, search, and inorder/preorder/postorder traversals.', tags: ['trees', 'bst', 'recursion'], diff: 2, langs: ['python', 'cpp'] },
+      'tpl-2': { title: 'Sorting Algorithm Benchmarking', aim: 'Compare QuickSort, MergeSort, and HeapSort runtime complexity.', tags: ['sorting', 'algorithms', 'complexity'], diff: 3, langs: ['cpp', 'python'] },
+      'tpl-3': { title: 'SQL Joins & Aggregation Queries', aim: 'Write INNER, LEFT, and GROUP BY aggregation queries on relational tables.', tags: ['sql', 'joins', 'databases'], diff: 1, langs: ['sql'] },
+      'tpl-4': { title: 'Object-Oriented Programming Quiz', aim: 'Assess understanding of classes, inheritance, and polymorphism.', tags: ['oop', 'python', 'classes'], diff: 1, langs: ['python'] },
+      'tpl-5': { title: 'Linked List Reversal & Merge', aim: 'Reverse a singly linked list in-place and merge two sorted lists.', tags: ['linked-list', 'pointers'], diff: 2, langs: ['java', 'cpp', 'python'] },
+      'tpl-6': { title: 'Graph Dijkstra Shortest Path', aim: 'Compute single-source shortest paths using a min-heap priority queue.', tags: ['graphs', 'dijkstra', 'heap'], diff: 3, langs: ['cpp', 'python'] },
+    };
+    const preset = PRESETS[templateParam];
+    if (preset) {
+      setForm(f => ({ ...f, title: f.title || preset.title, aim: f.aim || preset.aim, difficulty_level: preset.diff, allowed_languages: preset.langs }));
+      setTagsList(prev => (prev.length ? prev : preset.tags));
+    }
+  }, [templateParam]);
+
+  // Unique active subjects dropdown list (still include preselected subject if archived)
+  const subjects = sectionSubjects
+    .filter((ss: SectionSubject, i: number) => sectionSubjects.findIndex((x: SectionSubject) => x.subject_id === ss.subject_id) === i)
+    .filter((ss: SectionSubject & { is_archived?: boolean; is_active?: boolean }) =>
+      (!ss.is_archived && ss.is_active !== false) || ss.subject_id === preselectedSubjectId
+    );
 
   const langOptions: { id: string; label: string }[] = languages.length
     ? languages.map(l => ({ id: l.id, label: l.label }))
@@ -167,7 +188,7 @@ function NewExperimentForm() {
       setCurrentStep(2);
     } else if (currentStep === 2) {
       if (tagsList.length === 0) { setError('At least one concept tag is required.'); return; }
-      if (form.allowed_languages.length === 0) { setError('Select at least one allowed language.'); return; }
+      if (form.experiment_type !== 'quiz_only' && form.experiment_type !== 'reading' && form.allowed_languages.length === 0) { setError('Select at least one allowed language.'); return; }
       setCurrentStep(3);
     } else if (currentStep === 3) {
       setCurrentStep(4);
@@ -191,7 +212,7 @@ function NewExperimentForm() {
     if (!form.subject_id) { setError('Please select a subject.'); return; }
     if (!form.title.trim()) { setError('Experiment title is required.'); return; }
     if (tagsList.length === 0) { setError('At least one concept tag is required.'); return; }
-    if (form.allowed_languages.length === 0) { setError('Select at least one allowed language.'); return; }
+    if (form.experiment_type !== 'quiz_only' && form.experiment_type !== 'reading' && form.allowed_languages.length === 0) { setError('Select at least one allowed language.'); return; }
     if (rubricSum !== 100) { setError(`Rubric weight percentages must sum to 100% (Current sum: ${rubricSum}%).`); return; }
 
     setSaving(true);
@@ -236,10 +257,11 @@ function NewExperimentForm() {
   const getDifficultyLabel = (lvl: number) => {
     if (lvl === 1) return 'Introductory';
     if (lvl === 3) return 'Advanced';
+    if (lvl === 4) return 'Expert';
     return 'Intermediate';
   };
 
-  const activeSubjectName = subjects.find((s: SectionSubject) => s.subject_id === form.subject_id)?.subject_name || 'Data Structures';
+  const activeSubjectName = subjects.find((s: SectionSubject) => s.subject_id === form.subject_id)?.subject_name || 'Selected Subject';
 
   return (
     <InstructorShell activePage="Experiments">
@@ -269,7 +291,7 @@ function NewExperimentForm() {
 
           <div className={styles.topActions}>
             <button className={styles.draftBtn} onClick={() => router.push('/instructor/experiments')}>
-              <Save size={15} /> Save Draft
+              Cancel
             </button>
             <button className={styles.nextTopBtn} disabled={saving} onClick={handleNextStep}>
               {currentStep < 4 ? 'Next Step' : saving ? 'Creating...' : 'Save & Open Studio'} <ArrowRight size={16} />
@@ -289,7 +311,7 @@ function NewExperimentForm() {
             </div>
           </div>
 
-          <ChevronRight size={16} color="#cbd5e1" />
+          <ChevronRight size={16} color="#cbd5e1" className={styles.stepperChevron} />
 
           <div className={styles.stepItem} onClick={() => setCurrentStep(2)}>
             <div className={`${styles.stepCircle} ${currentStep === 2 ? styles.stepActiveCircle : currentStep > 2 ? styles.stepDoneCircle : ''}`}>
@@ -301,7 +323,7 @@ function NewExperimentForm() {
             </div>
           </div>
 
-          <ChevronRight size={16} color="#cbd5e1" />
+          <ChevronRight size={16} color="#cbd5e1" className={styles.stepperChevron} />
 
           <div className={styles.stepItem} onClick={() => setCurrentStep(3)}>
             <div className={`${styles.stepCircle} ${currentStep === 3 ? styles.stepActiveCircle : currentStep > 3 ? styles.stepDoneCircle : ''}`}>
@@ -313,7 +335,7 @@ function NewExperimentForm() {
             </div>
           </div>
 
-          <ChevronRight size={16} color="#cbd5e1" />
+          <ChevronRight size={16} color="#cbd5e1" className={styles.stepperChevron} />
 
           <div className={styles.stepItem} onClick={() => setCurrentStep(4)}>
             <div className={`${styles.stepCircle} ${currentStep === 4 ? styles.stepActiveCircle : ''}`}>
@@ -627,6 +649,7 @@ function NewExperimentForm() {
                         <option value={1}>Level 1 — Introductory</option>
                         <option value={2}>Level 2 — Intermediate</option>
                         <option value={3}>Level 3 — Advanced</option>
+                        <option value={4}>Level 4 — Expert</option>
                       </select>
                       <p className={styles.inputHelpText}>Helps students understand the expected challenge level.</p>
                     </div>
@@ -640,11 +663,11 @@ function NewExperimentForm() {
                         value={form.time_limit_sec}
                         onChange={e => setForm(f => ({ ...f, time_limit_sec: parseInt(e.target.value) }))}
                       >
-                        <option value={15}>15 minutes</option>
-                        <option value={30}>30 minutes</option>
-                        <option value={60}>60 minutes</option>
-                        <option value={90}>90 minutes</option>
-                        <option value={120}>120 minutes</option>
+                        <option value={5}>5 seconds</option>
+                        <option value={10}>10 seconds (Default)</option>
+                        <option value={15}>15 seconds</option>
+                        <option value={30}>30 seconds</option>
+                        <option value={60}>60 seconds</option>
                       </select>
                       <p className={styles.inputHelpText}>Approximate session time limit for student completion.</p>
                     </div>
@@ -680,7 +703,7 @@ function NewExperimentForm() {
 
                   {/* Interactive Concept Tags Input */}
                   <div className={styles.formGroup}>
-                    <label className={styles.formLabel}>Concept Tags (press Enter or comma to add)</label>
+                    <label className={styles.formLabel}>Concept Tags <span style={{ color: '#ef4444' }}>*</span> (press Enter or comma to add)</label>
                     <div className={styles.tagsBox}>
                       {tagsList.map(tag => (
                         <span key={tag} className={styles.tagPill}>

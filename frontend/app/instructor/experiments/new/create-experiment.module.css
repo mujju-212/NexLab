@@ -813,3 +813,7 @@
   color: #0f172a;
   border-color: #94a3b8;
 }
+
+@media (max-width: 768px) {
+  .stepperChevron { display: none; }
+}

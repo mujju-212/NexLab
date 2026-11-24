@@ -8,18 +8,29 @@ import {
   Code2, MessageSquare, HelpCircle, GripVertical, BookOpen, Check, X, Code, Lock, ShieldCheck
 } from 'lucide-react';
 import InstructorShell from '@/components/layout/InstructorShell';
-import ContentStudio from '@/components/instructor/studio/ContentStudio';
-import ExperimentDesign from '@/components/instructor/ExperimentDesign';
+import dynamic from 'next/dynamic';
+import { sessionService } from '@/services/session.service';
+
+const ContentStudio = dynamic(() => import('@/components/instructor/studio/ContentStudio'), {
+  loading: () => <div style={{ padding: 28, color: '#64748b' }}>Loading Content Studio…</div>,
+});
+const ExperimentDesign = dynamic(() => import('@/components/instructor/ExperimentDesign'), {
+  loading: () => <div style={{ padding: 28, color: '#64748b' }}>Loading Rubrics & Checkpoints…</div>,
+});
+const ExperimentResponsesPanel = dynamic(() => import('@/components/instructor/ExperimentResponsesPanel'), {
+  loading: () => <div style={{ padding: 28, color: '#64748b' }}>Loading Student Responses…</div>,
+});
 import { experimentService } from '@/services/experiment.service';
 import { instructorService } from '@/services/instructor.service';
 import { executionService, type CompilerLanguage } from '@/services/execution.service';
 import createStyles from '../../new/create-experiment.module.css';
 import styles from '../../../shared.module.css';
 
-type Tab = 'details' | 'content' | 'design';
+type Tab = 'details' | 'content' | 'design' | 'responses';
 
 interface Exp {
   id: string;
+  subject_id?: string;
   exp_number: number;
   title: string;
   aim: string | null;
@@ -116,7 +127,8 @@ function GradingSection({
         blocks.map(b =>
           instructorService.updateContentModule(experimentId, b.id, {
             content_data: { weight: b.weight },
-          })
+            merge_content_data: true,
+          } as any)
         )
       );
       onToast('Grading weights saved.');
@@ -223,6 +235,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
 
   // Form State
   const [form, setForm] = useState({
+    subject_id: '',
     title: '',
     aim: '',
     exp_number: 1,
@@ -270,17 +283,30 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
     staleTime: 60 * 1000,
   });
 
+  const { data: ssData } = useQuery({
+    queryKey: ['instructor', 'section-subjects'],
+    queryFn: () => sessionService.getSectionSubjects(),
+    staleTime: 60 * 1000,
+  });
+
+  const subjectOptions = Array.from(
+    new Map(
+      ((ssData?.section_subjects ?? []) as Array<{ subject_id: string; subject_name: string; subject_code: string; is_archived?: boolean }>).map(s => [s.subject_id, s])
+    ).values()
+  );
+
   useEffect(() => {
     if (expData) {
       const found = expData as unknown as Exp;
       setExp(found);
       setTagsList(found.concept_tags ?? []);
       setForm({
+        subject_id: found.subject_id ?? '',
         title: found.title,
         aim: found.aim ?? '',
         exp_number: found.exp_number ?? 1,
         difficulty_level: found.difficulty_level ?? 2,
-        time_limit_sec: found.time_limit_sec ?? 60,
+        time_limit_sec: found.time_limit_sec && found.time_limit_sec <= 300 ? found.time_limit_sec : 10,
         allowed_languages: found.allowed_languages ?? [],
         experiment_type: found.experiment_type ?? 'coding',
         enable_viva: found.enable_viva ?? true,
@@ -314,6 +340,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
     const t = new URLSearchParams(window.location.search).get('tab');
     if (t === 'content') setTab('content');
     else if (t === 'design') setTab('design');
+    else if (t === 'responses') setTab('responses');
   }, []);
 
   const langOptions: { id: string; label: string }[] = languages.length
@@ -353,6 +380,8 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
     setSaving(true);
     try {
       await experimentService.update(experimentId, {
+        subject_id: form.subject_id || undefined,
+        exp_number: form.exp_number,
         title: form.title,
         aim: form.aim,
         difficulty_level: form.difficulty_level,
@@ -420,6 +449,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
             { id: 'details', label: 'Details & Configuration' },
             { id: 'content', label: `Pre-lab Content${contentCount != null ? ` (${contentCount})` : ''}` },
             { id: 'design',  label: 'Rubrics & Checkpoints' },
+            { id: 'responses', label: 'Student Responses' },
           ] as { id: Tab; label: string }[]).map(t => (
             <button
               key={t.id}
@@ -432,7 +462,12 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
         </div>
 
         {tab === 'details' && (
-          <button className={createStyles.nextTopBtn} disabled={saving} onClick={saveDetails}>
+          <button
+            className={createStyles.nextTopBtn}
+            disabled={saving || rubricSum !== 100}
+            title={rubricSum !== 100 ? `Rubric weights must sum to 100% (currently ${rubricSum}%)` : undefined}
+            onClick={saveDetails}
+          >
             <Save size={15} /> {saving ? 'Saving...' : 'Save Changes'}
           </button>
         )}
@@ -461,6 +496,26 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
           <div className={createStyles.sectionSubHeader}>
             <span>1. Basics</span>
           </div>
+
+          {subjectOptions.length > 0 && (
+            <div className={createStyles.formGroup} style={{ marginBottom: 14 }}>
+              <label className={createStyles.formLabel} htmlFor="edit-exp-subject">
+                Assigned Subject <span className={createStyles.reqStar}>*</span>
+              </label>
+              <select
+                id="edit-exp-subject"
+                className={createStyles.selectInput}
+                value={form.subject_id}
+                onChange={e => setForm(f => ({ ...f, subject_id: e.target.value }))}
+              >
+                {subjectOptions.map(s => (
+                  <option key={s.subject_id} value={s.subject_id}>
+                    {s.subject_name} ({s.subject_code}){s.is_archived ? ' — Archived' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className={createStyles.gridTwo}>
             <div className={createStyles.formGroup}>
@@ -704,6 +759,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
                 <option value={1}>Level 1 — Introductory</option>
                 <option value={2}>Level 2 — Intermediate</option>
                 <option value={3}>Level 3 — Advanced</option>
+                <option value={4}>Level 4 — Expert</option>
               </select>
             </div>
 
@@ -716,11 +772,11 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
                 value={form.time_limit_sec}
                 onChange={e => setForm(f => ({ ...f, time_limit_sec: parseInt(e.target.value) }))}
               >
-                <option value={15}>15 minutes</option>
-                <option value={30}>30 minutes</option>
-                <option value={60}>60 minutes</option>
-                <option value={90}>90 minutes</option>
-                <option value={120}>120 minutes</option>
+                <option value={5}>5 seconds</option>
+                <option value={10}>10 seconds (Default)</option>
+                <option value={15}>15 seconds</option>
+                <option value={30}>30 seconds</option>
+                <option value={60}>60 seconds</option>
               </select>
             </div>
           </div>
@@ -939,7 +995,13 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
             <button type="button" className={createStyles.cancelBtn} onClick={() => router.push('/instructor/experiments')}>
               Cancel
             </button>
-            <button type="button" className={createStyles.nextStepBtn} disabled={saving} onClick={saveDetails}>
+            <button
+              type="button"
+              className={createStyles.nextStepBtn}
+              disabled={saving || rubricSum !== 100}
+              title={rubricSum !== 100 ? `Rubric weights must sum to 100% (currently ${rubricSum}%)` : undefined}
+              onClick={saveDetails}
+            >
               <Save size={15} /> {saving ? 'Saving...' : 'Save Changes'}
             </button>
           </div>
@@ -959,6 +1021,11 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
       {/* ══ DESIGN — checkpoints / rubric / proctoring / type ══ */}
       {tab === 'design' && (
         <ExperimentDesign experimentId={experimentId} onToast={toast3} />
+      )}
+
+      {/* ══ STUDENT RESPONSES — per-component modules, checkpoints, code & rubric ══ */}
+      {tab === 'responses' && (
+        <ExperimentResponsesPanel experimentId={experimentId} />
       )}
     </InstructorShell>
   );

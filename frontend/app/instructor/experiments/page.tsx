@@ -1,7 +1,7 @@
 'use client';
 
 import { confirmDialog } from '@/components/ui/confirm';
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Image from 'next/image';
@@ -11,7 +11,7 @@ import {
   ChevronRight, Copy, Search, MoreHorizontal, ArrowRight,
   Code, BarChart3, Database, Boxes, LayoutGrid, List, FileCode,
   Upload, Star, X, Check, Users, Clock, Layers, GitBranch, Network,
-  Settings, HelpCircle, Save, ShieldCheck, CheckSquare,
+  Settings, HelpCircle, Save, Loader2, ShieldCheck, CheckSquare,
   FileCheck, Award, Eye, CalendarClock
 } from 'lucide-react';
 import InstructorShell from '@/components/layout/InstructorShell';
@@ -91,7 +91,7 @@ const EXPERIMENT_TEMPLATES = [
   { id: 'tpl-6', title: 'Graph Dijkstra Shortest Path', category: 'Algorithms', difficulty: 'Hard', lang: 'C++' },
 ];
 
-export default function ExperimentsPage() {
+function ExperimentsPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
@@ -121,6 +121,8 @@ export default function ExperimentsPage() {
   const [tagFilter, setTagFilter] = useState('all');
   const [subjectDropdownFilter, setSubjectDropdownFilter] = useState('all');
   const [sortOrder, setSortOrder] = useState('exp_number');
+  const [subjectScope, setSubjectScope] = useState<'active' | 'archived' | 'all'>('active');
+  const [subjectSearch, setSubjectSearch] = useState('');
 
   // Data State
   const [subjects, setSubjects] = useState<SectionSubject[]>([]);
@@ -133,9 +135,9 @@ export default function ExperimentsPage() {
   const [editSubjectCode, setEditSubjectCode] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editIcon, setEditIcon] = useState('datastruct');
+  const [savingSettings, setSavingSettings] = useState(false);
   const [editMaxMarks, setEditMaxMarks] = useState('100');
-  const [editLockdown, setEditLockdown] = useState(true);
-  const [editViva, setEditViva] = useState(true);
+  const [editIsActive, setEditIsActive] = useState(true);
 
   const [loading, setLoading] = useState(true);
   const [loadingExps, setLoadingExps] = useState(false);
@@ -204,29 +206,37 @@ export default function ExperimentsPage() {
     loadData();
   }, []);
 
-  // Sync deep link query param ?subject_id=
+  // Sync deep link query param ?subject_id= (only once per subject_id change so in-progress form edits are never wiped)
+  const syncedSubjectIdRef = useRef<string | null>(null);
   useEffect(() => {
     const sid = searchParams.get('subject_id');
-    if (sid && subjects.length > 0) {
-      const match = subjects.find(s => s.subject_id === sid || s.id === sid);
-      if (match) {
-        setSelectedSubject(match);
-        setEditSubjectName(match.subject_name);
-        setEditSubjectCode(match.subject_code || 'CS201');
-        setEditDescription(match.description || '');
-        setEditIcon(match.icon || match.subject_icon || 'datastruct');
-        loadSubjectExperiments(match.subject_id);
-        loadSubjectExams(match.subject_id);
-      }
+    if (!sid || subjects.length === 0) return;
+    if (syncedSubjectIdRef.current === sid) return;
+    const match = subjects.find(s => s.subject_id === sid || s.id === sid);
+    if (match) {
+      syncedSubjectIdRef.current = sid;
+      setSelectedSubject(match);
+      setEditSubjectName(match.subject_name);
+      setEditSubjectCode(match.subject_code || '');
+      setEditDescription(match.description || '');
+      setEditIcon(match.icon || match.subject_icon || 'datastruct');
+      setEditMaxMarks(String((match as SectionSubject & { total_marks?: number }).total_marks ?? 100));
+      setEditIsActive((match as SectionSubject & { is_active?: boolean }).is_active !== false);
+      loadSubjectExperiments(match.subject_id);
+      loadSubjectExams(match.subject_id);
     }
-  }, [searchParams, subjects, loadSubjectExperiments, loadSubjectExams]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, subjects]);
 
   const selectSubjectCard = (sub: SectionSubject) => {
+    syncedSubjectIdRef.current = sub.subject_id;
     setSelectedSubject(sub);
     setEditSubjectName(sub.subject_name);
-    setEditSubjectCode(sub.subject_code || 'CS201');
+    setEditSubjectCode(sub.subject_code || '');
     setEditDescription(sub.description || '');
     setEditIcon(sub.icon || sub.subject_icon || 'datastruct');
+    setEditMaxMarks(String((sub as SectionSubject & { total_marks?: number }).total_marks ?? 100));
+    setEditIsActive((sub as SectionSubject & { is_active?: boolean }).is_active !== false);
     setSubjectSubTab('experiments');
     loadSubjectExperiments(sub.subject_id);
     loadSubjectExams(sub.subject_id);
@@ -237,6 +247,7 @@ export default function ExperimentsPage() {
   };
 
   const backToSubjects = () => {
+    syncedSubjectIdRef.current = null;
     setSelectedSubject(null);
     setSubjectExperiments([]);
     setActiveTab('subjects');
@@ -247,40 +258,47 @@ export default function ExperimentsPage() {
 
   const saveSubjectSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedSubject) return;
+    if (!selectedSubject || savingSettings) return;
     const subjId = selectedSubject.subject_id || selectedSubject.id;
+    const parsedMarks = Number.parseInt(editMaxMarks, 10);
+    if (!editSubjectName.trim()) {
+      toast3('Subject name is required.');
+      return;
+    }
+    if (Number.isNaN(parsedMarks) || parsedMarks < 0 || parsedMarks > 10000) {
+      toast3('Max marks must be an integer between 0 and 10000.');
+      return;
+    }
+    setSavingSettings(true);
     try {
       await experimentService.updateSubject(subjId, {
-        name: editSubjectName,
-        code: editSubjectCode,
+        name: editSubjectName.trim(),
+        code: editSubjectCode.trim(),
         description: editDescription,
         icon: editIcon,
-        total_marks: parseInt(editMaxMarks) || 100,
+        total_marks: parsedMarks,
       });
       const updated = {
         ...selectedSubject,
-        subject_name: editSubjectName,
-        subject_code: editSubjectCode,
+        subject_name: editSubjectName.trim(),
+        subject_code: editSubjectCode.trim().toUpperCase(),
         description: editDescription,
         icon: editIcon,
         subject_icon: editIcon,
+        total_marks: parsedMarks,
       };
       setSelectedSubject(updated);
       setSubjects(prev => prev.map(s => (s.subject_id === updated.subject_id || s.id === updated.id) ? updated : s));
-      toast3('Subject settings & 3D icon saved successfully!');
-    } catch {
-      // Fallback local update
-      const updated = {
-        ...selectedSubject,
-        subject_name: editSubjectName,
-        subject_code: editSubjectCode,
-        description: editDescription,
-        icon: editIcon,
-        subject_icon: editIcon,
-      };
-      setSelectedSubject(updated);
-      setSubjects(prev => prev.map(s => (s.subject_id === updated.subject_id || s.id === updated.id) ? updated : s));
-      toast3('Subject settings updated!');
+      invalidateExperiments();
+      toast3('Subject settings & icon saved successfully!');
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { error?: string } }; message?: string })?.response?.data?.error ||
+        (err as { message?: string })?.message ||
+        'Could not save subject settings. Please try again.';
+      toast3(msg);
+    } finally {
+      setSavingSettings(false);
     }
   };
 
@@ -332,7 +350,7 @@ export default function ExperimentsPage() {
         exam_type: newExamType,
         duration_minutes: parseInt(newExamDuration) || 30,
         max_attempts: parseInt(newExamMaxAttempts) || 1,
-        pass_threshold: parseInt(newExamPassThreshold) || 40,
+        pass_threshold: Number.isNaN(parseInt(newExamPassThreshold, 10)) ? 40 : parseInt(newExamPassThreshold, 10),
         grade_weight: parseFloat(newExamWeight) / 100 || 0,
       });
       toast3('Exam created! Add questions to publish.');
@@ -634,6 +652,15 @@ export default function ExperimentsPage() {
                     <option value="1">Intro (Level 1)</option>
                     <option value="2">Intermediate (Level 2)</option>
                     <option value="3">Advanced (Level 3)</option>
+                    <option value="4">Expert (Level 4)</option>
+                  </select>
+
+                  <select className={styles.filterSelect} value={sortOrder} onChange={e => setSortOrder(e.target.value)} aria-label="Sort experiments">
+                    <option value="exp_number">Sort: Exp #</option>
+                    <option value="newest">Sort: Newest</option>
+                    <option value="title">Sort: Title A–Z</option>
+                    <option value="difficulty_desc">Sort: Hardest First</option>
+                    <option value="sessions_desc">Sort: Most Used</option>
                   </select>
 
                   <select className={styles.filterSelect} value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
@@ -658,17 +685,111 @@ export default function ExperimentsPage() {
 
             {/* View 1: Subjects Grid/List */}
             {activeTab === 'subjects' && (
-              displaySubjects.length === 0 ? (
+              <>
+              <div className={styles.filterRow} style={{ marginBottom: 16 }}>
+                <div className={styles.searchBox} style={{ maxWidth: 320 }}>
+                  <Search size={15} color="#94a3b8" />
+                  <input
+                    type="text"
+                    className={styles.searchInput}
+                    placeholder="Search subjects by name, code, or year..."
+                    value={subjectSearch}
+                    onChange={e => setSubjectSearch(e.target.value)}
+                  />
+                </div>
+                <div className={styles.viewToggle} role="group" aria-label="Filter subjects by status">
+                  {(['active', 'archived', 'all'] as const).map(scope => (
+                    <button
+                      key={scope}
+                      type="button"
+                      className={`${styles.toggleBtn} ${subjectScope === scope ? styles.toggleActive : ''}`}
+                      onClick={() => setSubjectScope(scope)}
+                    >
+                      {scope === 'active' ? 'Active' : scope === 'archived' ? 'Archived / Past' : 'All'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {loading ? (
+                <div className={styles.subjectsGrid}>
+                  {[0, 1, 2].map(i => (
+                    <div key={i} className={styles.subjectCard} style={{ minHeight: 200, opacity: 0.65 }} aria-busy="true">
+                      <div style={{ width: 48, height: 48, borderRadius: 12, background: '#ede9fe' }} />
+                      <div style={{ height: 16, width: '68%', borderRadius: 6, background: '#e2e8f0', marginTop: 12 }} />
+                      <div style={{ height: 12, width: '90%', borderRadius: 6, background: '#f1f5f9', marginTop: 8 }} />
+                    </div>
+                  ))}
+                </div>
+              ) : (() => {
+                const scopedSubjects = displaySubjects.filter(sub => {
+                  const s = sub as SectionSubject & { is_archived?: boolean; is_active?: boolean; academic_year?: string };
+                  const isArch = Boolean(s.is_archived) || s.is_active === false;
+                  if (subjectScope === 'active' && isArch) return false;
+                  if (subjectScope === 'archived' && !isArch) return false;
+                  if (subjectSearch.trim()) {
+                    const q = subjectSearch.trim().toLowerCase();
+                    const hay = `${s.subject_name || ''} ${s.subject_code || ''} ${s.academic_year || ''} ${s.description || ''}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                  }
+                  return true;
+                });
+                return scopedSubjects.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '60px 20px', background: '#fff', borderRadius: 16, border: '1px solid #e2e8f0', margin: '20px 0' }}>
                   <BookOpen size={44} strokeWidth={1.5} style={{ margin: '0 auto 12px', color: '#94a3b8' }} />
-                  <h3 style={{ fontSize: 16, fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>No Subjects Assigned Yet</h3>
-                  <p style={{ fontSize: 13, color: '#64748b', maxWidth: 440, margin: '0 auto' }}>
-                    You have not been assigned to any subjects or sections yet. Contact your institution administrator to assign your teaching subjects.
-                  </p>
+                  {displaySubjects.length === 0 ? (
+                    <>
+                      <h3 style={{ fontSize: 16, fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>No Subjects Assigned Yet</h3>
+                      <p style={{ fontSize: 13, color: '#64748b', maxWidth: 440, margin: '0 auto' }}>
+                        You have not been assigned to any subjects or sections yet. Contact your institution administrator to assign your teaching subjects.
+                      </p>
+                    </>
+                  ) : subjectSearch.trim() ? (
+                    <>
+                      <h3 style={{ fontSize: 16, fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>No Subjects Match Your Search</h3>
+                      <p style={{ fontSize: 13, color: '#64748b', maxWidth: 440, margin: '0 auto 16px' }}>
+                        No {subjectScope === 'archived' ? 'archived' : 'active'} subjects matched &ldquo;{subjectSearch.trim()}&rdquo;.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => { setSubjectSearch(''); setSubjectScope('all'); }}
+                        style={{ padding: '8px 16px', borderRadius: 10, border: '1px solid #ddd6fe', background: '#f5f3ff', color: '#6d28d9', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Reset Filters
+                      </button>
+                    </>
+                  ) : subjectScope === 'archived' ? (
+                    <>
+                      <h3 style={{ fontSize: 16, fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>No Archived or Past Subjects</h3>
+                      <p style={{ fontSize: 13, color: '#64748b', maxWidth: 440, margin: '0 auto 16px' }}>
+                        All of your assigned subjects are currently active. Archived subjects will appear here once moved from Settings.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setSubjectScope('active')}
+                        style={{ padding: '8px 16px', borderRadius: 10, border: '1px solid #ddd6fe', background: '#f5f3ff', color: '#6d28d9', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Show Active Subjects
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <h3 style={{ fontSize: 16, fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>No Subjects in This View</h3>
+                      <p style={{ fontSize: 13, color: '#64748b', maxWidth: 440, margin: '0 auto 16px' }}>
+                        Try switching filters to view all assigned subjects.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => { setSubjectSearch(''); setSubjectScope('all'); }}
+                        style={{ padding: '8px 16px', borderRadius: 10, border: '1px solid #ddd6fe', background: '#f5f3ff', color: '#6d28d9', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Show All Subjects
+                      </button>
+                    </>
+                  )}
                 </div>
               ) : viewMode === 'grid' ? (
                 <div className={styles.subjectsGrid}>
-                  {displaySubjects.map((sub, idx) => {
+                  {scopedSubjects.map((sub, idx) => {
                     const iconDef = getSubjectIconDef(sub.icon || sub.subject_icon, sub.subject_code, sub.subject_name);
 
                     return (
@@ -679,9 +800,9 @@ export default function ExperimentsPage() {
                       >
                         <div className={styles.cardHeaderRow}>
                           <div style={{ position: 'relative', width: 48, height: 48, borderRadius: 12, overflow: 'hidden', boxShadow: '0 4px 12px rgba(0,0,0,0.14)', background: '#0f172a', border: '1.5px solid rgba(255,255,255,0.8)', flexShrink: 0 }}>
-                            <Image src={iconDef.src} alt={sub.subject_name} fill style={{ objectFit: 'cover' }} sizes="48px" />
+                            <Image src={iconDef.src} alt={sub.subject_name} fill unoptimized={Boolean(iconDef.isCustom)} style={{ objectFit: 'cover' }} sizes="48px" />
                           </div>
-                          <button className={styles.dotsBtn} onClick={e => e.stopPropagation()}>
+                          <button type="button" className={styles.dotsBtn} title="Edit subject settings" aria-label={`Edit ${sub.subject_name} settings`} onClick={e => { e.stopPropagation(); selectSubjectCard(sub); setSubjectSubTab('settings'); }}>
                             <MoreHorizontal size={18} />
                           </button>
                         </div>
@@ -692,6 +813,9 @@ export default function ExperimentsPage() {
                               {sub.subject_code || 'CS'}
                             </span>
                             <span style={{ fontSize: 11, color: '#64748b' }}>{iconDef.category}</span>
+                            {((sub as SectionSubject & { is_archived?: boolean; is_active?: boolean }).is_archived || (sub as SectionSubject & { is_active?: boolean }).is_active === false) && (
+                              <span style={{ fontSize: 10, fontWeight: 700, color: '#92400e', background: '#fef3c7', padding: '2px 7px', borderRadius: 6 }}>Archived</span>
+                            )}
                           </div>
                           <h3 className={styles.subjectTitle}>{sub.subject_name}</h3>
                           <p className={styles.subjectDesc}>{sub.description || `${iconDef.name} interactive laboratory.`}</p>
@@ -699,7 +823,7 @@ export default function ExperimentsPage() {
 
                         <div className={styles.cardFooterRow}>
                           <span className={styles.expCountBadge}>
-                            <FlaskConical size={14} /> {sub.experiment_count || 4} experiments
+                            <FlaskConical size={14} /> {sub.experiment_count ?? 0} experiments
                           </span>
                           <button className={styles.arrowBtn}>
                             <ArrowRight size={16} />
@@ -711,7 +835,7 @@ export default function ExperimentsPage() {
                 </div>
               ) : (
                 <div className={styles.subjectsList}>
-                  {displaySubjects.map((sub, idx) => {
+                  {scopedSubjects.map((sub, idx) => {
                     const iconDef = getSubjectIconDef(sub.icon || sub.subject_icon, sub.subject_code, sub.subject_name);
 
                     return (
@@ -722,12 +846,12 @@ export default function ExperimentsPage() {
                       >
                         <div className={styles.subjectListMain}>
                           <div style={{ position: 'relative', width: 44, height: 44, borderRadius: 10, overflow: 'hidden', flexShrink: 0, boxShadow: '0 2px 8px rgba(0,0,0,0.12)', background: '#0f172a', border: '1px solid rgba(255,255,255,0.8)' }}>
-                            <Image src={iconDef.src} alt={sub.subject_name} fill style={{ objectFit: 'cover' }} sizes="44px" />
+                            <Image src={iconDef.src} alt={sub.subject_name} fill unoptimized={Boolean(iconDef.isCustom)} style={{ objectFit: 'cover' }} sizes="44px" />
                           </div>
 
                           <div className={styles.subjectListBody}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                              <span className={styles.subjectCodeBadge}>{sub.subject_code || 'CS201'}</span>
+                              <span className={styles.subjectCodeBadge}>{sub.subject_code || 'SUBJ'}</span>
                               <h3 style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', margin: 0 }}>
                                 {sub.subject_name}
                               </h3>
@@ -741,7 +865,7 @@ export default function ExperimentsPage() {
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
                           <span className={styles.expCountBadge}>
-                            <FlaskConical size={14} /> {sub.experiment_count || 4} experiments
+                            <FlaskConical size={14} /> {sub.experiment_count ?? 0} experiments
                           </span>
                           <button className={styles.arrowBtn}>
                             <ArrowRight size={16} />
@@ -751,7 +875,9 @@ export default function ExperimentsPage() {
                     );
                   })}
                 </div>
-              )
+              );
+              })()}
+              </>
             )}
 
             {/* View 2: All Experiments (Supports Grid & List Views!) */}
@@ -876,7 +1002,7 @@ export default function ExperimentsPage() {
               </div>
 
               <div className={styles.subjectHeroQuote}>
-                "Structures today, smarter solutions tomorrow."
+                "Manage experiments, timed exams, and syllabus settings for this subject."
               </div>
             </div>
 
@@ -946,6 +1072,15 @@ export default function ExperimentsPage() {
                         <option value="1">Level 1 (Basic)</option>
                         <option value="2">Level 2 (Intermediate)</option>
                         <option value="3">Level 3 (Advanced)</option>
+                        <option value="4">Level 4 (Expert)</option>
+                      </select>
+
+                      <select className={styles.filterSelect} value={sortOrder} onChange={e => setSortOrder(e.target.value)} aria-label="Sort subject experiments">
+                        <option value="exp_number">Sort: Exp #</option>
+                        <option value="newest">Sort: Newest</option>
+                        <option value="title">Sort: Title A–Z</option>
+                        <option value="difficulty_desc">Sort: Hardest First</option>
+                        <option value="sessions_desc">Sort: Most Used</option>
                       </select>
 
                       <select className={styles.filterSelect} value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
@@ -956,11 +1091,9 @@ export default function ExperimentsPage() {
 
                       <select className={styles.filterSelect} value={tagFilter} onChange={e => setTagFilter(e.target.value)}>
                         <option value="all">All Tags</option>
-                        <option value="arrays">arrays</option>
-                        <option value="stacks">stacks</option>
-                        <option value="linked-list">linked-list</option>
-                        <option value="trees">trees</option>
-                        <option value="queue">queue</option>
+                        {Array.from(new Set(subjectExperiments.flatMap(e => e.concept_tags || []))).sort().map(tag => (
+                          <option key={tag} value={tag}>{tag}</option>
+                        ))}
                       </select>
                     </div>
 
@@ -981,7 +1114,19 @@ export default function ExperimentsPage() {
                   </div>
 
                   {/* Experiments Cards */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  {loadingExps ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                      {[0, 1, 2].map(i => (
+                        <div key={i} className={styles.expCardDetailed} style={{ minHeight: 96, opacity: 0.6 }} aria-busy="true" />
+                      ))}
+                    </div>
+                  ) : filteredExperiments.length === 0 ? (
+                    <div style={{ textAlign: 'center', padding: '44px 20px', background: '#fff', borderRadius: 14, border: '1px dashed #cbd5e1' }}>
+                      <p style={{ margin: 0, fontWeight: 700, color: '#334155' }}>No matching experiments</p>
+                      <p style={{ margin: '6px 0 0', fontSize: 13, color: '#64748b' }}>Try clearing your filters or create a new experiment for this subject.</p>
+                    </div>
+                  ) : (
+                  <div style={viewMode === 'grid' ? { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 14 } : { display: 'flex', flexDirection: 'column', gap: 14 }}>
                     {filteredExperiments.map((exp, idx) => {
                       const topicIcon = exp.title.toLowerCase().includes('stack') ? Layers
                         : exp.title.toLowerCase().includes('tree') ? GitBranch
@@ -1013,7 +1158,7 @@ export default function ExperimentsPage() {
                               {exp.is_published ? 'Published' : 'Draft'}
                             </span>
                             <span className={styles.expUsageText}>
-                              <BarChart3 size={13} color="#64748b" /> Used in {exp.used_in_sessions ?? (exp.is_published ? 6 : 0)} sessions
+                              <BarChart3 size={13} color="#64748b" /> Used in {exp.used_in_sessions ?? 0} {(exp.used_in_sessions ?? 0) === 1 ? 'session' : 'sessions'}
                             </span>
                             <span className={styles.expRatingText}>
                               <Star size={13} fill={exp.rating ? '#d97706' : 'none'} color="#d97706" />
@@ -1042,6 +1187,7 @@ export default function ExperimentsPage() {
                       );
                     })}
                   </div>
+                  )}
                 </div>
 
                 {/* RIGHT SIDEBAR COLUMN */}
@@ -1335,7 +1481,8 @@ export default function ExperimentsPage() {
                   <SubjectIconPicker
                     value={editIcon}
                     onChange={setEditIcon}
-                    label="Subject 3D Theme & Icon"
+                    label="Subject Icon & Logo"
+                    uploadScope="instructor"
                   />
                 </div>
 
@@ -1397,32 +1544,8 @@ export default function ExperimentsPage() {
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 12, background: '#f8fafc', padding: 16, borderRadius: 12, border: '1px solid #e2e8f0' }}>
-                  <h4 style={{ fontSize: 14, fontWeight: 800, color: '#0f172a', margin: 0 }}>Default Subject Policy Flags</h4>
-
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, fontWeight: 700, color: '#334155', cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={editLockdown}
-                      onChange={e => setEditLockdown(e.target.checked)}
-                      style={{ width: 16, height: 16, accentColor: '#7c3aed' }}
-                    />
-                    Enforce Lockdown Browser for all experiments under this subject by default
-                  </label>
-
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, fontWeight: 700, color: '#334155', cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={editViva}
-                      onChange={e => setEditViva(e.target.checked)}
-                      style={{ width: 16, height: 16, accentColor: '#7c3aed' }}
-                    />
-                    Enable AI Viva Voice Evaluation by default
-                  </label>
-                </div>
-
-                <button type="submit" className={styles.saveSettingsBtn}>
-                  <Save size={16} /> Save Subject Changes
+                <button type="submit" className={styles.saveSettingsBtn} disabled={savingSettings}>
+                  {savingSettings ? <><Loader2 size={16} /> Saving Changes...</> : <><Save size={16} /> Save Subject Changes</>}
                 </button>
               </form>
             )}
@@ -1559,5 +1682,14 @@ export default function ExperimentsPage() {
 
       </div>
     </InstructorShell>
+  );
+}
+
+
+export default function ExperimentsPage() {
+  return (
+    <Suspense fallback={<div style={{ padding: 32, color: '#64748b' }}>Loading experiments…</div>}>
+      <ExperimentsPageInner />
+    </Suspense>
   );
 }
