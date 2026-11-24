@@ -30,22 +30,13 @@ export const ConceptMasteryTab: React.FC<ConceptMasteryTabProps> = ({
       if (all.length > 0) {
         return all.map((c: any) => ({
           name: c.name || c.concept,
-          pct: Math.round(c.avg_mastery ?? c.mastery_score ?? 50),
-          ratio: `${Math.round(c.mastered_students || 120)}/${c.total_students || 245}`,
+          pct: Math.round(c.avg_mastery ?? c.mastery_score ?? 0),
+          ratio: c.total_students != null ? `${Math.round(c.mastered_students ?? 0)}/${c.total_students}` : '—',
         }));
       }
     }
 
-    // Default core concepts aligned with CS / Data Structures curriculum
-    return [
-      { name: 'Arrays', pct: 78, ratio: '172/245' },
-      { name: 'Linked Lists', pct: 58, ratio: '142/245' },
-      { name: 'Stacks & Queues', pct: 46, ratio: '112/245' },
-      { name: 'Trees', pct: 62, ratio: '152/245' },
-      { name: 'Graphs', pct: 38, ratio: '94/245' },
-      { name: 'Dynamic Programming', pct: 25, ratio: '60/245' },
-      { name: 'Greedy Algorithms', pct: 52, ratio: '128/245' },
-    ];
+    return [];
   }, [masteryData]);
 
   const filteredConcepts = useMemo(() => {
@@ -54,25 +45,9 @@ export const ConceptMasteryTab: React.FC<ConceptMasteryTabProps> = ({
     );
   }, [concepts, conceptSearch]);
 
-  // Students Heatmap Matrix derived from backend trendsData.students_heatmap
+  // Students Heatmap Matrix derived strictly from live backend trendsData.students_heatmap
   const heatmapRows = useMemo(() => {
-    if (trendsData?.students_heatmap && trendsData.students_heatmap.length > 0) {
-      return trendsData.students_heatmap;
-    }
-
-    // Fallback based on students
-    return [
-      { student_alias: 'Aadhya Pillai', experiments: [ { score: 85 }, { score: 65 }, { score: 45 }, { score: 80 }, { score: 90 }, { score: 55 }, { score: 70 }, { score: 85 } ] },
-      { student_alias: 'Aarav Gupta', experiments: [ { score: 75 }, { score: 70 }, { score: 60 }, { score: 40 }, { score: 85 }, { score: 90 }, { score: 65 }, { score: 75 } ] },
-      { student_alias: 'Aarav Iyer', experiments: [ { score: 90 }, { score: 85 }, { score: 75 }, { score: 65 }, { score: 70 }, { score: 80 }, { score: 85 }, { score: 90 } ] },
-      { student_alias: 'Aarav Mehta', experiments: [ { score: 60 }, { score: 50 }, { score: 70 }, { score: 85 }, { score: 60 }, { score: 45 }, { score: 75 }, { score: 80 } ] },
-      { student_alias: 'Aditi Sharma', experiments: [ { score: 85 }, { score: 90 }, { score: 80 }, { score: 75 }, { score: 70 }, { score: 85 }, { score: 90 }, { score: 95 } ] },
-      { student_alias: 'Aditya Nair', experiments: [ { score: 70 }, { score: 65 }, { score: 55 }, { score: 50 }, { score: 60 }, { score: 70 }, { score: 65 }, { score: 75 } ] },
-      { student_alias: 'Akash Verma', experiments: [ { score: 40 }, { score: 50 }, { score: 60 }, { score: 45 }, { score: 55 }, { score: 60 }, { score: 50 }, { score: 65 } ] },
-      { student_alias: 'Ananya Rao', experiments: [ { score: 95 }, { score: 90 }, { score: 85 }, { score: 80 }, { score: 90 }, { score: 95 }, { score: 85 }, { score: 90 } ] },
-      { student_alias: 'Arjun Kulkarni', experiments: [ { score: 80 }, { score: 75 }, { score: 70 }, { score: 65 }, { score: 85 }, { score: 80 }, { score: 75 }, { score: 85 } ] },
-      { student_alias: 'Diya Shetty', experiments: [ { score: 65 }, { score: 70 }, { score: 60 }, { score: 75 }, { score: 70 }, { score: 65 }, { score: 80 }, { score: 75 } ] },
-    ];
+    return trendsData?.students_heatmap ?? [];
   }, [trendsData]);
 
   const getCellClass = (score: number | null | undefined) => {

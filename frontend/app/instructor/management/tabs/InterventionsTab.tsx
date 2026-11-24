@@ -42,12 +42,12 @@ export const InterventionsTab: React.FC<InterventionsTabProps> = ({
       }
     });
 
-    const successRate = closedCount > 0 ? Math.round((improvedCount / closedCount) * 100) : 75;
+    const successRate = closedCount > 0 ? Math.round((improvedCount / closedCount) * 100) : 0;
 
     return {
-      open: openCount || 12,
-      pending: pendingCount || 8,
-      closed: closedCount || 18,
+      open: openCount,
+      pending: pendingCount,
+      closed: closedCount,
       successRate: successRate,
     };
   }, [interventions]);
@@ -64,52 +64,7 @@ export const InterventionsTab: React.FC<InterventionsTabProps> = ({
     }
   };
 
-  const displayList = interventions.length > 0 ? interventions : [
-    {
-      id: 'inv-1',
-      student_id: 's1',
-      student_name: 'Aadhya Pillai',
-      roll_number: '0W26-CS1402',
-      action_type: '1:1 diagnostic review',
-      assigned_to: 'Dr. Instructor',
-      target_date: '2026-10-25',
-      status: 'Open',
-      outcome: 'pending',
-    },
-    {
-      id: 'inv-2',
-      student_id: 's2',
-      student_name: 'Aarav Gupta',
-      roll_number: '0W26-CS1415',
-      action_type: 'Targeted deadline extension',
-      assigned_to: 'Dr. Instructor',
-      target_date: '2026-10-22',
-      status: 'In Progress',
-      outcome: 'pending',
-    },
-    {
-      id: 'inv-3',
-      student_id: 's3',
-      student_name: 'Vihaan Sharma',
-      roll_number: '0W26-CS1488',
-      action_type: 'Remedial practice assigned',
-      assigned_to: 'Head TA',
-      target_date: '2026-10-18',
-      status: 'Closed',
-      outcome: 'improved',
-    },
-    {
-      id: 'inv-4',
-      student_id: 's4',
-      student_name: 'Meera Iyer',
-      roll_number: '0W26-CS1510',
-      action_type: 'Guardian contact',
-      assigned_to: 'Dr. Instructor',
-      target_date: '2026-10-15',
-      status: 'Closed',
-      outcome: 'no_change',
-    },
-  ];
+  const displayList = interventions ?? [];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
