@@ -1508,9 +1508,11 @@ export default function ReportsStudioPage() {
                   <div className={styles.dossierStatTile}>
                     <p className={styles.dossierStatLabel}>Lab Attendance Rate</p>
                     <p className={styles.dossierStatValue} style={{ color: '#7c3aed' }}>
-                      {activeDossierStudent.attendance_pct ? `${activeDossierStudent.attendance_pct}%` : '92%'}
+                      {activeDossierStudent.attendance_pct != null ? `${activeDossierStudent.attendance_pct}%` : '—'}
                     </p>
-                    <p className={styles.dossierStatSub}>Statutory compliance fulfilled</p>
+                    <p className={styles.dossierStatSub}>
+                      {activeDossierStudent.attendance_pct != null ? 'Recorded live lab attendance' : 'No attendance records yet'}
+                    </p>
                   </div>
 
                   <div className={styles.dossierStatTile}>
@@ -1523,10 +1525,12 @@ export default function ReportsStudioPage() {
 
                   <div className={styles.dossierStatTile}>
                     <p className={styles.dossierStatLabel}>Integrity & Focus</p>
-                    <p className={styles.dossierStatValue} style={{ color: '#059669' }}>
-                      Verified
+                    <p className={styles.dossierStatValue} style={{ color: (activeDossierStudent.flag_count ?? 0) > 0 ? '#dc2626' : '#059669' }}>
+                      {(activeDossierStudent.flag_count ?? 0) > 0 ? `${activeDossierStudent.flag_count} Flag(s)` : 'Clear'}
                     </p>
-                    <p className={styles.dossierStatSub}>No plagiarism or violations</p>
+                    <p className={styles.dossierStatSub}>
+                      {(activeDossierStudent.flag_count ?? 0) > 0 ? 'Review in Integrity tab' : 'No recorded integrity flags'}
+                    </p>
                   </div>
                 </div>
               </div>

@@ -347,22 +347,22 @@ export function StudentsTab({
   };
 
   // Handle Log Intervention Submit
-  const handleSubmitIntervention = (e: React.FormEvent) => {
+  const handleSubmitIntervention = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStudent) return;
     try {
-      analyticsService.createIntervention({
+      await analyticsService.createIntervention({
         student_id: selectedStudent.student_id,
         action_type: actionType,
         note: actionNotes || `Logged ${actionType.replace(/_/g, ' ')} for student`,
         target_date: actionTargetDate || undefined,
       });
+      setInterventionModalOpen(false);
+      setActionNotes('');
+      showToast(`Intervention recorded for ${selectedStudent.student_name}.`);
     } catch {
-      /* noop */
+      showToast('Failed to record intervention. Please try again.');
     }
-    setInterventionModalOpen(false);
-    setActionNotes('');
-    showToast(`Intervention recorded for ${selectedStudent.student_name}.`);
   };
 
   // KPI figures
@@ -447,7 +447,7 @@ export function StudentsTab({
               }}
             >
               <option value="">
-                All My Sections ({sectionsList.reduce((acc, s) => acc + (s.student_count || 0), 0) || kpis.students_in_scope?.total_enrolled || 0} students)
+                All My Sections ({kpis.students_in_scope?.total_enrolled ?? Array.from(new Map(sectionsList.map((s) => [s.section_name || s.id, s.student_count || 0])).values()).reduce((a, b) => a + b, 0)} students)
               </option>
               {sectionsList.map((sec) => (
                 <option key={sec.id} value={sec.id}>
