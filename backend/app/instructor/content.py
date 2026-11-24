@@ -62,16 +62,32 @@ def list_content(exp_id):
     for m in modules:
         by_page.setdefault(m.page_id, []).append(m)
 
+    # Batch-fetch all QuizQuestion rows in 1 query (eliminates 2x N+1 per quiz module)
+    quiz_mod_ids = [m.id for m in modules if m.module_type == 'quiz']
+    q_by_mod = {}
+    if quiz_mod_ids:
+        for q in QuizQuestion.query.filter(QuizQuestion.module_id.in_(quiz_mod_ids)).all():
+            q_by_mod.setdefault(q.module_id, []).append(_question_dict(q))
+
+    def _hydrate(m):
+        d = _module_dict(m)
+        if d.get('module_type') == 'quiz':
+            qs = q_by_mod.get(m.id, [])
+            d['question_count'] = len(qs)
+            d['questions'] = qs
+        return d
+
+    hydrated_by_id = {m.id: _hydrate(m) for m in modules}
+
     page_list = []
     for pg in pages:
-        page_modules = [ (_module_dict(md), md) for md in by_page.get(pg.id, []) ]
         page_list.append({
             'id': pg.id,
             'title': pg.title,
             'display_order': pg.display_order,
             'release_at': pg.release_at.isoformat() if pg.release_at else None,
             'is_live': pg.is_live,
-            'modules': [_with_question_count(md) for md, _ in page_modules],
+            'modules': [hydrated_by_id[md.id] for md in by_page.get(pg.id, [])],
         })
     # Default page for unmapped modules (page_id is NULL)
     if None in by_page:
@@ -79,13 +95,10 @@ def list_content(exp_id):
             'id': None,
             'title': 'Default',
             'display_order': -1,
-            'modules': [_with_question_count(_module_dict(md)) for md in by_page[None]],
+            'modules': [hydrated_by_id[md.id] for md in by_page[None]],
         })
 
-    flat = []
-    for m in modules:
-        d = _with_question_count(_module_dict(m))
-        flat.append(d)
+    flat = [hydrated_by_id[m.id] for m in modules]
 
     return jsonify({'pages': page_list, 'count': len(flat), 'flat': flat}), 200
 
@@ -147,13 +160,26 @@ def add_content_module(exp_id):
         if not isinstance(page_id, str) or not ContentPage.query.filter_by(id=page_id, experiment_id=exp_id).first():
             return jsonify({'error': 'Page not found for this experiment.'}), 404
 
+    insert_pos = data.get('position')
+    if insert_pos is not None and isinstance(insert_pos, int) and insert_pos >= 0:
+        page_mods = ContentModule.query.filter_by(
+            experiment_id=exp_id, page_id=page_id
+        ).order_by(ContentModule.display_order).all()
+        clamped = min(insert_pos, len(page_mods))
+        # Assign clean sequential order with new module at clamped index
+        for idx, existing in enumerate(page_mods):
+            existing.display_order = idx if idx < clamped else idx + 1
+        computed_order = clamped
+    else:
+        computed_order = data.get('display_order', max_order + 1)
+
     module = ContentModule(
         experiment_id=exp_id,
         page_id=page_id,
         module_type=module_type,
         title=data.get('title', f'Module {max_order + 1}'),
         content_data=data.get('content_data', {}),
-        display_order=data.get('display_order', max_order + 1),
+        display_order=computed_order,
         min_watch_pct=data.get('min_watch_pct', 80),
     )
     db.session.add(module)
@@ -261,7 +287,17 @@ def update_content_module(exp_id, module_id):
 
     for field in ('title', 'content_data', 'min_watch_pct'):
         if field in data:
-            setattr(module, field, data[field])
+            if (
+                field == 'content_data'
+                and isinstance(data['content_data'], dict)
+                and isinstance(module.content_data, dict)
+                and (data.get('merge_content_data') or set(data['content_data'].keys()) == {'weight'})
+            ):
+                merged_cd = dict(module.content_data)
+                merged_cd.update(data['content_data'])
+                module.content_data = merged_cd
+            else:
+                setattr(module, field, data[field])
 
     db.session.commit()
     mark_content_dirty(exp_id)
@@ -523,7 +559,7 @@ Do NOT include any reasoning or explanation — output ONLY the JSON array.
 
     from app.ai.gate import guarded_ai_call, AIDisabled, AIQuotaExceeded
     try:
-        response, model, is_fallback = guarded_ai_call(
+        response, model, is_fallback, _usage = guarded_ai_call(
             feature='viva_generate',
             institution_id=g.institution_id,
             user_id=g.user_id,
@@ -1029,7 +1065,7 @@ Rules:
 
     from app.ai.gate import guarded_ai_call, AIDisabled, AIQuotaExceeded
     try:
-        response, model, is_fallback = guarded_ai_call(
+        response, model, is_fallback, _usage = guarded_ai_call(
             feature='code_assist',
             institution_id=g.institution_id,
             user_id=g.user_id,
@@ -1046,8 +1082,10 @@ Rules:
     except Exception as e:
         return jsonify({'error': f'AI service error: {str(e)[:200]}'}), 502
 
-    if not response:
-        return jsonify({'error': 'AI returned an empty response'}), 502
+    if is_fallback or not response:
+        return jsonify({
+            'error': 'No AI provider is currently configured or reachable. Ask your platform administrator to configure an AI API key.'
+        }), 503
 
     # Extract JSON object from response (guard against preamble text)
     match = re.search(r'\{.*\}', response, re.DOTALL)
@@ -1082,13 +1120,7 @@ Rules:
                 'language': str(cs.get('language', language)),
                 'starter_code': str(cs.get('code', '')),
                 'pass_threshold': 60,
-                'test_cases': [
-                    {"input": "stack.push(10); print(stack.pop())", "expected": "10", "hidden": False, "weight": 1},
-                    {"input": "stack.push(5); stack.push(20); print(stack.peek())", "expected": "20", "hidden": False, "weight": 1},
-                    {"input": "print(stack.is_empty())", "expected": "True", "hidden": True, "weight": 1},
-                    {"input": "stack.pop() # on empty stack", "expected": "IndexError", "hidden": True, "weight": 1},
-                    {"input": "for i in range(100): stack.push(i)\nprint(stack.size())", "expected": "100", "hidden": True, "weight": 1}
-                ],
+                'test_cases': [],
             }
 
     if 'notes' in generate and isinstance(result.get('notes'), dict):
@@ -1340,17 +1372,18 @@ def content_progress_summary(exp_id):
         experiment_id=exp_id
     ).order_by(ContentModule.display_order).all()
 
-    result = []
-    for m in modules:
-        completed_count = ContentProgress.query.filter_by(
-            module_id=m.id, completed=True
-        ).count()
-        result.append({
-            'module_id': m.id,
-            'title': m.title,
-            'module_type': m.module_type,
-            'completed_by': completed_count,
-        })
+    mod_ids = [m.id for m in modules]
+    completed_map = dict(
+        db.session.query(ContentProgress.module_id, func.count(ContentProgress.id))
+        .filter(ContentProgress.module_id.in_(mod_ids), ContentProgress.completed.is_(True))
+        .group_by(ContentProgress.module_id).all()
+    ) if mod_ids else {}
+    result = [{
+        'module_id': m.id,
+        'title': m.title,
+        'module_type': m.module_type,
+        'completed_by': completed_map.get(m.id, 0),
+    } for m in modules]
 
     return jsonify({'modules': result}), 200
 
