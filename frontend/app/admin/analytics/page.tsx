@@ -1,303 +1,1083 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import AdminShell from '@/components/layout/AdminShell';
-import { adminService, adminGrowthService, type PlatformAnalytics, type AdminFunnelStage, type AdminCohort } from '@/services/admin.service';
+import { useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useQuery } from '@tanstack/react-query';
 import {
-  TrendingUp, Users, Brain, Activity,
-  BarChart3, Building2, RefreshCw, UserPlus, Download, Filter
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  ComposedChart,
+  Line,
+  PieChart,
+  Pie,
+  Cell,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+} from 'recharts';
+import {
+  TrendingUp,
+  IndianRupee,
+  Building2,
+  Brain,
+  RefreshCw,
+  Download,
+  AlertCircle,
+  ArrowUpDown,
+  ChevronRight,
+  Users,
+  Activity,
+  Cpu,
 } from 'lucide-react';
+import AdminShell from '@/components/layout/AdminShell';
+import RouteSkeleton from '@/components/layout/RouteSkeleton';
+import {
+  adminService,
+  adminGrowthService,
+  adminOpsService,
+  downloadAdminBlob,
+  type InstitutionBenchmarkRow,
+} from '@/services/admin.service';
 import styles from './page.module.css';
 
-const PERIODS: { id: string; label: string; days: number }[] = [
-  { id: 'week', label: 'Week', days: 7 },
-  { id: 'month', label: 'Month', days: 30 },
-  { id: 'semester', label: 'Semester', days: 120 },
+type TabId = 'growth' | 'revenue' | 'benchmark' | 'ai';
+type PeriodDays = 7 | 30 | 90;
+type SortKey = 'health_score' | 'students' | 'seats_pct' | 'ai_quota_pct' | 'active_sessions' | 'open_tickets';
+
+const PERIODS: { days: PeriodDays; label: string }[] = [
+  { days: 7, label: '7d' },
+  { days: 30, label: '30d' },
+  { days: 90, label: '90d' },
 ];
 
-const INST_COLORS = ['#7c3aed', '#d946ef', '#f59e0b', '#22c55e', '#ec4899', '#84cc16'];
+const PIE_COLORS = ['#4f46e5', '#10b981', '#0ea5e9', '#f59e0b', '#7c3aed', '#64748b'];
 
-export default function AnalyticsPage() {
-  const [period, setPeriod] = useState('month');
-  const [loading, setLoading] = useState(true);
-  const [overview, setOverview] = useState<PlatformAnalytics | null>(null);
-  const [sessionsTrend, setSessionsTrend] = useState<{ date: string; sessions: number }[]>([]);
-  const [groqTrend, setGroqTrend] = useState<{ date: string; total: number }[]>([]);
-  const [insts, setInsts] = useState<{ id: string; name: string; plan: string; users: number; sessions: number; sessions_per_user: number }[]>([]);
-  const [funnel, setFunnel] = useState<AdminFunnelStage[] | null>(null);
-  const [cohorts, setCohorts] = useState<AdminCohort[] | null>(null);
-  const [pusers, setPUsers] = useState<{ total: number; active: number; signups_in_window: number; growth: { date: string; count: number }[]; dau: { date: string; count: number }[]; xp_distribution: Record<string, number>; top_learners: { id: string; name: string; xp: number }[] } | null>(null);
+function formatInr(n: number): string {
+  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
+}
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const [f, c, pu] = await Promise.all([
-          adminGrowthService.getFunnel(60),
-          adminGrowthService.getCohorts(8),
-          adminGrowthService.getPlatformUsers(30),
-        ]);
-        setFunnel(f.stages);
-        setCohorts(c.cohorts);
-        setPUsers(pu);
-      } catch { /* growth section shows its own empty state */ }
-    })();
-  }, []);
+function formatUsd(n: number): string {
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: n < 10 ? 2 : 0,
+    maximumFractionDigits: n < 10 ? 2 : 0,
+  }).format(n);
+}
 
-  const days = PERIODS.find(p => p.id === period)?.days ?? 30;
+function shortDate(d: string): string {
+  if (!d) return '';
+  const dt = new Date(d);
+  if (Number.isNaN(dt.getTime())) return d.slice(5);
+  return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
 
-  useEffect(() => {
-    (async () => {
-      setLoading(true);
-      try {
-        const [ov, st, gt, ci] = await Promise.all([
-          adminService.getAnalyticsOverview(days),
-          adminService.getSessionsTrend(Math.min(days, 30)),
-          adminService.getGroqTrend(Math.min(days, 30)),
-          adminService.getCrossInstitutionAnalytics(),
-        ]);
-        setOverview(ov);
-        setSessionsTrend(st);
-        setGroqTrend(gt);
-        setInsts(ci);
-      } catch {
-        /* leave empty states */
-      } finally {
-        setLoading(false);
+export default function AdminAnalyticsPage() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialTab = (searchParams.get('tab') as TabId) || 'growth';
+  const [activeTab, setActiveTab] = useState<TabId>(
+    ['growth', 'revenue', 'benchmark', 'ai'].includes(initialTab) ? initialTab : 'growth',
+  );
+  const [days, setDays] = useState<PeriodDays>(30);
+  const [exporting, setExporting] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [sortKey, setSortKey] = useState<SortKey>('health_score');
+  const [sortAsc, setSortAsc] = useState(false);
+
+  const overviewQuery = useQuery({
+    queryKey: ['admin', 'analytics', 'overview', days],
+    queryFn: () => adminService.getAnalyticsOverview(days),
+    staleTime: 60_000,
+  });
+
+  const sessionsTrendQuery = useQuery({
+    queryKey: ['admin', 'analytics', 'sessions-trend', days],
+    queryFn: () => adminService.getSessionsTrend(days),
+    staleTime: 60_000,
+  });
+
+  const groqTrendQuery = useQuery({
+    queryKey: ['admin', 'analytics', 'groq-trend', days],
+    queryFn: () => adminService.getGroqTrend(days),
+    staleTime: 60_000,
+  });
+
+  const platformUsersQuery = useQuery({
+    queryKey: ['admin', 'analytics', 'platform-users', days],
+    queryFn: () => adminGrowthService.getPlatformUsers(days),
+    staleTime: 60_000,
+  });
+
+  const funnelQuery = useQuery({
+    queryKey: ['admin', 'analytics', 'funnel', days],
+    queryFn: () => adminGrowthService.getFunnel(Math.max(days, 30)),
+    staleTime: 60_000,
+  });
+
+  const cohortsQuery = useQuery({
+    queryKey: ['admin', 'analytics', 'cohorts', 8],
+    queryFn: () => adminGrowthService.getCohorts(8),
+    staleTime: 60_000,
+  });
+
+  const unitEconQuery = useQuery({
+    queryKey: ['admin', 'analytics', 'unit-economics', days],
+    queryFn: () => adminOpsService.getUnitEconomics({ days }),
+    staleTime: 60_000,
+  });
+
+  const benchmarkQuery = useQuery({
+    queryKey: ['admin', 'analytics', 'benchmark', days],
+    queryFn: () => adminOpsService.getInstitutionBenchmark({ days }),
+    staleTime: 60_000,
+  });
+
+  const aiCrossQuery = useQuery({
+    queryKey: ['admin', 'analytics', 'ai-cross', days],
+    queryFn: () => adminService.getAiUsageCrossInstitution(days),
+    staleTime: 60_000,
+  });
+
+  const aiUsersQuery = useQuery({
+    queryKey: ['admin', 'analytics', 'ai-users', days],
+    queryFn: () => adminOpsService.getAIUsageByUsers({ days, limit: 12 }),
+    staleTime: 60_000,
+  });
+
+  const aiPricingQuery = useQuery({
+    queryKey: ['admin', 'analytics', 'ai-pricing'],
+    queryFn: () => adminOpsService.getAIPricing(),
+    staleTime: 120_000,
+  });
+
+  const isRefreshing =
+    overviewQuery.isFetching ||
+    sessionsTrendQuery.isFetching ||
+    cohortsQuery.isFetching ||
+    unitEconQuery.isFetching ||
+    benchmarkQuery.isFetching ||
+    aiCrossQuery.isFetching;
+
+  const refetchAll = () => {
+    overviewQuery.refetch();
+    sessionsTrendQuery.refetch();
+    groqTrendQuery.refetch();
+    platformUsersQuery.refetch();
+    funnelQuery.refetch();
+    cohortsQuery.refetch();
+    unitEconQuery.refetch();
+    benchmarkQuery.refetch();
+    aiCrossQuery.refetch();
+    aiUsersQuery.refetch();
+    aiPricingQuery.refetch();
+  };
+
+  const handleExport = async (report: 'users' | 'activity') => {
+    setExportError(null);
+    setExporting(report);
+    try {
+      await downloadAdminBlob(`/admin/analytics/export?report=${report}`, `nexlab-${report}-${days}d.csv`);
+    } catch {
+      setExportError(`Failed to export ${report} CSV. Please verify your session and try again.`);
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const handleTabChange = (tab: TabId) => {
+    setActiveTab(tab);
+    const params = new URLSearchParams(searchParams.toString());
+    params.set('tab', tab);
+    router.replace(`/admin/analytics?${params.toString()}`, { scroll: false });
+  };
+
+  // ── Derived Chart Data ──
+  const dauGrowthSeries = useMemo(() => {
+    const dau = platformUsersQuery.data?.dau || [];
+    const growth = platformUsersQuery.data?.growth || [];
+    const map = new Map<string, { date: string; label: string; dau: number; signups: number }>();
+    for (const pt of dau) {
+      map.set(pt.date, { date: pt.date, label: shortDate(pt.date), dau: pt.count, signups: 0 });
+    }
+    for (const pt of growth) {
+      const existing = map.get(pt.date) || { date: pt.date, label: shortDate(pt.date), dau: 0, signups: 0 };
+      existing.signups = pt.count;
+      map.set(pt.date, existing);
+    }
+    return Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
+  }, [platformUsersQuery.data]);
+
+  const learnerMixData = useMemo(() => {
+    const total = overviewQuery.data?.total_users ?? 0;
+    const direct = platformUsersQuery.data?.total ?? 0;
+    const institutional = Math.max(0, total - direct);
+    return [
+      { name: 'Institutional', value: institutional },
+      { name: 'Direct Individual', value: direct },
+    ].filter((d) => d.value > 0);
+  }, [overviewQuery.data, platformUsersQuery.data]);
+
+  const sessionChartSeries = useMemo(() => {
+    return (sessionsTrendQuery.data || []).map((pt) => ({
+      date: pt.date,
+      label: shortDate(pt.date),
+      sessions: pt.sessions,
+    }));
+  }, [sessionsTrendQuery.data]);
+
+  const planMixSeries = useMemo(() => {
+    const mix = unitEconQuery.data?.plan_mix || {};
+    return Object.entries(mix).map(([plan, count]) => ({
+      name: plan.charAt(0).toUpperCase() + plan.slice(1),
+      value: count,
+    }));
+  }, [unitEconQuery.data]);
+
+  const marginComparisonSeries = useMemo(() => {
+    const econ = unitEconQuery.data;
+    if (!econ) return [];
+    return [
+      { metric: 'MRR (USD eq.)', amount: econ.mrr_usd },
+      { metric: 'AI Cost / mo', amount: econ.ai_cost_usd_monthly_run_rate },
+      { metric: 'Est. Gross Margin', amount: econ.estimated_gross_margin_usd },
+    ];
+  }, [unitEconQuery.data]);
+
+  const sortedBenchmarks = useMemo(() => {
+    const rows: InstitutionBenchmarkRow[] = [...(benchmarkQuery.data?.institutions || [])];
+    rows.sort((a, b) => {
+      const av = a[sortKey];
+      const bv = b[sortKey];
+      return sortAsc ? av - bv : bv - av;
+    });
+    return rows;
+  }, [benchmarkQuery.data, sortKey, sortAsc]);
+
+  const toggleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortAsc((p) => !p);
+    } else {
+      setSortKey(key);
+      setSortAsc(false);
+    }
+  };
+
+  const groqSeries = useMemo(() => {
+    return (groqTrendQuery.data || []).map((pt) => ({
+      date: pt.date,
+      label: shortDate(pt.date),
+      calls: pt.total,
+    }));
+  }, [groqTrendQuery.data]);
+
+  const aiFeatureSeries = useMemo(() => {
+    const tally = new Map<string, number>();
+    for (const inst of aiCrossQuery.data?.institutions || []) {
+      for (const [feat, cnt] of Object.entries(inst.by_feature || {})) {
+        tally.set(feat, (tally.get(feat) || 0) + cnt);
       }
-    })();
-  }, [days]);
+    }
+    if (aiCrossQuery.data?.platform_unscoped?.by_feature) {
+      for (const [feat, cnt] of Object.entries(aiCrossQuery.data.platform_unscoped.by_feature)) {
+        tally.set(feat, (tally.get(feat) || 0) + cnt);
+      }
+    }
+    return Array.from(tally.entries())
+      .map(([feature, calls]) => ({ feature, calls }))
+      .sort((a, b) => b.calls - a.calls)
+      .slice(0, 8);
+  }, [aiCrossQuery.data]);
 
-  const groqTotal = groqTrend.reduce((s, g) => s + g.total, 0);
-  const maxSessions = Math.max(1, ...sessionsTrend.map(t => t.sessions));
-  const maxGroq = Math.max(1, ...groqTrend.map(g => g.total));
-  const maxInstSessions = Math.max(1, ...insts.map(i => i.sessions));
+  const topAiInsts = useMemo(() => {
+    return [...(aiCrossQuery.data?.institutions || [])]
+      .sort((a, b) => b.cost_usd - a.cost_usd)
+      .slice(0, 8);
+  }, [aiCrossQuery.data]);
+
+  if (overviewQuery.isLoading && !overviewQuery.data) {
+    return (
+      <AdminShell activePage="Platform Analytics">
+        <RouteSkeleton label="Loading platform analytics…" variant="dashboard" />
+      </AdminShell>
+    );
+  }
 
   return (
-    <AdminShell activePage="Platform Analytics" title="Platform Analytics" subtitle="Usage trends, institution comparison and AI consumption — live from backend">
-
-      {/* ── Period Filter ─────────────────────────────────────────────── */}
-      <div className={styles.topBar}>
-        <div className={styles.tabs}>
-          {PERIODS.map(p => (
-            <button key={p.id} className={`${styles.tab} ${period === p.id ? styles.tabActive : ''}`} onClick={() => setPeriod(p.id)}>
-              {p.label}
-            </button>
-          ))}
-        </div>
-        <button className={styles.btnSecondary} onClick={() => setPeriod(period)}>
-          <RefreshCw size={14} strokeWidth={2} /> Refresh
-        </button>
-      </div>
-
-      {/* ── KPI Cards ─────────────────────────────────────────────────── */}
-      <div className={styles.kpiGrid}>
-        {[
-          { label: 'Total Users',          value: overview?.total_users,         Icon: Users,      bg: 'linear-gradient(135deg,#7c3aed,#9333ea)' },
-          { label: `New Users (${days}d)`, value: overview?.new_users,           Icon: UserPlus,   bg: 'linear-gradient(135deg,#ec4899,#d6409f)' },
-          { label: 'Total Sessions',       value: overview?.total_sessions,      Icon: Activity,   bg: 'linear-gradient(135deg,#9333ea,#d946ef)' },
-          { label: `Sessions (${days}d)`,  value: overview?.sessions_in_period,  Icon: BarChart3,  bg: 'linear-gradient(135deg,#22c55e,#16a34a)' },
-          { label: 'Active Institutions',  value: overview?.active_institutions, Icon: Building2,  bg: 'linear-gradient(135deg,#f59e0b,#f2994a)' },
-          { label: `AI Calls (${Math.min(days, 30)}d)`, value: groqTotal,        Icon: Brain,      bg: 'linear-gradient(135deg,#9333ea,#7c3aed)' },
-        ].map(k => (
-          <div key={k.label} className={styles.kpiCard}>
-            <div className={styles.kpiIcon} style={{ background: k.bg }}>
-              <k.Icon size={17} strokeWidth={1.9} color="#fff" />
-            </div>
-            <p className={styles.kpiLabel}>{k.label}</p>
-            <div className={styles.kpiRow}>
-              <span className={styles.kpiValue}>{loading ? '…' : k.value ?? '—'}</span>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div className={styles.twoCol}>
-        {/* ── Institution Comparison ─────────────────────────────────── */}
-        <div className={styles.card}>
-          <h2 className={styles.cardTitle}>Institution Comparison <span className={styles.pill}>{insts.length}</span></h2>
-          {insts.length === 0 && !loading && (
-            <p style={{ fontSize: 13, color: '#9891a6' }}>No institutions found.</p>
-          )}
-          {insts.map((i, idx) => (
-            <div key={i.id} className={styles.deptRow}>
-              <div className={styles.deptTag} style={{ background: INST_COLORS[idx % INST_COLORS.length] + '22', color: INST_COLORS[idx % INST_COLORS.length] }}>
-                {i.plan}
-              </div>
-              <div className={styles.deptMeta}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                  <span className={styles.deptLabel}>{i.name} · {i.users} users</span>
-                  <span className={styles.deptPct}>{i.sessions} sessions</span>
-                </div>
-                <div className={styles.barTrack}>
-                  <div className={styles.barFill} style={{ width: `${(i.sessions / maxInstSessions) * 100}%`, background: INST_COLORS[idx % INST_COLORS.length] }} />
-                </div>
-              </div>
-              <span className={styles.scoreChip}>{i.sessions_per_user}/user</span>
-            </div>
-          ))}
-        </div>
-
-        {/* ── Sessions Trend ─────────────────────────────────────────── */}
-        <div className={styles.card}>
-          <h2 className={styles.cardTitle}>Sessions Trend <span className={styles.pill}>last {Math.min(days, 30)}d</span></h2>
-          {sessionsTrend.length === 0 && !loading && (
-            <p style={{ fontSize: 13, color: '#9891a6' }}>No sessions recorded in this window.</p>
-          )}
-          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 140, padding: '8px 0', overflowX: 'auto' }}>
-            {sessionsTrend.map(t => (
-              <div key={t.date} title={`${t.date}: ${t.sessions} sessions`}
-                style={{ flex: 1, minWidth: 10, maxWidth: 46, height: `${Math.max(4, (t.sessions / maxSessions) * 100)}%`, background: 'linear-gradient(180deg,#9333ea,#7c3aed)', borderRadius: '5px 5px 2px 2px' }} />
-            ))}
-          </div>
-          {sessionsTrend.length === 1 && (
-            <p style={{ fontSize: 11, color: '#9891a6', marginTop: 6 }}>
-              Only one day of session data in this window — a trend needs at least two.
+    <AdminShell
+      activePage="Platform Analytics"
+      activeSubPage={activeTab}
+      activeSubPageLabel={
+        activeTab === 'growth'
+          ? 'Growth & Engagement'
+          : activeTab === 'revenue'
+            ? 'Revenue & Unit Economics'
+            : activeTab === 'benchmark'
+              ? 'Institution Benchmarking'
+              : 'AI & Execution Telemetry'
+      }
+    >
+      <div className={styles.page}>
+        {/* ── Header & Toolbar ── */}
+        <div className={styles.headerRow}>
+          <div>
+            <h1 className={styles.title}>Platform Analytics</h1>
+            <p className={styles.subtitle}>
+              Growth, unit economics, cross-tenant health benchmarking, and AI telemetry.
             </p>
-          )}
-          {sessionsTrend.length > 1 && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#9891a6', fontFamily: 'JetBrains Mono,monospace' }}>
-              <span>{sessionsTrend[0].date}</span>
-              <span>{sessionsTrend[sessionsTrend.length - 1].date}</span>
+          </div>
+          <div className={styles.controls}>
+            <div className={styles.periodGroup} role="tablist" aria-label="Time period">
+              {PERIODS.map((p) => (
+                <button
+                  key={p.days}
+                  type="button"
+                  role="tab"
+                  aria-selected={days === p.days}
+                  className={`${styles.periodBtn} ${days === p.days ? styles.periodBtnActive : ''}`}
+                  onClick={() => setDays(p.days)}
+                >
+                  {p.label}
+                </button>
+              ))}
             </div>
-          )}
+            <button type="button" className={styles.btnSecondary} onClick={refetchAll} disabled={isRefreshing}>
+              <RefreshCw size={14} className={isRefreshing ? styles.spin : ''} />
+              <span>Refresh</span>
+            </button>
+            <button
+              type="button"
+              className={styles.btnSecondary}
+              onClick={() => handleExport('users')}
+              disabled={exporting !== null}
+            >
+              <Download size={14} />
+              <span>{exporting === 'users' ? 'Exporting…' : 'Users CSV'}</span>
+            </button>
+            <button
+              type="button"
+              className={styles.btnSecondary}
+              onClick={() => handleExport('activity')}
+              disabled={exporting !== null}
+            >
+              <Download size={14} />
+              <span>{exporting === 'activity' ? 'Exporting…' : 'Activity CSV'}</span>
+            </button>
+          </div>
         </div>
-      </div>
 
-      {/* ── AI Usage — Groq trend ────────────────────────────────────── */}
-      <div className={styles.card} style={{ marginTop: 18 }}>
-        <h2 className={styles.cardTitle}>AI Hint Engine — Groq Usage (last {Math.min(days, 30)}d) <span className={styles.pill}>{groqTotal} calls</span></h2>
-        {groqTrend.length === 0 ? (
-          <p style={{ fontSize: 13, color: '#9891a6', margin: 0 }}>No AI calls recorded yet — usage appears here once hints are served.</p>
-        ) : (
-          <div className={styles.aiGrid}>
-            {groqTrend.map(g => (
-              <div key={g.date} className={styles.aiCard}>
-                <p className={styles.aiLabel}>{g.date}</p>
-                <p className={styles.aiValue}>{g.total}</p>
-                <div className={styles.aiBarTrack}>
-                  <div className={styles.aiBarFill} style={{ width: `${(g.total / maxGroq) * 100}%`, background: '#7c3aed' }} />
-                </div>
-                <p className={styles.aiPct}>{g.total === maxGroq ? 'peak day' : `${Math.round((g.total / maxGroq) * 100)}% of peak`}</p>
-              </div>
-            ))}
+        {(overviewQuery.isError || exportError) && (
+          <div className={styles.errorBanner} role="alert">
+            <span className={styles.errorText}>
+              <AlertCircle size={15} />
+              {exportError || 'Some analytics widgets failed to load. Click Refresh to retry.'}
+            </span>
+            <button type="button" className={styles.retryBtn} onClick={() => { setExportError(null); refetchAll(); }}>
+              Retry
+            </button>
           </div>
         )}
-        <p style={{ fontSize: 12, color: '#9891a6', margin: '12px 0 0', display: 'flex', alignItems: 'center', gap: 6 }}>
-          <TrendingUp size={13} strokeWidth={2} /> Figures aggregated across all institutions from the Groq usage ledger.
-        </p>
-      </div>
 
-      {/* ══ GROWTH (Phase 3) ═══════════════════════════════════════════ */}
-      <div style={{ marginTop: 24, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 18 }}>
-        <div className={styles.card}>
-          <h3 className={styles.cardTitle}>Acquisition funnel <span style={{ fontWeight: 600, fontSize: 12, color: '#9891a6' }}>(last 60d signups)</span></h3>
-          {funnel ? funnel.map(st => {
-            const width = Math.max(4, st.pct);
-            return (
-              <div key={st.key} style={{ marginBottom: 12 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 700, color: '#463f57', marginBottom: 4 }}>
-                  <span>{st.label}</span>
-                  <span>{st.count} · {st.pct}%</span>
+        {/* ── 4 Tabs ── */}
+        <nav className={styles.tabBar} aria-label="Analytics tabs">
+          {[
+            { id: 'growth' as TabId, label: 'Growth & Engagement', Icon: TrendingUp },
+            { id: 'revenue' as TabId, label: 'Revenue & Unit Economics', Icon: IndianRupee },
+            { id: 'benchmark' as TabId, label: 'Institution Benchmarking', Icon: Building2 },
+            { id: 'ai' as TabId, label: 'AI & Execution Telemetry', Icon: Brain },
+          ].map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              className={`${styles.tabBtn} ${activeTab === id ? styles.tabBtnActive : ''}`}
+              onClick={() => handleTabChange(id)}
+            >
+              <Icon size={15} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+
+        {/* ══ TAB 1: Growth & Engagement ══ */}
+        {activeTab === 'growth' && (
+          <div className={styles.tabContent}>
+            <div className={styles.kpiRow4}>
+              <div className={styles.kpiCard}>
+                <span className={styles.kpiLabel}>Total Users</span>
+                <span className={styles.kpiValue}>{overviewQuery.data?.total_users?.toLocaleString() ?? '—'}</span>
+                <span className={styles.kpiMeta}>
+                  <Users size={12} /> +{overviewQuery.data?.new_users ?? 0} in {days}d
+                </span>
+              </div>
+              <div className={styles.kpiCard}>
+                <span className={styles.kpiLabel}>Direct Learners</span>
+                <span className={styles.kpiValue}>{platformUsersQuery.data?.total?.toLocaleString() ?? '—'}</span>
+                <span className={styles.kpiMeta}>
+                  {platformUsersQuery.data?.active ?? 0} active in window
+                </span>
+              </div>
+              <div className={styles.kpiCard}>
+                <span className={styles.kpiLabel}>Lab Sessions ({days}d)</span>
+                <span className={styles.kpiValue}>{overviewQuery.data?.sessions_in_period?.toLocaleString() ?? '—'}</span>
+                <span className={styles.kpiMeta}>
+                  <Activity size={12} /> {overviewQuery.data?.total_sessions?.toLocaleString() ?? 0} cumulative
+                </span>
+              </div>
+              <div className={styles.kpiCard}>
+                <span className={styles.kpiLabel}>Active Institutions</span>
+                <span className={styles.kpiValue}>{overviewQuery.data?.active_institutions ?? '—'}</span>
+                <span className={styles.kpiMeta}>Across all paid &amp; free tiers</span>
+              </div>
+            </div>
+
+            <div className={styles.chartGrid2}>
+              <div className={styles.card}>
+                <div className={styles.cardHeader}>
+                  <div>
+                    <h2 className={styles.cardTitle}>DAU &amp; New Signups Trend</h2>
+                    <p className={styles.cardSub}>Daily active direct learners vs. new registrations ({days}d)</p>
+                  </div>
                 </div>
-                <div style={{ height: 10, borderRadius: 99, background: 'rgba(124,58,237,.12)', overflow: 'hidden' }}>
-                  <div style={{ width: `${width}%`, height: '100%', background: 'linear-gradient(90deg,#7c3aed,#a855f7)' }} />
+                <div className={styles.chartWrap}>
+                  {dauGrowthSeries.length === 0 || dauGrowthSeries.every((pt) => pt.dau === 0 && pt.signups === 0) ? (
+                    <div className={styles.emptyStateBox}>
+                      <Activity size={24} color="#94a3b8" />
+                      <p className={styles.emptyStateTitle}>No activity recorded in this window</p>
+                      <p className={styles.emptyStateDesc}>
+                        No daily lab sessions or direct learner signups were recorded over the selected {days}-day period.
+                      </p>
+                    </div>
+                  ) : (
+                    <ResponsiveContainer width="100%" height={260}>
+                      <ComposedChart data={dauGrowthSeries}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                        <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} />
+                        <YAxis tick={{ fontSize: 11, fill: '#64748b' }} allowDecimals={false} />
+                        <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 }} />
+                        <Legend wrapperStyle={{ fontSize: 12 }} />
+                        <Area type="monotone" dataKey="dau" name="DAU" stroke="#4f46e5" fill="#eef2ff" strokeWidth={2} />
+                        <Line type="monotone" dataKey="signups" name="New Signups" stroke="#059669" strokeWidth={2} dot={false} />
+                      </ComposedChart>
+                    </ResponsiveContainer>
+                  )}
                 </div>
               </div>
-            );
-          }) : <p style={{ color: '#9891a6', fontSize: 13 }}>Funnel unavailable.</p>}
-        </div>
 
-        <div className={styles.card}>
-          <h3 className={styles.cardTitle}>Weekly signup cohorts <span style={{ fontWeight: 600, fontSize: 12, color: '#9891a6' }}>(% active in week N)</span></h3>
-          {cohorts && cohorts.length > 0 ? (
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ borderCollapse: 'collapse', fontSize: 11.5, width: '100%' }}>
+              <div className={styles.card}>
+                <div className={styles.cardHeader}>
+                  <div>
+                    <h2 className={styles.cardTitle}>Institutional vs. Direct Learners</h2>
+                    <p className={styles.cardSub}>Account distribution across NexLab</p>
+                  </div>
+                </div>
+                <div className={styles.chartWrap}>
+                  {learnerMixData.length === 0 ? (
+                    <p className={styles.emptyChart}>No user distribution data available.</p>
+                  ) : (
+                    <div className={styles.donutWrap}>
+                      <ResponsiveContainer width="100%" height={260}>
+                        <PieChart>
+                          <Pie
+                            data={learnerMixData}
+                            dataKey="value"
+                            nameKey="name"
+                            cx="50%"
+                            cy="50%"
+                            innerRadius={62}
+                            outerRadius={95}
+                            paddingAngle={3}
+                          >
+                            {learnerMixData.map((_, idx) => (
+                              <Cell key={idx} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
+                            ))}
+                          </Pie>
+                          <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 }} />
+                          <Legend wrapperStyle={{ fontSize: 12 }} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                      <div className={styles.donutCenter}>
+                        <span className={styles.donutTotal}>
+                          {learnerMixData.reduce((sum, d) => sum + d.value, 0).toLocaleString()}
+                        </span>
+                        <span className={styles.donutLabel}>Total</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className={styles.chartGrid2}>
+              <div className={styles.card}>
+                <div className={styles.cardHeader}>
+                  <div>
+                    <h2 className={styles.cardTitle}>Lab Session Activity</h2>
+                    <p className={styles.cardSub}>Daily lab sessions across all institutions ({days}d)</p>
+                  </div>
+                </div>
+                <div className={styles.chartWrap}>
+                  {sessionChartSeries.length === 0 ? (
+                    <p className={styles.emptyChart}>No sessions recorded in this period.</p>
+                  ) : (
+                    <ResponsiveContainer width="100%" height={240}>
+                      <AreaChart data={sessionChartSeries}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                        <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} />
+                        <YAxis tick={{ fontSize: 11, fill: '#64748b' }} allowDecimals={false} />
+                        <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 }} />
+                        <Area type="monotone" dataKey="sessions" name="Sessions" stroke="#7c3aed" fill="#f5f3ff" strokeWidth={2} />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  )}
+                </div>
+              </div>
+
+              <div className={styles.card}>
+                <div className={styles.cardHeader}>
+                  <div>
+                    <h2 className={styles.cardTitle}>Acquisition Funnel</h2>
+                    <p className={styles.cardSub}>Signup-to-activation conversion stages</p>
+                  </div>
+                </div>
+                <div className={styles.chartWrap}>
+                  {!funnelQuery.data?.stages?.length ? (
+                    <p className={styles.emptyChart}>Funnel metrics unavailable.</p>
+                  ) : (
+                    <ResponsiveContainer width="100%" height={240}>
+                      <BarChart data={funnelQuery.data.stages} layout="vertical" margin={{ left: 20 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                        <XAxis type="number" tick={{ fontSize: 11, fill: '#64748b' }} />
+                        <YAxis type="category" dataKey="label" width={110} tick={{ fontSize: 11, fill: '#334155' }} />
+                        <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 }} />
+                        <Bar dataKey="count" name="Users" fill="#4f46e5" radius={[0, 6, 6, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Weekly Retention Cohorts Heatmap */}
+            <div className={styles.card}>
+              <div className={styles.cardHeader}>
+                <div>
+                  <h2 className={styles.cardTitle}>Weekly Retention Cohorts</h2>
+                  <p className={styles.cardSub}>
+                    Percentage of each weekly signup cohort returning in subsequent weeks (Week 0 = signup week)
+                  </p>
+                </div>
+                <span className={styles.pillCount}>{cohortsQuery.data?.weeks ?? 8} weeks</span>
+              </div>
+              {cohortsQuery.isLoading ? (
+                <p className={styles.emptyChart} style={{ padding: '24px 0' }}>Loading cohort retention matrix…</p>
+              ) : !cohortsQuery.data?.cohorts?.length ? (
+                <div className={styles.emptyStateBox}>
+                  <Users size={22} color="#94a3b8" />
+                  <p className={styles.emptyStateTitle}>No cohort data yet</p>
+                  <p className={styles.emptyStateDesc}>Weekly signup cohorts appear once users register and return over time.</p>
+                </div>
+              ) : (
+                <div className={styles.tableWrap}>
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th>Cohort Week</th>
+                        <th>Size</th>
+                        {Array.from({ length: cohortsQuery.data.weeks }, (_, wk) => (
+                          <th key={wk} style={{ textAlign: 'center' }}>W{wk}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cohortsQuery.data.cohorts.map((row) => (
+                        <tr key={row.cohort}>
+                          <td style={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{shortDate(row.cohort)}</td>
+                          <td style={{ fontWeight: 700 }}>{row.size.toLocaleString()}</td>
+                          {Array.from({ length: cohortsQuery.data.weeks }, (_, wk) => {
+                            const cell = row.cells.find((c) => c.week === wk);
+                            if (!cell) {
+                              return <td key={wk} />;
+                            }
+                            const pct = cell.pct;
+                            const bg =
+                              pct == null
+                                ? '#f8fafc'
+                                : pct >= 60
+                                  ? '#4f46e5'
+                                  : pct >= 35
+                                    ? '#818cf8'
+                                    : pct >= 15
+                                      ? '#c7d2fe'
+                                      : pct > 0
+                                        ? '#eef2ff'
+                                        : '#f1f5f9';
+                            const color = pct != null && pct >= 35 ? '#ffffff' : pct != null && pct > 0 ? '#3730a3' : '#64748b';
+                            return (
+                              <td key={wk} style={{ padding: '6px 6px' }}>
+                                <div
+                                  className={styles.cohortCell}
+                                  style={{ background: bg, color }}
+                                  title={`${cell.count} of ${row.size} active in Week ${wk}`}
+                                >
+                                  {pct == null ? '—' : `${Math.round(pct)}%`}
+                                </div>
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ══ TAB 2: Revenue & Unit Economics ══ */}
+        {activeTab === 'revenue' && (
+          <div className={styles.tabContent}>
+            <div className={styles.kpiRow4}>
+              <div className={styles.kpiCard}>
+                <span className={styles.kpiLabel}>MRR (INR)</span>
+                <span className={styles.kpiValue}>{unitEconQuery.data ? formatInr(unitEconQuery.data.mrr_inr) : '—'}</span>
+                <span className={styles.kpiMeta}>
+                  {unitEconQuery.data ? formatUsd(unitEconQuery.data.mrr_usd) : 'USD eq.'}
+                </span>
+              </div>
+              <div className={styles.kpiCard}>
+                <span className={styles.kpiLabel}>ARR (INR)</span>
+                <span className={styles.kpiValue}>{unitEconQuery.data ? formatInr(unitEconQuery.data.arr_inr) : '—'}</span>
+                <span className={styles.kpiMeta}>
+                  {unitEconQuery.data ? formatUsd(unitEconQuery.data.arr_usd) : 'Annualized run rate'}
+                </span>
+              </div>
+              <div className={styles.kpiCard}>
+                <span className={styles.kpiLabel}>AI Cost Run Rate / mo</span>
+                <span className={styles.kpiValue}>
+                  {unitEconQuery.data ? formatUsd(unitEconQuery.data.ai_cost_usd_monthly_run_rate) : '—'}
+                </span>
+                <span className={styles.kpiMeta}>
+                  {unitEconQuery.data ? `${formatUsd(unitEconQuery.data.ai_cost_usd_window)} in ${days}d` : 'Based on usage ledger'}
+                </span>
+              </div>
+              <div className={styles.kpiCard}>
+                <span className={styles.kpiLabel}>Est. Gross Margin</span>
+                <span className={styles.kpiValue}>
+                  {unitEconQuery.data ? `${unitEconQuery.data.estimated_gross_margin_pct.toFixed(1)}%` : '—'}
+                </span>
+                <span className={styles.kpiMeta}>
+                  {unitEconQuery.data ? formatUsd(unitEconQuery.data.estimated_gross_margin_usd) : 'Revenue minus AI cost'}
+                </span>
+              </div>
+            </div>
+
+            {unitEconQuery.data?.currency_note && (
+              <p className={styles.noteBar}>{unitEconQuery.data.currency_note}</p>
+            )}
+
+            <div className={styles.chartGrid2}>
+              <div className={styles.card}>
+                <div className={styles.cardHeader}>
+                  <div>
+                    <h2 className={styles.cardTitle}>Tenant Plan Mix</h2>
+                    <p className={styles.cardSub}>Active institutions by subscription tier</p>
+                  </div>
+                </div>
+                <div className={styles.chartWrap}>
+                  {planMixSeries.length === 0 ? (
+                    <p className={styles.emptyChart}>No plan mix data available.</p>
+                  ) : (
+                    <div className={styles.donutWrap}>
+                      <ResponsiveContainer width="100%" height={260}>
+                        <PieChart>
+                          <Pie
+                            data={planMixSeries}
+                            dataKey="value"
+                            nameKey="name"
+                            cx="50%"
+                            cy="50%"
+                            innerRadius={56}
+                            outerRadius={92}
+                            paddingAngle={3}
+                          >
+                            {planMixSeries.map((_, idx) => (
+                              <Cell key={idx} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
+                            ))}
+                          </Pie>
+                          <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 }} />
+                          <Legend wrapperStyle={{ fontSize: 12 }} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                      <div className={styles.donutCenter}>
+                        <span className={styles.donutTotal}>
+                          {planMixSeries.reduce((sum, d) => sum + d.value, 0).toLocaleString()}
+                        </span>
+                        <span className={styles.donutLabel}>Tenants</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className={styles.card}>
+                <div className={styles.cardHeader}>
+                  <div>
+                    <h2 className={styles.cardTitle}>AI Cost vs. Revenue Margin (USD)</h2>
+                    <p className={styles.cardSub}>Monthly run-rate comparison for platform sustainability</p>
+                  </div>
+                </div>
+                <div className={styles.chartWrap}>
+                  {marginComparisonSeries.length === 0 ? (
+                    <p className={styles.emptyChart}>No unit economics data available.</p>
+                  ) : (
+                    <ResponsiveContainer width="100%" height={260}>
+                      <BarChart data={marginComparisonSeries}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                        <XAxis dataKey="metric" tick={{ fontSize: 11, fill: '#334155' }} />
+                        <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
+                        <Tooltip
+                          formatter={(val: number) => formatUsd(val)}
+                          contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 }}
+                        />
+                        <Bar dataKey="amount" name="USD" radius={[6, 6, 0, 0]}>
+                          <Cell fill="#4f46e5" />
+                          <Cell fill="#e11d48" />
+                          <Cell fill="#059669" />
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ══ TAB 3: Institution Benchmarking ══ */}
+        {activeTab === 'benchmark' && (
+          <div className={styles.card}>
+            <div className={styles.cardHeader}>
+              <div>
+                <h2 className={styles.cardTitle}>Cross-Tenant Institution Benchmarking</h2>
+                <p className={styles.cardSub}>
+                  Click any column header to sort. Health Score (0–100) factors seats, sessions, AI adoption, and open tickets.
+                </p>
+              </div>
+              <span className={styles.pillCount}>{sortedBenchmarks.length} tenants</span>
+            </div>
+
+            <div className={styles.tableWrap}>
+              <table className={styles.table}>
                 <thead>
                   <tr>
-                    <th style={{ padding: '4px 8px', textAlign: 'left', color: '#9891a6' }}>Cohort</th>
-                    <th style={{ padding: '4px 6px', color: '#9891a6' }}>n</th>
-                    {cohorts[0].cells.map((_, i) => (
-                      <th key={i} style={{ padding: '4px 6px', color: '#9891a6' }}>W{i}</th>
-                    ))}
+                    <th>Institution</th>
+                    <th>Plan</th>
+                    <th>
+                      <button type="button" className={styles.sortBtn} onClick={() => toggleSort('seats_pct')}>
+                        Seats % <ArrowUpDown size={12} />
+                      </button>
+                    </th>
+                    <th>
+                      <button type="button" className={styles.sortBtn} onClick={() => toggleSort('ai_quota_pct')}>
+                        AI Quota % <ArrowUpDown size={12} />
+                      </button>
+                    </th>
+                    <th>
+                      <button type="button" className={styles.sortBtn} onClick={() => toggleSort('active_sessions')}>
+                        Active Sessions <ArrowUpDown size={12} />
+                      </button>
+                    </th>
+                    <th>
+                      <button type="button" className={styles.sortBtn} onClick={() => toggleSort('open_tickets')}>
+                        Open Tickets <ArrowUpDown size={12} />
+                      </button>
+                    </th>
+                    <th>
+                      <button type="button" className={styles.sortBtn} onClick={() => toggleSort('health_score')}>
+                        Health Score <ArrowUpDown size={12} />
+                      </button>
+                    </th>
+                    <th>Churn Risk</th>
+                    <th />
                   </tr>
                 </thead>
                 <tbody>
-                  {cohorts.map(c => (
-                    <tr key={c.cohort}>
-                      <td style={{ padding: '4px 8px', fontWeight: 700, color: '#463f57', whiteSpace: 'nowrap' }}>
-                        {new Date(c.cohort).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                  {sortedBenchmarks.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className={styles.emptyCell}>
+                        No institution benchmarking data found for this period.
                       </td>
-                      <td style={{ padding: '4px 6px', textAlign: 'center', color: '#9891a6', fontWeight: 700 }}>{c.size}</td>
-                      {c.cells.map(cell => {
-                        const intensity = cell.pct == null ? 0 : Math.min(1, cell.pct / 100);
-                        return (
-                          <td key={cell.week} style={{ padding: 3 }}>
-                            <div title={cell.pct != null ? `${cell.count} active (${cell.pct}%)` : 'future'} style={{
-                              minWidth: 34, padding: '4px 0', textAlign: 'center', borderRadius: 6, fontWeight: 700,
-                              background: intensity > 0 ? `rgba(124,58,237,${0.12 + intensity * 0.6})` : 'rgba(148,163,184,.12)',
-                              color: intensity > 0.5 ? '#fff' : '#615a72',
-                            }}>
-                              {cell.pct != null ? (cell.pct > 0 ? `${cell.pct}%` : '·') : '—'}
-                            </div>
-                          </td>
-                        );
-                      })}
                     </tr>
-                  ))}
+                  ) : (
+                    sortedBenchmarks.map((row) => (
+                      <tr key={row.institution_id}>
+                        <td>
+                          <div className={styles.tenantCell}>
+                            <span className={styles.tenantName}>{row.name}</span>
+                            <span className={styles.tenantCode}>{row.code}</span>
+                          </div>
+                        </td>
+                        <td>
+                          <span className={styles.planTag}>{row.plan}</span>
+                        </td>
+                        <td>
+                          {row.seats_pct.toFixed(0)}%{' '}
+                          <span className={styles.mutedSmall}>
+                            ({row.students}/{row.seat_limit})
+                          </span>
+                        </td>
+                        <td>{row.ai_quota_pct.toFixed(0)}%</td>
+                        <td>{row.active_sessions}</td>
+                        <td>
+                          <span className={row.open_tickets > 0 ? styles.warnNum : ''}>{row.open_tickets}</span>
+                        </td>
+                        <td>
+                          <div className={styles.healthBarCell}>
+                            <div className={styles.healthTrack}>
+                              <div
+                                className={styles.healthFill}
+                                style={{
+                                  width: `${Math.max(2, Math.min(100, row.health_score))}%`,
+                                  background:
+                                    row.health_score >= 70
+                                      ? '#10b981'
+                                      : row.health_score >= 45
+                                        ? '#f59e0b'
+                                        : '#ef4444',
+                                }}
+                              />
+                            </div>
+                            <span className={styles.healthNum}>{row.health_score}</span>
+                          </div>
+                        </td>
+                        <td>
+                          <span className={`${styles.riskPill} ${styles[`risk_${row.churn_risk}`]}`}>
+                            {row.churn_risk}
+                          </span>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className={styles.rowLinkBtn}
+                            onClick={() => router.push(`/admin/institutions/${row.institution_id}`)}
+                          >
+                            View <ChevronRight size={13} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
-          ) : <p style={{ color: '#9891a6', fontSize: 13 }}>Cohorts unavailable.</p>}
-        </div>
-
-        <div className={styles.card}>
-          <h3 className={styles.cardTitle}>Direct (platform) users</h3>
-          {pusers ? (
-            <>
-              <div style={{ display: 'flex', gap: 18, marginBottom: 12, fontSize: 13, fontWeight: 700, color: '#463f57' }}>
-                <span>{pusers.total} total</span>
-                <span>{pusers.active} active</span>
-                <span style={{ color: '#db2777' }}>+{pusers.signups_in_window} in 30d</span>
-              </div>
-              <div style={{ display: 'flex', gap: 6, alignItems: 'flex-end', height: 40, marginBottom: 8 }}>
-                {pusers.dau.map(d => {
-                  const max = Math.max(1, ...pusers.dau.map(x => x.count));
-                  return (
-                    <div key={d.date} title={`${d.date}: ${d.count}`} style={{
-                      flex: 1, minWidth: 3, height: `${Math.max(6, (d.count / max) * 100)}%`,
-                      background: d.count ? '#db2777' : 'rgba(219,39,119,.12)', borderRadius: 2,
-                    }} />
-                  );
-                })}
-              </div>
-              <p style={{ fontSize: 11.5, color: '#9891a6', margin: '0 0 10px' }}>Daily active (30d)</p>
-              {pusers.top_learners.slice(0, 5).map((t, i) => (
-                <div key={t.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, fontWeight: 700, color: '#463f57', padding: '3px 0' }}>
-                  <span>{i + 1}. {t.name}</span>
-                  <span style={{ color: '#7c3aed' }}>{t.xp.toLocaleString()} XP</span>
-                </div>
-              ))}
-            </>
-          ) : <p style={{ color: '#9891a6', fontSize: 13 }}>Direct-user cohort unavailable.</p>}
-        </div>
-
-        <div className={styles.card}>
-          <h3 className={styles.cardTitle}>Exports</h3>
-          <p style={{ fontSize: 12.5, color: '#64748b', fontWeight: 600, margin: '0 0 12px' }}>
-            CSV streams generated live from the database — every export is written to the audit log.
-          </p>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <a className={styles.btnSecondary} style={{ textDecoration: 'none' }} href={adminGrowthService.exportUrl('users')} download>
-              <Download size={14} /> Users CSV
-            </a>
-            <a className={styles.btnSecondary} style={{ textDecoration: 'none' }} href={adminGrowthService.exportUrl('activity')} download>
-              <Download size={14} /> Activity CSV
-            </a>
           </div>
-          <p style={{ fontSize: 11.5, color: '#9891a6', margin: '10px 0 0', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Filter size={12} /> Exports carry your access token automatically via the API client cookie session.
-          </p>
-        </div>
+        )}
+
+        {/* ══ TAB 4: AI & Execution Telemetry ══ */}
+        {activeTab === 'ai' && (
+          <div className={styles.tabContent}>
+            <div className={styles.chartGrid2}>
+              <div className={styles.card}>
+                <div className={styles.cardHeader}>
+                  <div>
+                    <h2 className={styles.cardTitle}>AI Calls Trend ({days}d)</h2>
+                    <p className={styles.cardSub}>Daily volume served across the AI gateway</p>
+                  </div>
+                </div>
+                <div className={styles.chartWrap}>
+                  {groqSeries.length === 0 ? (
+                    <p className={styles.emptyChart}>No AI call volume recorded in this window.</p>
+                  ) : (
+                    <ResponsiveContainer width="100%" height={240}>
+                      <BarChart data={groqSeries}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                        <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} />
+                        <YAxis tick={{ fontSize: 11, fill: '#64748b' }} allowDecimals={false} />
+                        <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 }} />
+                        <Bar dataKey="calls" name="AI Calls" fill="#4f46e5" radius={[4, 4, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  )}
+                </div>
+              </div>
+
+              <div className={styles.card}>
+                <div className={styles.cardHeader}>
+                  <div>
+                    <h2 className={styles.cardTitle}>Usage by Feature</h2>
+                    <p className={styles.cardSub}>Top AI capabilities driving token consumption</p>
+                  </div>
+                </div>
+                <div className={styles.chartWrap}>
+                  {aiFeatureSeries.length === 0 ? (
+                    <p className={styles.emptyChart}>No feature breakdown available yet.</p>
+                  ) : (
+                    <ResponsiveContainer width="100%" height={240}>
+                      <BarChart data={aiFeatureSeries} layout="vertical" margin={{ left: 20 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                        <XAxis type="number" tick={{ fontSize: 11, fill: '#64748b' }} />
+                        <YAxis type="category" dataKey="feature" width={110} tick={{ fontSize: 11, fill: '#334155' }} />
+                        <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 }} />
+                        <Bar dataKey="calls" name="Calls" fill="#0ea5e9" radius={[0, 6, 6, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className={styles.chartGrid2}>
+              {/* Top Institutional Consumers */}
+              <div className={styles.card}>
+                <div className={styles.cardHeader}>
+                  <div>
+                    <h2 className={styles.cardTitle}>Top Institutional AI Consumers</h2>
+                    <p className={styles.cardSub}>Cost, calls, failure rate &amp; average latency ({days}d)</p>
+                  </div>
+                </div>
+                <div className={styles.tableWrap}>
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th>Institution</th>
+                        <th>Calls</th>
+                        <th>Latency</th>
+                        <th>Fail %</th>
+                        <th>Cost (USD)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {topAiInsts.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className={styles.emptyCell}>No institutional AI consumption yet.</td>
+                        </tr>
+                      ) : (
+                        topAiInsts.map((inst) => (
+                          <tr key={inst.institution_id}>
+                            <td>
+                              <button
+                                type="button"
+                                className={styles.tenantLink}
+                                onClick={() => router.push(`/admin/institutions/${inst.institution_id}`)}
+                              >
+                                {inst.name}
+                              </button>
+                            </td>
+                            <td>{inst.calls.toLocaleString()}</td>
+                            <td>{inst.avg_latency_ms ? `${Math.round(inst.avg_latency_ms)} ms` : '—'}</td>
+                            <td>{inst.failure_rate_pct != null ? `${inst.failure_rate_pct.toFixed(1)}%` : '—'}</td>
+                            <td>{formatUsd(inst.cost_usd)}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Top Individual / Direct AI Consumers */}
+              <div className={styles.card}>
+                <div className={styles.cardHeader}>
+                  <div>
+                    <h2 className={styles.cardTitle}>Top Individual &amp; User AI Consumers</h2>
+                    <p className={styles.cardSub}>Highest-volume users across tenants &amp; direct learners</p>
+                  </div>
+                </div>
+                <div className={styles.tableWrap}>
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th>User</th>
+                        <th>Scope</th>
+                        <th>Calls</th>
+                        <th>Tokens</th>
+                        <th>Cost</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {!aiUsersQuery.data?.users?.length ? (
+                        <tr>
+                          <td colSpan={5} className={styles.emptyCell}>No per-user AI telemetry available yet.</td>
+                        </tr>
+                      ) : (
+                        aiUsersQuery.data.users.map((u) => (
+                          <tr key={u.user_id}>
+                            <td>
+                              <button
+                                type="button"
+                                className={styles.tenantLink}
+                                onClick={() => router.push(`/admin/users/${u.user_id}`)}
+                              >
+                                {u.full_name || u.email || u.user_id.slice(0, 8)}
+                              </button>
+                            </td>
+                            <td className={styles.mutedSmall}>{u.institution_name || u.account_type || 'Direct'}</td>
+                            <td>{u.calls.toLocaleString()}</td>
+                            <td>{u.tokens.toLocaleString()}</td>
+                            <td>{formatUsd(u.cost_usd)}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            {/* Model Pricing Table */}
+            <div className={styles.card}>
+              <div className={styles.cardHeader}>
+                <div>
+                  <h2 className={styles.cardTitle}>
+                    <Cpu size={15} style={{ verticalAlign: 'middle', marginRight: 6, color: '#4f46e5' }} />
+                    Provider &amp; Model Pricing Ledger
+                  </h2>
+                  <p className={styles.cardSub}>Active unit rates used to compute estimated AI spend</p>
+                </div>
+              </div>
+              <div className={styles.tableWrap}>
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th>Provider</th>
+                      <th>Model</th>
+                      <th>Input / 1M tokens</th>
+                      <th>Output / 1M tokens</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {!aiPricingQuery.data?.pricing?.length ? (
+                      <tr>
+                        <td colSpan={5} className={styles.emptyCell}>No custom AI pricing entries configured.</td>
+                      </tr>
+                    ) : (
+                      aiPricingQuery.data.pricing.map((p) => (
+                        <tr key={p.id}>
+                          <td style={{ fontWeight: 600, textTransform: 'capitalize' }}>{p.provider}</td>
+                          <td style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{p.model}</td>
+                          <td>${p.input_cost_per_1m_usd.toFixed(3)}</td>
+                          <td>${p.output_cost_per_1m_usd.toFixed(3)}</td>
+                          <td>
+                            <span className={`${styles.riskPill} ${p.is_active !== false ? styles.risk_low : styles.risk_medium}`}>
+                              {p.is_active !== false ? 'Active' : 'Inactive'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </AdminShell>
   );

@@ -1,79 +1,110 @@
 'use client';
 
 import { useState } from 'react';
-import AdminShell from '@/components/layout/AdminShell';
 import {
-  FileText, Download, Users, BarChart3, Sparkles, Shield, Clock, Loader2, Activity
+  Activity,
+  BarChart3,
+  Clock,
+  Download,
+  FileText,
+  Loader2,
+  Shield,
+  Sparkles,
+  Users,
 } from 'lucide-react';
-import { adminService } from '@/services/admin.service';
+import AdminShell from '@/components/layout/AdminShell';
+import { toast } from '@/components/ui/toast';
+import { adminService, downloadAdminBlob } from '@/services/admin.service';
 import styles from './page.module.css';
 
 type ReportId =
+  | 'users-csv'
+  | 'activity-csv'
+  | 'audit-csv'
   | 'cross-institution'
   | 'sessions-trend'
   | 'groq-trend'
   | 'groq-usage'
-  | 'overview'
-  | 'audit-logs';
+  | 'overview';
 
-const REPORT_TYPES: {
+const REPORTS: {
   id: ReportId;
-  Icon: React.ElementType;
+  Icon: typeof FileText;
   title: string;
   desc: string;
-  bg: string;
+  format: 'CSV' | 'JSON';
+  mode: 'blob' | 'client-csv';
 }[] = [
+  {
+    id: 'audit-csv',
+    Icon: Shield,
+    title: 'Audit Log Export (30 days)',
+    desc: 'Complete platform audit trail from the last 30 days for security and compliance review.',
+    format: 'CSV',
+    mode: 'blob',
+  },
+  {
+    id: 'users-csv',
+    Icon: Users,
+    title: 'Platform Users Export',
+    desc: 'Full user directory snapshot across all institutions and direct learner accounts.',
+    format: 'CSV',
+    mode: 'blob',
+  },
+  {
+    id: 'activity-csv',
+    Icon: Activity,
+    title: 'Platform Activity Export',
+    desc: 'Recent cross-tenant activity summary exported directly from the server.',
+    format: 'CSV',
+    mode: 'blob',
+  },
   {
     id: 'cross-institution',
     Icon: Users,
     title: 'Cross-Institution Analytics',
-    desc: 'Per-institution users, session counts and sessions-per-user across the whole platform.',
-    bg: 'linear-gradient(135deg,#7c3aed,#9333ea)',
+    desc: 'Per-institution users, session counts, and sessions-per-user.',
+    format: 'CSV',
+    mode: 'client-csv',
   },
   {
     id: 'sessions-trend',
     Icon: Activity,
     title: 'Sessions Trend (14 days)',
-    desc: 'Daily lab session counts platform-wide for the last two weeks.',
-    bg: 'linear-gradient(135deg,#ec4899,#d6409f)',
+    desc: 'Daily lab session counts platform-wide over the last two weeks.',
+    format: 'CSV',
+    mode: 'client-csv',
   },
   {
     id: 'groq-trend',
     Icon: Sparkles,
-    title: 'AI (Groq) Usage Trend (7 days)',
-    desc: 'Daily AI hint/feedback call counts across all institutions.',
-    bg: 'linear-gradient(135deg,#f59e0b,#f2994a)',
+    title: 'AI Usage Trend (7 days)',
+    desc: 'Daily AI call counts across all institutions.',
+    format: 'CSV',
+    mode: 'client-csv',
   },
   {
     id: 'groq-usage',
     Icon: BarChart3,
-    title: 'AI Usage by Institution (today)',
-    desc: "Today's per-institution Groq call counts against the daily quota.",
-    bg: 'linear-gradient(135deg,#9333ea,#d946ef)',
+    title: 'AI Usage by Institution (Today)',
+    desc: "Today's per-institution AI calls and token consumption.",
+    format: 'CSV',
+    mode: 'client-csv',
   },
   {
     id: 'overview',
     Icon: FileText,
     title: 'Platform Overview Summary (30 days)',
-    desc: 'Total users, new users, session totals and active institutions — key/value summary.',
-    bg: 'linear-gradient(135deg,#22c55e,#16a34a)',
-  },
-  {
-    id: 'audit-logs',
-    Icon: Shield,
-    title: 'Audit Logs (7 days)',
-    desc: 'Platform admin and system actions with actor, target and detail columns.',
-    bg: 'linear-gradient(135deg,#64748b,#463f57)',
+    desc: 'Key/value summary of users, sessions, and active institutions.',
+    format: 'CSV',
+    mode: 'client-csv',
   },
 ];
 
-// ── CSV helper ─────────────────────────────────────────────────────────────────
 const csvEscape = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
-function downloadCsv(filename: string, header: string[], rows: (string | number | null | undefined)[][]) {
-  const csv = [header, ...rows]
-    .map((r) => r.map(csvEscape).join(','))
-    .join('\n');
+function saveCsv(filename: string, header: string[], rows: (string | number | null | undefined)[][]) {
+  const csv = [header, ...rows].map((r) => r.map(csvEscape).join(',')).join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -82,70 +113,65 @@ function downloadCsv(filename: string, header: string[], rows: (string | number 
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 const stamp = () => new Date().toISOString().slice(0, 10);
 
 export default function ReportsPage() {
   const [generating, setGenerating] = useState<ReportId | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const flash = (msg: string) => {
-    setNotice(msg);
-    setError(null);
-    setTimeout(() => setNotice(null), 4000);
-  };
 
   const handleGenerate = async (id: ReportId) => {
     setGenerating(id);
-    setError(null);
     try {
       switch (id) {
+        case 'audit-csv':
+          await downloadAdminBlob('/admin/governance/audit-logs/export?days=30', `nexlab_audit_30d_${stamp()}.csv`);
+          toast.success('Audit log CSV exported.');
+          break;
+        case 'users-csv':
+          await downloadAdminBlob('/admin/analytics/export?report=users', `nexlab_users_${stamp()}.csv`);
+          toast.success('Users CSV exported.');
+          break;
+        case 'activity-csv':
+          await downloadAdminBlob('/admin/analytics/export?report=activity', `nexlab_activity_${stamp()}.csv`);
+          toast.success('Activity CSV exported.');
+          break;
         case 'cross-institution': {
           const rows = await adminService.getCrossInstitutionAnalytics();
-          downloadCsv(
+          saveCsv(
             `cross_institution_analytics_${stamp()}.csv`,
             ['Institution', 'Plan', 'Users', 'Sessions', 'Sessions Per User'],
-            rows.map((r) => [r.name, r.plan, r.users, r.sessions, r.sessions_per_user])
+            rows.map((r) => [r.name, r.plan, r.users, r.sessions, r.sessions_per_user]),
           );
-          flash(`Cross-institution analytics exported (${rows.length} institutions).`);
+          toast.success(`Exported ${rows.length} institutions.`);
           break;
         }
         case 'sessions-trend': {
           const trend = await adminService.getSessionsTrend(14);
-          downloadCsv(
-            `sessions_trend_14d_${stamp()}.csv`,
-            ['Date', 'Sessions'],
-            trend.map((t) => [t.date, t.sessions])
-          );
-          flash(`Sessions trend exported (${trend.length} days).`);
+          saveCsv(`sessions_trend_14d_${stamp()}.csv`, ['Date', 'Sessions'], trend.map((t) => [t.date, t.sessions]));
+          toast.success('Sessions trend exported.');
           break;
         }
         case 'groq-trend': {
           const trend = await adminService.getGroqTrend(7);
-          downloadCsv(
-            `groq_usage_trend_7d_${stamp()}.csv`,
-            ['Date', 'AI Calls'],
-            trend.map((t) => [t.date, t.total])
-          );
-          flash(`Groq usage trend exported (${trend.length} days).`);
+          saveCsv(`ai_usage_trend_7d_${stamp()}.csv`, ['Date', 'AI Calls'], trend.map((t) => [t.date, t.total]));
+          toast.success('AI usage trend exported.');
           break;
         }
         case 'groq-usage': {
           const { usage } = await adminService.getGroqUsage();
-          downloadCsv(
-            `groq_usage_by_institution_${stamp()}.csv`,
-            ['Institution ID', 'AI Calls Today'],
-            usage.map((u) => [u.institution_id, u.count])
+          saveCsv(
+            `ai_usage_today_${stamp()}.csv`,
+            ['Institution ID', 'Institution Name', 'Calls', 'Tokens', 'Cost USD'],
+            usage.map((u) => [u.institution_id, u.institution_name ?? '', u.count, u.tokens ?? 0, u.cost_usd ?? 0]),
           );
-          flash(`Today's per-institution AI usage exported (${usage.length} rows).`);
+          toast.success('Today AI usage exported.');
           break;
         }
         case 'overview': {
           const ov = await adminService.getAnalyticsOverview(30);
-          downloadCsv(
+          saveCsv(
             `platform_overview_30d_${stamp()}.csv`,
             ['Metric', 'Value'],
             [
@@ -155,86 +181,66 @@ export default function ReportsPage() {
               ['Total Sessions', ov.total_sessions],
               ['Sessions In Period', ov.sessions_in_period],
               ['Active Institutions', ov.active_institutions],
-            ]
+            ],
           );
-          flash('Platform overview summary exported.');
-          break;
-        }
-        case 'audit-logs': {
-          const { logs } = await adminService.getAuditLogs({ days: 7, page: 1 });
-          downloadCsv(
-            `audit_logs_7d_${stamp()}.csv`,
-            ['Timestamp', 'Actor', 'Action', 'Target Type', 'Target ID', 'Detail'],
-            logs.map((l) => [l.created_at, l.actor_name, l.action, l.target_type, l.target_id, l.detail])
-          );
-          flash(`Audit logs exported (${logs.length} entries, page 1).`);
+          toast.success('Platform overview exported.');
           break;
         }
       }
     } catch {
-      setError('Report generation failed — check that the backend is running and you have platform admin access.');
+      toast.error('Export failed. Verify backend connectivity and admin access.');
     } finally {
       setGenerating(null);
     }
   };
 
   return (
-    <AdminShell
-      activePage="Reports & Exports"
-      title="Reports & Exports"
-      subtitle="Generate CSV exports from live platform analytics — data is fetched at export time"
-    >
-      {notice && (
-        <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '12px 16px', borderRadius: '12px', marginBottom: '20px', color: '#166534', fontSize: '13.5px', fontWeight: 600 }}>
-          📊 {notice}
+    <AdminShell activePage="Reports & Exports">
+      <div className={styles.page}>
+        <div className={styles.header}>
+          <div>
+            <h1 className={styles.title}>Reports &amp; Exports</h1>
+            <p className={styles.subtitle}>
+              Download up-to-date CSV reports from platform analytics, user directories, and audit logs.
+            </p>
+          </div>
+          <span className={styles.metaSummary}>{REPORTS.length} available exports</span>
         </div>
-      )}
 
-      {error && (
-        <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '12px 16px', borderRadius: '12px', marginBottom: '20px', color: '#b91c1c', fontSize: '13.5px', fontWeight: 600 }}>
-          {error}
-        </div>
-      )}
+        <div className={styles.grid}>
+          {REPORTS.map((r) => {
+            const Icon = r.Icon;
+            const busy = generating === r.id;
+            return (
+              <div key={r.id} className={styles.card}>
+                <div className={styles.cardTop}>
+                  <div className={styles.iconBox}>
+                    <Icon size={18} />
+                  </div>
+                  <div className={styles.cardText}>
+                    <h2 className={styles.cardTitle}>{r.title}</h2>
+                    <p className={styles.cardDesc}>{r.desc}</p>
+                  </div>
+                </div>
 
-      {/* ── Report Cards ──────────────────────────────────────────────── */}
-      <div className={styles.reportGrid}>
-        {REPORT_TYPES.map((r) => {
-          const busy = generating === r.id;
-          return (
-            <div key={r.id} className={styles.reportCard}>
-              <div className={styles.reportHeader}>
-                <div className={styles.reportIcon} style={{ background: r.bg }}>
-                  <r.Icon size={20} strokeWidth={1.9} color="#fff" />
-                </div>
-                <div>
-                  <p className={styles.reportTitle}>{r.title}</p>
-                  <p className={styles.reportDesc}>{r.desc}</p>
-                </div>
-              </div>
-              <div className={styles.reportMeta}>
-                <span className={styles.lastGen}>
-                  <Clock size={12} strokeWidth={2} /> Live data · CSV format
-                </span>
-                <div className={styles.formatBtns}>
-                  <span className={styles.formatBtn} style={{ cursor: 'default' }}>
-                    <Download size={11} strokeWidth={2} /> CSV
+                <div className={styles.cardFooter}>
+                  <span className={styles.metaTag}>
+                    <Clock size={12} /> {r.mode === 'blob' ? 'Server export' : 'Live snapshot'} · {r.format}
                   </span>
+                  <button
+                    type="button"
+                    disabled={busy || generating !== null}
+                    onClick={() => void handleGenerate(r.id)}
+                    className={styles.downloadBtn}
+                  >
+                    {busy ? <Loader2 size={13} className="spin" /> : <Download size={13} />}
+                    {busy ? 'Exporting…' : `Download ${r.format}`}
+                  </button>
                 </div>
               </div>
-              <button
-                className={`${styles.generateBtn} ${busy ? styles.generating : ''}`}
-                onClick={() => handleGenerate(r.id)}
-                disabled={busy || generating !== null}
-              >
-                {busy ? (
-                  <><Loader2 size={14} strokeWidth={2} className="spin" /> Generating…</>
-                ) : (
-                  <><FileText size={14} strokeWidth={2} /> Generate CSV</>
-                )}
-              </button>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
     </AdminShell>
   );
