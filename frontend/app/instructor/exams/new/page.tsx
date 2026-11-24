@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Save, Loader2, HelpCircle, Code2, Layers } from 'lucide-react';
 import InstructorShell from '@/components/layout/InstructorShell';
@@ -25,6 +25,7 @@ export default function NewExamPage() {
   const router = useRouter();
   const [subjects, setSubjects] = useState<SubjectOption[]>([]);
   const [loadingSubjects, setLoadingSubjects] = useState(true);
+  const [showArchivedSubjects, setShowArchivedSubjects] = useState(false);
 
   const [title, setTitle] = useState('');
   const [subjectId, setSubjectId] = useState('');
@@ -35,26 +36,41 @@ export default function NewExamPage() {
   const [duration, setDuration] = useState(30);
   const [maxAttempts, setMaxAttempts] = useState(1);
   const [passThreshold, setPassThreshold] = useState(40);
+  const [gradeWeightPct, setGradeWeightPct] = useState(0);
   const [shuffle, setShuffle] = useState(true);
+  const [proctorFocus, setProctorFocus] = useState(false);
+  const [proctorLockdown, setProctorLockdown] = useState(false);
+  const [maxViolations, setMaxViolations] = useState(0);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     examService.listSubjectOptions()
-      .then(res => { setSubjects(res); if (res.length && !subjectId) setSubjectId(res[0].subject_id); })
+      .then(res => {
+        setSubjects(res);
+        const firstActive = res.find(s => !s.is_archived) || res[0];
+        if (firstActive && !subjectId) setSubjectId(firstActive.subject_id);
+      })
       .catch(() => setError('Could not load your subjects.'))
       .finally(() => setLoadingSubjects(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const hasArchivedSubjects = useMemo(() => subjects.some(s => s.is_archived), [subjects]);
+  const visibleSubjects = useMemo(() => {
+    const active = subjects.filter(s => !s.is_archived);
+    if (showArchivedSubjects || active.length === 0) return subjects;
+    return active;
+  }, [subjects, showArchivedSubjects]);
+
   const submit = async () => {
     setError(null);
-    if (!title.trim()) { setError('Please enter an exam title.'); return; }
-    if (!subjectId) { setError('Please choose a subject.'); return; }
+    if (!title.trim()) { setError('Please enter an exam title.'); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    if (!subjectId) { setError('Please choose a subject.'); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
     const from = toIso(availableFrom);
     const due = toIso(dueAt);
-    if (from && due && due <= from) { setError('The due date must be after the availability start.'); return; }
+    if (from && due && due <= from) { setError('The due date must be after the availability start.'); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
 
     setSaving(true);
     try {
@@ -68,7 +84,11 @@ export default function NewExamPage() {
         duration_minutes: duration,
         max_attempts: maxAttempts,
         pass_threshold: passThreshold,
+        grade_weight: Math.max(0, Math.min(100, gradeWeightPct)) / 100,
         shuffle_questions: shuffle,
+        proctor_focus_enabled: proctorFocus,
+        proctor_lockdown_enabled: proctorLockdown,
+        max_violations: proctorFocus || proctorLockdown ? maxViolations : 0,
       });
       router.push(`/instructor/exams/${exam.id}/edit`);
     } catch (e) {
@@ -92,7 +112,7 @@ export default function NewExamPage() {
       </div>
 
       {error && (
-        <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '12px 16px', borderRadius: 12, marginBottom: 18, color: '#b91c1c', fontSize: 13.5, fontWeight: 600 }}>
+        <div role="alert" aria-live="assertive" style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '12px 16px', borderRadius: 12, marginBottom: 18, color: '#b91c1c', fontSize: 13.5, fontWeight: 600 }}>
           {error}
         </div>
       )}
@@ -101,26 +121,38 @@ export default function NewExamPage() {
         <div className={styles.sectionHeader}>
           <div>
             <h2 className={styles.sectionTitle}>Exam Details</h2>
-            <p className={styles.sectionSub}>All fields except the window are required</p>
+            <p className={styles.sectionSub}>Title, subject, and exam type are required; availability window and description are optional.</p>
           </div>
         </div>
 
         <div className={styles.formGroup}>
-          <label className={styles.formLabel}>Title *</label>
-          <input className={styles.input} value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Data Structures Mid-Term Exam" />
+          <label htmlFor="exam-title" className={styles.formLabel}>Title *</label>
+          <input id="exam-title" className={styles.input} value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Data Structures Mid-Term Exam" />
         </div>
 
         <div className={styles.formGroup}>
-          <label className={styles.formLabel}>Subject *</label>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <label htmlFor="exam-subject" className={styles.formLabel} style={{ margin: 0 }}>Subject *</label>
+            {hasArchivedSubjects && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#6b7280', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={showArchivedSubjects}
+                  onChange={e => setShowArchivedSubjects(e.target.checked)}
+                />
+                Show archived subjects
+              </label>
+            )}
+          </div>
           {loadingSubjects ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#6b7280', fontSize: 13 }}><Loader2 size={15} className="spin" /> Loading subjects…</div>
-          ) : subjects.length === 0 ? (
-            <p style={{ color: '#b45309', fontSize: 13, margin: 0 }}>No subjects assigned to you yet. Ask your institution admin to assign a section-subject.</p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#6b7280', fontSize: 13, marginTop: 6 }}><Loader2 size={15} className="spin" /> Loading subjects…</div>
+          ) : visibleSubjects.length === 0 ? (
+            <p style={{ color: '#b45309', fontSize: 13, margin: '6px 0 0' }}>No subjects assigned to you yet. Ask your institution admin to assign a section-subject.</p>
           ) : (
-            <select className={styles.select} value={subjectId} onChange={e => setSubjectId(e.target.value)}>
-              {subjects.map(s => (
+            <select id="exam-subject" className={styles.select} value={subjectId} onChange={e => setSubjectId(e.target.value)} style={{ marginTop: 6 }}>
+              {visibleSubjects.map(s => (
                 <option key={s.subject_id} value={s.subject_id}>
-                  {s.subject_name}{s.subject_code ? ` (${s.subject_code})` : ''}
+                  {s.subject_name}{s.subject_code ? ` (${s.subject_code})` : ''}{s.is_archived ? ' [Archived]' : ''}
                 </option>
               ))}
             </select>
@@ -129,7 +161,7 @@ export default function NewExamPage() {
 
         <div className={styles.formGroup}>
           <label className={styles.formLabel}>Exam Type *</label>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
             {TYPE_CHOICES.map(tc => {
               const Icon = tc.Icon;
               const active = examType === tc.value;
@@ -183,10 +215,52 @@ export default function NewExamPage() {
           </div>
         </div>
 
-        <div className={styles.formGroup}>
-          <label className={styles.formLabel}>Pass Threshold (%): {passThreshold}</label>
-          <input type="range" min={0} max={100} step={5} value={passThreshold}
-            onChange={e => setPassThreshold(Number(e.target.value))} style={{ width: '100%' }} />
+        <div className={styles.gridTwo}>
+          <div className={styles.formGroup}>
+            <label className={styles.formLabel}>Pass Threshold (%): {passThreshold}%</label>
+            <input type="range" min={0} max={100} step={5} value={passThreshold}
+              onChange={e => setPassThreshold(Number(e.target.value))} style={{ width: '100%' }} />
+          </div>
+          <div className={styles.formGroup}>
+            <label className={styles.formLabel}>Gradebook Weight (%)</label>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              step={5}
+              className={styles.input}
+              value={gradeWeightPct}
+              onChange={e => setGradeWeightPct(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+            />
+            <span style={{ fontSize: 11.5, color: '#9ca3af' }}>0% = ungraded / practice weight.</span>
+          </div>
+        </div>
+
+        <div style={{ border: '1px solid #e5e7eb', borderRadius: 12, padding: 16, marginBottom: 16 }}>
+          <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 700, color: '#111827' }}>Proctoring</h3>
+          <p style={{ margin: '0 0 12px', fontSize: 12.5, color: '#6b7280' }}>
+            Violations are recorded per attempt and shown on the Results tab.
+          </p>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, fontSize: 13.5, cursor: 'pointer' }}>
+            <input type="checkbox" checked={proctorFocus} onChange={e => setProctorFocus(e.target.checked)} style={{ width: 17, height: 17, accentColor: '#7c3aed' }} />
+            <span><strong>Focus tracking</strong> <span style={{ color: '#6b7280' }}>— record tab switches and focus loss</span></span>
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, fontSize: 13.5, cursor: 'pointer' }}>
+            <input type="checkbox" checked={proctorLockdown} onChange={e => setProctorLockdown(e.target.checked)} style={{ width: 17, height: 17, accentColor: '#7c3aed' }} />
+            <span><strong>Lockdown</strong> <span style={{ color: '#6b7280' }}>— block copy, paste, and right-click</span></span>
+          </label>
+          {(proctorFocus || proctorLockdown) && (
+            <div className={styles.formGroup} style={{ marginTop: 8, marginBottom: 0 }}>
+              <label className={styles.formLabel}>Auto-submit after violations (0 = never)</label>
+              <input
+                type="number"
+                min={0}
+                className={styles.input}
+                value={maxViolations}
+                onChange={e => setMaxViolations(Math.max(0, Number(e.target.value) || 0))}
+              />
+            </div>
+          )}
         </div>
 
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, color: '#374151', fontWeight: 600, marginBottom: 20, cursor: 'pointer' }}>
@@ -194,7 +268,7 @@ export default function NewExamPage() {
           Shuffle question order per attempt
         </label>
 
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button type="button" className={styles.primaryBtn} onClick={submit} disabled={saving || loadingSubjects}>
             {saving ? <Loader2 size={16} className="spin" /> : <Save size={16} />}
             {saving ? 'Creating…' : 'Create Exam & Add Questions'}
