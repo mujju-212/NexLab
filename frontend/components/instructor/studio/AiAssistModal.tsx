@@ -420,13 +420,13 @@ export default function AiAssistModal({ experimentId, onClose, onBlocksAdded, on
 
   return (
     <div className={s.aiOverlay} onClick={onClose}>
-      <div className={s.aiPanel} onClick={e => e.stopPropagation()}>
+      <div className={s.aiPanel} role="dialog" aria-modal="true" aria-label="AI Assist — Generate Content" onClick={e => e.stopPropagation()}>
 
         {/* ── Header ── */}
         <div className={s.aiHeader}>
           <span className={s.aiHeaderIcon}><Sparkles size={16} /></span>
           <h3 className={s.aiHeaderTitle}>AI Assist — Generate Content</h3>
-          <button className={s.iconBtn} onClick={onClose} title="Close"><X size={16} /></button>
+          <button className={s.iconBtn} onClick={onClose} title="Close" aria-label="Close AI Assist modal"><X size={16} /></button>
         </div>
 
         <div className={s.aiBody}>
