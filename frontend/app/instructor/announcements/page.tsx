@@ -1,73 +1,333 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { AlertCircle, Bell, Check, Loader2, Megaphone, MessageSquareText, RefreshCw, Send, ThumbsUp, Users } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle, Bell, Check, Clock, FileText, Loader2, Megaphone,
+  MessageSquareText, Paperclip, Pencil, Pin, RefreshCw, Search,
+  Send, ThumbsUp, Trash2, Users, X
+} from 'lucide-react';
 import InstructorShell from '@/components/layout/InstructorShell';
+import AttachmentPreview, {
+  ACCEPTED_ANNOUNCEMENT_FILES,
+  MAX_ANNOUNCEMENT_FILE_MB,
+} from '@/components/announcements/AttachmentPreview';
+import { confirmDialog } from '@/components/ui/confirm';
+import { getGlobalSocket } from '@/lib/socket';
 import { experienceService } from '@/services/experience.service';
 import styles from './announcements.module.css';
 
-type Recipient = { section_subject_id: string; subject_name: string; section_name: string; student_count: number };
-type Notice = {
-  id: string; title: string; message: string; author_name?: string; author_role?: string;
-  priority?: 'normal' | 'important' | 'urgent'; category?: string; sent_at?: string | null; created_at?: string | null;
-  reach_count?: number; views_count?: number; likes_count?: number; is_read?: boolean; is_liked?: boolean;
+type Recipient = {
+  section_subject_id: string;
+  subject_name: string;
+  section_name: string;
+  student_count: number;
 };
 
-const card: React.CSSProperties = { background: '#fff', border: '1px solid #e9e4f2', borderRadius: 18, padding: 20, boxShadow: '0 8px 24px rgba(37,22,62,.045)' };
-const field: React.CSSProperties = { width: '100%', boxSizing: 'border-box', border: '1px solid #ddd6e8', borderRadius: 10, padding: '11px 12px', font: 'inherit', fontSize: 13, color: '#211a2c', outlineColor: '#8b5cf6', background: '#fff' };
-const label: React.CSSProperties = { display: 'block', marginBottom: 6, color: '#423b50', fontSize: 12.5, fontWeight: 700 };
+type Notice = {
+  id: string;
+  title: string;
+  message: string;
+  author_name?: string;
+  author_role?: string;
+  priority?: 'normal' | 'important' | 'urgent';
+  category?: 'general' | 'cancellation' | 'schedule' | 'exam' | 'event';
+  status?: 'sent' | 'scheduled' | 'draft';
+  is_pinned?: boolean;
+  is_mine?: boolean;
+  audience_label?: string;
+  section_id?: string | null;
+  section_subject_id?: string | null;
+  attachment_name?: string | null;
+  attachment_url?: string | null;
+  attachment_size?: string | null;
+  send_at?: string | null;
+  sent_at?: string | null;
+  created_at?: string | null;
+  reach_count?: number;
+  views_count?: number;
+  likes_count?: number;
+  is_read?: boolean;
+  is_liked?: boolean;
+};
+
+function toDatetimeLocalValue(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 export default function InstructorAnnouncementsPage() {
   const [recipients, setRecipients] = useState<Recipient[]>([]);
   const [notices, setNotices] = useState<Notice[]>([]);
+
+  // Composer state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingStatus, setEditingStatus] = useState<'sent' | 'scheduled' | 'draft' | null>(null);
   const [target, setTarget] = useState('');
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
+  const [priority, setPriority] = useState<'normal' | 'important' | 'urgent'>('normal');
+  const [category, setCategory] = useState<'general' | 'cancellation' | 'schedule' | 'exam' | 'event'>('general');
+  const [isPinned, setIsPinned] = useState(false);
+  const [isScheduled, setIsScheduled] = useState(false);
+  const [sendAtLocal, setSendAtLocal] = useState('');
+  const [attachment, setAttachment] = useState<{ name: string; url: string; size: string } | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Feed filter state
+  const [feedTab, setFeedTab] = useState<'all' | 'institution' | 'mine' | 'drafts'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Status state (separate feed error from composer error)
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [feedError, setFeedError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [formSuccess, setFormSuccess] = useState<string | null>(null);
 
   const load = useCallback(async (showRefresh = false) => {
-    if (showRefresh) setRefreshing(true); else setLoading(true);
-    setError(null);
+    if (showRefresh) setRefreshing(true);
+    else setLoading(true);
+    setFeedError(null);
     try {
       const [recipientResult, noticeResult] = await Promise.all([
         experienceService.announcementRecipients(),
         experienceService.listInstructorAnnouncements(),
       ]);
-      setRecipients(recipientResult.recipients || []);
+      const recs = recipientResult.recipients || [];
+      setRecipients(recs);
       setNotices(noticeResult.announcements || []);
-      setTarget(current => current || recipientResult.recipients?.[0]?.section_subject_id || '');
+      setTarget(current => current || recs[0]?.section_subject_id || '');
     } catch (e) {
       const err = e as { response?: { data?: { error?: string } }; message?: string };
-      setError(err.response?.data?.error || err.message || 'Could not load announcements.');
+      setFeedError(err.response?.data?.error || err.message || 'Could not load announcements.');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+  }, [load]);
 
-  const send = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setError(null); setSuccess(null);
-    if (!target || !title.trim() || !message.trim()) {
-      setError('Choose an assigned class and enter both a title and message.');
+  // Real-time Socket.IO listener for new institution announcements
+  useEffect(() => {
+    const socket = getGlobalSocket();
+    if (!socket) return;
+    const handleNew = () => {
+      void load(true);
+    };
+    socket.on('new_announcement', handleNew);
+    return () => {
+      socket.off('new_announcement', handleNew);
+    };
+  }, [load]);
+
+  const resetComposer = () => {
+    setEditingId(null);
+    setEditingStatus(null);
+    setTitle('');
+    setMessage('');
+    setPriority('normal');
+    setCategory('general');
+    setIsPinned(false);
+    setIsScheduled(false);
+    setSendAtLocal('');
+    setAttachment(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFormError(null);
+    if (file.size > MAX_ANNOUNCEMENT_FILE_MB * 1024 * 1024) {
+      setFormError(`File exceeds the ${MAX_ANNOUNCEMENT_FILE_MB} MB limit.`);
+      if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
+    setUploading(true);
+    try {
+      const res = await experienceService.uploadAnnouncementFile(file);
+      setAttachment({ name: res.filename, url: res.url, size: res.size });
+    } catch (err) {
+      const ex = err as { response?: { data?: { error?: string } }; message?: string };
+      setFormError(ex.response?.data?.error || ex.message || 'File upload failed.');
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const submitAnnouncement = async (saveAsDraft = false) => {
+    setFormError(null);
+    setFormSuccess(null);
+
+    if (!editingId && !target) {
+      setFormError('Choose an assigned class first.');
+      return;
+    }
+    if (!title.trim()) {
+      setFormError('Enter an announcement title.');
+      return;
+    }
+    if (!saveAsDraft && !message.trim()) {
+      setFormError('Enter the announcement message.');
+      return;
+    }
+
+    const statusValue: 'sent' | 'scheduled' | 'draft' =
+      editingId && editingStatus === 'sent'
+        ? 'sent'
+        : saveAsDraft
+          ? 'draft'
+          : isScheduled
+            ? 'scheduled'
+            : 'sent';
+
+    let sendAtIso: string | undefined;
+    if (statusValue === 'scheduled') {
+      if (!sendAtLocal) {
+        setFormError('Choose a future date and time for scheduled delivery.');
+        return;
+      }
+      const when = new Date(sendAtLocal);
+      if (Number.isNaN(when.getTime()) || when.getTime() <= Date.now()) {
+        setFormError('Scheduled delivery must be in the future.');
+        return;
+      }
+      sendAtIso = when.toISOString();
+    }
+
     setSending(true);
     try {
-      const result = await experienceService.instructorAnnounce({ section_subject_id: target, title: title.trim(), message: message.trim() });
-      setSuccess(`Announcement sent to ${result.sent_to} enrolled student${result.sent_to === 1 ? '' : 's'}.`);
-      setTitle(''); setMessage('');
+      if (editingId) {
+        await experienceService.updateInstructorAnnouncement(editingId, {
+          title: title.trim(),
+          message: message.trim(),
+          priority,
+          category,
+          is_pinned: isPinned,
+          status: statusValue,
+          send_at: sendAtIso,
+          attachment_name: attachment?.name ?? null,
+          attachment_url: attachment?.url ?? null,
+          attachment_size: attachment?.size ?? null,
+        });
+        setFormSuccess(
+          statusValue === 'sent' && editingStatus !== 'sent'
+            ? 'Announcement published to class.'
+            : 'Announcement updated.'
+        );
+      } else {
+        const result = await experienceService.instructorAnnounce({
+          section_subject_id: target,
+          title: title.trim(),
+          message: message.trim(),
+          priority,
+          category,
+          is_pinned: isPinned,
+          status: statusValue,
+          send_at: sendAtIso,
+          attachment_name: attachment?.name,
+          attachment_url: attachment?.url,
+          attachment_size: attachment?.size,
+        });
+        if (statusValue === 'draft') {
+          setFormSuccess('Saved announcement to Drafts.');
+        } else if (statusValue === 'scheduled') {
+          setFormSuccess('Scheduled class announcement.');
+        } else {
+          setFormSuccess(`Announcement sent to ${result.sent_to} enrolled student${result.sent_to === 1 ? '' : 's'}.`);
+        }
+      }
+      resetComposer();
       await load(true);
     } catch (e) {
       const err = e as { response?: { data?: { error?: string } }; message?: string };
-      setError(err.response?.data?.error || err.message || 'Announcement could not be sent.');
-    } finally { setSending(false); }
+      setFormError(err.response?.data?.error || err.message || 'Could not save announcement.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const startEdit = (notice: Notice) => {
+    setFormError(null);
+    setFormSuccess(null);
+    setEditingId(notice.id);
+    setEditingStatus((notice.status as 'sent' | 'scheduled' | 'draft') || 'sent');
+    setTitle(notice.title);
+    setMessage(notice.message || '');
+    setPriority(notice.priority || 'normal');
+    setCategory(notice.category || 'general');
+    setIsPinned(Boolean(notice.is_pinned));
+    if (notice.status === 'scheduled' && notice.send_at) {
+      setIsScheduled(true);
+      setSendAtLocal(toDatetimeLocalValue(notice.send_at));
+    } else {
+      setIsScheduled(false);
+      setSendAtLocal('');
+    }
+    if (notice.attachment_name && notice.attachment_url) {
+      setAttachment({
+        name: notice.attachment_name,
+        url: notice.attachment_url,
+        size: notice.attachment_size || 'File',
+      });
+    } else {
+      setAttachment(null);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handlePublishDraft = async (notice: Notice) => {
+    setBusyId(notice.id);
+    try {
+      await experienceService.updateInstructorAnnouncement(notice.id, { status: 'sent' });
+      setFormSuccess(`Published "${notice.title}".`);
+      await load(true);
+    } catch {
+      setFeedError('Could not publish draft.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleTogglePin = async (notice: Notice) => {
+    setBusyId(notice.id);
+    try {
+      await experienceService.updateInstructorAnnouncement(notice.id, { is_pinned: !notice.is_pinned });
+      await load(true);
+    } catch {
+      setFeedError('Could not update pin status.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (notice: Notice) => {
+    if (!(await confirmDialog({
+      title: 'Delete class announcement?',
+      message: `"${notice.title}" will be permanently removed.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    }))) return;
+    setBusyId(notice.id);
+    try {
+      await experienceService.deleteInstructorAnnouncement(notice.id);
+      if (editingId === notice.id) resetComposer();
+      await load(true);
+    } catch {
+      setFeedError('Could not delete announcement.');
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const markRead = async (notice: Notice) => {
@@ -75,79 +335,490 @@ export default function InstructorAnnouncementsPage() {
     try {
       await experienceService.markInstructorAnnouncementRead(notice.id);
       setNotices(items => items.map(item => item.id === notice.id ? { ...item, is_read: true } : item));
-    } catch { setError('Could not update the read status.'); }
+    } catch {
+      setFeedError('Could not update read status.');
+    }
   };
 
   const toggleLike = async (notice: Notice) => {
     try {
       const result = await experienceService.toggleInstructorAnnouncementLike(notice.id);
       setNotices(items => items.map(item => item.id === notice.id ? { ...item, is_liked: result.liked, likes_count: result.likes_count } : item));
-    } catch { setError('Could not update the like.'); }
+    } catch {
+      setFeedError('Could not update like.');
+    }
   };
 
   const selected = recipients.find(item => item.section_subject_id === target);
-  const unread = notices.filter(item => !item.is_read).length;
+  const unread = notices.filter(item => !item.is_read && item.status === 'sent').length;
+  const draftsCount = notices.filter(item => item.is_mine && (item.status === 'draft' || item.status === 'scheduled')).length;
+
+  const filteredNotices = useMemo(() => {
+    return notices.filter(n => {
+      if (feedTab === 'institution' && n.is_mine) return false;
+      if (feedTab === 'mine' && !n.is_mine) return false;
+      if (feedTab === 'drafts' && !(n.is_mine && (n.status === 'draft' || n.status === 'scheduled'))) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const hit =
+          (n.title || '').toLowerCase().includes(q) ||
+          (n.message || '').toLowerCase().includes(q) ||
+          (n.audience_label || '').toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [notices, feedTab, searchQuery]);
 
   return (
-    <InstructorShell activePage="Announcements" title="Class Announcements" subtitle="Send a clear update to one of your assigned classes and follow institutional notices in one place.">
+    <InstructorShell
+      activePage="Announcements"
+      title="Class & Institutional Announcements"
+      subtitle="Communicate with your assigned classes, attach files or media, draft or schedule updates, and follow institution-wide notices."
+    >
       <div className={styles.layout}>
-        <section style={card} aria-labelledby="compose-announcement-title">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-            <span style={{ width: 42, height: 42, borderRadius: 13, background: '#f3e8ff', color: '#7c3aed', display: 'grid', placeItems: 'center' }}><Megaphone size={20} /></span>
-            <div><h2 id="compose-announcement-title" style={{ margin: 0, fontSize: 17, color: '#201b2e' }}>Compose</h2><p style={{ margin: '3px 0 0', fontSize: 12, color: '#787187' }}>Only students enrolled in the selected class receive it.</p></div>
+        {/* Left: Composer Card */}
+        <section className={styles.card} aria-labelledby="compose-announcement-title">
+          <div className={styles.cardHeader}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span className={styles.iconBadge}><Megaphone size={20} /></span>
+              <div>
+                <h2 id="compose-announcement-title" className={styles.cardTitle}>
+                  {editingId ? 'Edit Announcement' : 'Compose Class Notice'}
+                </h2>
+                <p className={styles.cardSub}>
+                  {editingId
+                    ? `Updating your ${editingStatus || 'class'} announcement.`
+                    : 'Only students enrolled in the selected class receive it.'}
+                </p>
+              </div>
+            </div>
+            {editingId && (
+              <button type="button" className={styles.secondaryBtn} onClick={resetComposer}>
+                Cancel
+              </button>
+            )}
           </div>
-          <form onSubmit={send}>
-            <div style={{ marginBottom: 14 }}>
-              <label style={label} htmlFor="announcement-target">Assigned class</label>
-              <select id="announcement-target" style={field} value={target} onChange={e => setTarget(e.target.value)} required>
-                <option value="">Select a class</option>
-                {recipients.map(item => <option key={item.section_subject_id} value={item.section_subject_id}>{item.subject_name} · {item.section_name?.startsWith('Section') ? item.section_name : `Section ${item.section_name}`} · {item.student_count} students</option>)}
-              </select>
-              {selected && <p style={{ margin: '6px 0 0', fontSize: 11.5, color: '#746d82', display: 'flex', alignItems: 'center', gap: 5 }}><Users size={12} /> {selected.student_count} enrolled recipients</p>}
+
+          <form onSubmit={e => { e.preventDefault(); void submitAnnouncement(false); }}>
+            {!editingId && (
+              <div className={styles.fieldGroup}>
+                <label className={styles.label} htmlFor="announcement-target">Assigned class</label>
+                <select
+                  id="announcement-target"
+                  className={styles.input}
+                  value={target}
+                  onChange={e => setTarget(e.target.value)}
+                  required
+                >
+                  <option value="">Select a class</option>
+                  {recipients.map(item => (
+                    <option key={item.section_subject_id} value={item.section_subject_id}>
+                      {item.subject_name} · {item.section_name?.startsWith('Section') ? item.section_name : `Section ${item.section_name}`} · {item.student_count} students
+                    </option>
+                  ))}
+                </select>
+                {selected && (
+                  <p className={styles.hint}>
+                    <Users size={12} /> {selected.student_count} enrolled recipient{selected.student_count === 1 ? '' : 's'}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className={styles.fieldGroup}>
+              <span className={styles.label}>Priority</span>
+              <div className={styles.chipRow}>
+                {(['normal', 'important', 'urgent'] as const).map(p => (
+                  <button
+                    key={p}
+                    type="button"
+                    className={`${styles.chip} ${priority === p ? (p === 'urgent' ? styles.chipUrgent : p === 'important' ? styles.chipImportant : styles.chipActive) : ''}`}
+                    onClick={() => setPriority(p)}
+                  >
+                    {p === 'urgent' ? '🔥 Urgent' : p === 'important' ? '! Important' : 'Normal'}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div style={{ marginBottom: 14 }}>
-              <label style={label} htmlFor="announcement-title">Title</label>
-              <input id="announcement-title" style={field} value={title} maxLength={255} onChange={e => setTitle(e.target.value)} placeholder="e.g. Lab preparation reminder" required />
+
+            <div className={styles.fieldGroup}>
+              <span className={styles.label}>Category</span>
+              <div className={styles.chipRow}>
+                {(['general', 'cancellation', 'schedule', 'exam', 'event'] as const).map(c => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`${styles.chip} ${category === c ? styles.chipActive : ''}`}
+                    onClick={() => setCategory(c)}
+                  >
+                    {c.charAt(0).toUpperCase() + c.slice(1)}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div style={{ marginBottom: 14 }}>
-              <label style={label} htmlFor="announcement-message">Message</label>
-              <textarea id="announcement-message" style={{ ...field, minHeight: 150, resize: 'vertical', lineHeight: 1.55 }} value={message} maxLength={20000} onChange={e => setMessage(e.target.value)} placeholder="Write the update, include a date or next step if students need to act…" required />
-              <div style={{ textAlign: 'right', marginTop: 4, color: '#9a93a7', fontSize: 10.5 }}>{message.length.toLocaleString()} / 20,000</div>
+
+            <div className={styles.fieldGroup}>
+              <label className={styles.label} htmlFor="announcement-title">Title</label>
+              <input
+                id="announcement-title"
+                className={styles.input}
+                value={title}
+                maxLength={255}
+                onChange={e => setTitle(e.target.value)}
+                placeholder="e.g. Lab preparation reminder"
+                required
+              />
             </div>
-            {error && <p role="alert" style={{ display: 'flex', gap: 7, alignItems: 'center', color: '#b91c1c', fontSize: 12.5, margin: '0 0 12px' }}><AlertCircle size={15} />{error}</p>}
-            {success && <p role="status" style={{ display: 'flex', gap: 7, alignItems: 'center', color: '#15803d', fontSize: 12.5, margin: '0 0 12px' }}><Check size={15} />{success}</p>}
-            <button type="submit" disabled={sending || !recipients.length} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: '#6d28d9', border: 0, borderRadius: 10, padding: '11px 15px', color: '#fff', fontSize: 13, fontWeight: 700, cursor: sending || !recipients.length ? 'not-allowed' : 'pointer', opacity: sending || !recipients.length ? .55 : 1 }}>
-              {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}{sending ? 'Sending…' : 'Send to class'}
-            </button>
-            {!loading && !recipients.length && <p style={{ margin: '10px 0 0', color: '#9a6b16', fontSize: 12 }}>No assigned classes are available for announcements.</p>}
+
+            <div className={styles.fieldGroup}>
+              <label className={styles.label} htmlFor="announcement-message">Message</label>
+              <textarea
+                id="announcement-message"
+                className={`${styles.input} ${styles.textarea}`}
+                value={message}
+                maxLength={20000}
+                onChange={e => setMessage(e.target.value)}
+                placeholder="Write the update, include a date or next step if students need to act…"
+                required
+              />
+              <div className={styles.charCount}>{message.length.toLocaleString()} / 20,000</div>
+            </div>
+
+            {/* File & Media Attachment */}
+            <div className={styles.fieldGroup}>
+              <span className={styles.label}>Attachment (optional, max {MAX_ANNOUNCEMENT_FILE_MB} MB)</span>
+              <input
+                type="file"
+                ref={fileInputRef}
+                style={{ display: 'none' }}
+                accept={ACCEPTED_ANNOUNCEMENT_FILES}
+                onChange={e => void handleFileUpload(e)}
+              />
+              {attachment ? (
+                <div className={styles.attachPreviewWrap}>
+                  <AttachmentPreview name={attachment.name} url={attachment.url} size={attachment.size} compact />
+                  <button
+                    type="button"
+                    className={styles.removeAttachBtn}
+                    onClick={() => {
+                      setAttachment(null);
+                      if (fileInputRef.current) fileInputRef.current.value = '';
+                    }}
+                  >
+                    <X size={13} /> Remove attachment
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.uploadBtn}
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  {uploading ? <Loader2 size={14} className="animate-spin" /> : <Paperclip size={14} />}
+                  {uploading ? 'Uploading…' : 'Attach PDF, Image, Video, Audio, or Doc'}
+                </button>
+              )}
+            </div>
+
+            {/* Pin & Schedule Options */}
+            <div className={styles.toggleRow}>
+              <label className={styles.checkLabel}>
+                <input type="checkbox" checked={isPinned} onChange={e => setIsPinned(e.target.checked)} />
+                <span>Pin to top of class feed</span>
+              </label>
+            </div>
+
+            {(!editingId || editingStatus !== 'sent') && (
+              <div className={styles.toggleRow}>
+                <label className={styles.checkLabel}>
+                  <input type="checkbox" checked={isScheduled} onChange={e => setIsScheduled(e.target.checked)} />
+                  <span>Schedule for later</span>
+                </label>
+                {isScheduled && (
+                  <input
+                    type="datetime-local"
+                    className={styles.input}
+                    style={{ marginTop: 8 }}
+                    value={sendAtLocal}
+                    onChange={e => setSendAtLocal(e.target.value)}
+                  />
+                )}
+              </div>
+            )}
+
+            {formError && (
+              <p role="alert" className={styles.alertError}>
+                <AlertCircle size={15} /> {formError}
+              </p>
+            )}
+            {formSuccess && (
+              <p role="status" className={styles.alertSuccess}>
+                <Check size={15} /> {formSuccess}
+              </p>
+            )}
+
+            <div className={styles.actionRow}>
+              {(!editingId || editingStatus !== 'sent') && (
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  disabled={sending || uploading || !title.trim() || (!editingId && !recipients.length)}
+                  onClick={() => void submitAnnouncement(true)}
+                >
+                  <FileText size={14} /> {editingId ? 'Save Draft' : 'Save Draft'}
+                </button>
+              )}
+              <button
+                type="submit"
+                className={styles.primaryBtn}
+                disabled={sending || uploading || (!editingId && !recipients.length)}
+              >
+                {sending ? (
+                  <><Loader2 size={15} className="animate-spin" /> Saving…</>
+                ) : editingId && editingStatus === 'sent' ? (
+                  <><Check size={15} /> Save Changes</>
+                ) : isScheduled ? (
+                  <><Clock size={15} /> {editingId ? 'Update Schedule' : 'Schedule Notice'}</>
+                ) : (
+                  <><Send size={15} /> {editingId ? 'Publish Now' : 'Send to Class'}</>
+                )}
+              </button>
+            </div>
+            {!loading && !recipients.length && (
+              <p style={{ margin: '10px 0 0', color: '#9a6b16', fontSize: 12 }}>
+                No assigned classes are available for announcements yet.
+              </p>
+            )}
           </form>
         </section>
 
-        <section style={card} aria-labelledby="announcement-history-title">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 14 }}>
-            <div><h2 id="announcement-history-title" style={{ margin: 0, fontSize: 17, color: '#201b2e' }}>Announcement feed</h2><p style={{ margin: '3px 0 0', fontSize: 12, color: '#787187' }}>{unread} unread · Your class notices and institution-wide updates.</p></div>
-            <button type="button" onClick={() => void load(true)} disabled={refreshing} aria-label="Refresh announcements" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid #e5dff0', borderRadius: 9, background: '#fff', padding: '8px 10px', color: '#574d68', cursor: 'pointer', fontSize: 11.5, fontWeight: 700 }}><RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} /> Refresh</button>
+        {/* Right: Announcement Feed */}
+        <section className={styles.card} aria-labelledby="announcement-history-title">
+          <div className={styles.feedHeader}>
+            <div>
+              <h2 id="announcement-history-title" className={styles.cardTitle}>Announcement Feed</h2>
+              <p className={styles.cardSub}>
+                {unread} unread · Institution notices, department updates, and your class posts.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void load(true)}
+              disabled={refreshing}
+              aria-label="Refresh announcements"
+              className={styles.secondaryBtn}
+            >
+              <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} /> Refresh
+            </button>
           </div>
-          {loading ? <div style={{ padding: 36, textAlign: 'center', color: '#8b8494' }}><Loader2 size={19} className="animate-spin" /><p style={{ fontSize: 12 }}>Loading feed…</p></div> : notices.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '42px 18px', borderRadius: 14, background: '#faf9fc', border: '1px dashed #ddd6e8' }}><MessageSquareText size={28} color="#a99fba" style={{ margin: '0 auto 10px' }} /><p style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 700, color: '#494156' }}>No announcements yet</p><p style={{ margin: 0, fontSize: 12, color: '#8b8494' }}>New class and institution announcements will appear here.</p></div>
+
+          <div className={styles.feedControls}>
+            <div className={styles.tabRow}>
+              <button
+                type="button"
+                className={`${styles.tabBtn} ${feedTab === 'all' ? styles.tabActive : ''}`}
+                onClick={() => setFeedTab('all')}
+              >
+                All ({notices.length})
+              </button>
+              <button
+                type="button"
+                className={`${styles.tabBtn} ${feedTab === 'institution' ? styles.tabActive : ''}`}
+                onClick={() => setFeedTab('institution')}
+              >
+                Institution Notices
+              </button>
+              <button
+                type="button"
+                className={`${styles.tabBtn} ${feedTab === 'mine' ? styles.tabActive : ''}`}
+                onClick={() => setFeedTab('mine')}
+              >
+                My Class Posts
+              </button>
+              <button
+                type="button"
+                className={`${styles.tabBtn} ${feedTab === 'drafts' ? styles.tabActive : ''}`}
+                onClick={() => setFeedTab('drafts')}
+              >
+                Drafts & Scheduled ({draftsCount})
+              </button>
+            </div>
+
+            <div className={styles.searchBox}>
+              <Search size={14} color="#8b8494" />
+              <input
+                type="text"
+                className={styles.searchInput}
+                placeholder="Search title, message, or audience..."
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {feedError && (
+            <div role="alert" className={styles.feedErrorBanner}>
+              <span><AlertCircle size={15} /> {feedError}</span>
+              <button type="button" className={styles.secondaryBtn} onClick={() => void load(true)}>Retry</button>
+            </div>
+          )}
+
+          {loading ? (
+            <div style={{ padding: 36, textAlign: 'center', color: '#8b8494' }}>
+              <Loader2 size={19} className="animate-spin" style={{ margin: '0 auto 8px' }} />
+              <p style={{ fontSize: 12, margin: 0 }}>Loading feed…</p>
+            </div>
+          ) : filteredNotices.length === 0 ? (
+            <div className={styles.emptyState}>
+              <MessageSquareText size={28} color="#a99fba" style={{ margin: '0 auto 10px' }} />
+              <p style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 700, color: '#494156' }}>No matching announcements</p>
+              <p style={{ margin: 0, fontSize: 12, color: '#8b8494' }}>
+                {searchQuery ? 'Try clearing your search or switching tabs.' : 'New class and institution announcements will appear here.'}
+              </p>
+            </div>
           ) : (
-            <div style={{ display: 'grid', gap: 10, maxHeight: 670, overflowY: 'auto', paddingRight: 2 }}>
-              {notices.map(notice => (
-                <article key={notice.id} style={{ padding: 14, borderRadius: 13, border: `1px solid ${notice.is_read ? '#eeeaf3' : '#ddd0fb'}`, background: notice.is_read ? '#fff' : '#fcfaff', borderLeft: `3px solid ${notice.priority === 'urgent' ? '#dc2626' : notice.priority === 'important' ? '#f59e0b' : '#8b5cf6'}` }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
-                    <div style={{ minWidth: 0 }}><h3 style={{ margin: 0, fontSize: 13.5, color: '#241d31', lineHeight: 1.35 }}>{notice.title}</h3><p style={{ margin: '4px 0 0', color: '#847d91', fontSize: 10.5 }}>{notice.author_name || 'NexLab'} · {new Date(notice.sent_at || notice.created_at || Date.now()).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</p></div>
-                    {!notice.is_read && <span style={{ flexShrink: 0, padding: '4px 7px', borderRadius: 999, color: '#6d28d9', background: '#f3e8ff', fontSize: 9.5, fontWeight: 800 }}>NEW</span>}
-                  </div>
-                  <p style={{ margin: '10px 0 12px', color: '#514a5e', fontSize: 12.5, lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>{notice.message}</p>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, color: '#91899d', fontSize: 10.5 }}>
-                    <span>{notice.reach_count != null ? `${notice.reach_count} recipients` : 'Institution notice'}</span>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <button type="button" onClick={() => void toggleLike(notice)} aria-label={notice.is_liked ? 'Unlike announcement' : 'Like announcement'} style={{ border: '1px solid #e6e0ed', borderRadius: 8, background: '#fff', color: notice.is_liked ? '#7c3aed' : '#70697d', padding: '6px 8px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11 }}><ThumbsUp size={12} />{notice.likes_count || 0}</button>
-                      <button type="button" onClick={() => void markRead(notice)} disabled={notice.is_read} style={{ border: '1px solid #e6e0ed', borderRadius: 8, background: '#fff', color: notice.is_read ? '#15803d' : '#70697d', padding: '6px 8px', cursor: notice.is_read ? 'default' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11 }}>{notice.is_read ? <Check size={12} /> : <Bell size={12} />}{notice.is_read ? 'Read' : 'Mark read'}</button>
+            <div className={styles.feedList}>
+              {filteredNotices.map(notice => {
+                const busy = busyId === notice.id;
+                const status = notice.status || 'sent';
+                const timestamp = status === 'scheduled' && notice.send_at
+                  ? `Scheduled: ${new Date(notice.send_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
+                  : new Date(notice.sent_at || notice.created_at || Date.now()).toLocaleString('en-IN', {
+                      day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+                    });
+
+                return (
+                  <article
+                    key={notice.id}
+                    className={styles.noticeCard}
+                    style={{
+                      borderColor: notice.is_read || notice.is_mine ? '#eeeaf3' : '#ddd0fb',
+                      background: notice.is_read || notice.is_mine ? '#fff' : '#fcfaff',
+                      borderLeftColor: notice.priority === 'urgent' ? '#dc2626' : notice.priority === 'important' ? '#f59e0b' : '#8b5cf6',
+                    }}
+                  >
+                    <div className={styles.noticeTop}>
+                      <div style={{ minWidth: 0 }}>
+                        <div className={styles.badgeLine}>
+                          {notice.is_pinned && (
+                            <span className={styles.pinBadge}><Pin size={10} /> Pinned</span>
+                          )}
+                          {status !== 'sent' && (
+                            <span className={status === 'scheduled' ? styles.statusScheduled : styles.statusDraft}>
+                              {status === 'scheduled' ? 'Scheduled' : 'Draft'}
+                            </span>
+                          )}
+                          {notice.priority && notice.priority !== 'normal' && (
+                            <span className={notice.priority === 'urgent' ? styles.badgeUrgent : styles.badgeImportant}>
+                              {notice.priority === 'urgent' ? '🔥 Urgent' : '! Important'}
+                            </span>
+                          )}
+                          {notice.audience_label && (
+                            <span className={styles.audiencePill}>{notice.audience_label}</span>
+                          )}
+                        </div>
+                        <h3 className={styles.noticeTitle}>{notice.title}</h3>
+                        <p className={styles.noticeMeta}>
+                          {notice.author_name || 'NexLab'} · {timestamp}
+                        </p>
+                      </div>
+                      {!notice.is_read && !notice.is_mine && status === 'sent' && (
+                        <span className={styles.newPill}>NEW</span>
+                      )}
                     </div>
-                  </div>
-                </article>
-              ))}
+
+                    <p className={styles.noticeBody}>{notice.message}</p>
+
+                    {notice.attachment_name && notice.attachment_url && (
+                      <div style={{ marginBottom: 10 }}>
+                        <AttachmentPreview
+                          name={notice.attachment_name}
+                          url={notice.attachment_url}
+                          size={notice.attachment_size}
+                          compact
+                        />
+                      </div>
+                    )}
+
+                    <div className={styles.noticeFooter}>
+                      <span>
+                        {status === 'sent'
+                          ? `${notice.reach_count ?? 0} recipients · ${notice.views_count ?? 0} views`
+                          : status === 'scheduled'
+                            ? 'Queued for automatic delivery'
+                            : 'Saved draft (not yet visible to students)'}
+                      </span>
+
+                      <div className={styles.noticeActions}>
+                        {notice.is_mine ? (
+                          <>
+                            {status === 'draft' && (
+                              <button
+                                type="button"
+                                className={styles.smallBtnPrimary}
+                                disabled={busy}
+                                onClick={() => void handlePublishDraft(notice)}
+                              >
+                                <Send size={11} /> Publish
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className={styles.smallBtn}
+                              disabled={busy}
+                              onClick={() => void handleTogglePin(notice)}
+                              title={notice.is_pinned ? 'Unpin' : 'Pin'}
+                            >
+                              <Pin size={12} color={notice.is_pinned ? '#7c3aed' : undefined} />
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.smallBtn}
+                              disabled={busy}
+                              onClick={() => startEdit(notice)}
+                              title="Edit"
+                            >
+                              <Pencil size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.smallBtn}
+                              disabled={busy}
+                              onClick={() => void handleDelete(notice)}
+                              title="Delete"
+                            >
+                              <Trash2 size={12} color="#dc2626" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className={styles.smallBtn}
+                              onClick={() => void toggleLike(notice)}
+                              style={{ color: notice.is_liked ? '#7c3aed' : '#70697d' }}
+                            >
+                              <ThumbsUp size={12} /> {notice.likes_count || 0}
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.smallBtn}
+                              onClick={() => void markRead(notice)}
+                              disabled={notice.is_read}
+                              style={{ color: notice.is_read ? '#15803d' : '#70697d' }}
+                            >
+                              {notice.is_read ? <Check size={12} /> : <Bell size={12} />}
+                              {notice.is_read ? 'Read' : 'Mark read'}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>

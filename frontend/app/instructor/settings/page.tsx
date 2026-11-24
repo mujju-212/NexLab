@@ -392,7 +392,7 @@ export default function InstructorSettingsPage() {
   const departmentName = user?.department_name || 'Computer Science & Engineering';
   const employeeId = user?.staff_id || 'Not assigned';
   const designation = user?.designation || 'Assistant Professor';
-  const joinedDate = '15 Aug 2023';
+  const joinedDate = (user?.created_at ? new Date(user.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 
   return (
     <InstructorShell activePage="Settings">

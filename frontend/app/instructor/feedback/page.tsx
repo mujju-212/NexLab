@@ -240,39 +240,33 @@ export default function StudentFeedbackHubPage() {
   };
 
   const kpis = overview?.kpis || {
-    overall_rating: 4.3,
-    overall_delta: '+6%',
-    experiment_clarity: 4.1,
-    clarity_delta: '+6%',
-    session_pacing: 3.9,
-    pacing_delta: '+5%',
-    ai_hint_helpfulness: 4.2,
-    ai_delta: '+10%',
-    total_ratings: overview?.total || 642,
+    overall_rating: 0,
+    overall_delta: '—',
+    experiment_clarity: 0,
+    clarity_delta: '—',
+    session_pacing: 0,
+    pacing_delta: '—',
+    ai_hint_helpfulness: 0,
+    ai_delta: '—',
+    total_ratings: overview?.total ?? 0,
   };
 
-  const trends = overview?.trends || [
-    { period: 'Jul', overall: 4.1, clarity: 4.0, pacing: 3.7, ai_help: 3.9 },
-    { period: 'Aug', overall: 4.2, clarity: 4.1, pacing: 3.8, ai_help: 4.0 },
-    { period: 'Sep', overall: 4.3, clarity: 4.2, pacing: 3.9, ai_help: 4.1 },
-    { period: 'Oct', overall: 4.4, clarity: 4.3, pacing: 4.0, ai_help: 4.2 },
-    { period: 'Nov', overall: 4.3, clarity: 4.1, pacing: 3.9, ai_help: 4.2 },
-  ];
+  const trends = overview?.trends ?? [];
 
   const ratingDist = overview?.rating_distribution || {
-    '1': { count: 32, pct: 5 },
-    '2': { count: 51, pct: 8 },
-    '3': { count: 103, pct: 16 },
-    '4': { count: 205, pct: 32 },
-    '5': { count: 244, pct: 38 },
+    '1': { count: 0, pct: 0 },
+    '2': { count: 0, pct: 0 },
+    '3': { count: 0, pct: 0 },
+    '4': { count: 0, pct: 0 },
+    '5': { count: 0, pct: 0 },
   };
 
   const coverage = overview?.coverage || {
-    completed_count: overview?.total || 642,
-    completed_pct: 87,
-    not_submitted_count: 95,
-    not_submitted_pct: 13,
-    total_enrolled: 737,
+    completed_count: overview?.total ?? 0,
+    completed_pct: 0,
+    not_submitted_count: 0,
+    not_submitted_pct: 0,
+    total_enrolled: 0,
   };
 
   const sessionsSummary = useMemo(() => {
@@ -400,7 +394,7 @@ export default function StudentFeedbackHubPage() {
           </div>
           <div className={styles.yearPill}>
             <Calendar size={15} color="#7c3aed" />
-            <span>2025 - 2026 (Even)</span>
+            <span>{overview?.sessions_summary?.[0]?.academic_year || `${new Date().getFullYear()} Academic Term`}</span>
           </div>
         </div>
 
@@ -598,7 +592,7 @@ export default function StudentFeedbackHubPage() {
               <div className={styles.kpiIconWrapper} style={{ background: '#f5f3ff', color: '#7c3aed' }}>
                 <Star size={20} fill="#7c3aed" />
               </div>
-              <span className={styles.kpiBadge}>{kpis.overall_delta || '+6%'}</span>
+              {kpis.overall_delta && kpis.overall_delta !== '—' && <span className={styles.kpiBadge}>{kpis.overall_delta}</span>}
             </div>
             <div className={styles.kpiLabel}>Overall Satisfaction</div>
             <div className={styles.kpiValueRow}>
@@ -614,7 +608,7 @@ export default function StudentFeedbackHubPage() {
               <div className={styles.kpiIconWrapper} style={{ background: '#eff6ff', color: '#3b82f6' }}>
                 <BookOpen size={20} />
               </div>
-              <span className={styles.kpiBadge}>{kpis.clarity_delta || '+6%'}</span>
+              {kpis.clarity_delta && kpis.clarity_delta !== '—' && <span className={styles.kpiBadge}>{kpis.clarity_delta}</span>}
             </div>
             <div className={styles.kpiLabel}>Experiment Clarity</div>
             <div className={styles.kpiValueRow}>
@@ -630,7 +624,7 @@ export default function StudentFeedbackHubPage() {
               <div className={styles.kpiIconWrapper} style={{ background: '#fff7ed', color: '#f97316' }}>
                 <Clock size={20} />
               </div>
-              <span className={styles.kpiBadge}>{kpis.pacing_delta || '+5%'}</span>
+              {kpis.pacing_delta && kpis.pacing_delta !== '—' && <span className={styles.kpiBadge}>{kpis.pacing_delta}</span>}
             </div>
             <div className={styles.kpiLabel}>Session Pacing</div>
             <div className={styles.kpiValueRow}>
@@ -646,7 +640,7 @@ export default function StudentFeedbackHubPage() {
               <div className={styles.kpiIconWrapper} style={{ background: '#fdf4ff', color: '#a855f7' }}>
                 <Bot size={20} />
               </div>
-              <span className={styles.kpiBadge}>{kpis.ai_delta || '+10%'}</span>
+              {kpis.ai_delta && kpis.ai_delta !== '—' && <span className={styles.kpiBadge}>{kpis.ai_delta}</span>}
             </div>
             <div className={styles.kpiLabel}>AI Hint Helpfulness</div>
             <div className={styles.kpiValueRow}>
