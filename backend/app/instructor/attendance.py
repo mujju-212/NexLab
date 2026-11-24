@@ -234,6 +234,9 @@ def override_attendance(session_id, student_id):
         return jsonify({'error': 'Session not found.'}), 404
     if not User.query.filter_by(id=student_id, institution_id=g.institution_id).first():
         return jsonify({'error': 'Student not found in your institution.'}), 404
+    _ov_ss = SectionSubject.query.get(_ov_sess.section_subject_id)
+    if _ov_ss and not SectionStudent.query.filter_by(section_id=_ov_ss.section_id, student_id=student_id).first():
+        return jsonify({'error': 'Student is not enrolled in this session.'}), 403
 
     data   = request.get_json() or {}
     status = data.get('status')
@@ -443,8 +446,7 @@ def get_cohort_attendance_summary():
         e_cnt = sum(1 for s in st_statuses if s == 'excused')
         a_cnt = sum(1 for s in st_statuses if s == 'absent')
         unrecorded = max(0, ended_sessions_count - len(st_statuses))
-        a_cnt += unrecorded
-        total_eval = len(st_statuses) + unrecorded
+        total_eval = len(st_statuses)
 
         if total_eval > 0:
             credit_sum = sum(_CREDIT.get(s, 0.0) for s in st_statuses)
@@ -511,6 +513,8 @@ def get_student_attendance_history(student_id):
     # Intersect student's sections with instructor's sections
     relevant_ss = [ss for ss in my_ss if ss.section_id in enrolled_sec_ids]
     relevant_ss_ids = [ss.id for ss in relevant_ss]
+    if g.role != 'institution_admin' and not relevant_ss_ids:
+        return jsonify({'error': 'Student is not enrolled in any of your assigned sections.'}), 403
 
     # Also include any session where attendance record already exists for this student
     existing_att = SessionAttendance.query.filter_by(student_id=student_id).all()

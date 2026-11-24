@@ -36,8 +36,12 @@ features_bp = Blueprint('instructor_features', __name__)
 
 def _my_ss_ids():
     return [
-        ss.id for ss in SectionSubject.query.filter_by(
-            institution_id=g.institution_id, instructor_id=g.user_id
+        ss.id for ss in SectionSubject.query.filter(
+            SectionSubject.institution_id == g.institution_id,
+            db.or_(
+                SectionSubject.instructor_id == g.user_id,
+                SectionSubject.co_instructor_id == g.user_id,
+            ),
         ).all()
     ]
 
@@ -241,7 +245,7 @@ Test cases available:
 {tc_lines}"""
 
     try:
-        content, model_used, is_fallback = guarded_ai_call(
+        content, model_used, is_fallback, _usage = guarded_ai_call(
             feature='code_assist',
             institution_id=g.institution_id,
             user_id=g.user_id,
@@ -296,8 +300,16 @@ def _parse_int_field(raw, field_name):
 @require_role('instructor', 'institution_admin')
 def patch_experiment_extras(exp_id):
     exp = Experiment.query.filter_by(id=exp_id, institution_id=g.institution_id).first()
-    if not exp or (g.role != 'institution_admin' and exp.instructor_id != g.user_id):
+    if not exp:
         return jsonify({'error': 'Experiment not found.'}), 404
+    if g.role != 'institution_admin' and exp.instructor_id != g.user_id:
+        from app.models.academic import SectionSubject as _FeSS
+        _assigned = _FeSS.query.filter(
+            _FeSS.subject_id == exp.subject_id,
+            (_FeSS.instructor_id == g.user_id) | (_FeSS.co_instructor_id == g.user_id),
+        ).first()
+        if not _assigned:
+            return jsonify({'error': 'Experiment not found.'}), 404
 
     data = request.get_json(silent=True)
     if data is None:
@@ -1041,7 +1053,10 @@ def _report_section_subjects(params):
     q = SectionSubject.query.filter(
         SectionSubject.id.in_(ids),
         SectionSubject.institution_id == g.institution_id,
-        SectionSubject.instructor_id == g.user_id,
+        db.or_(
+            SectionSubject.instructor_id == g.user_id,
+            SectionSubject.co_instructor_id == g.user_id,
+        ),
     )
     if params.get('section_id'):
         q = q.filter(SectionSubject.section_id == params['section_id'])

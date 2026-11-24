@@ -324,23 +324,39 @@ def mastery_heatmap():
 @require_role('instructor')
 def instructor_announce():
     """
-    Send an announcement to students of ONE of my section-subjects
-    (instructors are deliberately narrower than admins: no all/institution,
-    no other teachers' sections).
-
-    Body: {section_subject_id, title, message}
+    Create an announcement for students of ONE of my section-subjects:
+    supports send immediately, save as draft, schedule, priority, category, pin, and attachments.
     """
+    from app.models.announcement import Announcement
+    from app.institution.announcements import (
+        _VALID_PRIORITIES, _VALID_CATEGORIES, _validate_attachment_url, _emit_announcement_to_users
+    )
+    from app.services.session_utils import parse_iso_to_utc
+
     data = request.get_json(silent=True) or {}
     title_raw = data.get('title')
     message_raw = data.get('message')
     ss_id = data.get('section_subject_id')
-    if not isinstance(title_raw, str) or not isinstance(message_raw, str):
+    status = data.get('status', 'sent')
+    priority = data.get('priority', 'normal')
+    category = data.get('category', 'general')
+    is_pinned = bool(data.get('is_pinned', False))
+
+    if status not in ('sent', 'scheduled', 'draft'):
+        return jsonify({'error': 'status must be sent, scheduled, or draft.'}), 400
+    if priority not in _VALID_PRIORITIES:
+        return jsonify({'error': 'priority must be normal, important, or urgent.'}), 400
+    if category not in _VALID_CATEGORIES:
+        return jsonify({'error': 'category is not supported.'}), 400
+    if not isinstance(title_raw, str) or (message_raw is not None and not isinstance(message_raw, str)):
         return jsonify({'error': 'title and message must be text.'}), 400
     title = title_raw.strip()
-    message = message_raw.strip()
+    message = (message_raw or '').strip()
 
-    if not title or not message or not ss_id:
-        return jsonify({'error': 'section_subject_id, title and message are required.'}), 400
+    if not title or not ss_id:
+        return jsonify({'error': 'section_subject_id and title are required.'}), 400
+    if status != 'draft' and not message:
+        return jsonify({'error': 'message is required to send or schedule an announcement.'}), 400
     if len(title) > 255 or len(message) > 20_000:
         return jsonify({'error': 'Title must be 255 characters or fewer and message 20,000 characters or fewer.'}), 400
 
@@ -353,56 +369,191 @@ def instructor_announce():
     if not ss:
         return jsonify({'error': 'That section-subject is not assigned to you.'}), 403
 
+    attachment_name = data.get('attachment_name') or None
+    attachment_url, att_err = _validate_attachment_url(data.get('attachment_url'))
+    if att_err:
+        return jsonify({'error': att_err}), 400
+    attachment_size = data.get('attachment_size') or None
+
     enrolled = list({e.student_id for e in
                      SectionStudent.query.filter_by(section_id=ss.section_id).all()})
-    if not enrolled:
+    if status in ('sent', 'scheduled') and not enrolled:
         return jsonify({'error': 'No students enrolled in this section yet.'}), 400
 
-    # Store one canonical announcement so it appears in instructor history and
-    # the student's announcement feed, in addition to the bell notification.
-    from app.models.announcement import Announcement
-    from app.models.academic import Section
-    section = Section.query.get(ss.section_id)
+    send_at = None
+    sent_at = None
+    reach_count = 0
+    if status == 'scheduled':
+        send_at_raw = data.get('send_at')
+        if not send_at_raw:
+            return jsonify({'error': 'send_at datetime is required for scheduled announcements.'}), 400
+        send_at = parse_iso_to_utc(send_at_raw)
+        if not send_at:
+            return jsonify({'error': 'Invalid send_at format, use ISO datetime.'}), 400
+        if send_at <= datetime.utcnow():
+            status = 'sent'
+            sent_at = datetime.utcnow()
+            reach_count = len(enrolled)
+    elif status == 'sent':
+        sent_at = datetime.utcnow()
+        reach_count = len(enrolled)
+
     announcement = Announcement(
         institution_id=g.institution_id,
         author_id=g.user_id,
         author_role='instructor',
         title=title,
         message=message,
-        priority='normal',
-        category='general',
+        priority=priority,
+        category=category,
+        is_pinned=is_pinned,
         target='custom',
         section_id=ss.section_id,
         section_subject_id=ss.id,
-        status='sent',
-        sent_at=datetime.utcnow(),
-        reach_count=len(enrolled),
+        attachment_name=attachment_name,
+        attachment_url=attachment_url,
+        attachment_size=attachment_size,
+        status=status,
+        send_at=send_at,
+        sent_at=sent_at,
+        reach_count=reach_count,
         views_count=0,
         likes_count=0,
     )
     db.session.add(announcement)
-    for sid in enrolled:
-        db.session.add(Notification(user_id=sid, type='announcement', title=title, message=message))
+    if status == 'sent':
+        for sid in enrolled:
+            db.session.add(Notification(user_id=sid, type='announcement', title=title, message=message[:200]))
     db.session.commit()
 
-    try:
-        socketio.emit('new_announcement', {
-            'id': announcement.id,
-            'title': title,
-            'message': message,
-            'priority': 'normal',
-            'category': 'general',
-            'author': 'Your Instructor',
-            'target': 'custom',
-            'timestamp': datetime.utcnow().isoformat() + 'Z',
-        }, room=f"institution_{g.institution_id}")
-    except Exception:
-        pass
+    if status == 'sent':
+        _emit_announcement_to_users(announcement, enrolled, author_label='Your Instructor')
 
     from app.institution.audit import write_audit
     write_audit(g.user_id, g.institution_id, 'instructor_announcement',
-                'announcement', announcement.id, f'"{title}" sent to {len(enrolled)} students')
-    return jsonify({'sent_to': len(enrolled), 'announcement': announcement.to_dict(current_user_id=g.user_id)}), 201
+                'announcement', announcement.id, f'"{title}" ({status}) for {len(enrolled)} students')
+    return jsonify({'sent_to': reach_count, 'announcement': announcement.to_dict(current_user_id=g.user_id)}), 201
+
+
+@mgmt_bp.route('/announcements/<announcement_id>', methods=['PATCH'])
+@require_role('instructor')
+def update_instructor_announcement(announcement_id):
+    """Edit, pin/unpin, publish a draft, or reschedule an instructor's own announcement."""
+    from app.models.announcement import Announcement
+    from app.institution.announcements import (
+        _VALID_PRIORITIES, _VALID_CATEGORIES, _validate_attachment_url,
+        _cleanup_attachment_file, _emit_announcement_to_users
+    )
+    from app.services.session_utils import parse_iso_to_utc
+
+    ann = Announcement.query.filter_by(
+        id=announcement_id, institution_id=g.institution_id, author_id=g.user_id
+    ).first_or_404()
+    data = request.get_json(silent=True) or {}
+    old_url = ann.attachment_url
+
+    if 'title' in data:
+        if not isinstance(data['title'], str) or not data['title'].strip():
+            return jsonify({'error': 'Title must be a non-empty string.'}), 400
+        ann.title = data['title'].strip()
+    if 'message' in data:
+        if not isinstance(data['message'], str):
+            return jsonify({'error': 'Message must be text.'}), 400
+        ann.message = data['message'].strip()
+    if 'priority' in data:
+        if data['priority'] not in _VALID_PRIORITIES:
+            return jsonify({'error': 'priority must be normal, important, or urgent.'}), 400
+        ann.priority = data['priority']
+    if 'category' in data:
+        if data['category'] not in _VALID_CATEGORIES:
+            return jsonify({'error': 'category is not supported.'}), 400
+        ann.category = data['category']
+    if 'is_pinned' in data:
+        ann.is_pinned = bool(data['is_pinned'])
+    if 'section_subject_id' in data and data['section_subject_id']:
+        ss = SectionSubject.query.filter(
+            SectionSubject.id == data['section_subject_id'],
+            SectionSubject.institution_id == g.institution_id,
+            or_(SectionSubject.instructor_id == g.user_id,
+                SectionSubject.co_instructor_id == g.user_id),
+        ).first()
+        if not ss:
+            return jsonify({'error': 'That section-subject is not assigned to you.'}), 403
+        ann.section_id = ss.section_id
+        ann.section_subject_id = ss.id
+    if 'attachment_name' in data:
+        ann.attachment_name = data['attachment_name'] or None
+    if 'attachment_url' in data:
+        clean_url, att_err = _validate_attachment_url(data['attachment_url'])
+        if att_err:
+            db.session.rollback()
+            return jsonify({'error': att_err}), 400
+        ann.attachment_url = clean_url
+    if 'attachment_size' in data:
+        ann.attachment_size = data['attachment_size'] or None
+
+    new_status = data.get('status')
+    if new_status is not None and new_status not in ('sent', 'scheduled', 'draft'):
+        db.session.rollback()
+        return jsonify({'error': 'status must be sent, scheduled, or draft.'}), 400
+    effective_status = new_status or ann.status
+    if effective_status == 'scheduled' and 'send_at' in data:
+        parsed_dt = parse_iso_to_utc(data.get('send_at'))
+        if not parsed_dt:
+            db.session.rollback()
+            return jsonify({'error': 'Invalid send_at format, use ISO datetime.'}), 400
+        ann.send_at = parsed_dt
+
+    emit_to = None
+    if new_status and new_status != ann.status:
+        if new_status == 'sent':
+            enrolled = list({e.student_id for e in
+                             SectionStudent.query.filter_by(section_id=ann.section_id).all()}) if ann.section_id else []
+            if not enrolled:
+                db.session.rollback()
+                return jsonify({'error': 'No students enrolled in this section yet.'}), 400
+            ann.status = 'sent'
+            ann.sent_at = datetime.utcnow()
+            ann.reach_count = len(enrolled)
+            for sid in enrolled:
+                db.session.add(Notification(user_id=sid, type='announcement', title=ann.title, message=(ann.message or '')[:200]))
+            emit_to = enrolled
+        elif new_status == 'scheduled':
+            if not ann.send_at:
+                db.session.rollback()
+                return jsonify({'error': 'send_at datetime is required for scheduled announcements.'}), 400
+            ann.status = 'scheduled'
+        elif new_status == 'draft':
+            ann.status = 'draft'
+
+    ann.updated_at = datetime.utcnow()
+    db.session.commit()
+
+    if emit_to is not None:
+        _emit_announcement_to_users(ann, emit_to, author_label='Your Instructor')
+    if old_url and old_url != ann.attachment_url:
+        _cleanup_attachment_file(old_url)
+
+    return jsonify({'announcement': ann.to_dict(current_user_id=g.user_id)}), 200
+
+
+@mgmt_bp.route('/announcements/<announcement_id>', methods=['DELETE'])
+@require_role('instructor')
+def delete_instructor_announcement(announcement_id):
+    """Delete an announcement authored by this instructor."""
+    from app.models.announcement import Announcement
+    from app.institution.announcements import _cleanup_attachment_file
+
+    ann = Announcement.query.filter_by(
+        id=announcement_id, institution_id=g.institution_id, author_id=g.user_id
+    ).first_or_404()
+    title = ann.title
+    old_url = ann.attachment_url
+    db.session.delete(ann)
+    db.session.commit()
+    if old_url:
+        _cleanup_attachment_file(old_url)
+    return jsonify({'message': f'Announcement "{title}" deleted successfully'}), 200
 
 
 @mgmt_bp.route('/announcements/recipients', methods=['GET'])

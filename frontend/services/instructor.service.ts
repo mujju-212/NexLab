@@ -301,6 +301,7 @@ export const instructorService = {
     display_order?: number;
     min_watch_pct?: number;
     page_id?: string | null;
+    position?: number;
   }) {
     const { data } = await apiClient.post(`/instructor/experiments/${expId}/content`, payload);
     return data;
