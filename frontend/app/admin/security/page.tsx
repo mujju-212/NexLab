@@ -1,461 +1,700 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import AdminShell from '@/components/layout/AdminShell';
-import { adminService, adminGovernanceService, type AuditLogEntry, type ImpersonationSessionRow, type ExportJobRow } from '@/services/admin.service';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Shield, Users, Key, ClipboardList, Eye,
-  CheckCircle2, AlertTriangle, Loader2, ChevronLeft, ChevronRight,
-  FileText, LayoutGrid, X, ShieldAlert
+  AlertTriangle,
+  CheckCircle2,
+  ClipboardList,
+  Download,
+  Flag,
+  Loader2,
+  RefreshCw,
+  ShieldAlert,
+  Trash2,
+  UserX,
+  X,
 } from 'lucide-react';
-import styles from './page.module.css';
+import AdminShell from '@/components/layout/AdminShell';
+import RouteSkeleton from '@/components/layout/RouteSkeleton';
+import TablePagination from '@/components/ui/TablePagination';
+import { toast } from '@/components/ui/toast';
+import { apiClient } from '@/services/api-client';
+import {
+  adminGovernanceService,
+  adminOpsService,
+  adminService,
+  downloadAdminBlob,
+  type AuditLogEntry,
+  type ExportJobRow,
+} from '@/services/admin.service';
 
-const ROLES = [
-  { role: 'Platform Admin',     users: 'Global', perms: ['Institution CRUD', 'Billing & Plans', 'Global Audit Logs', 'Platform Config'], color: '#7c3aed' },
-  { role: 'Institution Admin',  users: 'Per institution', perms: ['User Management', 'Academic Setup', 'Announcements', 'Institution Analytics'], color: '#ec4899' },
-  { role: 'Instructor',         users: 'Per section', perms: ['Create Experiments', 'Schedule Sessions', 'Grade Submissions', 'Attendance'], color: '#f59e0b' },
-  { role: 'Student',            users: 'Per section', perms: ['Join Lab Sessions', 'Submit Code', 'View Grades', 'Catch-Up Access'], color: '#22c55e' },
-];
+type SecurityTab = 'audit' | 'integrity' | 'gdpr' | 'flags';
 
-const AUTH_SETTINGS = [
-  { key: 'Auth Mechanism', value: 'Signed JWT, validated by the backend' },
-  { key: 'Token Transport', value: 'Authorization: Bearer header; client token storage is JavaScript-readable' },
-  { key: 'Password Hashing', value: 'bcrypt' },
-  { key: 'Role Enforcement', value: '@require_role decorator per protected route' },
-  { key: 'Session Invalidation', value: 'Per-user force_logout plus account and institution status checks' },
-];
+interface EscalationRow {
+  id: string;
+  type: 'proctor' | 'plagiarism';
+  institution_id?: string | null;
+  institution_name?: string;
+  severity?: string;
+  status?: string;
+  event_type?: string;
+  student_name?: string;
+  student_a_name?: string;
+  student_b_name?: string;
+  similarity_pct?: number;
+  timestamp?: string | null;
+}
 
-const ACTION_STYLE = (action: string) => {
-  if (action.includes('delete') || action.includes('deactivate') || action.includes('suspend'))
-    return <AlertTriangle size={14} strokeWidth={2} color="#ef4444" />;
-  if (action.includes('force_logout'))
-    return <AlertTriangle size={14} strokeWidth={2} color="#f59e0b" />;
-  if (action.includes('create') || action.includes('upload') || action.includes('enroll'))
-    return <CheckCircle2 size={14} strokeWidth={2} color="#22c55e" />;
-  return <ClipboardList size={14} strokeWidth={2} color="#d946ef" />;
+interface EscalationsResponse {
+  escalations: EscalationRow[];
+  total: number;
+  counts?: { proctor_high: number; plagiarism_unresolved: number; total: number };
+  page: number;
+  per_page: number;
+}
+
+const FLAG_LABELS: Record<string, { label: string; desc: string }> = {
+  ai_enabled: { label: 'AI Platform Master Switch', desc: 'Enable or disable all AI features globally.' },
+  ai_agent_enabled: { label: 'AI Autonomous Agent', desc: 'Allow multi-step AI agent runs and tool calls.' },
+  ai_hints_enabled: { label: 'AI Hints & Feedback', desc: 'Allow AI-generated hints during lab sessions.' },
+  code_execution_enabled: { label: 'Code Execution Engine', desc: 'Allow sandboxed Docker code execution.' },
+  livekit_enabled: { label: 'LiveKit Classrooms', desc: 'Enable live audio/video classroom sessions.' },
+  proctoring_enabled: { label: 'Exam Proctoring', desc: 'Enable automated proctor event capture.' },
+  plagiarism_enabled: { label: 'Plagiarism Detection', desc: 'Enable code similarity scanning.' },
+  allow_self_registration: { label: 'Self Registration', desc: 'Allow new users/institutions to self-register.' },
 };
 
-function actionLabel(action: string): string {
-  return action.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-}
-
-function severityKey(severity?: string | null): string {
-  const sev = (severity || 'low').toLowerCase();
-  return sev === 'high' ? styles.sevHigh : sev === 'medium' ? styles.sevMedium : styles.sevLow;
-}
-
-function getInitials(name?: string): string {
-  if (!name) return 'U';
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
-
-function formatDateTime(iso?: string | null): string {
-  if (!iso) return '—';
-  try { return new Date(iso).toLocaleString(); } catch { return iso; }
+function severityPill(sev?: string | null) {
+  const s = (sev || 'info').toLowerCase();
+  if (s === 'critical' || s === 'high') return { bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' };
+  if (s === 'medium' || s === 'warning' || s === 'warn') return { bg: '#fffbeb', color: '#b45309', border: '#fde68a' };
+  if (s === 'info') return { bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' };
+  return { bg: '#f8fafc', color: '#475569', border: '#cbd5e1' };
 }
 
 export default function SecurityPage() {
-  const [tab, setTab] = useState<'roles' | 'audit' | 'governance' | 'auth'>('audit');
+  const queryClient = useQueryClient();
+  const [tab, setTab] = useState<SecurityTab>('audit');
 
-  // Audit log state
-  const [days, setDays] = useState(7);
-  const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [pages, setPages] = useState(0);
-  const [logs, setLogs] = useState<AuditLogEntry[]>([]);
-  const [summary, setSummary] = useState<Record<string, number>>({});
+  // Audit Log filters
+  const [days, setDays] = useState(30);
+  const [auditPage, setAuditPage] = useState(1);
   const [actionFilter, setActionFilter] = useState('');
   const [severityFilter, setSeverityFilter] = useState('');
   const [selectedEvent, setSelectedEvent] = useState<AuditLogEntry | null>(null);
-  const [impSessions, setImpSessions] = useState<ImpersonationSessionRow[]>([]);
-  const [exportJobs, setExportJobs] = useState<ExportJobRow[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [downloading, setDownloading] = useState<string | null>(null);
+  const [exportingCsv, setExportingCsv] = useState(false);
+
+  // Integrity filters
+  const [integrityType, setIntegrityType] = useState<'all' | 'proctor' | 'plagiarism'>('all');
+  const [integrityPage, setIntegrityPage] = useState(1);
+
+  // GDPR state
+  const [gdprUserId, setGdprUserId] = useState('');
+  const [gdprReason, setGdprReason] = useState('GDPR right-to-erasure request');
+  const [eraseConfirmModal, setEraseConfirmModal] = useState(false);
+  const [typedConfirm, setTypedConfirm] = useState('');
 
   useEffect(() => {
-    if (tab !== 'audit') return;
-    (async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const [logRes, summaryRes] = await Promise.all([
-          adminService.getAuditLogs({ days, page, action: actionFilter || undefined }),
-          adminService.getAuditLogSummary(30),
-        ]);
-        setTotal(logRes.total);
-        setPages(logRes.pages);
-        setLogs(logRes.logs ?? []);
-        setSummary(summaryRes.summary ?? {});
-      } catch {
-        setError('Could not load audit logs.');
-      } finally {
-        setLoading(false);
+    if (!selectedEvent && !eraseConfirmModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (eraseConfirmModal) setEraseConfirmModal(false);
+        else if (selectedEvent) setSelectedEvent(null);
       }
-    })();
-  }, [tab, days, page, actionFilter]);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedEvent, eraseConfirmModal]);
 
-  useEffect(() => {
-    if (tab !== 'governance') return;
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    Promise.all([
-      adminGovernanceService.getImpersonationHistory(),
-      adminGovernanceService.listExports(),
-    ]).then(([sessions, exports]) => {
-      if (cancelled) return;
-      setImpSessions(sessions.sessions ?? []);
-      setExportJobs(exports.jobs ?? []);
-    }).catch(() => {
-      if (!cancelled) setError('Could not load governance history and export jobs.');
-    }).finally(() => {
-      if (!cancelled) setLoading(false);
-    });
-    return () => { cancelled = true; };
-  }, [tab]);
+  const auditQuery = useQuery({
+    queryKey: ['admin-audit-logs', { days, auditPage, actionFilter, severityFilter }],
+    queryFn: () => adminService.getAuditLogs({
+      days,
+      page: auditPage,
+      action: actionFilter || undefined,
+      severity: severityFilter || undefined,
+    }),
+    enabled: tab === 'audit',
+  });
 
-  const saveDownload = async (key: string, filename: string, fetchBlob: () => Promise<Blob>) => {
-    setDownloading(key);
-    setError(null);
+  const auditSummaryQuery = useQuery({
+    queryKey: ['admin-audit-summary', days],
+    queryFn: () => adminService.getAuditLogSummary(days),
+    enabled: tab === 'audit',
+  });
+
+  const integrityQuery = useQuery<EscalationsResponse>({
+    queryKey: ['admin-integrity-escalations', { integrityType, integrityPage }],
+    queryFn: async () => {
+      const { data } = await apiClient.get<EscalationsResponse>('/admin/integrity/escalations', {
+        params: { type: integrityType, page: integrityPage, per_page: 20 },
+      });
+      return data;
+    },
+    enabled: tab === 'integrity',
+  });
+
+  const exportsQuery = useQuery<{ jobs: ExportJobRow[] }>({
+    queryKey: ['admin-gdpr-exports'],
+    queryFn: () => adminGovernanceService.listExports(),
+    enabled: tab === 'gdpr',
+  });
+
+  const flagsQuery = useQuery<{ features: Record<string, boolean> }>({
+    queryKey: ['admin-governance-features'],
+    queryFn: () => adminOpsService.getGovernanceFeatures(),
+    enabled: tab === 'flags',
+  });
+
+  const toggleFlagMutation = useMutation({
+    mutationFn: async ({ flag, value }: { flag: string; value: boolean }) =>
+      adminOpsService.updateGovernanceFeatures({ [flag]: value }),
+    onSuccess: (_res, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['admin-governance-features'] });
+      toast.success(`${vars.flag.replace(/_/g, ' ')} ${vars.value ? 'enabled' : 'disabled'}.`);
+    },
+    onError: () => toast.error('Failed to update feature flag.'),
+  });
+
+  const createExportMutation = useMutation({
+    mutationFn: async (uid: string) => adminGovernanceService.createExport(uid, 'gdpr'),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-gdpr-exports'] });
+      toast.success('GDPR export job queued/created.');
+    },
+    onError: (err: unknown) => {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not create export.';
+      toast.error(msg);
+    },
+  });
+
+  const eraseMutation = useMutation({
+    mutationFn: async ({ uid, reason }: { uid: string; reason: string }) => {
+      const { data } = await apiClient.post(`/admin/users/${uid}/gdpr-erase`, {
+        confirm: true,
+        reason,
+      });
+      return data;
+    },
+    onSuccess: () => {
+      setEraseConfirmModal(false);
+      setTypedConfirm('');
+      setGdprUserId('');
+      toast.success('User PII anonymized and account deactivated.');
+    },
+    onError: (err: unknown) => {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'GDPR erase failed.';
+      toast.error(msg);
+    },
+  });
+
+  const handleExportAuditCsv = async () => {
+    setExportingCsv(true);
     try {
-      const blob = await fetchBlob();
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = filename;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (e) {
-      const response = (e as { response?: { data?: Blob } }).response?.data;
-      let message = 'Download failed. Please retry.';
-      if (response instanceof Blob) {
-        try {
-          const parsed = JSON.parse(await response.text()) as { error?: string };
-          if (parsed.error) message = parsed.error;
-        } catch { /* keep generic download error */ }
-      }
-      setError(message);
+      const params = new URLSearchParams({ days: String(days) });
+      if (actionFilter) params.set('action', actionFilter);
+      if (severityFilter) params.set('severity', severityFilter);
+      await downloadAdminBlob(
+        `/admin/governance/audit-logs/export?${params.toString()}`,
+        `nexlab_audit_logs_${days}d_${new Date().toISOString().slice(0, 10)}.csv`,
+      );
+      toast.success('Audit log CSV downloaded.');
+    } catch {
+      toast.error('Failed to export audit CSV.');
     } finally {
-      setDownloading(null);
+      setExportingCsv(false);
     }
   };
 
-  // ── Derived audit data ─────────────────────────────────────────────────
-  const actionOptions = Object.keys(summary).sort((a, b) => summary[b] - summary[a]);
-  const totalActions30d = Object.values(summary).reduce((sum, n) => sum + n, 0);
-  const highSeverity = logs.filter(l => (l.severity || '').toLowerCase() === 'high').length;
-  const uniqueModules = new Set(logs.map(l => l.module || 'System'));
-  const activeActors = new Set(logs.map(l => l.actor_name)).size;
+  const tabs: { id: SecurityTab; label: string; Icon: typeof ClipboardList }[] = [
+    { id: 'audit', label: 'Audit Log', Icon: ClipboardList },
+    { id: 'integrity', label: 'Integrity Escalations', Icon: ShieldAlert },
+    { id: 'gdpr', label: 'GDPR & Data Rights', Icon: UserX },
+    { id: 'flags', label: 'Feature Flags & Governance', Icon: Flag },
+  ];
 
-  const visibleLogs = logs.filter(l =>
-    !severityFilter || (l.severity || 'low').toLowerCase() === severityFilter
-  );
+  const actionOptions = Object.keys(auditSummaryQuery.data?.summary || {}).sort();
+  const auditLogs = auditQuery.data?.logs ?? [];
+  const auditTotal = auditQuery.data?.total ?? 0;
 
   return (
-    <AdminShell activePage="Security" title="Security & Access Control" subtitle="Role matrix, platform-wide audit trail and authentication details">
-
-      {/* ── Tabs ─────────────────────────────────────────────────────── */}
-      <div className={styles.tabs}>
-        {[
-          { id: 'roles', label: 'Role Matrix', Icon: Users },
-          { id: 'audit', label: 'Audit Logs', Icon: ClipboardList },
-          { id: 'governance', label: 'Governance', Icon: Eye },
-          { id: 'auth', label: 'Auth Details', Icon: Key },
-        ].map(t => (
+    <AdminShell activePage="Security & Audit">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 18, paddingBottom: 80 }}>
+        {/* Header */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
+              Security & Audit
+            </h1>
+            <p style={{ margin: '4px 0 0', fontSize: 13.5, color: '#475569' }}>
+              Platform-wide audit trail, cross-tenant integrity escalations, GDPR data rights, and governance feature flags.
+            </p>
+          </div>
           <button
-            key={t.id}
-            className={`${styles.tab} ${tab === t.id ? styles.tabActive : ''}`}
-            onClick={() => setTab(t.id as typeof tab)}
+            type="button"
+            onClick={() => {
+              if (tab === 'audit') void auditQuery.refetch();
+              if (tab === 'integrity') void integrityQuery.refetch();
+              if (tab === 'gdpr') void exportsQuery.refetch();
+              if (tab === 'flags') void flagsQuery.refetch();
+            }}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 13px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
           >
-            <t.Icon size={14} strokeWidth={2} /> {t.label}
+            <RefreshCw size={14} /> Refresh
           </button>
-        ))}
+        </div>
+
+        {/* Tabs */}
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', borderBottom: '1px solid #e2e8f0', paddingBottom: 10 }}>
+          {tabs.map((t) => {
+            const active = tab === t.id;
+            const Icon = t.Icon;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '8px 14px',
+                  borderRadius: 8,
+                  border: `1px solid ${active ? '#4f46e5' : '#e2e8f0'}`,
+                  background: active ? '#4f46e5' : '#ffffff',
+                  color: active ? '#ffffff' : '#475569',
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <Icon size={14} /> {t.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Tab 1: Audit Log */}
+        {tab === 'audit' && (
+          <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden' }}>
+            <div style={{ padding: '12px 16px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                {[7, 30, 90].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => { setDays(d); setAuditPage(1); }}
+                    style={{
+                      padding: '6px 11px',
+                      borderRadius: 7,
+                      border: `1px solid ${days === d ? '#4f46e5' : '#cbd5e1'}`,
+                      background: days === d ? '#eef2ff' : '#ffffff',
+                      color: days === d ? '#4338ca' : '#475569',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {d}d
+                  </button>
+                ))}
+                <select
+                  value={actionFilter}
+                  onChange={(e) => { setActionFilter(e.target.value); setAuditPage(1); }}
+                  style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', fontSize: 12.5 }}
+                >
+                  <option value="">All Actions</option>
+                  {actionOptions.map((a) => (
+                    <option key={a} value={a}>{a}</option>
+                  ))}
+                </select>
+                <select
+                  value={severityFilter}
+                  onChange={(e) => { setSeverityFilter(e.target.value); setAuditPage(1); }}
+                  style={{ padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', fontSize: 12.5 }}
+                >
+                  <option value="">All Severities</option>
+                  <option value="critical">Critical</option>
+                  <option value="warning">Warning</option>
+                  <option value="info">Info</option>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                disabled={exportingCsv}
+                onClick={() => void handleExportAuditCsv()}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 13px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#fff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+              >
+                {exportingCsv ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                Export CSV
+              </button>
+            </div>
+
+            {auditQuery.isLoading ? (
+              <div style={{ padding: 18 }}><RouteSkeleton label="Loading audit log…" variant="table" /></div>
+            ) : auditLogs.length === 0 ? (
+              <div style={{ padding: 40, textAlign: 'center', color: '#64748b', fontSize: 13 }}>No audit log entries match the selected filters.</div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#475569', fontSize: 11.5, textTransform: 'uppercase' }}>
+                      <th style={{ padding: '10px 14px' }}>Timestamp</th>
+                      <th style={{ padding: '10px 12px' }}>Action</th>
+                      <th style={{ padding: '10px 12px' }}>Actor</th>
+                      <th style={{ padding: '10px 12px' }}>Severity</th>
+                      <th style={{ padding: '10px 14px' }}>Detail</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {auditLogs.map((log) => {
+                      const sev = severityPill(log.severity);
+                      return (
+                        <tr
+                          key={log.id}
+                          onClick={() => setSelectedEvent(log)}
+                          style={{ borderBottom: '1px solid #f1f5f9', cursor: 'pointer' }}
+                        >
+                          <td style={{ padding: '10px 14px', fontSize: 12, color: '#64748b', whiteSpace: 'nowrap', fontFamily: 'JetBrains Mono, monospace' }}>
+                            {log.created_at ? new Date(log.created_at).toLocaleString() : '—'}
+                          </td>
+                          <td style={{ padding: '10px 12px', fontFamily: 'JetBrains Mono, monospace', fontSize: 12, color: '#0f172a', fontWeight: 600 }}>
+                            {log.action}
+                          </td>
+                          <td style={{ padding: '10px 12px', color: '#0f172a' }}>
+                            <div style={{ fontWeight: 600 }}>{log.actor_name}</div>
+                            <div style={{ fontSize: 11, color: '#64748b' }}>{log.actor_email || log.actor_role || 'system'}</div>
+                          </td>
+                          <td style={{ padding: '10px 12px' }}>
+                            <span style={{ padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', background: sev.bg, color: sev.color, border: `1px solid ${sev.border}` }}>
+                              {log.severity || 'low'}
+                            </span>
+                          </td>
+                          <td style={{ padding: '10px 14px', color: '#475569', maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {log.detail || (log.target_type ? `${log.target_type}: ${log.target_id}` : '—')}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <TablePagination
+              page={auditPage}
+              totalItems={auditTotal}
+              pageSize={50}
+              onPageChange={setAuditPage}
+              itemLabel="events"
+            />
+          </section>
+        )}
+
+        {/* Tab 2: Integrity Escalations */}
+        {tab === 'integrity' && (
+          <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden' }}>
+            <div style={{ padding: '12px 16px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {(['all', 'proctor', 'plagiarism'] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => { setIntegrityType(k); setIntegrityPage(1); }}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: 7,
+                      border: `1px solid ${integrityType === k ? '#4f46e5' : '#cbd5e1'}`,
+                      background: integrityType === k ? '#eef2ff' : '#fff',
+                      color: integrityType === k ? '#4338ca' : '#475569',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      textTransform: 'capitalize',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {k}
+                  </button>
+                ))}
+              </div>
+              {integrityQuery.data?.counts && (
+                <div style={{ display: 'flex', gap: 12, fontSize: 12, color: '#475569' }}>
+                  <span>Proctor High: <strong style={{ color: '#b91c1c' }}>{integrityQuery.data.counts.proctor_high}</strong></span>
+                  <span>Plagiarism Open: <strong style={{ color: '#b45309' }}>{integrityQuery.data.counts.plagiarism_unresolved}</strong></span>
+                </div>
+              )}
+            </div>
+
+            {integrityQuery.isLoading ? (
+              <div style={{ padding: 18 }}><RouteSkeleton label="Loading escalations…" variant="table" /></div>
+            ) : (integrityQuery.data?.escalations ?? []).length === 0 ? (
+              <div style={{ padding: 44, textAlign: 'center' }}>
+                <CheckCircle2 size={28} color="#059669" style={{ margin: '0 auto 8px' }} />
+                <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>No active integrity escalations</div>
+                <p style={{ fontSize: 12.5, color: '#475569', margin: '4px 0 0' }}>High-severity proctor events and unresolved plagiarism flags appear here.</p>
+              </div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#475569', fontSize: 11.5, textTransform: 'uppercase' }}>
+                      <th style={{ padding: '10px 14px' }}>Type</th>
+                      <th style={{ padding: '10px 12px' }}>Institution</th>
+                      <th style={{ padding: '10px 12px' }}>Details</th>
+                      <th style={{ padding: '10px 12px' }}>Severity</th>
+                      <th style={{ padding: '10px 14px' }}>Timestamp</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(integrityQuery.data?.escalations ?? []).map((e) => {
+                      const sev = severityPill(e.severity);
+                      return (
+                        <tr key={e.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                          <td style={{ padding: '10px 14px', fontWeight: 600, textTransform: 'capitalize', color: '#0f172a' }}>{e.type}</td>
+                          <td style={{ padding: '10px 12px', color: '#475569' }}>{e.institution_name || 'Unknown'}</td>
+                          <td style={{ padding: '10px 12px', color: '#0f172a' }}>
+                            {e.type === 'proctor'
+                              ? `${e.student_name || 'Student'} · ${e.event_type || 'event'}`
+                              : `${e.student_a_name || 'A'} ↔ ${e.student_b_name || 'B'} (${e.similarity_pct ?? 0}% match)`}
+                          </td>
+                          <td style={{ padding: '10px 12px' }}>
+                            <span style={{ padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', background: sev.bg, color: sev.color, border: `1px solid ${sev.border}` }}>
+                              {e.severity || 'high'}
+                            </span>
+                          </td>
+                          <td style={{ padding: '10px 14px', fontSize: 12, color: '#64748b', whiteSpace: 'nowrap' }}>
+                            {e.timestamp ? new Date(e.timestamp).toLocaleString() : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <TablePagination
+              page={integrityPage}
+              totalItems={integrityQuery.data?.total ?? 0}
+              pageSize={20}
+              onPageChange={setIntegrityPage}
+              itemLabel="escalations"
+            />
+          </section>
+        )}
+
+        {/* Tab 3: GDPR & Data Rights */}
+        {tab === 'gdpr' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>User Data Export & Right to Erasure</h2>
+                <p style={{ margin: '3px 0 0', fontSize: 12.5, color: '#475569' }}>
+                  Generate GDPR JSON exports or permanently anonymize a user account. Erasure requires explicit typed confirmation.
+                </p>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600, color: '#475569' }}>
+                  Target User ID
+                  <input
+                    type="text"
+                    value={gdprUserId}
+                    onChange={(e) => setGdprUserId(e.target.value)}
+                    placeholder="Enter user UUID..."
+                    style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                  />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600, color: '#475569' }}>
+                  Reason (for audit log)
+                  <input
+                    type="text"
+                    value={gdprReason}
+                    onChange={(e) => setGdprReason(e.target.value)}
+                    style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                  />
+                </label>
+              </div>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  disabled={!gdprUserId.trim() || createExportMutation.isPending}
+                  onClick={() => createExportMutation.mutate(gdprUserId.trim())}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  <Download size={14} /> Queue GDPR JSON Export
+                </button>
+                <button
+                  type="button"
+                  disabled={!gdprUserId.trim()}
+                  onClick={() => { setTypedConfirm(''); setEraseConfirmModal(true); }}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, border: '1px solid #fecaca', background: '#fef2f2', color: '#b91c1c', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  <Trash2 size={14} /> GDPR Erase User
+                </button>
+              </div>
+            </section>
+
+            <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden' }}>
+              <div style={{ padding: '14px 18px', borderBottom: '1px solid #e2e8f0' }}>
+                <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>Export Jobs</h2>
+              </div>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#475569', fontSize: 11.5, textTransform: 'uppercase' }}>
+                      <th style={{ padding: '10px 16px' }}>Job ID</th>
+                      <th style={{ padding: '10px 12px' }}>User ID</th>
+                      <th style={{ padding: '10px 12px' }}>Status</th>
+                      <th style={{ padding: '10px 12px' }}>Expires</th>
+                      <th style={{ padding: '10px 14px', textAlign: 'right' }}>Download</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(exportsQuery.data?.jobs ?? []).length === 0 ? (
+                      <tr><td colSpan={5} style={{ padding: 28, textAlign: 'center', color: '#64748b' }}>No GDPR export jobs recorded yet.</td></tr>
+                    ) : (
+                      (exportsQuery.data?.jobs ?? []).map((j) => (
+                        <tr key={j.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                          <td style={{ padding: '10px 16px', fontFamily: 'JetBrains Mono, monospace', fontSize: 12 }}>{j.id.slice(0, 12)}</td>
+                          <td style={{ padding: '10px 12px', fontFamily: 'JetBrains Mono, monospace', fontSize: 12, color: '#475569' }}>{j.user_id.slice(0, 12)}</td>
+                          <td style={{ padding: '10px 12px', fontWeight: 600, color: j.status === 'ready' ? '#047857' : '#b45309', textTransform: 'capitalize' }}>{j.status}</td>
+                          <td style={{ padding: '10px 12px', fontSize: 12, color: '#64748b' }}>{new Date(j.expires_at).toLocaleString()}</td>
+                          <td style={{ padding: '10px 14px', textAlign: 'right' }}>
+                            {j.status === 'ready' && (
+                              <button
+                                type="button"
+                                onClick={() => void downloadAdminBlob(`/admin/exports/${j.id}`, `gdpr-export-${j.id}.json`).catch(() => toast.error('Download failed.'))}
+                                style={{ padding: '5px 10px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', color: '#4f46e5', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                              >
+                                Download JSON
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* Tab 4: Feature Flags & Governance */}
+        {tab === 'flags' && (
+          <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>Governance Feature Flags</h2>
+              <p style={{ margin: '2px 0 0', fontSize: 12.5, color: '#475569' }}>Live toggles synced with <code style={{ fontSize: 12 }}>/api/admin/governance/features</code>.</p>
+            </div>
+            {flagsQuery.isLoading ? (
+              <RouteSkeleton label="Loading feature flags…" variant="form" />
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
+                {Object.entries(flagsQuery.data?.features ?? {}).map(([flag, enabled]) => {
+                  const meta = FLAG_LABELS[flag] || { label: flag.replace(/_/g, ' '), desc: 'Platform governance flag.' };
+                  return (
+                    <div key={flag} style={{ padding: '14px 16px', borderRadius: 10, border: '1px solid #e2e8f0', background: '#f8fafc', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                      <div>
+                        <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a' }}>{meta.label}</div>
+                        <div style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>{meta.desc}</div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={enabled}
+                        disabled={toggleFlagMutation.isPending}
+                        onClick={() => toggleFlagMutation.mutate({ flag, value: !enabled })}
+                        style={{
+                          padding: '5px 12px',
+                          borderRadius: 999,
+                          border: `1px solid ${enabled ? '#a7f3d0' : '#cbd5e1'}`,
+                          background: enabled ? '#ecfdf5' : '#ffffff',
+                          color: enabled ? '#047857' : '#475569',
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {enabled ? 'Enabled' : 'Disabled'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
       </div>
 
-      {/* ── Roles ─────────────────────────────────────────────────────── */}
-      {tab === 'roles' && (
-        <>
-        <p role="note" style={{ padding: '10px 13px', margin: '0 0 14px', borderRadius: 10, background: '#f4f1ff', color: '#5b3cc4', fontSize: 12.5 }}>
-          Reference only: this matrix describes the current role model. It does not edit permissions or authorize access changes.
-        </p>
-        <div className={styles.roleGrid}>
-          {ROLES.map(r => (
-            <div key={r.role} className={styles.roleCard}>
-              <div className={styles.roleHeader}>
-                <div className={styles.roleIcon} style={{ background: r.color + '22', color: r.color }}>
-                  <Shield size={20} strokeWidth={1.9} />
-                </div>
-                <div>
-                  <p className={styles.roleTitle}>{r.role}</p>
-                  <p className={styles.roleCount}>{r.users}</p>
-                </div>
-              </div>
-              <div className={styles.permsList}>
-                {r.perms.map(p => (
-                  <span key={p} className={styles.permTag}>
-                    <CheckCircle2 size={11} strokeWidth={2} color={r.color} /> {p}
-                  </span>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-        </>
-      )}
-
-      {/* ── Audit Logs ────────────────────────────────────────────────── */}
-      {tab === 'audit' && (
-        <div className={styles.auditSection}>
-          {/* KPI strip */}
-          <div className={styles.auditKpiGrid}>
-            <div className={styles.auditKpi}>
-              <div className={styles.auditKpiIcon} style={{ background: '#f3e8ff', color: '#7c3aed' }}>
-                <FileText size={20} strokeWidth={1.9} />
-              </div>
-              <div>
-                <p className={styles.auditKpiValue}>{total.toLocaleString()}</p>
-                <p className={styles.auditKpiLabel}>Events in last {days} days</p>
-              </div>
-            </div>
-            <div className={styles.auditKpi}>
-              <div className={styles.auditKpiIcon} style={{ background: '#ecfdf5', color: '#059669' }}>
-                <LayoutGrid size={20} strokeWidth={1.9} />
-              </div>
-              <div>
-                <p className={styles.auditKpiValue}>{actionOptions.length.toLocaleString()}</p>
-                <p className={styles.auditKpiLabel}>Distinct actions (30d)</p>
-              </div>
-            </div>
-            <div className={styles.auditKpi}>
-              <div className={styles.auditKpiIcon} style={{ background: '#e0f2fe', color: '#0284c7' }}>
-                <Users size={20} strokeWidth={1.9} />
-              </div>
-              <div>
-                <p className={styles.auditKpiValue}>{activeActors}</p>
-                <p className={styles.auditKpiLabel}>Actors on this page</p>
-              </div>
-            </div>
-            <div className={styles.auditKpi}>
-              <div className={styles.auditKpiIcon} style={{ background: '#fef2f2', color: '#dc2626' }}>
-                <ShieldAlert size={20} strokeWidth={1.9} />
-              </div>
-              <div>
-                <p className={styles.auditKpiValue}>{highSeverity}</p>
-                <p className={styles.auditKpiLabel}>High severity on this page</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Filters */}
-          <div className={styles.auditToolbar}>
-            <div className={styles.auditDayGroup}>
-              {[7, 30, 90].map(d => (
-                <button key={d} className={`${styles.tab} ${days === d ? styles.tabActive : ''}`} onClick={() => { setDays(d); setPage(1); }}>
-                  Last {d} days
-                </button>
-              ))}
-            </div>
-            <select
-              className={styles.auditSelect}
-              value={actionFilter}
-              onChange={e => setActionFilter(e.target.value)}
-            >
-              <option value="">All actions</option>
-              {actionOptions.map(a => (
-                <option key={a} value={a}>{actionLabel(a)} ({summary[a]})</option>
-              ))}
-            </select>
-            <select
-              className={styles.auditSelect}
-              value={severityFilter}
-              onChange={e => setSeverityFilter(e.target.value)}
-            >
-              <option value="">All severities</option>
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
-            </select>
-            <button
-              className={styles.exportBtn}
-              disabled={downloading === 'audit'}
-              onClick={() => void saveDownload('audit', `nexlab_audit_${new Date().toISOString().slice(0, 10)}.csv`, () => adminGovernanceService.downloadAuditCsv(days))}
-            >
-              <ClipboardList size={14} strokeWidth={2} /> {downloading === 'audit' ? 'Exporting…' : 'Export CSV'}
-            </button>
-          </div>
-
-          {error && <p style={{ color: '#ef4444', fontSize: 13 }}>{error}</p>}
-          {actionFilter && (
-            <p style={{ margin: '0 0 10px', fontSize: 12.5, color: '#5b3cc4', fontWeight: 700 }}>
-              Filtered to <strong>{actionLabel(actionFilter)}</strong> — clear the filter to see the full window again ({totalActions30d.toLocaleString()} actions in the last 30 days).
-            </p>
-          )}
-
-          <div className={styles.tableWrap}>
-          <table className={styles.table}>
-            <thead>
-              <tr><th>Date &amp; Time</th><th>Action</th><th>Actor</th><th>Module</th><th>Severity</th><th>Detail</th></tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan={6} style={{ textAlign: 'center', padding: 24 }}>
-                  <Loader2 size={18} strokeWidth={2} className="spin" color="#7c3aed" />
-                </td></tr>
-              ) : visibleLogs.length === 0 ? (
-                <tr><td colSpan={6} style={{ textAlign: 'center', padding: 24, color: '#9891a6', fontSize: 13 }}>
-                  No audit entries match the selected filters.
-                </td></tr>
-              ) : visibleLogs.map(log => (
-                <tr key={log.id} className={styles.auditRow} onClick={() => setSelectedEvent(log)}>
-                  <td style={{ fontFamily: 'JetBrains Mono,monospace', fontSize: 12, color: '#9891a6', whiteSpace: 'nowrap' }}>
-                    {formatDateTime(log.created_at)}
-                  </td>
-                  <td>
-                    <span className={styles.auditAction}>
-                      {ACTION_STYLE(log.action)} <code className={styles.code}>{log.action}</code>
-                    </span>
-                  </td>
-                  <td>
-                    <span className={styles.auditActor}>
-                      <span className={styles.auditAvatar}>{getInitials(log.actor_name)}</span>
-                      <span>
-                        <span style={{ display: 'block' }}>{log.actor_name}</span>
-                        <span style={{ display: 'block', fontSize: 11, color: '#9891a6', fontWeight: 500 }}>
-                          {log.actor_email || (log.actor_role ? `${log.actor_role} · ` : '') + 'platform'}
-                        </span>
-                      </span>
-                    </span>
-                  </td>
-                  <td style={{ fontSize: 12.5, fontWeight: 600 }}>{log.module || 'System'}</td>
-                  <td><span className={`${styles.sevPill} ${severityKey(log.severity)}`}>{log.severity || 'low'}</span></td>
-                  <td style={{ fontSize: 13, color: '#64748b' }}>
-                    {log.detail ?? (log.target_type ? `${log.target_type} · ${log.target_id?.slice(0, 8)}…` : '—')}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
-
-          <div className={styles.tableFooter}>
-            <span>Showing page {page} of {pages} — {total} total entries</span>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button className={styles.exportBtn} disabled={page <= 1} onClick={() => setPage(p => p - 1)}>
-                <ChevronLeft size={14} strokeWidth={2} /> Prev
-              </button>
-              <button className={styles.exportBtn} disabled={page >= pages} onClick={() => setPage(p => p + 1)}>
-                Next <ChevronRight size={14} strokeWidth={2} />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-
-      {/* ── Governance (Phase 4) ───────────────────────────────────────── */}
-      {tab === 'governance' && (
-        <div className={styles.card}>
-          <h3 className={styles.cardTitle}>Impersonation history</h3>
-          {error && <p role="alert" style={{ color: '#b91c1c', fontSize: 13 }}>{error}</p>}
-          {loading && <p style={{ color: '#64748b', fontSize: 13 }}>Loading governance records…</p>}
-          {!loading && impSessions.length === 0 && <p style={{ color: '#9891a6', fontSize: 13, fontWeight: 600 }}>No impersonation sessions recorded.</p>}
-          {impSessions.map(s => (
-            <div key={s.id} style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,.7)', fontSize: 13 }}>
-              <span style={{ fontWeight: 700, color: s.active ? '#b45309' : '#463f57', minWidth: 90 }}>
-                {s.active ? '● active' : 'ended'}
-              </span>
-              <span style={{ flex: 1 }}>{s.admin_name || 'admin'} → <strong>{s.target_name}</strong> ({s.target_email})</span>
-              <span style={{ color: '#9891a6', fontSize: 12 }}>{s.reason}</span>
-            </div>
-          ))}
-
-          <h3 className={styles.cardTitle} style={{ marginTop: 22 }}>Data export jobs</h3>
-          {!loading && exportJobs.length === 0 && <p style={{ color: '#9891a6', fontSize: 13, fontWeight: 600 }}>No export jobs yet — generate one from a User 360 profile.</p>}
-          {exportJobs.map(j => (
-            <div key={j.id} style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,.7)', fontSize: 13 }}>
-              <span style={{ fontWeight: 700, color: j.status === 'ready' ? '#15803d' : '#b45309', minWidth: 70 }}>{j.status}</span>
-              <span style={{ flex: 1 }}>GDPR bundle · expires {new Date(j.expires_at).toLocaleString()}</span>
-              {j.status === 'ready' && (
-                <button type="button" disabled={downloading === j.id} onClick={() => void saveDownload(j.id, `user-data-export-${j.id}.json`, () => adminGovernanceService.downloadExport(j.id))} style={{ border: 0, background: 'transparent', fontWeight: 700, color: '#6d28d9', cursor: 'pointer' }}>
-                  {downloading === j.id ? 'Downloading…' : 'Download'}
-                </button>
-              )}
-            </div>
-          ))}
-
-          <div style={{ marginTop: 22, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <button type="button" className={styles.btnSecondary} disabled={downloading === 'audit'} onClick={() => void saveDownload('audit', `nexlab_audit_${new Date().toISOString().slice(0, 10)}.csv`, () => adminGovernanceService.downloadAuditCsv(30))}>
-              {downloading === 'audit' ? 'Exporting…' : 'Export audit log CSV (30 days)'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ── Auth Details ──────────────────────────────────────────────── */}
-      {tab === 'auth' && (
-        <div className={styles.authWrap}>
-          <div className={styles.tableWrap}>
-            <table className={styles.table}>
-              <thead>
-                <tr><th>Setting</th><th>Current Implementation</th></tr>
-              </thead>
-              <tbody>
-                {AUTH_SETTINGS.map(s => (
-                  <tr key={s.key}>
-                    <td><strong style={{ color: '#201b2e' }}>{s.key}</strong></td>
-                    <td><code className={styles.code}>{s.value}</code></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* ── Event detail modal ────────────────────────────────────────── */}
+      {/* Audit Event Detail Modal */}
       {selectedEvent && (
-        <div className={styles.auditModalBackdrop} onClick={() => setSelectedEvent(null)}>
-          <div className={styles.auditModal} onClick={e => e.stopPropagation()}>
-            <div className={styles.auditModalHead}>
-              <h3>Audit Event Details</h3>
-              <button className={styles.auditModalClose} onClick={() => setSelectedEvent(null)} aria-label="Close">
-                <X size={16} />
+        <div
+          onClick={() => setSelectedEvent(null)}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16 }}
+        >
+          <div onClick={(e) => e.stopPropagation()} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, width: '100%', maxWidth: 560, padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h2 style={{ margin: 0, fontSize: 16.5, fontWeight: 700, color: '#0f172a' }}>Audit Event Detail</h2>
+              <button type="button" onClick={() => setSelectedEvent(null)} style={{ border: '1px solid #e2e8f0', background: '#f8fafc', borderRadius: 8, padding: 5, cursor: 'pointer' }}>
+                <X size={15} />
               </button>
             </div>
-            <div className={styles.auditModalBody}>
-              {([
-                ['Event ID', <code key="id" className={styles.code} style={{ fontSize: 11.5 }}>{selectedEvent.id}</code>],
-                ['Date & Time', formatDateTime(selectedEvent.created_at)],
-                ['Actor', `${selectedEvent.actor_name || 'System'}${selectedEvent.actor_email ? ` (${selectedEvent.actor_email})` : ''}`],
-                ['Action', <code key="a" className={styles.code}>{selectedEvent.action}</code>],
-                ['Module', selectedEvent.module || 'System'],
-                ['Severity', <span key="s" className={`${styles.sevPill} ${severityKey(selectedEvent.severity)}`}>{selectedEvent.severity || 'low'}</span>],
-                ['Client IP', selectedEvent.ip_address ? <code key="ip" className={styles.code}>{selectedEvent.ip_address}</code> : '—'],
-              ] as [string, React.ReactNode][]).map(([label, value]) => (
-                <div key={label} className={styles.auditDetailRow}>
-                  <span className={styles.auditDetailLabel}>{label}</span>
-                  <span className={styles.auditDetailValue}>{value}</span>
-                </div>
-              ))}
-              <div>
-                <span className={styles.auditDetailLabel}>Full detail</span>
-                <div className={styles.auditDetailBox}>
-                  {selectedEvent.detail || 'No detail recorded.'}
-                </div>
+            <div style={{ fontSize: 12.5, color: '#475569', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div><strong>Action:</strong> <code>{selectedEvent.action}</code></div>
+              <div><strong>Actor:</strong> {selectedEvent.actor_name} ({selectedEvent.actor_email || '—'})</div>
+              <div><strong>Time:</strong> {selectedEvent.created_at ? new Date(selectedEvent.created_at).toLocaleString() : '—'}</div>
+              <div><strong>IP:</strong> {selectedEvent.ip_address || '—'}</div>
+              <div style={{ padding: 10, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', whiteSpace: 'pre-wrap', fontFamily: 'JetBrains Mono, monospace', fontSize: 12, color: '#0f172a' }}>
+                {selectedEvent.detail || 'No additional detail recorded.'}
               </div>
-              {selectedEvent.target_type && (
-                <div className={styles.auditDetailRow} style={{ border: 'none', paddingBottom: 0 }}>
-                  <span className={styles.auditDetailLabel}>Target</span>
-                  <span className={styles.auditDetailValue}>
-                    {selectedEvent.target_type} ({selectedEvent.target_id || 'N/A'})
-                  </span>
-                </div>
-              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GDPR Erase Explicit Typed Confirmation Modal */}
+      {eraseConfirmModal && (
+        <div
+          onClick={() => setEraseConfirmModal(false)}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(15, 23, 42, 0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16 }}
+        >
+          <div onClick={(e) => e.stopPropagation()} style={{ background: '#fff', border: '1px solid #fecaca', borderRadius: 12, width: '100%', maxWidth: 460, padding: 22, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#b91c1c' }}>
+              <AlertTriangle size={20} />
+              <h2 style={{ margin: 0, fontSize: 17, fontWeight: 800 }}>Confirm GDPR Erasure</h2>
+            </div>
+            <p style={{ margin: 0, fontSize: 13, color: '#475569', lineHeight: 1.5 }}>
+              This will permanently anonymize PII and deactivate user <strong>{gdprUserId}</strong>. Type <code>ERASE</code> below to confirm.
+            </p>
+            <input
+              type="text"
+              value={typedConfirm}
+              onChange={(e) => setTypedConfirm(e.target.value)}
+              placeholder="Type ERASE"
+              style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => setEraseConfirmModal(false)}
+                style={{ padding: '8px 13px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#475569', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={typedConfirm !== 'ERASE' || eraseMutation.isPending}
+                onClick={() => eraseMutation.mutate({ uid: gdprUserId.trim(), reason: gdprReason.trim() || 'GDPR right-to-erasure request' })}
+                style={{ padding: '8px 14px', borderRadius: 8, border: 'none', background: typedConfirm === 'ERASE' ? '#dc2626' : '#f1f5f9', color: typedConfirm === 'ERASE' ? '#fff' : '#94a3b8', fontSize: 12.5, fontWeight: 600, cursor: typedConfirm === 'ERASE' ? 'pointer' : 'not-allowed' }}
+              >
+                {eraseMutation.isPending ? 'Erasing…' : 'Confirm Erase'}
+              </button>
             </div>
           </div>
         </div>
