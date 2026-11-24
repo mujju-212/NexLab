@@ -31,6 +31,7 @@ def send_otp_email(to_email: str, otp_code: str, purpose: str) -> tuple[bool, st
     context = {
         'individual_register':  'to verify your email and create your NexLab account',
         'institution_register': 'to verify your email and register your institution on NexLab',
+        'password_reset':       'to reset your NexLab password',
     }.get(purpose, 'to verify your email')
 
     subject = f'Your NexLab verification code: {otp_code}'

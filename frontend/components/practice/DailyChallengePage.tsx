@@ -117,38 +117,39 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
   const router = useRouter();
   const [data, setData] = useState<DailyChallengeData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [calError, setCalError] = useState<string | null>(null);
   const [calYear, setCalYear] = useState<number>(() => new Date().getFullYear());
   const [calMonth, setCalMonth] = useState<number>(() => new Date().getMonth() + 1);
   const [calLoading, setCalLoading] = useState(false);
   const [secondsRemaining, setSecondsRemaining] = useState<number>(0);
 
+  const fetchDailyData = useCallback(async () => {
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await apiClient.get('/practice/daily');
+      if (res.data) {
+        setData(res.data);
+        if (res.data.calendar) {
+          setCalYear(res.data.calendar.year);
+          setCalMonth(res.data.calendar.month);
+        }
+        if (res.data.daily?.ends_in_seconds !== undefined) {
+          setSecondsRemaining(res.data.daily.ends_in_seconds);
+        }
+      }
+    } catch {
+      setError('Could not load today’s daily challenge. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   // Initial load
   useEffect(() => {
-    let isMounted = true;
-    const fetchDailyData = async () => {
-      try {
-        const res = await apiClient.get('/practice/daily');
-        if (isMounted && res.data) {
-          setData(res.data);
-          if (res.data.calendar) {
-            setCalYear(res.data.calendar.year);
-            setCalMonth(res.data.calendar.month);
-          }
-          if (res.data.daily?.ends_in_seconds !== undefined) {
-            setSecondsRemaining(res.data.daily.ends_in_seconds);
-          }
-        }
-      } catch (err) {
-        console.error('Failed to load daily challenge:', err);
-      } finally {
-        if (isMounted) setLoading(false);
-      }
-    };
     fetchDailyData();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  }, [fetchDailyData]);
 
   // Live countdown timer
   useEffect(() => {
@@ -177,15 +178,16 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
         nextMonth = 1;
         nextYear += 1;
       }
-      setCalYear(nextYear);
-      setCalMonth(nextMonth);
       setCalLoading(true);
+      setCalError(null);
 
       try {
         const res = await apiClient.get('/practice/daily/calendar', {
           params: { year: nextYear, month: nextMonth },
         });
         if (res.data?.days) {
+          setCalYear(nextYear);
+          setCalMonth(nextMonth);
           setData((prev) => {
             if (!prev) return prev;
             return {
@@ -198,14 +200,55 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
             };
           });
         }
-      } catch (e) {
-        console.error('Failed to change calendar month:', e);
+      } catch {
+        setCalError('Could not load calendar data for that month.');
       } finally {
         setCalLoading(false);
       }
     },
     [calMonth, calYear]
   );
+
+  if (error && !data && !loading) {
+    return (
+      <div
+        role="alert"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          padding: '14px 18px',
+          margin: '24px auto',
+          maxWidth: 680,
+          borderRadius: 'var(--radius-md)',
+          background: 'var(--danger-pale)',
+          border: '1px solid rgba(239, 68, 68, 0.28)',
+          color: '#991b1b',
+          fontSize: 13.5,
+          fontWeight: 500,
+        }}
+      >
+        <span>{error}</span>
+        <button
+          type="button"
+          onClick={() => fetchDailyData()}
+          style={{
+            padding: '6px 14px',
+            borderRadius: 'var(--radius-sm)',
+            border: '1px solid var(--danger)',
+            background: 'var(--surface-elevated)',
+            color: 'var(--danger)',
+            fontWeight: 600,
+            cursor: 'pointer',
+            flexShrink: 0,
+          }}
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   if (loading) {
     return (
@@ -463,6 +506,24 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
                 </button>
               </div>
             </div>
+
+            {calError && (
+              <div
+                role="alert"
+                style={{
+                  padding: '8px 12px',
+                  marginBottom: 10,
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--danger-pale)',
+                  border: '1px solid var(--danger)',
+                  color: '#991b1b',
+                  fontSize: 12.5,
+                  fontWeight: 500,
+                }}
+              >
+                {calError}
+              </div>
+            )}
 
             {/* Days of Week Header */}
             <div className={styles.calendarDaysHeader}>

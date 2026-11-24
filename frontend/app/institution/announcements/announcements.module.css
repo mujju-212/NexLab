@@ -16,7 +16,7 @@
 /* ── Top Header & Hero Banner ────────────────────────────────────────── */
 .breadcrumbRow {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 8px;
   font-size: 13px;
   color: #8a829e;
@@ -120,7 +120,7 @@
   display: grid;
   grid-template-columns: repeat(4, 1fr) auto;
   gap: 16px;
-  align-items: center;
+  align-items: stretch;
 }
 
 @media (max-width: 1200px) {
@@ -197,6 +197,12 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  white-space: nowrap;
+}
+
+.badgeNeutral {
+  background: #f3f4f6;
+  color: #4b5563;
 }
 
 .badgeSuccess {
@@ -210,26 +216,31 @@
 }
 
 .statActionBtn {
-  background: #faf7ff;
-  border: 1px solid #e9dcfc;
-  color: #7c3aed;
-  padding: 16px 22px;
+  background: #ffffff;
+  border: 1px solid #ede8f5;
+  color: #4f46e5;
+  padding: 18px 22px;
   border-radius: 16px;
   font-size: 13.5px;
   font-weight: 700;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
+  gap: 8px;
   cursor: pointer;
   height: 100%;
+  min-width: 136px;
   white-space: nowrap;
-  transition: all 0.2s ease;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
 }
 
 .statActionBtn:hover {
-  background: #f3e8ff;
-  border-color: #c4b5fd;
-  color: #6d28d9;
+  background: #f5f3ff;
+  border-color: #c7d2fe;
+  color: #4338ca;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.1);
 }
 
 /* ── Tab Navigation ─────────────────────────────────────────────────── */
@@ -262,7 +273,7 @@
   cursor: pointer;
   background: transparent;
   color: #6b7280;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .tabBtn:hover {
@@ -288,7 +299,7 @@
   background: #ffffff;
   color: #4b5563;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .settingsBtn:hover {
@@ -388,7 +399,7 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
   text-align: left;
 }
 
@@ -492,7 +503,7 @@
   background: #ffffff;
   color: #4b5563;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .chipBtn:hover {
@@ -632,7 +643,7 @@
   padding: 7px 14px;
   border-radius: 8px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
   white-space: nowrap;
 }
 
@@ -707,7 +718,7 @@
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .draftBtn:hover {
@@ -727,7 +738,7 @@
   align-items: center;
   gap: 8px;
   box-shadow: 0 2px 8px rgba(124, 58, 237, 0.3);
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .sendBtn:hover:not(:disabled) {
@@ -759,6 +770,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
   margin-bottom: 14px;
 }
 
@@ -766,6 +779,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-shrink: 0;
+  min-width: 0;
 }
 
 .previewEyeIcon {
@@ -777,6 +792,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 
 .previewTitle {
@@ -790,6 +806,8 @@
   font-size: 11px;
   color: #8b8599;
   margin: 1px 0 0;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .roleToggle {
@@ -798,6 +816,7 @@
   border-radius: 8px;
   padding: 3px;
   gap: 3px;
+  flex-shrink: 0;
 }
 
 .roleToggleBtn {
@@ -809,7 +828,8 @@
   background: transparent;
   color: #6b7280;
   cursor: pointer;
-  transition: all 0.15s ease;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .roleToggleActive {
@@ -868,7 +888,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 999px;
@@ -924,7 +944,7 @@
   gap: 5px;
   padding: 4px 8px;
   border-radius: 6px;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .mockActionBtn:hover {
@@ -977,7 +997,7 @@
   font-size: 12.5px;
   font-weight: 600;
   color: #374151;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .templateCard:hover {
@@ -1050,7 +1070,7 @@
   font-weight: 600;
   color: #374151;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .filterBtn:hover {
@@ -1160,7 +1180,7 @@
   justify-content: center;
   cursor: pointer;
   margin-right: 6px;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .actionIconBtn:hover {
@@ -1257,12 +1277,21 @@
   color: #6b7280;
 }
 
+.modalMetricsGrid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
 /* ── Mobile (≤640px): app-style single-column layout ─────────────────────── */
 @media (max-width: 640px) {
   .statsRow { grid-template-columns: repeat(2, 1fr) !important; gap: 10px; }
   .composeGrid, .targetGrid, .scopeGrid, .templatesGrid { grid-template-columns: 1fr !important; }
-  .tableContainer, .tableWrapper { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  .tableContainer table, .tableWrapper table { min-width: 680px; }
+  .modalMetricsGrid { grid-template-columns: repeat(2, 1fr); }
+  .tableResponsive { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .tableResponsive table { min-width: 680px; }
+  .searchBox { min-width: 0; width: 100%; }
+  .tableHeaderControls { width: 100%; flex-wrap: wrap; }
 }
 
 /* ══ Touch targets (≤768px): finger-sized controls — desktop untouched ══ */

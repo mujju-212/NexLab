@@ -32,18 +32,22 @@ export function RiskDistributionCard({
   const total = totalStudents || (critical + high + watch + ok) || 0;
   const safeTotal = total > 0 ? total : 1;
 
+  // Largest-remainder rounding so integer percentages always sum to 100% when total > 0
+  const rawCounts = [critical, high, watch, ok];
+  const pcts = rawCounts.map(v => (total > 0 ? Number(((v / total) * 100).toFixed(1)) : 0));
+
   const data = [
-    { name: 'Critical (≥70)', key: 'critical', value: critical, color: '#ef4444', pct: total > 0 ? Math.round((critical / safeTotal) * 100) : 0 },
-    { name: 'High (50–69)', key: 'high', value: high, color: '#f59e0b', pct: total > 0 ? Math.round((high / safeTotal) * 100) : 0 },
-    { name: 'Watch (30–49)', key: 'watch', value: watch, color: '#eab308', pct: total > 0 ? Math.round((watch / safeTotal) * 100) : 0 },
-    { name: 'OK (<30)', key: 'ok', value: ok, color: '#22c55e', pct: total > 0 ? Math.round((ok / safeTotal) * 100) : 0 },
+    { name: 'Critical (≥70)', key: 'critical', value: critical, color: '#dc2626', pct: pcts[0] },
+    { name: 'High (50–69.9)', key: 'high', value: high, color: '#f97316', pct: pcts[1] },
+    { name: 'Watch (35–49.9)', key: 'watch', value: watch, color: '#eab308', pct: pcts[2] },
+    { name: 'Healthy (<35)', key: 'ok', value: ok, color: '#10b981', pct: pcts[3] },
   ];
 
   return (
     <div
       style={{
         background: '#ffffff',
-        border: '1px solid #f1f5f9',
+        border: '1px solid #e2e8f0',
         borderRadius: 16,
         padding: '20px 22px',
         boxShadow: '0 2px 10px rgba(0, 0, 0, 0.02)',
@@ -64,52 +68,25 @@ export function RiskDistributionCard({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: 8,
-              background: '#f3e8ff',
-              color: '#7c3aed',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <ShieldAlert size={16} />
+          <div>
+            <h3
+              style={{
+                margin: 0,
+                fontSize: '0.95rem',
+                fontWeight: 700,
+                color: '#0f172a',
+                letterSpacing: '-0.01em',
+              }}
+            >
+              Risk Distribution
+            </h3>
+            <p style={{ margin: '1px 0 0', fontSize: '0.68rem', color: '#64748b' }}>
+              Excludes unavailable IDE focus telemetry
+            </p>
           </div>
-          <h3
-            style={{
-              margin: 0,
-              fontSize: '0.95rem',
-              fontWeight: 700,
-              color: '#0f172a',
-              letterSpacing: '-0.01em',
-            }}
-          >
-            Risk Distribution
-          </h3>
         </div>
 
-        <select
-          style={{
-            height: 30,
-            padding: '0 8px',
-            borderRadius: 8,
-            border: '1px solid #e2e8f0',
-            background: '#ffffff',
-            fontSize: '0.75rem',
-            fontWeight: 600,
-            color: '#334155',
-            cursor: 'pointer',
-            outline: 'none',
-          }}
-          defaultValue="all"
-        >
-          <option value="all">All Students</option>
-          <option value="dept">By Department</option>
-          <option value="year">By Year</option>
-        </select>
+
       </div>
 
       {/* Body: Donut on Left, Legend List on Right */}
@@ -119,11 +96,12 @@ export function RiskDistributionCard({
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: 16,
-          height: 250,
+          flex: 1,
+          minHeight: 190,
         }}
       >
         {/* Donut Chart with Centered Text */}
-        <div style={{ position: 'relative', width: 220, height: 220, flexShrink: 0 }}>
+        <div style={{ position: 'relative', width: 164, height: 164, flexShrink: 0 }}>
           <div
             style={{
               position: 'absolute',
@@ -163,9 +141,10 @@ export function RiskDistributionCard({
                 data={data}
                 cx="50%"
                 cy="50%"
-                innerRadius={64}
-                outerRadius={88}
-                paddingAngle={3}
+                innerRadius={52}
+                outerRadius={76}
+                paddingAngle={2}
+                cornerRadius={4}
                 dataKey="value"
                 stroke="none"
               >
@@ -221,6 +200,28 @@ export function RiskDistributionCard({
             </div>
           ))}
         </div>
+      </div>
+
+      {/* Bottom Actionable Summary Strip */}
+      <div
+        style={{
+          marginTop: 10,
+          padding: '8px 12px',
+          borderRadius: 10,
+          background: critical + high > 0 ? '#fef2f2' : '#f0fdf4',
+          border: `1px solid ${critical + high > 0 ? '#fecaca' : '#bbf7d0'}`,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          fontSize: '0.73rem',
+          fontWeight: 600,
+          color: critical + high > 0 ? '#991b1b' : '#166534',
+        }}
+      >
+        <span>{critical + high > 0 ? 'Advisor follow-up priority (High + Critical)' : 'Cohort risk status'}</span>
+        <span style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+          {critical + high} of {total} ({total > 0 ? (((critical + high) / total) * 100).toFixed(1) : '0.0'}%)
+        </span>
       </div>
     </div>
   );

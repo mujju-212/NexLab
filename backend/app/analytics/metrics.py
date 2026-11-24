@@ -158,7 +158,7 @@ def batch_student_atomic_metrics(
                 experiment_cache[g.experiment_id] = exp
         if not exp or not exp.grade_scale or exp.grade_scale <= 0 or not exp.weightage or exp.weightage <= 0:
             continue
-        normalized = max(0.0, min(100.0, float(g.final_grade) / float(exp.grade_scale) * 100.0))
+        normalized = max(0.0, min(100.0, float(g.final_grade)))
         grade_map[g.student_id].append({
             'grade': normalized, 'weight': float(exp.weightage),
             'timestamp': g.created_at or window_start,

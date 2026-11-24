@@ -66,16 +66,32 @@ def create_department():
     if not name:
         return jsonify({'error': 'name is required'}), 400
 
-    if Department.query.filter_by(institution_id=g.institution_id, name=name).first():
+    from sqlalchemy import func as sa_func
+    norm_code = (raw_code or '').strip().upper() or None
+    if norm_code and len(norm_code) > 20:
+        return jsonify({'error': 'Department code must be 20 characters or fewer'}), 400
+    raw_active = data.get('is_active', True)
+    if not isinstance(raw_active, bool):
+        return jsonify({'error': 'is_active must be a boolean'}), 400
+
+    if Department.query.filter(
+        Department.institution_id == g.institution_id,
+        sa_func.lower(Department.name) == name.lower(),
+    ).first():
         return jsonify({'error': 'A department with this name already exists'}), 409
+    if norm_code and Department.query.filter(
+        Department.institution_id == g.institution_id,
+        sa_func.upper(Department.code) == norm_code,
+    ).first():
+        return jsonify({'error': 'A department with this code already exists'}), 409
 
     dept = Department(
         institution_id=g.institution_id,
         name=name,
-        code=(raw_code or '').strip().upper() or None,
-        description=data.get('description', ''),
-        color=data.get('color', '#7c3aed'),
-        is_active=data.get('is_active', True),
+        code=norm_code,
+        description=data.get('description', '') if isinstance(data.get('description', ''), str) else '',
+        color=data.get('color', '#7c3aed') if isinstance(data.get('color', '#7c3aed'), str) else '#7c3aed',
+        is_active=raw_active,
     )
     from sqlalchemy.exc import IntegrityError
     try:
@@ -106,9 +122,27 @@ def update_department(dept_id):
         data['name'] = data['name'].strip()
     if 'is_active' in data and not isinstance(data['is_active'], bool):
         return jsonify({'error': 'is_active must be a boolean'}), 400
+    from sqlalchemy import func as sa_func
     for _sf in ('code', 'description', 'color'):
         if _sf in data and data[_sf] is not None and not isinstance(data[_sf], str):
             return jsonify({'error': f'{_sf} must be a string'}), 400
+    if 'code' in data:
+        norm_code = (data['code'] or '').strip().upper() or None
+        if norm_code and len(norm_code) > 20:
+            return jsonify({'error': 'Department code must be 20 characters or fewer'}), 400
+        if norm_code and Department.query.filter(
+            Department.institution_id == g.institution_id,
+            Department.id != dept.id,
+            sa_func.upper(Department.code) == norm_code,
+        ).first():
+            return jsonify({'error': 'A department with this code already exists'}), 409
+        data['code'] = norm_code
+    if 'name' in data and Department.query.filter(
+        Department.institution_id == g.institution_id,
+        Department.id != dept.id,
+        sa_func.lower(Department.name) == data['name'].lower(),
+    ).first():
+        return jsonify({'error': 'A department with this name already exists'}), 409
     for field in ('name', 'code', 'description', 'color', 'is_active'):
         if field in data:
             setattr(dept, field, data[field])
@@ -134,9 +168,9 @@ def delete_department(dept_id):
     from app.models.subject import Subject
     from app.models.academic import Batch
 
-    users_in_use = User.query.filter_by(department_id=dept_id).count()
-    subjects_in_use = Subject.query.filter_by(department_id=dept_id).count()
-    batches_in_use = Batch.query.filter_by(department_id=dept_id).count()
+    users_in_use = User.query.filter_by(institution_id=g.institution_id, department_id=dept_id).count()
+    subjects_in_use = Subject.query.filter_by(institution_id=g.institution_id, department_id=dept_id).count()
+    batches_in_use = Batch.query.filter_by(institution_id=g.institution_id, department_id=dept_id).count()
 
     if users_in_use or subjects_in_use or batches_in_use:
         reasons = []
@@ -185,8 +219,14 @@ def update_section(section_id):
         if not isinstance(data['name'], str) or not data['name'].strip():
             return jsonify({'error': 'Section name must be a non-empty string.'}), 400
         data['name'] = data['name'].strip()
-    if 'section_code' in data and data['section_code'] is not None and not isinstance(data['section_code'], str):
-        return jsonify({'error': 'section_code must be a string.'}), 400
+        if len(data['name']) > 10:
+            return jsonify({'error': 'Section name must be 10 characters or fewer.'}), 400
+    if 'section_code' in data and data['section_code'] is not None:
+        if not isinstance(data['section_code'], str):
+            return jsonify({'error': 'section_code must be a string.'}), 400
+        data['section_code'] = data['section_code'].strip()
+        if len(data['section_code']) > 50:
+            return jsonify({'error': 'section_code must be 50 characters or fewer.'}), 400
     if 'is_active' in data and not isinstance(data['is_active'], bool):
         return jsonify({'error': 'is_active must be a boolean.'}), 400
     if 'max_students' in data and data['max_students'] is not None:
@@ -222,13 +262,28 @@ def update_section(section_id):
             return jsonify({'error': 'class_teacher_id must be a string'}), 400
         else:
             teacher = User.query.filter_by(
-                id=teacher_id, institution_id=g.institution_id, role='instructor'
+                id=teacher_id, institution_id=g.institution_id, role='instructor', is_active=True
             ).first()
             if not teacher:
-                return jsonify({'error': 'class_teacher_id must be an instructor in this institution'}), 400
+                return jsonify({'error': 'class_teacher_id must be an active instructor in this institution'}), 400
             section.class_teacher_id = teacher.id
 
-    db.session.commit()
+    from sqlalchemy import func as sa_func
+    from sqlalchemy.exc import IntegrityError
+    if Section.query.filter(
+        Section.institution_id == g.institution_id,
+        Section.batch_id == section.batch_id,
+        Section.id != section.id,
+        sa_func.lower(Section.name) == section.name.lower(),
+    ).first():
+        db.session.rollback()
+        return jsonify({'error': 'A section with this name already exists in the batch.'}), 409
+
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': 'A section with these details already exists.'}), 409
     write_audit(g.user_id, g.institution_id, 'update_section', 'section',
                 section.id, f"Updated section {section.name}")
     sd = section.to_dict()

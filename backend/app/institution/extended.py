@@ -10,8 +10,8 @@ Missing features added here and imported into institution/routes.py:
 """
 from collections import defaultdict
 from flask import Blueprint, request, jsonify, g, make_response
-from app.auth.utils import require_role
-from app.extensions import db
+from app.auth.utils import require_role, require_institution
+from app.extensions import db, limiter
 from app.models.user import User
 from app.models.institution import Institution, PlatformConfig
 from app.models.session import LabSession
@@ -21,7 +21,7 @@ from app.analytics.completion import ATT_CREDIT_MAP
 from app.institution.audit import write_audit
 from app.institution.quota import student_quota
 from datetime import datetime, timedelta
-from sqlalchemy import func, text
+from sqlalchemy import func, text, case, and_
 import bcrypt, csv, io
 
 institution_ext_bp = Blueprint('institution_ext', __name__)
@@ -204,7 +204,7 @@ def _enrich_sessions(sessions):
             d['instructor_id']         = ss.instructor_id
             d['instructor_name']       = inst.full_name if inst else None
             d['instructor_email']      = inst.email if inst else None
-            d['instructor_online']     = True
+            d['instructor_online']     = (s.status == 'active')
 
             total_s = counts.get(ss.section_id, 0)
             online_s = online_counts.get(s.id, 0)
@@ -351,7 +351,8 @@ def experiment_usage():
             Experiment.institution_id == iid,
         ).all()
         exp_names = {e.id: e.title for e in inst_exps}
-        exp_diff_map = {e.id: (e.difficulty or 'medium').lower() for e in inst_exps}
+        _diff_lvl = {1: 'easy', 2: 'medium', 3: 'hard', 4: 'hard'}
+        exp_diff_map = {e.id: _diff_lvl.get(getattr(e, 'difficulty_level', 2), 'medium') for e in inst_exps}
 
     # Grade stats and completion funnel per experiment (tenant-scoped)
     grade_stats = {}
@@ -361,8 +362,10 @@ def experiment_usage():
         grade_rows = db.session.query(
             Grade.experiment_id,
             Grade.final_grade,
+        ).join(
+            User, Grade.student_id == User.id
         ).filter(
-            Grade.institution_id == iid,
+            User.institution_id == iid,
             Grade.experiment_id.in_(exp_ids),
             Grade.final_grade.isnot(None),
         ).all()
@@ -440,7 +443,8 @@ def export_student_progress():
         func.max(SessionAttendance.joined_at).label('last_active'),
     ).filter(
         SessionAttendance.student_id.in_(student_ids),
-    ).group_by(SessionAttendance.student_id).all()
+        SessionAttendance.status.in_(('present', 'late')),
+    ).group_by(SessionAttendance.student_id).all() if student_ids else []
     attendance_map = {
         r.student_id: {'attended': r.sessions_attended, 'last_active': r.last_active}
         for r in attendance_rows
@@ -525,7 +529,7 @@ def export_users():
     iid  = g.institution_id
     role = request.args.get('role')  # optional filter
     q = User.query.filter_by(institution_id=iid)
-    if role:
+    if role and role != 'all':
         q = q.filter_by(role=role)
     users = q.order_by(User.role, User.full_name).all()
 
@@ -553,30 +557,38 @@ def export_users():
 
 @institution_ext_bp.route('/settings', methods=['GET'])
 @require_role('institution_admin')
+@require_institution
 def get_settings():
-    """Get institution's own settings."""
+    """Get institution's own settings (organization identity + operational policies)."""
     inst = Institution.query.get_or_404(g.institution_id)
     return jsonify({
-        'name':           inst.name,
-        'code':           inst.code,
-        'email_domain':   inst.email_domain,
-        'logo_url':       inst.logo_url,
-        'address':        inst.address,
-        'contact_email':  inst.contact_email,
-        'billing_email':  inst.billing_email,
-        'plan':           inst.plan,
+        'name':                 inst.name,
+        'code':                 inst.code,
+        'institution_type':     getattr(inst, 'institution_type', None) or 'University',
+        'email_domain':         inst.email_domain or '',
+        'logo_url':             inst.logo_url or '',
+        'address':              inst.address or '',
+        'contact_email':        inst.contact_email or '',
+        'billing_email':        inst.billing_email or '',
+        'phone':                getattr(inst, 'phone', None) or '',
+        'website':              getattr(inst, 'website', None) or '',
+        'plan':                 inst.plan,
+        'onboarding_status':    inst.onboarding_status,
+        'operational_settings': inst.get_operational_settings(),
     }), 200
 
 
 @institution_ext_bp.route('/settings', methods=['PATCH'])
 @require_role('institution_admin')
+@require_institution
 def update_settings():
     """
-    Update editable institution settings.
-    Institution admins can change: logo_url, address, contact_email,
-    billing_email, email_domain.
+    Update editable institution settings and operational policies.
+    Institution admins can change organization profile fields and operational_settings.
     They cannot change: name, code, plan (only platform_admin can).
     """
+    import json
+    import re
     inst = Institution.query.get_or_404(g.institution_id)
     data = request.get_json(silent=True)
     if data is None:
@@ -584,27 +596,121 @@ def update_settings():
     elif not isinstance(data, dict):
         return jsonify({'error': 'Request body must be a JSON object'}), 400
 
-    # Fields institution admin is allowed to update
-    allowed = ['logo_url', 'address', 'contact_email', 'billing_email', 'email_domain']
+    allowed = ['logo_url', 'address', 'contact_email', 'billing_email', 'email_domain', 'phone', 'website', 'institution_type']
+    max_lengths = {
+        'logo_url': 500,
+        'address': 500,
+        'contact_email': 254,
+        'billing_email': 254,
+        'email_domain': 120,
+        'phone': 20,
+        'website': 300,
+        'institution_type': 30,
+    }
     changed = []
-
-    # Light validation — bad values here flow into signup matching and emails.
-    if 'logo_url' in data and data['logo_url']:
-        if not str(data['logo_url']).lower().startswith(('http://', 'https://')):
-            return jsonify({'error': 'logo_url must start with http:// or https://'}), 400
-    for email_field in ('contact_email', 'billing_email'):
-        if email_field in data and data[email_field] and '@' not in str(data[email_field]):
-            return jsonify({'error': f'{email_field} is not a valid email'}), 400
-    if 'email_domain' in data and data['email_domain']:
-        domain = str(data['email_domain']).strip().lstrip('@')
-        if ' ' in domain or '.' not in domain:
-            return jsonify({'error': "email_domain must look like 'college.edu' (no spaces)"}), 400
-        data['email_domain'] = domain.lower()
+    cleaned = {}
 
     for field in allowed:
-        if field in data:
-            setattr(inst, field, data[field])
-            changed.append(field)
+        if field not in data:
+            continue
+        raw = data[field]
+        if raw is None:
+            cleaned[field] = ''
+            continue
+        if not isinstance(raw, str):
+            return jsonify({'error': f'{field} must be a text string'}), 400
+        val = raw.strip()
+        if len(val) > max_lengths[field]:
+            return jsonify({'error': f'{field} must be at most {max_lengths[field]} characters'}), 400
+        cleaned[field] = val
+
+    if cleaned.get('logo_url'):
+        lu = cleaned['logo_url']
+        valid_logo = (
+            lu.lower().startswith(('http://', 'https://'))
+            or (lu.startswith('/') and not lu.startswith('//'))
+        )
+        if not valid_logo:
+            return jsonify({'error': 'logo_url must start with http://, https://, or a valid upload path'}), 400
+    if cleaned.get('website') and not cleaned['website'].lower().startswith(('http://', 'https://')):
+        return jsonify({'error': 'website must start with http:// or https://'}), 400
+    email_re = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+    for email_field in ('contact_email', 'billing_email'):
+        if cleaned.get(email_field) and not email_re.match(cleaned[email_field]):
+            return jsonify({'error': f'{email_field} is not a valid email address'}), 400
+    if cleaned.get('email_domain'):
+        domain = cleaned['email_domain'].lstrip('@').lower()
+        if ' ' in domain or '.' not in domain or not re.fullmatch(r'[a-z0-9.-]+', domain):
+            return jsonify({'error': "email_domain must look like 'college.edu' (no spaces)"}), 400
+        cleaned['email_domain'] = domain
+
+    # Validate operational_settings if supplied
+    op_payload = data.get('operational_settings')
+    next_op = inst.get_operational_settings()
+    if op_payload is not None:
+        if not isinstance(op_payload, dict):
+            return jsonify({'error': 'operational_settings must be an object'}), 400
+        bool_keys = (
+            'enforce_email_domain',
+            'require_password_reset_first_login',
+            'allow_late_submissions',
+            'default_strict_exam_mode',
+            'allow_student_certificates',
+            'require_resubmission_approval',
+        )
+        int_bounds = {
+            'default_session_duration_mins': (30, 360),
+            'late_grace_minutes': (0, 1440),
+            'default_passing_score': (0, 100),
+            'auto_close_session_mins': (0, 480),
+            'plagiarism_threshold_pct': (50, 100),
+        }
+        str_keys = ('default_timezone', 'default_language')
+
+        for k in bool_keys:
+            if k in op_payload:
+                if not isinstance(op_payload[k], bool):
+                    return jsonify({'error': f'{k} must be a boolean'}), 400
+                if next_op.get(k) != op_payload[k]:
+                    next_op[k] = op_payload[k]
+                    changed.append(f'operational.{k}')
+
+        for k, (lo, hi) in int_bounds.items():
+            if k in op_payload:
+                raw_v = op_payload[k]
+                if isinstance(raw_v, bool) or not isinstance(raw_v, (int, float)):
+                    return jsonify({'error': f'{k} must be a number'}), 400
+                iv = int(raw_v)
+                if k == 'auto_close_session_mins' and iv != 0 and iv < 30:
+                    return jsonify({'error': 'auto_close_session_mins must be 0 (disabled) or between 30 and 480'}), 400
+                if iv < lo or iv > hi:
+                    return jsonify({'error': f'{k} must be between {lo} and {hi}'}), 400
+                if next_op.get(k) != iv:
+                    next_op[k] = iv
+                    changed.append(f'operational.{k}')
+
+        for k in str_keys:
+            if k in op_payload:
+                sv = op_payload[k]
+                if not isinstance(sv, str) or not sv.strip():
+                    return jsonify({'error': f'{k} must be a non-empty string'}), 400
+                sv = sv.strip()
+                if len(sv) > 50:
+                    return jsonify({'error': f'{k} must be at most 50 characters'}), 400
+                if next_op.get(k) != sv:
+                    next_op[k] = sv
+                    changed.append(f'operational.{k}')
+
+    effective_domain = cleaned['email_domain'] if 'email_domain' in cleaned else (inst.email_domain or '')
+    if next_op.get('enforce_email_domain') and not effective_domain:
+        return jsonify({'error': 'Set a Verified Email Domain before enabling email domain enforcement.'}), 400
+
+    for field, val in cleaned.items():
+        setattr(inst, field, val or None)
+        changed.append(field)
+
+    if op_payload is not None:
+        inst.operational_settings = json.dumps(next_op)
 
     db.session.commit()
     write_audit(g.user_id, g.institution_id, 'update_settings', 'institution',
@@ -612,6 +718,52 @@ def update_settings():
     return jsonify({
         'message': 'Settings updated',
         'changed': changed,
+        'institution': inst.to_dict(),
+        'operational_settings': inst.get_operational_settings(),
+    }), 200
+
+
+@institution_ext_bp.route('/settings/logo', methods=['POST'])
+@limiter.limit("10 per hour")
+@require_role('institution_admin')
+@require_institution
+def upload_institution_logo():
+    """Upload a campus logo image (multipart 'file') and save logo_url on Institution."""
+    from app.auth.routes import _upload_icon_file
+    if 'file' not in request.files:
+        return jsonify({'error': 'No logo file provided'}), 400
+    file = request.files['file']
+    if not file.filename:
+        return jsonify({'error': 'Empty filename'}), 400
+    try:
+        url = _upload_icon_file(file, 'logos')
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    inst = Institution.query.get_or_404(g.institution_id)
+    inst.logo_url = url
+    db.session.commit()
+    write_audit(g.user_id, g.institution_id, 'update_settings', 'institution',
+                g.institution_id, 'Updated institution logo')
+    return jsonify({
+        'message': 'Institution logo uploaded',
+        'logo_url': url,
+        'institution': inst.to_dict(),
+    }), 200
+
+
+@institution_ext_bp.route('/settings/reset-defaults', methods=['POST'])
+@require_role('institution_admin')
+@require_institution
+def reset_operational_settings():
+    """Reset institution operational policy settings back to factory defaults."""
+    inst = Institution.query.get_or_404(g.institution_id)
+    inst.operational_settings = None
+    db.session.commit()
+    write_audit(g.user_id, g.institution_id, 'reset_settings', 'institution',
+                g.institution_id, 'Reset operational policy settings to defaults')
+    return jsonify({
+        'message': 'Operational settings reset to defaults',
+        'operational_settings': inst.get_operational_settings(),
         'institution': inst.to_dict(),
     }), 200
 
@@ -622,6 +774,7 @@ def update_settings():
 
 @institution_ext_bp.route('/settings/notifications', methods=['GET'])
 @require_role('institution_admin')
+@require_institution
 def get_notification_prefs():
     """Admin notification toggles, defaults merged in for any missing key."""
     inst = Institution.query.get_or_404(g.institution_id)
@@ -630,6 +783,7 @@ def get_notification_prefs():
 
 @institution_ext_bp.route('/settings/notifications', methods=['PATCH'])
 @require_role('institution_admin')
+@require_institution
 def update_notification_prefs():
     """
     Persist notification toggles. Only known keys are stored; anything else in
@@ -660,6 +814,10 @@ def update_notification_prefs():
     stored.update(current)
     inst.notification_prefs = json.dumps(stored)
     db.session.commit()
+    write_audit(
+        g.user_id, g.institution_id, 'update_notification_preferences', 'settings',
+        g.institution_id, 'Updated institution notification toggles', module='Settings', severity='low',
+    )
     return jsonify({'notifications': current, 'message': 'Preferences saved'}), 200
 
 
@@ -669,25 +827,24 @@ def update_notification_prefs():
 
 @institution_ext_bp.route('/plan-usage', methods=['GET'])
 @require_role('institution_admin')
+@require_institution
 def plan_usage():
     """
     What the Plan & Billing tab needs: the current plan, the student seat
     quota (used / limit / remaining), and live instructor + subject counts.
-    Instructor caps are advisory here — the platform only enforces student seats.
     """
+    from app.institution.quota import get_plan_spec
     iid  = g.institution_id
-    inst = Institution.query.get_or_404(iid)
+    Institution.query.get_or_404(iid)
     quota = student_quota(iid)
+    spec = get_plan_spec(quota['plan'])
 
     instructors = User.query.filter_by(
-        institution_id=iid, role='instructor'
+        institution_id=iid, role='instructor', is_active=True
     ).count()
 
     from app.models.subject import Subject
     subjects = Subject.query.filter_by(institution_id=iid).count()
-
-    # Advisory instructor cap per plan — display only, not enforced.
-    instr_caps = {'free': 10, 'pro': 50, 'enterprise': None}
 
     return jsonify({
         'plan': quota['plan'],
@@ -699,7 +856,7 @@ def plan_usage():
         },
         'instructors': {
             'used':  instructors,
-            'limit': instr_caps.get(quota['plan']),
+            'limit': None if quota['plan'] == 'enterprise' else spec['instructors_limit'],
         },
         'subjects': subjects,
     }), 200
@@ -806,9 +963,22 @@ def live_sessions():
         .order_by(LabSession.started_at.desc())
         .limit(20).all())
 
+    from app.models.academic import SectionSubject as _SS
+    _recent_ss_ids = {s.section_subject_id for s in recent_sessions if s.section_subject_id}
+    _recent_ss_map = (
+        {ss.id: ss for ss in _SS.query.filter(_SS.id.in_(_recent_ss_ids)).all()}
+        if _recent_ss_ids else {}
+    )
+    _recent_instr_ids = {ss.instructor_id for ss in _recent_ss_map.values() if ss.instructor_id}
+    _recent_instr_map = (
+        {u.id: u for u in User.query.filter(User.id.in_(_recent_instr_ids)).all()}
+        if _recent_instr_ids else {}
+    )
+
     for sess in recent_sessions:
         sess_title = sess.title or 'Lab Session'
-        instr = User.query.get(sess.instructor_id) if sess.instructor_id else None
+        _ss_row = _recent_ss_map.get(sess.section_subject_id)
+        instr = _recent_instr_map.get(_ss_row.instructor_id) if _ss_row else None
         instr_label = (instr.full_name or instr.email) if instr else 'Instructor'
 
         if sess.started_at:
@@ -882,7 +1052,7 @@ def session_students(session_id):
                 'student_id': u.id,
                 'name': u.full_name,
                 'email': u.email,
-                'roll_number': getattr(u, 'roll_number', '') or f"NDU2024{u.id[-4:]}",
+                'roll_number': getattr(u, 'roll_number', None) or None,
                 'is_online': is_online,
                 'status': status,
                 'joined_at': att.joined_at.strftime('%I:%M %p') if att and att.joined_at else None,
@@ -891,13 +1061,36 @@ def session_students(session_id):
             })
 
     students_list.sort(key=lambda x: (not x['is_online'], x['name']))
+    total_enrolled = len(students_list)
+    total_online = sum(1 for s in students_list if s['is_online'])
+    try:
+        page = max(1, int(request.args.get('page', 1)))
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        per_page = max(1, min(200, int(request.args.get('per_page', 100))))
+    except (TypeError, ValueError):
+        per_page = 100
+    start_idx = (page - 1) * per_page
+    paged_students = students_list[start_idx:start_idx + per_page]
+    total_pages = max(1, (total_enrolled + per_page - 1) // per_page)
 
     return jsonify({
         'session_id': session.id,
         'session_title': session.title,
-        'students': students_list,
-        'total_enrolled': len(students_list),
-        'total_online': sum(1 for s in students_list if s['is_online']),
+        'students': paged_students,
+        'total_enrolled': total_enrolled,
+        'total_online': total_online,
+        'total': total_enrolled,
+        'page': page,
+        'per_page': per_page,
+        'total_pages': total_pages,
+        'pagination': {
+            'page': page,
+            'per_page': per_page,
+            'total': total_enrolled,
+            'total_pages': total_pages,
+        },
     }), 200
 
 
@@ -912,16 +1105,24 @@ def terminate_session(session_id):
     if session.status != 'active':
         return jsonify({'error': f'Session is not active (status: {session.status})'}), 400
 
-    session.status = 'terminated'
-    session.ended_at = datetime.utcnow()
+    from app.services.session_closure import finalize_session_close
+    finalize_session_close(
+        session,
+        ended_at=datetime.utcnow(),
+        reason='admin_terminated',
+        actor_id=g.user_id,
+        emit_sockets=True,
+    )
     db.session.commit()
 
-    # Notify student via SocketIO
+    # Notify students in both session rooms
     from app.extensions import socketio
-    socketio.emit('session_terminated', {
+    payload = {
         'session_id': session_id,
         'reason':     'Terminated by institution admin',
-    }, room=f"session_{session_id}")
+    }
+    socketio.emit('session_terminated', payload, room=f"session_{session_id}_students")
+    socketio.emit('session_terminated', payload, room=f"session_{session_id}")
 
     write_audit(g.user_id, g.institution_id, 'terminate_session', 'session',
                 session_id, f"Terminated \"{session.title or 'Lab Session'}\"")
@@ -966,31 +1167,60 @@ def session_history():
         else:
             q = q.filter(LabSession.status == status)
 
+    needs_ss_join = any(
+        val and val != 'all'
+        for val in (department_id, batch_id, section_id, subject_id, instructor_id)
+    )
+    if needs_ss_join:
+        q = q.join(SectionSubject, LabSession.section_subject_id == SectionSubject.id)
+
     if department_id and department_id != 'all':
-        q = q.join(SectionSubject, LabSession.section_subject_id == SectionSubject.id)\
-             .join(Subject, SectionSubject.subject_id == Subject.id)\
+        q = q.join(Subject, SectionSubject.subject_id == Subject.id)\
              .filter(Subject.department_id == department_id)
 
     if batch_id and batch_id != 'all':
-        q = q.join(SectionSubject, LabSession.section_subject_id == SectionSubject.id)\
-             .join(Section, SectionSubject.section_id == Section.id)\
+        q = q.join(Section, SectionSubject.section_id == Section.id)\
              .filter(Section.batch_id == batch_id)
 
     if section_id and section_id != 'all':
-        q = q.join(SectionSubject, LabSession.section_subject_id == SectionSubject.id)\
-             .filter(SectionSubject.section_id == section_id)
+        q = q.filter(SectionSubject.section_id == section_id)
 
     if subject_id and subject_id != 'all':
-        q = q.join(SectionSubject, LabSession.section_subject_id == SectionSubject.id)\
-             .filter(SectionSubject.subject_id == subject_id)
+        q = q.filter(SectionSubject.subject_id == subject_id)
 
     if instructor_id and instructor_id != 'all':
-        q = q.join(SectionSubject, LabSession.section_subject_id == SectionSubject.id)\
-             .filter(SectionSubject.instructor_id == instructor_id)
+        q = q.filter(db.or_(
+            SectionSubject.instructor_id == instructor_id,
+            SectionSubject.co_instructor_id == instructor_id,
+        ))
 
     if search and search.strip():
         term = f"%{search.strip()}%"
-        q = q.filter(LabSession.title.ilike(term))
+        matching_ss_ids = [
+            r[0] for r in (
+                db.session.query(SectionSubject.id)
+                .outerjoin(Subject, SectionSubject.subject_id == Subject.id)
+                .outerjoin(Section, SectionSubject.section_id == Section.id)
+                .outerjoin(User, SectionSubject.instructor_id == User.id)
+                .filter(
+                    SectionSubject.institution_id == g.institution_id,
+                    db.or_(
+                        Subject.name.ilike(term),
+                        Subject.code.ilike(term),
+                        Section.name.ilike(term),
+                        User.full_name.ilike(term),
+                    ),
+                )
+                .all()
+            )
+        ]
+        if matching_ss_ids:
+            q = q.filter(db.or_(
+                LabSession.title.ilike(term),
+                LabSession.section_subject_id.in_(matching_ss_ids),
+            ))
+        else:
+            q = q.filter(LabSession.title.ilike(term))
 
     if start_date:
         try:
@@ -1002,7 +1232,7 @@ def session_history():
     if end_date:
         try:
             ed = datetime.strptime(end_date, '%Y-%m-%d') + timedelta(days=1)
-            q = q.filter(LabSession.scheduled_at <= ed)
+            q = q.filter(LabSession.scheduled_at < ed)
         except Exception:
             pass
 
@@ -1011,11 +1241,8 @@ def session_history():
         page=page, per_page=per_page, error_out=False
     )
 
-    # Compute high-level stats for the whole institution
-    all_history = LabSession.query.filter(
-        LabSession.institution_id == g.institution_id,
-        LabSession.status.in_(['completed', 'ended', 'cancelled', 'rescheduled'])
-    ).all()
+    # Compute high-level stats from the active filtered queryset so KPIs match filters
+    all_history = q.all()
 
     total_all = len(all_history)
     comp_all = sum(1 for s in all_history if s.status in ('completed', 'ended'))
@@ -1092,12 +1319,13 @@ def session_history():
                 att_rate_by_session[sid] = min(100.0, attended_by_session.get(sid, 0) / enrolled * 100.0)
 
     valid_rates = list(att_rate_by_session.values())
-    avg_attendance = round(sum(valid_rates) / len(valid_rates)) if valid_rates else 0
+    has_attendance_data = bool(attended_by_session)
+    avg_attendance = round(sum(valid_rates) / len(valid_rates)) if (valid_rates and has_attendance_data) else None
 
     # Weekly attendance trend over the data's own date range (max 6 buckets)
     attendance_trend = []
     dated = sorted([s for s in all_history if s.scheduled_at], key=lambda s: s.scheduled_at)
-    if dated:
+    if dated and has_attendance_data:
         d_min, d_max = dated[0].scheduled_at, dated[-1].scheduled_at
         span_days = max(1, (d_max - d_min).days)
         buckets = min(6, max(2, span_days // 7 + 1))
@@ -1153,6 +1381,8 @@ def delete_session(session_id):
     from app.models.proctor_event import ProctorEvent
 
     s = LabSession.query.filter_by(id=session_id, institution_id=g.institution_id).first_or_404()
+    if s.status == 'active':
+        return jsonify({'error': 'Cannot delete an active live session. Terminate or end it first.'}), 409
     archive_mode = (request.args.get('archive') or '').lower() in ('1', 'true', 'yes')
 
     has_history = bool(
@@ -1204,23 +1434,27 @@ def list_sessions():
     q = LabSession.query.filter_by(institution_id=g.institution_id)
 
     # Explicit absolute window (used by the calendar week view); overrides days.
+    from app.services.session_utils import parse_iso_to_utc
     from_str = request.args.get('from')
     to_str   = request.args.get('to')
     if from_str:
         try:
-            q = q.filter(LabSession.scheduled_at >= datetime.fromisoformat(from_str.replace('Z', '')))
+            q = q.filter(LabSession.scheduled_at >= parse_iso_to_utc(from_str))
         except ValueError:
             return jsonify({'error': 'Invalid `from`; use ISO datetime'}), 400
     if to_str:
         try:
-            q = q.filter(LabSession.scheduled_at <= datetime.fromisoformat(to_str.replace('Z', '')))
+            q = q.filter(LabSession.scheduled_at <= parse_iso_to_utc(to_str))
         except ValueError:
             return jsonify({'error': 'Invalid `to`; use ISO datetime'}), 400
 
     # Narrow by any section_subject attribute via a subquery of matching ids.
     ss_filters = []
     if instructor_id:
-        ss_filters.append(SectionSubject.instructor_id == instructor_id)
+        ss_filters.append(db.or_(
+            SectionSubject.instructor_id == instructor_id,
+            SectionSubject.co_instructor_id == instructor_id,
+        ))
     if section_id:
         ss_filters.append(SectionSubject.section_id == section_id)
     if subject_id:
@@ -1236,7 +1470,11 @@ def list_sessions():
     if status:
         q = q.filter_by(status=status)
     if days:
-        since = datetime.utcnow() - timedelta(days=int(days))
+        try:
+            days_int = max(1, min(3650, int(days)))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'Invalid `days`; must be an integer'}), 400
+        since = datetime.utcnow() - timedelta(days=days_int)
         q = q.filter(LabSession.scheduled_at >= since)
 
     total = q.count()
@@ -1293,8 +1531,9 @@ def schedule_session():
         else:
             return jsonify({'error': 'A date & time is required'}), 400
     else:
+        from app.services.session_utils import parse_iso_to_utc
         try:
-            scheduled_at = datetime.fromisoformat(str(sched_raw).replace('Z', ''))
+            scheduled_at = parse_iso_to_utc(sched_raw)
         except ValueError:
             return jsonify({'error': 'Invalid date & time'}), 400
 
@@ -1355,6 +1594,16 @@ def schedule_session():
             warnings.append('The assigned instructor account no longer exists.')
         elif not instr_user.is_active:
             warnings.append(f'Instructor "{instr_user.full_name}" is deactivated.')
+
+        if not bool(data.get('force_overlap')):
+            from app.services.session_utils import find_session_conflicts
+            clashes = find_session_conflicts(g.institution_id, ss, scheduled_at, duration)
+            if clashes:
+                db.session.rollback()
+                return jsonify({
+                    'error': clashes[0]['reason'],
+                    'conflicts': clashes,
+                }), 409
 
         session = LabSession(
             institution_id=g.institution_id,
@@ -1723,9 +1972,9 @@ def update_session(session_id):
         session.title = title
 
     if 'scheduled_at' in data:
+        from app.services.session_utils import parse_iso_to_utc
         try:
-            session.scheduled_at = datetime.fromisoformat(
-                str(data['scheduled_at']).replace('Z', ''))
+            session.scheduled_at = parse_iso_to_utc(data['scheduled_at'])
         except ValueError:
             return jsonify({'error': 'Invalid date & time'}), 400
 
@@ -1737,6 +1986,21 @@ def update_session(session_id):
             session.duration_minutes = dur
         except (TypeError, ValueError):
             return jsonify({'error': 'Duration must be a positive number of minutes'}), 400
+
+    if 'room' in data and isinstance(data['room'], str) and data['room'].strip():
+        session.jitsi_room_name = data['room'].strip()[:100]
+
+    if ('scheduled_at' in data or 'duration_minutes' in data) and not bool(data.get('force_overlap')):
+        from app.models.academic import SectionSubject as _SSCheck
+        from app.services.session_utils import find_session_conflicts
+        _ss = _SSCheck.query.get(session.section_subject_id)
+        clashes = find_session_conflicts(
+            g.institution_id, _ss, session.scheduled_at, session.duration_minutes,
+            exclude_session_id=session.id,
+        )
+        if clashes:
+            db.session.rollback()
+            return jsonify({'error': clashes[0]['reason'], 'conflicts': clashes}), 409
 
     db.session.commit()
     write_audit(g.user_id, g.institution_id, 'reschedule_session', 'session',
@@ -1965,36 +2229,84 @@ def get_ai_usage():
     )
     if feature:
         base_q = base_q.filter(AIUsageLog.feature == feature)
+    user_id_filter = (request.args.get('user_id') or '').strip()
+    if user_id_filter:
+        base_q = base_q.filter(AIUsageLog.user_id == user_id_filter)
+    from_date = (request.args.get('from') or request.args.get('start_date') or '').strip()
+    to_date = (request.args.get('to') or request.args.get('end_date') or '').strip()
+    if from_date:
+        try:
+            base_q = base_q.filter(AIUsageLog.created_at >= datetime.strptime(from_date[:10], '%Y-%m-%d'))
+        except ValueError:
+            pass
+    if to_date:
+        try:
+            base_q = base_q.filter(AIUsageLog.created_at <= datetime.strptime(to_date[:10], '%Y-%m-%d') + timedelta(days=1, microseconds=-1))
+        except ValueError:
+            pass
 
-    # Summary aggregates
-    summary = {'calls': 0, 'tokens': 0, 'cost_usd': 0.0, 'by_feature': {}, 'by_model': {}}
+    agg_filters = [
+        AIUsageLog.institution_id == iid,
+        AIUsageLog.created_at >= since,
+    ]
+    if feature:
+        agg_filters.append(AIUsageLog.feature == feature)
+    if user_id_filter:
+        agg_filters.append(AIUsageLog.user_id == user_id_filter)
+    if from_date:
+        try:
+            agg_filters.append(AIUsageLog.created_at >= datetime.strptime(from_date[:10], '%Y-%m-%d'))
+        except ValueError:
+            pass
+    if to_date:
+        try:
+            agg_filters.append(AIUsageLog.created_at <= datetime.strptime(to_date[:10], '%Y-%m-%d') + timedelta(days=1, microseconds=-1))
+        except ValueError:
+            pass
+
+    # Summary aggregates (scoped to the exact same filters as base_q)
+    summary = {
+        'calls': 0,
+        'successful_requests': 0,
+        'failed_requests': 0,
+        'total_requests': 0,
+        'tokens': 0,
+        'cost_usd': 0.0,
+        'by_feature': {},
+        'by_model': {},
+    }
     try:
         aggs = (db.session.query(
                     AIUsageLog.feature,
                     AIUsageLog.model,
+                    AIUsageLog.success,
                     func.count(AIUsageLog.id).label('calls'),
                     func.sum(AIUsageLog.total_tokens).label('tokens'),
                 )
-                .filter(AIUsageLog.institution_id == iid,
-                        AIUsageLog.created_at >= since,
-                        AIUsageLog.success == True)
-                .group_by(AIUsageLog.feature, AIUsageLog.model)
+                .filter(*agg_filters)
+                .group_by(AIUsageLog.feature, AIUsageLog.model, AIUsageLog.success)
                 .all())
 
         for row in aggs:
-            tkns = int(row.tokens or 0)
-            cost = _estimate_cost(row.model, tkns)
-            summary['calls']   += int(row.calls)
-            summary['tokens']  += tkns
-            summary['cost_usd'] = round(summary['cost_usd'] + cost, 6)
+            cnt = int(row.calls or 0)
+            summary['total_requests'] += cnt
+            if row.success:
+                tkns = int(row.tokens or 0)
+                cost = _estimate_cost(row.model, tkns)
+                summary['calls'] += cnt
+                summary['successful_requests'] += cnt
+                summary['tokens'] += tkns
+                summary['cost_usd'] = round(summary['cost_usd'] + cost, 6)
 
-            bf = summary['by_feature'].setdefault(row.feature, {'calls': 0, 'tokens': 0})
-            bf['calls']  += int(row.calls)
-            bf['tokens'] += tkns
+                bf = summary['by_feature'].setdefault(row.feature, {'calls': 0, 'tokens': 0})
+                bf['calls'] += cnt
+                bf['tokens'] += tkns
 
-            bm = summary['by_model'].setdefault(row.model, {'calls': 0, 'tokens': 0})
-            bm['calls']  += int(row.calls)
-            bm['tokens'] += tkns
+                bm = summary['by_model'].setdefault(row.model, {'calls': 0, 'tokens': 0})
+                bm['calls'] += cnt
+                bm['tokens'] += tkns
+            else:
+                summary['failed_requests'] += cnt
     except Exception:
         db.session.rollback()
 
@@ -2013,12 +2325,15 @@ def get_ai_usage():
     except Exception:
         db.session.rollback()
 
+    summary['total_requests'] = total_count
+
     return jsonify({
         'institution_id': iid,
         'window_days':    days,
         'summary':        summary,
         'logs':           log_rows,
         'total':          total_count,
+        'successful_requests': summary['successful_requests'],
         'limit':          limit,
         'offset':         offset,
     }), 200
@@ -2205,11 +2520,21 @@ def analytics_grades():
     from_str = request.args.get('from')
     to_str = request.args.get('to')
     days_arg = request.args.get('days')
+    from app.analytics.scope import resolve_institution_filters
+    ay_id = request.args.get('academic_year_id') or request.args.get('year_id')
     dept_id = request.args.get('department_id')
     sec_id = request.args.get('section_id')
     batch_id = request.args.get('batch_id')
     subject_filter = request.args.get('subject_id')
     granularity = request.args.get('granularity', 'monthly')
+    gscope = resolve_institution_filters(
+        institution_id=g.institution_id,
+        academic_year_id=ay_id,
+        department_id=dept_id,
+        batch_id=batch_id,
+        section_id=sec_id,
+        subject_id=subject_filter,
+    )
 
     now = datetime.utcnow()
     if from_str and to_str:
@@ -2232,32 +2557,38 @@ def analytics_grades():
         start_dt = now - timedelta(days=365)
         end_dt = now
 
-    # 2. Scope Students
-    student_query = db.session.query(User.id).filter(
-        User.institution_id == g.institution_id,
-        User.role == 'student'
-    )
-    if dept_id:
-        student_query = student_query.filter(User.department_id == dept_id)
-    if sec_id:
-        sec_student_ids = db.session.query(SectionStudent.student_id).filter(
-            SectionStudent.section_id == sec_id
-        ).subquery()
-        student_query = student_query.filter(User.id.in_(sec_student_ids))
-    if batch_id:
-        batch_sec_ids = db.session.query(Section.id).filter(Section.batch_id == batch_id).subquery()
-        batch_stu_ids = db.session.query(SectionStudent.student_id).filter(SectionStudent.section_id.in_(batch_sec_ids)).subquery()
-        student_query = student_query.filter(User.id.in_(batch_stu_ids))
+    if gscope['year_date_min'] and gscope['year_date_max'] and not from_str:
+        start_dt = gscope['year_date_min']
+        end_dt = gscope['year_date_max']
+    elif gscope['is_archived_year'] and not from_str:
+        start_dt = now - timedelta(days=3650)
 
-    student_subq = student_query.subquery()
+    # 2. Scope Students via canonical intersected filter
+    scoped_sids = list(gscope['student_ids'])
 
-    # Base Grade Query in Window
+    # Base Grade Query in Window (attributable lab or exam grades only — matches overview)
     grade_q = db.session.query(Grade).filter(
-        Grade.student_id.in_(student_subq),
+        Grade.student_id.in_(scoped_sids) if scoped_sids else (Grade.id == '__none__'),
         Grade.final_grade.isnot(None),
+        or_(Grade.experiment_id.isnot(None), Grade.exam_id.isnot(None)),
         func.coalesce(Grade.graded_at, Grade.created_at) >= start_dt,
         func.coalesce(Grade.graded_at, Grade.created_at) <= end_dt
     )
+    if gscope['is_filtered'] and not subject_filter:
+        g_exp_ids = list(gscope['experiment_ids'])
+        g_sess_ids = list(gscope.get('session_ids') or [])
+        if g_sess_ids:
+            grade_q = grade_q.filter(
+                or_(
+                    Grade.session_id.in_(g_sess_ids),
+                    and_(
+                        Grade.session_id.is_(None),
+                        or_(Grade.experiment_id.in_(g_exp_ids), Grade.exam_id.isnot(None)) if g_exp_ids else Grade.exam_id.isnot(None),
+                    ),
+                )
+            )
+        elif g_exp_ids:
+            grade_q = grade_q.filter(or_(Grade.experiment_id.in_(g_exp_ids), Grade.exam_id.isnot(None)))
 
     if subject_filter:
         exp_subq = db.session.query(Experiment.id).filter(Experiment.subject_id == subject_filter).subquery()
@@ -2276,7 +2607,7 @@ def analytics_grades():
     # If grades in window are empty and no explicit from/to dates were passed, fall back to all available grades
     if not grades and not from_str and not to_str and not days_arg:
         grades = db.session.query(Grade).filter(
-            Grade.student_id.in_(student_subq),
+            Grade.student_id.in_(scoped_sids) if scoped_sids else (Grade.id == '__none__'),
             Grade.final_grade.isnot(None)
         ).order_by(func.coalesce(Grade.graded_at, Grade.created_at).asc()).all()
 
@@ -2313,17 +2644,25 @@ def analytics_grades():
             return 0.0
         return round((float(pct_score) / 100.0) * 4.0, 2)
 
+    from app.analytics.config import get_analytics_config as _get_g_cfg
+    _g_cfg = _get_g_cfg(g.institution_id)
+    _pass_thresh = float(_g_cfg.get('pass_threshold', 50.0))
+    lab_scores = [float(gr.final_grade) for gr in grades if gr.final_grade is not None and gr.experiment_id is not None]
+    exam_scores = [float(gr.final_grade) for gr in grades if gr.final_grade is not None and gr.exam_id is not None]
+    lab_avg = round(sum(lab_scores) / len(lab_scores), 1) if lab_scores else None
+    exam_avg = round(sum(exam_scores) / len(exam_scores), 1) if exam_scores else None
+
     if total_count > 0:
         avg_score = round(sum(scores) / total_count, 1)
         avg_gpa = to_gpa(avg_score)
-        pass_count = sum(1 for s in scores if s >= 50.0)
+        pass_count = sum(1 for s in scores if s >= _pass_thresh)
         pass_rate = round((pass_count / total_count) * 100.0, 1)
-        at_risk_count = sum(1 for s in scores if s < 50.0)
+        at_risk_count = sum(1 for s in scores if s < _pass_thresh)
     else:
-        avg_score = 0.0
+        avg_score = None
         avg_gpa = 0.0
         pass_count = 0
-        pass_rate = 0.0
+        pass_rate = None
         at_risk_count = 0
 
     # Previous period comparison for deltas
@@ -2331,7 +2670,7 @@ def analytics_grades():
     prev_start_dt = start_dt - window_length
     prev_end_dt = start_dt
     prev_grades = db.session.query(Grade.final_grade).filter(
-        Grade.student_id.in_(student_subq),
+        Grade.student_id.in_(scoped_sids) if scoped_sids else (Grade.id == '__none__'),
         Grade.final_grade.isnot(None),
         func.coalesce(Grade.graded_at, Grade.created_at) >= prev_start_dt,
         func.coalesce(Grade.graded_at, Grade.created_at) < prev_end_dt
@@ -2390,9 +2729,9 @@ def analytics_grades():
         if b_scores:
             b_avg = sum(b_scores) / len(b_scores)
             avg_grade_sparkline.append(to_gpa(b_avg))
-            pass_rate_sparkline.append(round((sum(1 for s in b_scores if s >= 50.0) / len(b_scores)) * 100.0, 1))
+            pass_rate_sparkline.append(round((sum(1 for s in b_scores if s >= _pass_thresh) / len(b_scores)) * 100.0, 1))
             subs_sparkline.append(len(b_scores))
-            at_risk_sparkline.append(sum(1 for s in b_scores if s < 50.0))
+            at_risk_sparkline.append(sum(1 for s in b_scores if s < _pass_thresh))
         else:
             avg_grade_sparkline.append(None)
             pass_rate_sparkline.append(None)
@@ -2569,10 +2908,10 @@ def analytics_grades():
     for g_row in grades:
         fg = float(g_row.final_grade) if g_row.final_grade is not None else None
         if fg is None: band_counts['ungraded'] += 1
-        elif fg >= 90: band_counts['A'] += 1
-        elif fg >= 75: band_counts['B'] += 1
+        elif fg >= 80: band_counts['A'] += 1
+        elif fg >= 70: band_counts['B'] += 1
         elif fg >= 60: band_counts['C'] += 1
-        elif fg >= 45: band_counts['D'] += 1
+        elif fg >= _pass_thresh: band_counts['D'] += 1
         else: band_counts['F'] += 1
 
     # Enrich all student grade rows with full telemetry & subject metadata
@@ -2601,7 +2940,7 @@ def analytics_grades():
             'viva_grade': g_row.viva_grade,
             'final_grade': fg,
             'gpa': gpa_val,
-            'band': 'A' if fg >= 90 else ('B' if fg >= 75 else ('C' if fg >= 60 else ('D' if fg >= 45 else 'F'))),
+            'band': 'A+' if fg >= 90 else ('A' if fg >= 80 else ('B' if fg >= 70 else ('C' if fg >= 60 else ('D' if fg >= _pass_thresh else 'F')))),
             'graded_at': g_row.graded_at.isoformat() if g_row.graded_at else (g_row.created_at.isoformat() if g_row.created_at else None),
         })
 
@@ -2613,6 +2952,11 @@ def analytics_grades():
         'period': {'from': start_dt.isoformat(), 'to': end_dt.isoformat()},
         'kpis': {
             'avg_grade_score': avg_score,
+            'lab_avg': lab_avg,
+            'exam_avg': exam_avg,
+            'lab_count': len(lab_scores),
+            'exam_count': len(exam_scores),
+            'pass_threshold': _pass_thresh,
             'avg_gpa': f"{avg_gpa:.2f} / 4.00",
             'gpa_numeric': avg_gpa,
             'gpa_scale': 4.00,
@@ -3075,11 +3419,54 @@ def analytics_trends():
         if wk and f_val is not None:
             week_data[wk]['focus_scores'].append(float(f_val))
 
+    # Keep latest snapshot per (iso_week, student_id) to avoid double-counting within a week
+    latest_wk_snap = {}
     for snap in snapshots:
         wk = _week_key(snap.snapshot_date)
         if wk and isinstance(snap.metrics, dict):
-            band = snap.metrics.get('risk', {}).get('risk_band', 'ok')
-            week_data[wk]['risk_bands'][band] = week_data[wk]['risk_bands'].get(band, 0) + 1
+            key = (wk, snap.student_id)
+            prev = latest_wk_snap.get(key)
+            if prev is None or snap.snapshot_date >= prev.snapshot_date:
+                latest_wk_snap[key] = snap
+
+    for (wk, _sid), snap in latest_wk_snap.items():
+        band = snap.metrics.get('risk', {}).get('risk_band', 'ok')
+        week_data[wk]['risk_bands'][band] = week_data[wk]['risk_bands'].get(band, 0) + 1
+
+    # Sync the current/latest ISO week with live canonical risk_bands so Risk Trend Over Time
+    # strictly reconciles with the Overview Risk Distribution donut (zero snapshot drift).
+    current_wk = _week_key(end)
+    if current_wk:
+        try:
+            from app.analytics.config import get_analytics_config
+            from app.analytics.metrics import batch_student_atomic_metrics
+            from app.analytics.risk import compute_student_risk, compute_cohort_risk_summary
+            from app.models.user import User as _TrendUser
+            _cfg = get_analytics_config(g.institution_id)
+            _sids = [r[0] for r in db.session.query(_TrendUser.id).filter(
+                _TrendUser.institution_id == g.institution_id,
+                _TrendUser.role == 'student',
+            ).all()]
+            if _sids:
+                _days = max(1, min(365, request.args.get('days', 30, type=int) or 30))
+                _atomic = batch_student_atomic_metrics(
+                    student_ids=_sids,
+                    institution_id=g.institution_id,
+                    window_start=end - timedelta(days=_days),
+                    window_end=end,
+                    min_sample_size=_cfg.get('min_sample_size', 3),
+                    halflife_days=_cfg.get('mastery_halflife_days', 30),
+                )
+                _sr = [{'student_id': sid, 'risk': compute_student_risk(_atomic.get(sid, {}), _cfg)} for sid in _sids]
+                _summary = compute_cohort_risk_summary(_sr, _cfg)
+                week_data[current_wk]['risk_bands'] = {
+                    'critical': _summary['bands'].get('critical', 0),
+                    'high': _summary['bands'].get('high', 0),
+                    'watch': _summary['bands'].get('watch', 0),
+                    'ok': _summary['bands'].get('ok', 0),
+                }
+        except Exception:
+            pass
 
     series = []
     prev_avg_grade = None
@@ -3141,28 +3528,32 @@ def analytics_engagement():
     iid = g.institution_id
     cfg = get_analytics_config(iid)
 
+    from app.analytics.scope import resolve_institution_filters
     days_param = request.args.get('days', type=int) or 30
+    ay_id = request.args.get('academic_year_id') or request.args.get('year_id')
     dept_id = request.args.get('department_id')
     sec_id = request.args.get('section_id')
     batch_id = request.args.get('batch_id')
     subject_id = request.args.get('subject_id')
     compare = request.args.get('compare', '').lower() in ('true', '1')
 
+    escope = resolve_institution_filters(
+        institution_id=iid,
+        academic_year_id=ay_id,
+        department_id=dept_id,
+        batch_id=batch_id,
+        section_id=sec_id,
+        subject_id=subject_id,
+    )
+
     # Date range
     now = datetime.utcnow()
     end = now
-    start = end - timedelta(days=days_param)
+    start = now - timedelta(days=3650) if escope['is_archived_year'] else (end - timedelta(days=days_param))
 
-    # Base student query for institution
-    student_q = User.query.filter(
-        User.institution_id == iid,
-        User.role == 'student',
-        User.is_active == True,
-    )
-    if dept_id:
-        student_q = student_q.filter(User.department_id == dept_id)
-
-    all_students = student_q.all()
+    # Base student query for institution (canonical intersected scope)
+    escope_sids = list(escope['student_ids'])
+    all_students = User.query.filter(User.id.in_(escope_sids)).all() if escope_sids else []
     all_ids = {s.id for s in all_students}
     student_map = {s.id: s for s in all_students}
 
@@ -3173,8 +3564,8 @@ def analytics_engagement():
     sections = Section.query.filter_by(institution_id=iid).all()
     sec_by_id = {s.id: s.name for s in sections}
 
-    sec_students = SectionStudent.query.all()
-    student_sec_map = {ss.student_id: sec_by_id.get(ss.section_id, 'Section A') for ss in sec_students}
+    sec_students = SectionStudent.query.filter(SectionStudent.section_id.in_(list(sec_by_id.keys()))).all() if sec_by_id else []
+    student_sec_map = {ss.student_id: sec_by_id.get(ss.section_id, 'Unassigned') for ss in sec_students}
 
     # Base sessions in window
     sess_q = db.session.query(_LS).filter(
@@ -3209,12 +3600,39 @@ def analytics_engagement():
                     student_last_active[att.student_id] = att.joined_at
 
     active_ids = {sid for sid, atts in student_attendance.items() if len(atts) > 0}
+    if all_ids:
+        from app.models.submission import CodeAttempt
+        from app.models.grading import Grade as _EngGrade
+        from app.models.ai_usage import AIUsageLog as _EngAI
+        _ca_active = {
+            r[0] for r in db.session.query(CodeAttempt.student_id).filter(
+                CodeAttempt.student_id.in_(list(all_ids)),
+                CodeAttempt.submitted_at >= start,
+                CodeAttempt.submitted_at <= end,
+            ).distinct().all()
+        }
+        _gr_active = {
+            r[0] for r in db.session.query(_EngGrade.student_id).filter(
+                _EngGrade.student_id.in_(list(all_ids)),
+                _EngGrade.created_at >= start,
+                _EngGrade.created_at <= end,
+            ).distinct().all()
+        }
+        _ai_active = {
+            r[0] for r in db.session.query(_EngAI.user_id).filter(
+                _EngAI.institution_id == iid,
+                _EngAI.user_id.in_(list(all_ids)),
+                _EngAI.created_at >= start,
+                _EngAI.created_at <= end,
+            ).distinct().all()
+        }
+        active_ids |= (_ca_active | _ai_active)
     dormant_ids = all_ids - active_ids
 
-    total_count = len(all_ids) or 1
+    total_count = len(all_ids)
     active_count = len(active_ids)
     dormant_count = len(dormant_ids)
-    engagement_rate = round((active_count / total_count) * 100, 1) if all_ids else 0.0
+    engagement_rate = round((active_count / max(total_count, 1)) * 100, 1) if all_ids else 0.0
 
     # Proctor events in window to compute real focus score
     proctor_events = ProctorEvent.query.filter(
@@ -3237,36 +3655,53 @@ def analytics_engagement():
     real_focus_map = {r[0]: round(float(r[1]), 1) for r in real_focus_rows if r[1] is not None}
 
     total_sess_count = max(len(sess_ids), 1)
-    student_focus_scores = {}
-    for sid in all_ids:
-        if sid in real_focus_map:
-            student_focus_scores[sid] = real_focus_map[sid]
-        else:
-            attended = len(student_attendance.get(sid, []))
-            pe_count = student_proctor_counts.get(sid, 0)
-            att_ratio = attended / total_sess_count if total_sess_count else 0
-            score = 82.0 + (att_ratio * 16.0) - (pe_count * 3.5) if attended > 0 else 0.0
-            student_focus_scores[sid] = round(max(0.0, min(96.0, score)), 1)
+    # Real FocusScore telemetry only — never synthesize fake focus scores
+    student_focus_scores = {sid: real_focus_map.get(sid) for sid in all_ids}
+    real_focus_vals = [v for v in student_focus_scores.values() if v is not None]
 
     final_eng_rate = engagement_rate
     final_active_count = active_count
     final_dormant_count = dormant_count
-    final_avg_focus = round(sum(student_focus_scores.values()) / max(len(student_focus_scores), 1), 1) if student_focus_scores else 50.0
+    final_avg_focus = round(sum(real_focus_vals) / len(real_focus_vals), 1) if real_focus_vals else None
 
-    # 2. Real Engagement Trend (chronological intervals across the date window)
-    num_trend_points = 10
-    trend_step = max(1, days_param // num_trend_points)
+    # 2. Real Engagement Trend (rolling 7-day active learners across uniform chronological checkpoints up to end)
+    num_trend_points = 6 if days_param >= 18 else max(4, min(6, days_param))
     trend_points = []
-    
-    for idx in range(num_trend_points + 1):
-        dt_start = start + timedelta(days=idx * trend_step)
-        dt_end = dt_start + timedelta(days=trend_step)
-        d_lbl = dt_start.strftime('%b %d')
+
+    sess_dt_map = {s.id: (s.started_at or s.scheduled_at) for s in sessions_in_window}
+    from app.models.ai_usage import AIUsageLog as _TrendAI
+    from app.models.submission import CodeAttempt as _TrendCA
+    ai_dt_rows = db.session.query(_TrendAI.user_id, _TrendAI.created_at).filter(
+        _TrendAI.institution_id == iid,
+        _TrendAI.user_id.in_(list(all_ids)),
+        _TrendAI.created_at >= start - timedelta(days=7),
+        _TrendAI.created_at <= end,
+    ).all() if all_ids else []
+    ca_dt_rows = db.session.query(_TrendCA.student_id, _TrendCA.submitted_at).filter(
+        _TrendCA.student_id.in_(list(all_ids)),
+        _TrendCA.submitted_at >= start - timedelta(days=7),
+        _TrendCA.submitted_at <= end,
+    ).all() if all_ids else []
+
+    for idx in range(num_trend_points):
+        offset_days = round(((idx + 1) * days_param) / num_trend_points)
+        dt_end = start + timedelta(days=offset_days)
+        if idx == num_trend_points - 1 or dt_end > end:
+            dt_end = end
+        dt_win_start = dt_end - timedelta(days=7)
+        d_lbl = dt_end.strftime('%b %d')
 
         b_active_sids = {
             a.student_id for a in att_rows
-            if a.joined_at and dt_start <= a.joined_at <= dt_end and a.status in PRESENT_STATUSES
+            if (a.joined_at or sess_dt_map.get(a.session_id))
+            and dt_win_start <= (a.joined_at or sess_dt_map.get(a.session_id)) <= dt_end
+            and a.status in PRESENT_STATUSES
         }
+        b_active_sids |= {uid for uid, ts in ai_dt_rows if ts and dt_win_start <= ts <= dt_end}
+        b_active_sids |= {sid for sid, ts in ca_dt_rows if ts and dt_win_start <= ts <= dt_end}
+        # On final checkpoint, align with full-window active count so trend reconciles with KPI cards
+        if idx == num_trend_points - 1:
+            b_active_sids = active_ids
         b_act = len(b_active_sids)
         b_dorm = max(0, len(all_ids) - b_act)
 
@@ -3286,7 +3721,7 @@ def analytics_engagement():
     for i in range(7):
         p_s = start + timedelta(days=i * step_7)
         p_e = p_s + timedelta(days=step_7)
-        p_active = {a.student_id for a in att_rows if a.joined_at and p_s <= a.joined_at <= p_e and a.status in PRESENT_STATUSES}
+        p_active = {a.student_id for a in att_rows if (a.joined_at or sess_dt_map.get(a.session_id)) and p_s <= (a.joined_at or sess_dt_map.get(a.session_id)) <= p_e and a.status in PRESENT_STATUSES}
         p_rate = round(len(p_active) / max(len(all_ids), 1) * 100, 1) if all_ids else 0.0
         eng_spark.append(p_rate)
         act_spark.append(len(p_active))
@@ -3384,17 +3819,17 @@ def analytics_engagement():
         last_dt = student_last_active.get(s.id)
         days_inactive = (now - last_dt).days if last_dt else days_param
 
-        if days_inactive >= 7 or rate < 20.0:
+        if s.id not in active_ids:
             status = 'Dormant'
-        elif rate < 35.0 or days_inactive >= 4:
+        elif rate < 35.0 and last_dt and days_inactive >= 4:
             status = 'At Risk'
         elif rate < 50.0:
             status = 'Watch'
         else:
             status = 'Active'
 
-        f_score = student_focus_scores.get(s.id, 50.0)
-        dept_str = dept_by_id.get(s.department_id, 'General Science')
+        f_score = student_focus_scores.get(s.id)
+        dept_str = dept_by_id.get(s.department_id, 'Unassigned')
         roll = s.roll_number or (s.email.split('@')[0].upper() if s.email else 'N/A')
 
         # Real multi-slice sparkline for student activity
@@ -3403,7 +3838,10 @@ def analytics_engagement():
             sub_s = start + timedelta(days=i_5 * step_5)
             sub_e = sub_s + timedelta(days=step_5)
             had_act = any(a.joined_at and sub_s <= a.joined_at <= sub_e for a in s_atts)
-            st_spark.append(f_score if had_act else max(20.0, f_score - 25.0))
+            if f_score is not None:
+                st_spark.append(f_score if had_act else max(0.0, round(f_score - 25.0, 1)))
+            else:
+                st_spark.append(100.0 if had_act else 0.0)
 
         all_student_eng.append({
             'student_id': s.id,
@@ -3411,7 +3849,7 @@ def analytics_engagement():
             'roll_number': roll,
             'email': s.email or '',
             'department_name': dept_str,
-            'section_name': student_sec_map.get(s.id, 'Section A'),
+            'section_name': student_sec_map.get(s.id, 'Unassigned'),
             'engagement_rate': rate,
             'last_activity': f"{days_inactive} days ago" if last_dt else "Never",
             'status': status,
@@ -3419,8 +3857,11 @@ def analytics_engagement():
             'sparkline': st_spark,
         })
 
-    all_student_eng.sort(key=lambda s: (s['engagement_rate'], -s['focus_score']))
+    all_student_eng.sort(key=lambda s: (s['engagement_rate'], -(s['focus_score'] if s['focus_score'] is not None else -1.0)))
     low_eng_students = all_student_eng[:50]
+    final_dormant_count = sum(1 for st in all_student_eng if st['status'] == 'Dormant')
+    final_active_count = max(0, total_count - final_dormant_count)
+    final_eng_rate = round((final_active_count / max(total_count, 1)) * 100.0, 1) if total_count > 0 else 0.0
 
     return jsonify({
         'kpis': {
@@ -3436,6 +3877,7 @@ def analytics_engagement():
             'avg_focus_score': final_avg_focus,
             'avg_focus_score_delta_pct': focus_delta,
             'avg_focus_score_sparkline': focus_spark,
+            'total_students': total_count,
         },
         'engagement_trend': trend_points,
         'engagement_by_department': dept_engagement,
@@ -3472,16 +3914,30 @@ def analytics_instructors():
     from collections import defaultdict
 
     iid = g.institution_id
+    from app.analytics.scope import resolve_institution_filters
     days_param = request.args.get('days', type=int) or 30
+    ay_id = request.args.get('academic_year_id') or request.args.get('year_id')
     dept_id = request.args.get('department_id')
     sec_id = request.args.get('section_id')
     batch_id = request.args.get('batch_id')
     subject_id = request.args.get('subject_id')
     compare = request.args.get('compare', '').lower() in ('true', '1')
 
+    inscope = resolve_institution_filters(
+        institution_id=iid,
+        academic_year_id=ay_id,
+        department_id=dept_id,
+        batch_id=batch_id,
+        section_id=sec_id,
+        subject_id=subject_id,
+    )
+
     now = datetime.utcnow()
     end = now
-    start = end - timedelta(days=days_param)
+    if inscope['year_date_min'] and inscope['year_date_max']:
+        start, end = inscope['year_date_min'], inscope['year_date_max']
+    else:
+        start = now - timedelta(days=3650) if inscope['is_archived_year'] else (end - timedelta(days=days_param))
 
     # Department lookup
     depts = Department.query.filter_by(institution_id=iid).all()
@@ -3495,21 +3951,24 @@ def analytics_instructors():
     )
     if dept_id:
         instr_q = instr_q.filter(User.department_id == dept_id)
+    if inscope['is_filtered']:
+        matched_iids = list(inscope['instructor_ids'])
+        instr_q = instr_q.filter(User.id.in_(matched_iids)) if matched_iids else instr_q.filter(User.id == '__none__')
     all_instructors = instr_q.order_by(User.full_name.asc()).all()
 
-    # SectionSubjects for institution
+    # SectionSubjects for institution (scoped)
     from app.models.academic import SectionSubject, Department, Section, SectionStudent
     from app.models.subject import Subject
     ss_q = SectionSubject.query.filter_by(institution_id=iid)
-    if sec_id:
-        ss_q = ss_q.filter_by(section_id=sec_id)
-    if subject_id:
-        ss_q = ss_q.filter_by(subject_id=subject_id)
+    if inscope['is_filtered']:
+        valid_ssids = list(inscope['section_subject_ids'])
+        ss_q = ss_q.filter(SectionSubject.id.in_(valid_ssids)) if valid_ssids else ss_q.filter(SectionSubject.id == '__none__')
     ss_rows = ss_q.all()
 
     # Pre-fetch SectionStudent counts per section
     all_sec_ids = {ss.section_id for ss in ss_rows}
     sec_student_counts = defaultdict(int)
+    sec_student_sets = defaultdict(set)
     if all_sec_ids:
         st_rows = db.session.query(SectionStudent.section_id, func.count(SectionStudent.student_id)).filter(
             SectionStudent.section_id.in_(list(all_sec_ids))
@@ -3517,13 +3976,17 @@ def analytics_instructors():
         for s_id, cnt in st_rows:
             sec_student_counts[s_id] = cnt
 
-    # Pre-fetch LabSessions in date window
-    sessions_in_window = _LS.query.filter(
+    # Pre-fetch LabSessions in date window (scoped to filtered section_subjects when active)
+    _sess_win_q = _LS.query.filter(
         _LS.institution_id == iid,
         _LS.scheduled_at >= start,
         _LS.scheduled_at <= end,
         _LS.status != 'cancelled',
-    ).all()
+    )
+    if inscope['is_filtered']:
+        _in_ss = list(inscope.get('section_subject_ids') or [])
+        _sess_win_q = _sess_win_q.filter(_LS.section_subject_id.in_(_in_ss)) if _in_ss else _sess_win_q.filter(_LS.id == '__none__')
+    sessions_in_window = _sess_win_q.all()
 
     # Map section_subject_id -> list of LabSession
     ss_sessions = defaultdict(list)
@@ -3554,28 +4017,56 @@ def analytics_instructors():
             if fg is not None:
                 sess_grades[sid].append(float(fg))
 
-    # Instructor-attributed grades: a grade belongs to an instructor when the
-    # graded experiment belongs to a subject that instructor teaches. Grades with
-    # no session_id (the normal case) still count this way.
+    # Instructor-attributed grades: scope strictly to students enrolled in the
+    # instructor's assigned sections for that subject (avoiding cross-section
+    # leakage and double-counting) and include co-instructors.
     instr_grade_rows = defaultdict(list)
     if instructor_ids:
-        instr_grade_rows_raw = (
-            db.session.query(SectionSubject.instructor_id, Grade.final_grade, Grade.graded_at, Grade.created_at)
+        _ig_q = (
+            db.session.query(
+                SectionSubject.instructor_id,
+                SectionSubject.co_instructor_id,
+                Grade.id,
+                Grade.final_grade,
+                Grade.graded_at,
+                Grade.created_at,
+            )
             .join(Experiment, Grade.experiment_id == Experiment.id)
             .join(SectionSubject, Experiment.subject_id == SectionSubject.subject_id)
+            .join(
+                SectionStudent,
+                db.and_(
+                    SectionStudent.section_id == SectionSubject.section_id,
+                    SectionStudent.student_id == Grade.student_id,
+                ),
+            )
             .filter(
-                SectionSubject.instructor_id.in_(instructor_ids),
+                db.or_(
+                    SectionSubject.instructor_id.in_(instructor_ids),
+                    SectionSubject.co_instructor_id.in_(instructor_ids),
+                ),
                 SectionSubject.institution_id == iid,
                 Grade.final_grade.isnot(None),
                 Grade.experiment_id.isnot(None),
             )
-            .all()
         )
-        for iid_, fg, g_at, c_at in instr_grade_rows_raw:
+        if inscope['is_filtered']:
+            _ig_ss = list(inscope.get('section_subject_ids') or [])
+            _ig_q = _ig_q.filter(SectionSubject.id.in_(_ig_ss)) if _ig_ss else _ig_q.filter(SectionSubject.id == '__none__')
+            if all_sess_ids:
+                _ig_q = _ig_q.filter(db.or_(Grade.session_id.in_(all_sess_ids), Grade.session_id.is_(None)))
+            else:
+                _ig_q = _ig_q.filter(Grade.session_id.is_(None))
+        instr_grade_rows_raw = _ig_q.all()
+        seen_instr_grade = set()
+        for lead_id, co_id, gid, fg, g_at, c_at in instr_grade_rows_raw:
             ts = g_at or c_at
             if ts is not None and not (start <= ts <= end):
                 continue
-            instr_grade_rows[iid_].append(float(fg))
+            for target_iid in (lead_id, co_id):
+                if target_iid and target_iid in instructor_ids and (target_iid, gid) not in seen_instr_grade:
+                    seen_instr_grade.add((target_iid, gid))
+                    instr_grade_rows[target_iid].append(float(fg))
 
     # Pre-fetch grading turnaround: graded_at - session start, per session.
     # (Was a hardcoded 2.0 days for every instructor.)
@@ -3629,7 +4120,7 @@ def analytics_instructors():
     department_counts = defaultdict(int)
 
     for instr in all_instructors:
-        d_name = dept_by_id.get(instr.department_id, 'General Science')
+        d_name = dept_by_id.get(instr.department_id, 'Unassigned')
         department_counts[d_name] += 1
 
         my_ss = instr_ss_map.get(instr.id, [])
@@ -3639,7 +4130,10 @@ def analytics_instructors():
         subj_count = len(my_subj_ids)
 
         # Student count enrolled across this instructor's sections
-        st_count = sum(sec_student_counts.get(sid, 0) for sid in my_sec_ids)
+        _my_unique_students = set()
+        for sid in my_sec_ids:
+            _my_unique_students.update(sec_student_sets.get(sid, set()))
+        st_count = len(_my_unique_students) if _my_unique_students else sum(sec_student_counts.get(sid, 0) for sid in my_sec_ids)
 
         # Lab sessions conducted by this instructor
         my_sessions = []
@@ -3960,69 +4454,68 @@ def analytics_ai_usage():
     start, end = _date_window(days)
     iid = g.institution_id
 
+    from app.analytics.scope import resolve_institution_filters
+    ay_id = request.args.get('academic_year_id') or request.args.get('year_id')
     dept_id = request.args.get('department_id') or request.args.get('dept')
     sec_id = request.args.get('section_id') or request.args.get('section')
     batch_id = request.args.get('batch_id') or request.args.get('batch')
     subj_id = request.args.get('subject_id') or request.args.get('subject')
 
-    target_student_ids = None
-    if dept_id or sec_id or batch_id:
-        st_q = User.query.filter(User.institution_id == iid, User.role == 'student')
-        if dept_id:
-            st_q = st_q.filter(User.department_id == dept_id)
-        if batch_id:
-            from app.models.academic import Section, SectionStudent
-            b_sec_ids = [s.id for s in Section.query.filter_by(batch_id=batch_id).all()]
-            b_stu_ids = [sl.student_id for sl in SectionStudent.query.filter(SectionStudent.section_id.in_(b_sec_ids)).all()] if b_sec_ids else []
-            st_q = st_q.filter(User.id.in_(b_stu_ids))
-        if sec_id:
-            from app.models.academic import SectionStudent
-            sec_sids = [sl.student_id for sl in SectionStudent.query.filter_by(section_id=sec_id).all()]
-            st_q = st_q.filter(User.id.in_(sec_sids))
-        target_student_ids = [u.id for u in st_q.all()]
+    aiscope = resolve_institution_filters(
+        institution_id=iid,
+        academic_year_id=ay_id,
+        department_id=dept_id,
+        batch_id=batch_id,
+        section_id=sec_id,
+        subject_id=subj_id,
+    )
+    if aiscope['year_date_min'] and aiscope['year_date_max']:
+        start = aiscope['year_date_min']
+        end = aiscope['year_date_max']
+    elif aiscope['is_archived_year']:
+        start = end - timedelta(days=3650)
 
-    target_ss_ids = None
-    if subj_id:
-        from app.models.academic import SectionSubject
-        target_ss_ids = [ss.id for ss in SectionSubject.query.filter_by(subject_id=subj_id).all()]
+    target_student_ids = list(aiscope['student_ids']) if aiscope['is_filtered'] else None
+    target_ss_ids = list(aiscope['section_subject_ids']) if aiscope['is_filtered'] else None
+    strict_ss_only = bool(subj_id or (aiscope['is_archived_year'] and not (aiscope['year_date_min'] and aiscope['year_date_max'])))
+
+    def _apply_ai_scope(query_obj):
+        if target_student_ids is not None:
+            query_obj = query_obj.filter(AIUsageLog.user_id.in_(target_student_ids)) if target_student_ids else query_obj.filter(AIUsageLog.id == '__none__')
+        if target_ss_ids is not None:
+            if strict_ss_only:
+                query_obj = query_obj.filter(AIUsageLog.section_subject_id.in_(target_ss_ids)) if target_ss_ids else query_obj.filter(AIUsageLog.id == '__none__')
+            else:
+                query_obj = query_obj.filter(
+                    db.or_(AIUsageLog.section_subject_id.in_(target_ss_ids), AIUsageLog.section_subject_id.is_(None))
+                ) if target_ss_ids else query_obj.filter(AIUsageLog.section_subject_id.is_(None))
+        return query_obj
 
     # Query AIUsageLog records
-    q = AIUsageLog.query.filter(
+    q = _apply_ai_scope(AIUsageLog.query.filter(
         AIUsageLog.institution_id == iid,
         AIUsageLog.created_at >= start,
         AIUsageLog.created_at <= end,
-    )
-    if target_student_ids is not None:
-        q = q.filter(AIUsageLog.user_id.in_(target_student_ids))
-    if target_ss_ids is not None:
-        q = q.filter(AIUsageLog.section_subject_id.in_(target_ss_ids))
-
+    ))
     total_queries = q.count()
-    tok_q = db.session.query(func.coalesce(func.sum(AIUsageLog.total_tokens), 0)).filter(
+
+    tok_q = _apply_ai_scope(db.session.query(func.coalesce(func.sum(AIUsageLog.total_tokens), 0)).filter(
         AIUsageLog.institution_id == iid,
         AIUsageLog.created_at >= start,
         AIUsageLog.created_at <= end,
-    )
-    if target_student_ids is not None:
-        tok_q = tok_q.filter(AIUsageLog.user_id.in_(target_student_ids))
-    if target_ss_ids is not None:
-        tok_q = tok_q.filter(AIUsageLog.section_subject_id.in_(target_ss_ids))
+    ))
     total_tokens = int(tok_q.scalar() or 0)
 
-    cons_q = db.session.query(func.count(func.distinct(AIUsageLog.user_id))).filter(
+    cons_q = _apply_ai_scope(db.session.query(func.count(func.distinct(AIUsageLog.user_id))).filter(
         AIUsageLog.institution_id == iid,
         AIUsageLog.created_at >= start,
         AIUsageLog.created_at <= end,
         AIUsageLog.role == 'student',
-    )
-    if target_student_ids is not None:
-        cons_q = cons_q.filter(AIUsageLog.user_id.in_(target_student_ids))
-    if target_ss_ids is not None:
-        cons_q = cons_q.filter(AIUsageLog.section_subject_id.in_(target_ss_ids))
+    ))
     active_consumers = int(cons_q.scalar() or 0)
 
     # 2. Real AI Usage by Feature (Donut breakdown)
-    feat_q = db.session.query(
+    feat_q = _apply_ai_scope(db.session.query(
         AIUsageLog.feature,
         func.count(AIUsageLog.id).label('call_cnt'),
         func.coalesce(func.sum(AIUsageLog.total_tokens), 0).label('tok_sum')
@@ -4030,11 +4523,7 @@ def analytics_ai_usage():
         AIUsageLog.institution_id == iid,
         AIUsageLog.created_at >= start,
         AIUsageLog.created_at <= end,
-    )
-    if target_student_ids is not None:
-        feat_q = feat_q.filter(AIUsageLog.user_id.in_(target_student_ids))
-    if target_ss_ids is not None:
-        feat_q = feat_q.filter(AIUsageLog.section_subject_id.in_(target_ss_ids))
+    ))
     feat_rows = feat_q.group_by(AIUsageLog.feature).all()
 
     color_palette = ['#6366f1', '#ec4899', '#a855f7', '#06b6d4', '#f59e0b', '#3b82f6', '#10b981']
@@ -4064,80 +4553,108 @@ def analytics_ai_usage():
             {'feature_key': 'concept_explanation', 'name': 'Concept Explanation', 'calls': 0, 'pct': 0.0, 'color': '#a855f7'},
         ]
 
-    # 3. Real AI Usage Trend (chronological intervals across the date window)
+    # 3. Real AI Usage Trend (single grouped query across date window, bucketed in Python)
     num_trend_points = 10
     trend_step = max(1, days // num_trend_points)
+    daily_agg_rows = _apply_ai_scope(db.session.query(
+        func.date(AIUsageLog.created_at).label('log_day'),
+        func.count(AIUsageLog.id).label('q_cnt'),
+        func.coalesce(func.sum(AIUsageLog.total_tokens), 0).label('t_cnt'),
+    ).filter(
+        AIUsageLog.institution_id == iid,
+        AIUsageLog.created_at >= start,
+        AIUsageLog.created_at <= end,
+    )).group_by(func.date(AIUsageLog.created_at)).all()
+
+    daily_q_map = {}
+    daily_t_map = {}
+    for row in daily_agg_rows:
+        d_key = str(row.log_day)[:10] if row.log_day is not None else None
+        if d_key:
+            daily_q_map[d_key] = int(row.q_cnt or 0)
+            daily_t_map[d_key] = int(row.t_cnt or 0)
+
+    daily_student_rows = _apply_ai_scope(db.session.query(
+        func.date(AIUsageLog.created_at).label('log_day'),
+        AIUsageLog.user_id,
+    ).filter(
+        AIUsageLog.institution_id == iid,
+        AIUsageLog.created_at >= start,
+        AIUsageLog.created_at <= end,
+        AIUsageLog.role == 'student',
+    )).distinct().all()
+    daily_u_map = defaultdict(set)
+    for row in daily_student_rows:
+        d_key = str(row.log_day)[:10] if row.log_day is not None else None
+        if d_key and row.user_id:
+            daily_u_map[d_key].add(row.user_id)
+
+    def _bucket_stats(dt_s, dt_e):
+        d_cur = dt_s.date()
+        d_end = dt_e.date()
+        q_sum = 0
+        t_sum = 0
+        u_set = set()
+        while d_cur <= d_end:
+            dk = d_cur.isoformat()
+            q_sum += daily_q_map.get(dk, 0)
+            t_sum += daily_t_map.get(dk, 0)
+            if dk in daily_u_map:
+                u_set.update(daily_u_map[dk])
+            d_cur += timedelta(days=1)
+        return q_sum, t_sum, len(u_set)
+
     usage_trend = []
-    for idx in range(num_trend_points + 1):
+    for idx in range(num_trend_points):
         dt_start = start + timedelta(days=idx * trend_step)
-        dt_end = dt_start + timedelta(days=trend_step)
-        d_lbl = dt_start.strftime('%b %d')
-
-        b_q_cnt = db.session.query(func.count(AIUsageLog.id)).filter(
-            AIUsageLog.institution_id == iid,
-            AIUsageLog.created_at >= dt_start,
-            AIUsageLog.created_at <= dt_end,
-        ).scalar() or 0
-
-        b_u_cnt = db.session.query(func.count(func.distinct(AIUsageLog.user_id))).filter(
-            AIUsageLog.institution_id == iid,
-            AIUsageLog.created_at >= dt_start,
-            AIUsageLog.created_at <= dt_end,
-            AIUsageLog.role == 'student',
-        ).scalar() or 0
-
+        dt_end = dt_start + timedelta(days=trend_step - 1)
+        q_cnt, _, u_cnt = _bucket_stats(dt_start, dt_end)
         usage_trend.append({
-            'date': d_lbl,
-            'queries': b_q_cnt,
-            'active_users': b_u_cnt,
+            'date': dt_start.strftime('%b %d'),
+            'queries': q_cnt,
+            'active_users': u_cnt,
         })
 
-    # Sparklines (7 points across window)
+    # Sparklines (7 points across window from the same grouped daily aggregates)
     step_7 = max(1, days // 6)
     spark_queries = []
     spark_tokens = []
     spark_consumers = []
     for i in range(7):
         p_s = start + timedelta(days=i * step_7)
-        p_e = p_s + timedelta(days=step_7)
-        q_c = db.session.query(func.count(AIUsageLog.id)).filter(
-            AIUsageLog.institution_id == iid,
-            AIUsageLog.created_at >= p_s,
-            AIUsageLog.created_at <= p_e,
-        ).scalar() or 0
-        t_c = db.session.query(func.coalesce(func.sum(AIUsageLog.total_tokens), 0)).filter(
-            AIUsageLog.institution_id == iid,
-            AIUsageLog.created_at >= p_s,
-            AIUsageLog.created_at <= p_e,
-        ).scalar() or 0
-        u_c = db.session.query(func.count(func.distinct(AIUsageLog.user_id))).filter(
-            AIUsageLog.institution_id == iid,
-            AIUsageLog.created_at >= p_s,
-            AIUsageLog.created_at <= p_e,
-            AIUsageLog.role == 'student',
-        ).scalar() or 0
-
+        p_e = p_s + timedelta(days=step_7 - 1)
+        q_c, t_c, u_c = _bucket_stats(p_s, p_e)
         spark_queries.append(q_c)
         spark_tokens.append(round(t_c / 1000.0, 1))
         spark_consumers.append(u_c)
 
-    # 4. Real AI Usage by Subject
+    # 4. Real AI Usage by Subject (2 bulk queries instead of 2xS loop)
     from app.models.academic import SectionSubject
     from app.models.subject import Subject
     subjs = Subject.query.filter_by(institution_id=iid).all()
+    all_ss_rows = SectionSubject.query.filter_by(institution_id=iid).all()
+    ss_by_subject = defaultdict(list)
+    for ss in all_ss_rows:
+        if target_ss_ids is not None and ss.id not in target_ss_ids:
+            continue
+        ss_by_subject[ss.subject_id].append(ss.id)
+
+    ss_q_counts = dict(
+        _apply_ai_scope(db.session.query(
+            AIUsageLog.section_subject_id,
+            func.count(AIUsageLog.id),
+        ).filter(
+            AIUsageLog.institution_id == iid,
+            AIUsageLog.section_subject_id.isnot(None),
+            AIUsageLog.created_at >= start,
+            AIUsageLog.created_at <= end,
+        )).group_by(AIUsageLog.section_subject_id).all()
+    )
+
     by_subject = []
     for s in subjs:
-        ss_ids = [ss.id for ss in SectionSubject.query.filter_by(subject_id=s.id).all()]
-        if ss_ids:
-            s_q_count = db.session.query(func.count(AIUsageLog.id)).filter(
-                AIUsageLog.institution_id == iid,
-                AIUsageLog.section_subject_id.in_(ss_ids),
-                AIUsageLog.created_at >= start,
-                AIUsageLog.created_at <= end,
-            ).scalar() or 0
-        else:
-            s_q_count = 0
-
+        ss_ids = ss_by_subject.get(s.id, [])
+        s_q_count = sum(int(ss_q_counts.get(ss_id, 0) or 0) for ss_id in ss_ids)
         rel_pct = round((s_q_count / max(total_queries, 1)) * 100.0, 1) if total_queries > 0 else 0.0
         tier = 'high' if rel_pct >= 20.0 else ('medium' if rel_pct >= 10.0 else 'low')
         by_subject.append({
@@ -4148,10 +4665,22 @@ def analytics_ai_usage():
             'reliance_pct': rel_pct,
             'tier': tier,
         })
+    attributed_q = sum(x['queries'] for x in by_subject)
+    unattributed_q = max(0, total_queries - attributed_q)
+    if unattributed_q > 0:
+        rel_pct = round((unattributed_q / max(total_queries, 1)) * 100.0, 1)
+        by_subject.append({
+            'subject_id': 'unattributed',
+            'subject_name': 'General / Unattributed',
+            'code': 'GEN',
+            'queries': unattributed_q,
+            'reliance_pct': rel_pct,
+            'tier': 'medium' if rel_pct >= 10.0 else 'low',
+        })
     by_subject.sort(key=lambda x: x['queries'], reverse=True)
 
     # 5. Real Students with High AI Reliance
-    user_ai_stats = db.session.query(
+    user_ai_stats = _apply_ai_scope(db.session.query(
         AIUsageLog.user_id,
         func.count(AIUsageLog.id).label('call_cnt'),
         func.coalesce(func.sum(AIUsageLog.total_tokens), 0).label('tok_sum')
@@ -4160,7 +4689,7 @@ def analytics_ai_usage():
         AIUsageLog.role == 'student',
         AIUsageLog.created_at >= start,
         AIUsageLog.created_at <= end,
-    ).group_by(AIUsageLog.user_id).all()
+    )).group_by(AIUsageLog.user_id).all()
 
     student_users = {u.id: u for u in User.query.filter_by(institution_id=iid, role='student').all()}
     from app.models.submission import CodeAttempt
@@ -4179,19 +4708,27 @@ def analytics_ai_usage():
 
     sub_5_len = max(1, days // 5)
     student_sparklines = defaultdict(lambda: [0, 0, 0, 0, 0])
-    for s_idx in range(5):
-        s_from = start + timedelta(days=s_idx * sub_5_len)
-        s_to = s_from + timedelta(days=sub_5_len)
-        sub_u_counts = db.session.query(
-            AIUsageLog.user_id, func.count(AIUsageLog.id)
-        ).filter(
-            AIUsageLog.institution_id == iid,
-            AIUsageLog.created_at >= s_from,
-            AIUsageLog.created_at <= s_to,
-            AIUsageLog.role == 'student',
-        ).group_by(AIUsageLog.user_id).all()
-        for uid, cnt in sub_u_counts:
-            student_sparklines[uid][s_idx] = cnt
+    stu_daily_rows = db.session.query(
+        AIUsageLog.user_id,
+        func.date(AIUsageLog.created_at).label('log_day'),
+        func.count(AIUsageLog.id).label('cnt'),
+    ).filter(
+        AIUsageLog.institution_id == iid,
+        AIUsageLog.created_at >= start,
+        AIUsageLog.created_at <= end,
+        AIUsageLog.role == 'student',
+    ).group_by(AIUsageLog.user_id, func.date(AIUsageLog.created_at)).all()
+    start_date = start.date()
+    for uid, log_day, cnt in stu_daily_rows:
+        if not uid or log_day is None:
+            continue
+        try:
+            d_obj = datetime.strptime(str(log_day)[:10], '%Y-%m-%d').date()
+            delta_d = (d_obj - start_date).days
+            s_idx = max(0, min(4, delta_d // sub_5_len))
+            student_sparklines[uid][s_idx] += int(cnt or 0)
+        except ValueError:
+            continue
 
     high_reliance_students = []
     reliance_brackets = {'0-10%': 0, '11-20%': 0, '21-30%': 0, '31-40%': 0, '41-50%': 0, '51-70%': 0, '71-100%': 0}
@@ -4245,13 +4782,23 @@ def analytics_ai_usage():
         {'bracket': k, 'count': v} for k, v in reliance_brackets.items()
     ]
 
+    _real_user_tokens = dict(
+        _apply_ai_scope(db.session.query(
+            AIUsageLog.user_id,
+            func.coalesce(func.sum(AIUsageLog.total_tokens), 0),
+        ).filter(
+            AIUsageLog.institution_id == iid,
+            AIUsageLog.created_at >= start,
+            AIUsageLog.created_at <= end,
+        )).group_by(AIUsageLog.user_id).all()
+    )
     top_consumers = [
         {
             'user_id': s['student_id'],
             'full_name': s['full_name'],
             'role': 'student',
             'calls': s['total_queries'],
-            'tokens': int(s['total_queries'] * 328),
+            'tokens': int(_real_user_tokens.get(s['student_id'], 0)),
         }
         for s in high_reliance_students[:50]
     ]
@@ -4285,7 +4832,24 @@ def analytics_ai_usage():
         'high_reliance': round(((spark_high_rel[-1] - spark_high_rel[0]) / max(spark_high_rel[0], 1)) * 100, 1) if len(spark_high_rel) >= 2 and spark_high_rel[0] > 0 else 0.0,
     }
 
-    cost_usd = round((total_tokens / 1000.0) * 0.002, 3)
+    from app.models.ai_usage import AIPolicy
+    _cost_agg = db.session.query(
+        func.coalesce(func.sum(AIUsageLog.estimated_cost_usd), 0.0),
+        func.avg(AIUsageLog.latency_ms),
+        func.sum(case((AIUsageLog.success.is_(False), 1), else_=0)),
+    ).filter(
+        AIUsageLog.institution_id == iid,
+        AIUsageLog.created_at >= start,
+        AIUsageLog.created_at <= end,
+    ).first()
+    real_cost_usd = round(float(_cost_agg[0] or 0.0), 4) if _cost_agg else 0.0
+    avg_latency_ms = round(float(_cost_agg[1]), 1) if (_cost_agg and _cost_agg[1] is not None) else None
+    failed_calls = int(_cost_agg[2] or 0) if _cost_agg else 0
+    error_rate_pct = round((failed_calls / total_queries) * 100.0, 2) if total_queries > 0 else 0.0
+    _ai_pol = AIPolicy.query.filter_by(institution_id=iid).first()
+    _monthly_tok_quota = int(_ai_pol.monthly_token_quota) if (_ai_pol and _ai_pol.monthly_token_quota) else None
+    _tok_util_pct = round((total_tokens / _monthly_tok_quota) * 100.0, 1) if (_monthly_tok_quota and _monthly_tok_quota > 0) else None
+    monthly_proj = round((real_cost_usd / max(1, days)) * 30.0, 4)
 
     return jsonify({
         'total_calls': total_queries,
@@ -4293,6 +4857,10 @@ def analytics_ai_usage():
         'total_tokens': total_tokens,
         'active_consumers': active_consumers,
         'high_reliance_students_count': high_reliance_count,
+        'avg_latency_ms': avg_latency_ms,
+        'error_rate_pct': error_rate_pct,
+        'monthly_token_quota': _monthly_tok_quota,
+        'token_quota_utilization_pct': _tok_util_pct,
         'deltas': deltas,
         'sparklines': sparklines,
         'by_feature': by_feature_dict,
@@ -4303,10 +4871,10 @@ def analytics_ai_usage():
         'high_reliance_students': high_reliance_students,
         'top_consumers': top_consumers,
         'cost_projection': {
-            'cost_usd': cost_usd,
-            'monthly_projection_usd': round(cost_usd * 1.05, 2),
-            'budget_cap_usd': 50.0,
-            'budget_utilization_pct': round((cost_usd / 50.0) * 100.0, 1),
+            'cost_usd': real_cost_usd,
+            'monthly_projection_usd': monthly_proj,
+            'budget_cap_usd': None,
+            'budget_utilization_pct': _tok_util_pct,
         },
         'period': {'from': start.strftime('%Y-%m-%d'), 'to': end.strftime('%Y-%m-%d'), 'days': days},
         'generated_at': datetime.utcnow().isoformat(),

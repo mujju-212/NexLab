@@ -2,11 +2,14 @@
 
 import { useEffect, useState, useRef, useMemo } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
+import Link from 'next/link';
 import Image from 'next/image';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import InstitutionShell from '@/components/layout/InstitutionShell';
 import { confirmDialog } from '@/components/ui/confirm';
 import { toast } from '@/components/ui/toast';
+import { SkeletonBlock, SkeletonKpiRow, SkeletonTable, ErrorRetryBanner } from '@/components/ui/Skeleton';
+import { getAvatarInitials } from '@/lib/name-utils';
 import {
   institutionService,
   type InstitutionUser,
@@ -38,10 +41,7 @@ function getAvatarColor(name: string): string {
 }
 
 function getInitials(name: string): string {
-  if (!name) return 'U';
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  return getAvatarInitials(name, 'U');
 }
 
 function formatDate(isoString?: string): string {
@@ -76,14 +76,27 @@ export default function UsersPage() {
     staleTime: 5 * 60 * 1000,
   });
 
-  // Filters & Controls
-  const [activeTab, setActiveTab] = useState<'all' | 'student' | 'instructor'>('all');
+  // Filters & Controls (validated against URL query params)
+  const parseRoleParam = (raw: string | null): 'all' | 'student' | 'instructor' | 'institution_admin' =>
+    raw === 'student' || raw === 'instructor' || raw === 'institution_admin' ? raw : 'all';
+  const initialRole = parseRoleParam(searchParams.get('role'));
+  const [activeTab, setActiveTab] = useState<'all' | 'student' | 'instructor' | 'institution_admin'>(initialRole);
   const [search, setSearch] = useState(searchParams.get('search') ?? '');
-  const [roleFilter, setRoleFilter] = useState<'all' | 'student' | 'instructor'>(
-    (searchParams.get('role') as any) ?? 'all'
-  );
+  const [roleFilter, setRoleFilter] = useState<'all' | 'student' | 'instructor' | 'institution_admin'>(initialRole);
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
-  const [deptFilter, setDeptFilter] = useState<string>('all');
+  const [deptFilter, setDeptFilter] = useState<string>(searchParams.get('department_id') ?? 'all');
+
+  useEffect(() => {
+    const nextRole = parseRoleParam(searchParams.get('role'));
+    const nextSearch = searchParams.get('search');
+    const nextDept = searchParams.get('department_id');
+    if (searchParams.has('role')) {
+      setActiveTab(nextRole);
+      setRoleFilter(nextRole);
+    }
+    if (nextSearch !== null) setSearch(nextSearch);
+    if (nextDept !== null) setDeptFilter(nextDept || 'all');
+  }, [searchParams]);
   const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
   const [page, setPage] = useState(1);
@@ -181,6 +194,8 @@ export default function UsersPage() {
   const {
     data: listData,
     isPending: loading,
+    isError: listError,
+    refetch: refetchUsers,
   } = useQuery({
     queryKey: ['institution', 'users', listParams],
     queryFn: () => institutionService.listUsersWithStats(listParams),
@@ -212,6 +227,12 @@ export default function UsersPage() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setOpenActionMenuId(null);
+        setDeleteConfirmUser(null);
+        setRoleChangeUser(null);
+        setResetPwUser(null);
+        setEditUser(null);
+        setShowAddModal(false);
+        setSelectedUser(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -223,6 +244,7 @@ export default function UsersPage() {
     all: stats?.total_users ?? 0,
     student: stats?.students ?? 0,
     instructor: stats?.instructors ?? 0,
+    admin: Math.max(0, (stats?.total_users ?? 0) - (stats?.students ?? 0) - (stats?.instructors ?? 0)),
     active: stats?.active_accounts ?? 0,
   }), [stats]);
 
@@ -231,10 +253,15 @@ export default function UsersPage() {
   const totalPages = Math.max(1, listData?.pages ?? 1);
   const pagedUsers = users;
 
-  // Reset page to 1 when filters change
+  // Reset page to 1 and clear stale bulk selection when filters change
   useEffect(() => {
     setPage(1);
+    setSelectedIds([]);
   }, [activeTab, roleFilter, statusFilter, deptFilter, debouncedSearch]);
+
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [page]);
 
   const refreshUsers = () =>
     queryClient.invalidateQueries({ queryKey: ['institution', 'users'] });
@@ -260,8 +287,10 @@ export default function UsersPage() {
 
     setBulkBusy(true);
     try {
-      await institutionService.bulkUserAction({ user_ids: selectedIds, action });
-      showToast(`${selectedIds.length} user(s) successfully updated.`);
+      const res = await institutionService.bulkUserAction({ user_ids: selectedIds, action });
+      const parts = [`${res.processed} user(s) updated`];
+      if (res.skipped > 0) parts.push(`${res.skipped} skipped`);
+      showToast(`${parts.join(', ')}.`);
       setSelectedIds([]);
       refreshUsers();
     } catch {
@@ -288,7 +317,8 @@ export default function UsersPage() {
       if (selectedUser?.id === u.id) {
         setSelectedUser(prev => prev ? { ...prev, is_active: res.is_active, status: updatedStatus } : null);
       }
-      // stats (active counts) changed — refetch quietly in background
+      // stats (active counts) changed — invalidate list + record queries so Active Accounts KPI refreshes
+      queryClient.invalidateQueries({ queryKey: ['institution', 'users'] });
       queryClient.invalidateQueries({ queryKey: ['institution', 'users', 'record', u.id] });
       showToast(`${u.full_name} is now ${res.is_active ? 'Active' : 'Deactivated'}.`);
     } catch {
@@ -467,12 +497,13 @@ export default function UsersPage() {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast('Credentials CSV downloaded!');
   };
 
   const handleExportCsv = async () => {
     try {
-      await institutionService.exportUsersCsv(roleFilter !== 'all' ? roleFilter : undefined);
+      await institutionService.exportUsersCsv(effectiveRole);
       showToast('Full CSV exported successfully.');
     } catch {
       showToast('Export failed.');
@@ -528,17 +559,20 @@ export default function UsersPage() {
         </div>
 
         {/* ── 2. 4 Stat KPI Cards ──────────────────────────────────────────── */}
+        {loading ? (
+          <SkeletonKpiRow count={4} />
+        ) : (
         <div className={styles.kpiGrid}>
           {/* Card 1: Total Users */}
           <div
-            className={`${styles.kpiCard} ${activeTab === 'all' ? styles.kpiCardActive : ''}`}
+            className={styles.kpiCard}
             onClick={() => { setActiveTab('all'); setRoleFilter('all'); }}
           >
             <div className={styles.kpiIconWrap} style={{ background: '#f5f3ff', color: '#7c3aed' }}>
               <Users size={22} strokeWidth={2} />
             </div>
             <div className={styles.kpiBody}>
-              <p className={styles.kpiValue}>{loading ? '—' : (stats?.total_users ?? counts.all)}</p>
+              <p className={styles.kpiValue}>{stats?.total_users ?? counts.all}</p>
               <p className={styles.kpiLabel}>Total Users</p>
               <div className={styles.kpiMeta}>
                 <span className={styles.kpiDelta}>{stats?.total_users_delta ?? (counts.all === 0 ? 'No users yet' : '0 this month')}</span>
@@ -555,7 +589,7 @@ export default function UsersPage() {
               <GraduationCap size={22} strokeWidth={2} />
             </div>
             <div className={styles.kpiBody}>
-              <p className={styles.kpiValue}>{loading ? '—' : (stats?.students ?? counts.student)}</p>
+              <p className={styles.kpiValue}>{stats?.students ?? counts.student}</p>
               <p className={styles.kpiLabel}>Students</p>
               <div className={styles.kpiMeta}>
                 <span className={styles.kpiDelta}>{stats?.students_delta ?? (counts.student === 0 ? 'No students enrolled' : '0 this month')}</span>
@@ -572,7 +606,7 @@ export default function UsersPage() {
               <User size={22} strokeWidth={2} />
             </div>
             <div className={styles.kpiBody}>
-              <p className={styles.kpiValue}>{loading ? '—' : (stats?.instructors ?? counts.instructor)}</p>
+              <p className={styles.kpiValue}>{stats?.instructors ?? counts.instructor}</p>
               <p className={styles.kpiLabel}>Instructors</p>
               <div className={styles.kpiMeta}>
                 <span className={styles.kpiDelta}>{stats?.instructors_delta ?? (counts.instructor === 0 ? 'No instructors yet' : '0 this month')}</span>
@@ -589,19 +623,28 @@ export default function UsersPage() {
               <CheckCircle size={22} strokeWidth={2} />
             </div>
             <div className={styles.kpiBody}>
-              <p className={styles.kpiValue}>{loading ? '—' : counts.active}</p>
+              <p className={styles.kpiValue}>{counts.active}</p>
               <p className={styles.kpiLabel}>Active Accounts</p>
               <div className={styles.kpiMeta}>
-                <span className={styles.kpiGrowth}>
-                  {counts.all > 0 ? `${Math.round((counts.active / counts.all) * 100)}% active` : '100%'}
-                </span>
-                <span className={styles.kpiDelta}>
-                  {counts.all - counts.active > 0 ? `${counts.all - counts.active} inactive` : 'All verified'}
-                </span>
+                {counts.all === 0 ? (
+                  <span className={styles.kpiDelta}>No accounts yet</span>
+                ) : counts.all - counts.active > 0 ? (
+                  <>
+                    <span className={styles.kpiGrowth}>
+                      {`${Math.round((counts.active / counts.all) * 100)}% active`}
+                    </span>
+                    <span className={styles.kpiDelta}>
+                      {`${counts.all - counts.active} inactive`}
+                    </span>
+                  </>
+                ) : (
+                  <span className={styles.kpiGrowth}>100% of accounts active</span>
+                )}
               </div>
             </div>
           </div>
         </div>
+        )}
 
         {/* ── 3. Tabs & Top Actions Toolbar ─────────────────────────────────── */}
         <div className={styles.tabToolbarRow}>
@@ -625,6 +668,14 @@ export default function UsersPage() {
             >
               Instructors <span className={styles.tabCountBadge}>({counts.instructor})</span>
             </button>
+            {counts.admin > 0 && (
+              <button
+                className={`${styles.tabBtn} ${activeTab === 'institution_admin' ? styles.tabBtnActive : ''}`}
+                onClick={() => { setActiveTab('institution_admin'); setRoleFilter('institution_admin'); }}
+              >
+                Admins <span className={styles.tabCountBadge}>({counts.admin})</span>
+              </button>
+            )}
           </div>
 
           {/* Right Toolbar Actions */}
@@ -673,20 +724,25 @@ export default function UsersPage() {
           <select
             className={styles.filterSelect}
             value={roleFilter}
-            onChange={e => setRoleFilter(e.target.value as any)}
+            onChange={e => {
+              const v = e.target.value as 'all' | 'student' | 'instructor' | 'institution_admin';
+              setRoleFilter(v);
+              setActiveTab(v);
+            }}
           >
             <option value="all">All Roles</option>
             <option value="student">Student</option>
             <option value="instructor">Instructor</option>
+            {counts.admin > 0 && <option value="institution_admin">Admin</option>}
           </select>
 
-          {/* Filter 2: All Status */}
+          {/* Filter 2: All Statuses */}
           <select
             className={styles.filterSelect}
             value={statusFilter}
             onChange={e => setStatusFilter(e.target.value as any)}
           >
-            <option value="all">All Status</option>
+            <option value="all">All Statuses</option>
             <option value="active">Active</option>
             <option value="inactive">Inactive</option>
           </select>
@@ -714,17 +770,32 @@ export default function UsersPage() {
         {/* ── Optional Collapsible Filter Panel ───────────────────────────── */}
         {showMoreFilters && (
           <div className={styles.moreFiltersPanel}>
-            <span style={{ fontSize: 12, fontWeight: 700, color: '#475569' }}>Extended Filters:</span>
+            <span style={{ fontSize: 12, fontWeight: 700, color: '#475569' }}>Active Filter Summary:</span>
             <span style={{ fontSize: 12, color: '#64748b' }}>
-              Filtering currently active for <strong>{filteredUsers.length}</strong> matching records.
+              Showing <strong>{filteredUsers.length}</strong> of <strong>{totalCount}</strong> matching users.
             </span>
             <button
+              type="button"
               style={{ marginLeft: 'auto', fontSize: 12, color: '#7c3aed', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}
-              onClick={() => { setSearch(''); setRoleFilter('all'); setStatusFilter('all'); setDeptFilter('all'); }}
+              onClick={() => {
+                setSearch('');
+                setActiveTab('all');
+                setRoleFilter('all');
+                setStatusFilter('all');
+                setDeptFilter('all');
+                setPage(1);
+              }}
             >
               Reset All Filters
             </button>
           </div>
+        )}
+
+        {listError && (
+          <ErrorRetryBanner
+            message="Unable to load user directory. Please check your connection and try again."
+            onRetry={() => refetchUsers()}
+          />
         )}
 
         {/* ── Bulk Actions Floating Bar (when checkboxes selected) ──────────── */}
@@ -791,11 +862,28 @@ export default function UsersPage() {
                     </thead>
                     <tbody>
                       {loading ? (
-                        <tr>
-                          <td colSpan={8} style={{ textAlign: 'center', padding: 48, color: '#94a3b8' }}>
-                            Loading institution users…
-                          </td>
-                        </tr>
+                        Array.from({ length: 6 }).map((_, r) => (
+                          <tr key={`usr-skel-${r}`}>
+                            <td colSpan={8} style={{ padding: '12px 16px' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: '28px 2fr 1fr 1fr 1fr 1fr 1fr 48px', gap: 12, alignItems: 'center' }}>
+                                <SkeletonBlock width="16px" height="16px" borderRadius="4px" />
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                  <SkeletonBlock width="34px" height="34px" borderRadius="50%" style={{ flexShrink: 0 }} />
+                                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                                    <SkeletonBlock width="70%" height="13px" />
+                                    <SkeletonBlock width="55%" height="11px" />
+                                  </div>
+                                </div>
+                                <SkeletonBlock width="70%" height="20px" borderRadius="999px" />
+                                <SkeletonBlock width="65%" height="13px" />
+                                <SkeletonBlock width="60%" height="13px" />
+                                <SkeletonBlock width="62%" height="20px" borderRadius="999px" />
+                                <SkeletonBlock width="68%" height="13px" />
+                                <SkeletonBlock width="28px" height="28px" borderRadius="8px" />
+                              </div>
+                            </td>
+                          </tr>
+                        ))
                       ) : filteredUsers.length === 0 ? (
                         <tr>
                           <td colSpan={8} style={{ textAlign: 'center', padding: 48, color: '#94a3b8' }}>
@@ -835,7 +923,7 @@ export default function UsersPage() {
                                     {initials}
                                   </div>
                                   <div className={styles.userInfo}>
-                                    <p className={styles.userName}>{u.full_name}</p>
+                                    <Link href={`/institution/users/${u.id}`} className={styles.userName} onClick={e => e.stopPropagation()}>{u.full_name}</Link>
                                     <p className={styles.userEmail}>{u.email}</p>
                                     <p className={styles.userRoll}>{u.roll_number || u.staff_id || '—'}</p>
                                   </div>
@@ -1002,7 +1090,11 @@ export default function UsersPage() {
                     opens the full profile page. ══ */}
                 <div className={styles.mobileUserList}>
                   {loading ? (
-                    <p style={{ padding: 36, textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>Loading institution users…</p>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 12 }}>
+                      {Array.from({ length: 4 }).map((_, i) => (
+                        <SkeletonBlock key={i} width="100%" height="78px" borderRadius="12px" />
+                      ))}
+                    </div>
                   ) : filteredUsers.length === 0 ? (
                     <p style={{ padding: 36, textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>No users matched your filter criteria.</p>
                   ) : (
@@ -1028,16 +1120,19 @@ export default function UsersPage() {
                             {initials}
                           </div>
                           <div className={styles.userCardInfo}>
-                            <p className={styles.userName}>{u.full_name}</p>
+                            <Link href={`/institution/users/${u.id}`} className={styles.userName} onClick={e => e.stopPropagation()}>{u.full_name}</Link>
                             <p className={styles.userEmail}>{u.roll_number || u.staff_id || u.email}</p>
                             <div className={styles.userCardMeta}>
                               {u.role === 'student' ? (
                                 <span className={styles.roleBadgeStudent}>Student</span>
+                              ) : u.role === 'institution_admin' ? (
+                                <span className={styles.roleBadgeAdmin}>Admin</span>
                               ) : (
                                 <span className={styles.roleBadgeInstructor}>Instructor</span>
                               )}
                               <span className={statusStr === 'active' ? styles.statusBadgeActive : styles.statusBadgeInactive}>
-                                {statusStr}
+                                <span className={styles.statusDot} />
+                                {statusStr.charAt(0).toUpperCase() + statusStr.slice(1)}
                               </span>
                             </div>
                           </div>
@@ -1074,30 +1169,33 @@ export default function UsersPage() {
                         <ChevronLeft size={14} />
                       </button>
 
-                      {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
-                        const pNum = i + 1;
-                        return (
-                          <button
-                            key={pNum}
-                            className={`${styles.pageBtn} ${page === pNum ? styles.pageBtnActive : ''}`}
-                            onClick={() => setPage(pNum)}
-                          >
-                            {pNum}
-                          </button>
+                      {(() => {
+                        const pagesToShow: Array<number | 'ellipsis'> = [];
+                        if (totalPages <= 6) {
+                          for (let i = 1; i <= totalPages; i++) pagesToShow.push(i);
+                        } else {
+                          pagesToShow.push(1);
+                          const start = Math.max(2, page - 1);
+                          const end = Math.min(totalPages - 1, page + 1);
+                          if (start > 2) pagesToShow.push('ellipsis');
+                          for (let i = start; i <= end; i++) pagesToShow.push(i);
+                          if (end < totalPages - 1) pagesToShow.push('ellipsis');
+                          pagesToShow.push(totalPages);
+                        }
+                        return pagesToShow.map((item, idx) =>
+                          item === 'ellipsis' ? (
+                            <span key={`el-${idx}`} style={{ padding: '0 4px', color: '#94a3b8' }}>…</span>
+                          ) : (
+                            <button
+                              key={item}
+                              className={`${styles.pageBtn} ${page === item ? styles.pageBtnActive : ''}`}
+                              onClick={() => setPage(item)}
+                            >
+                              {item}
+                            </button>
+                          ),
                         );
-                      })}
-
-                      {totalPages > 5 && (
-                        <>
-                          <span style={{ padding: '0 4px', color: '#94a3b8' }}>…</span>
-                          <button
-                            className={`${styles.pageBtn} ${page === totalPages ? styles.pageBtnActive : ''}`}
-                            onClick={() => setPage(totalPages)}
-                          >
-                            {totalPages}
-                          </button>
-                        </>
-                      )}
+                      })()}
 
                       <button
                         className={styles.pageBtn}
@@ -1132,7 +1230,7 @@ export default function UsersPage() {
                             {initials}
                           </div>
                           <div>
-                            <p className={styles.userName}>{u.full_name}</p>
+                            <Link href={`/institution/users/${u.id}`} className={styles.userName} onClick={e => e.stopPropagation()}>{u.full_name}</Link>
                             <p className={styles.userEmail}>{u.email}</p>
                           </div>
                         </div>
@@ -1210,6 +1308,8 @@ export default function UsersPage() {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
                       {selectedUser.role === 'student' ? (
                         <span className={styles.roleBadgeStudent} style={{ fontSize: 11, padding: '2px 8px' }}>Student</span>
+                      ) : selectedUser.role === 'institution_admin' ? (
+                        <span className={styles.roleBadgeInstructor} style={{ fontSize: 11, padding: '2px 8px', background: '#f5f3ff', color: '#6d28d9' }}>Institution Admin</span>
                       ) : (
                         <span className={styles.roleBadgeInstructor} style={{ fontSize: 11, padding: '2px 8px' }}>Instructor</span>
                       )}
@@ -1294,7 +1394,6 @@ export default function UsersPage() {
                   }}
                   onClick={async () => {
                     await handleToggleActive(selectedUser);
-                    setSelectedUser(prev => prev ? { ...prev, is_active: !prev.is_active } : null);
                   }}
                 >
                   <Power size={14} /> {selectedUser.is_active ? 'Deactivate' : 'Activate'}
@@ -1372,27 +1471,27 @@ export default function UsersPage() {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, marginBottom: 20 }}>
                 <div style={{ background: '#faf5ff', border: '1px solid #ede9fe', borderRadius: 12, padding: '12px 10px', textAlign: 'center' }}>
                   <p style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#7c3aed', fontFamily: 'Space Grotesk, sans-serif' }}>
-                    {userRecord?.metrics?.sessions_attended ?? 12}
+                    {userRecord?.metrics?.sessions_attended ?? 0}
                   </p>
-                  <p style={{ margin: '2px 0 0', fontSize: 10.5, fontWeight: 700, color: '#64748b' }}>Sessions</p>
+                  <p style={{ margin: '2px 0 0', fontSize: 11, fontWeight: 700, color: '#64748b' }}>Sessions</p>
                 </div>
                 <div style={{ background: '#eff6ff', border: '1px solid #dbeafe', borderRadius: 12, padding: '12px 10px', textAlign: 'center' }}>
                   <p style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#2563eb', fontFamily: 'Space Grotesk, sans-serif' }}>
-                    {userRecord?.metrics?.experiments_count ?? 4}
+                    {userRecord?.metrics?.experiments_count ?? 0}
                   </p>
-                  <p style={{ margin: '2px 0 0', fontSize: 10.5, fontWeight: 700, color: '#64748b' }}>Experiments</p>
+                  <p style={{ margin: '2px 0 0', fontSize: 11, fontWeight: 700, color: '#64748b' }}>Experiments</p>
                 </div>
                 <div style={{ background: '#ecfdf5', border: '1px solid #d1fae5', borderRadius: 12, padding: '12px 10px', textAlign: 'center' }}>
                   <p style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#059669', fontFamily: 'Space Grotesk, sans-serif' }}>
-                    {userRecord?.metrics?.current_grade ?? 'A'}
+                    {userRecord?.metrics?.current_grade ?? '—'}
                   </p>
-                  <p style={{ margin: '2px 0 0', fontSize: 10.5, fontWeight: 700, color: '#64748b' }}>Grade</p>
+                  <p style={{ margin: '2px 0 0', fontSize: 11, fontWeight: 700, color: '#64748b' }}>Grade</p>
                 </div>
                 <div style={{ background: '#faf5ff', border: '1px solid #ede9fe', borderRadius: 12, padding: '12px 10px', textAlign: 'center' }}>
                   <p style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#7c3aed', fontFamily: 'Space Grotesk, sans-serif' }}>
-                    {userRecord?.metrics?.attendance_rate ?? 98}%
+                    {userRecord?.metrics?.attendance_rate != null ? `${userRecord.metrics.attendance_rate}%` : '—'}
                   </p>
-                  <p style={{ margin: '2px 0 0', fontSize: 10.5, fontWeight: 700, color: '#64748b' }}>Attendance</p>
+                  <p style={{ margin: '2px 0 0', fontSize: 11, fontWeight: 700, color: '#64748b' }}>Attendance</p>
                 </div>
               </div>
 
@@ -1465,7 +1564,7 @@ export default function UsersPage() {
               </div>
 
               {addMode === 'single' ? (
-                <form onSubmit={handleCreateUser}>
+                <form onSubmit={handleCreateUser} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
                   <div className={styles.modalBody}>
                     <div className={styles.formField}>
                       <label className={styles.formLabel}>Full Name *</label>
@@ -1564,7 +1663,7 @@ export default function UsersPage() {
 
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                       <div className={styles.formField}>
-                        <label className={styles.formLabel}>Roll No. / Staff ID</label>
+                        <label className={styles.formLabel}>{form.role === 'instructor' ? 'Staff ID' : 'Roll No.'}</label>
                         <input
                           className={styles.formInput}
                           placeholder="e.g. NDU2024012"
@@ -1661,7 +1760,7 @@ export default function UsersPage() {
                     <Upload size={32} style={{ color: '#7c3aed' }} />
                     <p style={{ margin: 0, fontWeight: 700, fontSize: 14 }}>Upload CSV spreadsheet</p>
                     <p style={{ margin: 0, fontSize: 12, color: '#64748b' }}>
-                      CSV format: <code>full_name, email, role, roll_number, phone, department</code>
+                      CSV columns: <code>email, full_name, role, roll_number, staff_id, department_code, year_of_study, semester, phone</code>
                     </p>
                     <button
                       type="button"
@@ -1689,7 +1788,7 @@ export default function UsersPage() {
                 </button>
               </div>
 
-              <form onSubmit={handleSaveEdit}>
+              <form onSubmit={handleSaveEdit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
                 <div className={styles.modalBody}>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                     <div className={styles.formField}>
@@ -1743,9 +1842,15 @@ export default function UsersPage() {
                       </label>
                       <input
                         className={styles.formInput}
-                        value={editForm.roll_number || editForm.staff_id}
-                        onChange={e => setEditForm({ ...editForm, roll_number: e.target.value, staff_id: e.target.value })}
-                        placeholder="e.g. NDU2024012"
+                        value={editUser.role === 'student' ? editForm.roll_number : editForm.staff_id}
+                        onChange={e =>
+                          setEditForm(
+                            editUser.role === 'student'
+                              ? { ...editForm, roll_number: e.target.value }
+                              : { ...editForm, staff_id: e.target.value },
+                          )
+                        }
+                        placeholder={editUser.role === 'student' ? 'e.g. NDU2024012' : 'e.g. FAC2024001'}
                       />
                     </div>
                     <div className={styles.formField}>
@@ -1937,7 +2042,7 @@ export default function UsersPage() {
                           className={styles.formInput}
                           value={tempPassword || ''}
                           onChange={e => setTempPassword(e.target.value)}
-                          placeholder="Enter new password (min. 6 characters)"
+                          placeholder="Min. 8 chars (upper, lower, digit)"
                           required
                           style={{
                             fontFamily: 'JetBrains Mono, monospace', fontSize: 13.5,
@@ -1956,7 +2061,7 @@ export default function UsersPage() {
                         </button>
                       </div>
                       <p style={{ margin: '6px 0 0', fontSize: 11.5, color: '#94a3b8' }}>
-                        Must be at least 6 characters. Leave as generated or type a custom one.
+                        Must be at least 8 characters with uppercase, lowercase, and a number.
                       </p>
                     </div>
 
@@ -1986,7 +2091,14 @@ export default function UsersPage() {
                       type="button"
                       className={styles.btnModalSubmit}
                       onClick={handleConfirmResetPassword}
-                      disabled={saving || !tempPassword || tempPassword.trim().length < 6}
+                      disabled={
+                        saving ||
+                        !tempPassword ||
+                        tempPassword.trim().length < 8 ||
+                        !/[A-Z]/.test(tempPassword) ||
+                        !/[a-z]/.test(tempPassword) ||
+                        !/\d/.test(tempPassword)
+                      }
                     >
                       {saving ? 'Applying…' : 'Apply Password Reset'}
                     </button>
@@ -1997,8 +2109,63 @@ export default function UsersPage() {
           </div>
         )}
 
-        {/* ── MODAL: Delete Confirmation ────────────────────────────────────── */}
-        {deleteConfirmUser && (
+        {/* ── MODAL: Change User Role ───────────────────────────────────────── */}
+        {roleChangeUser && (
+        <div className={styles.modalOverlay} onClick={() => !saving && setRoleChangeUser(null)}>
+          <div className={styles.modal} style={{ maxWidth: 420 }} onClick={e => e.stopPropagation()}>
+            <div className={styles.modalHeader}>
+              <h3 className={styles.modalTitle}>Change User Role</h3>
+              <button type="button" className={styles.modalCloseBtn} onClick={() => setRoleChangeUser(null)} aria-label="Close modal">
+                <X size={16} />
+              </button>
+            </div>
+            <div style={{ padding: '16px 22px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <p style={{ margin: 0, fontSize: 13.5, color: '#475569' }}>
+                Update role for <strong>{roleChangeUser.full_name}</strong> ({roleChangeUser.email}).
+              </p>
+              <div className={styles.formField}>
+                <label className={styles.formLabel}>New Role</label>
+                <select
+                  className={styles.formSelect}
+                  value={newRole}
+                  onChange={e => setNewRole(e.target.value as 'student' | 'instructor' | 'institution_admin')}
+                >
+                  <option value="student">Student</option>
+                  <option value="instructor">Instructor</option>
+                  <option value="institution_admin">Institution Admin</option>
+                </select>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 6 }}>
+                <button type="button" className={styles.btnModalCancel} onClick={() => setRoleChangeUser(null)} disabled={saving}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnModalSubmit}
+                  disabled={saving || newRole === roleChangeUser.role}
+                  onClick={async () => {
+                    setSaving(true);
+                    try {
+                      await institutionService.changeUserRole(roleChangeUser.id, newRole);
+                      queryClient.invalidateQueries({ queryKey: ['institution', 'users'] });
+                      showToast(`Updated ${roleChangeUser.full_name} to ${newRole === 'institution_admin' ? 'Institution Admin' : newRole}.`);
+                      setRoleChangeUser(null);
+                    } catch (err: any) {
+                      showToast(err?.response?.data?.error || 'Could not update role.');
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                >
+                  {saving ? 'Saving…' : 'Save Role'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteConfirmUser && (
           <div className={styles.modalOverlay} onClick={() => setDeleteConfirmUser(null)}>
             <div className={styles.modal} onClick={e => e.stopPropagation()}>
               <div className={styles.modalHeader}>

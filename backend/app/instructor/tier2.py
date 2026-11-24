@@ -309,7 +309,13 @@ def ai_feedback_draft():
     except AIQuotaExceeded as e:
         return jsonify({'error': e.reason, 'quota': e.quota, 'used': e.used}), 429
 
-    return jsonify({'draft': (response or '').strip(), 'model': model}), 200
+    draft_text = (response or '').strip()
+    if is_fallback or not draft_text:
+        return jsonify({
+            'error': 'AI feedback generator is temporarily unavailable. Please try again in a moment.'
+        }), 503
+
+    return jsonify({'draft': draft_text, 'model': model}), 200
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -427,7 +433,7 @@ def curve_grades():
     if mode == 'factor' and not (0.5 <= value <= 2.0):
         return jsonify({'error': 'factor curve must be between 0.5 and 2.0'}), 400
 
-    scale = exp.grade_scale or 100
+    scale = 100.0
     grades = _load_grades(exp.id)
 
     def _apply(v):

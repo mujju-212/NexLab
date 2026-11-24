@@ -157,7 +157,7 @@
   font-weight: 700;
   cursor: pointer;
   box-shadow: 0 6px 20px rgba(124, 58, 237, 0.32);
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .btnStartSession:hover {
@@ -192,7 +192,7 @@
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .tabItem:hover {
@@ -234,7 +234,7 @@
   border-radius: 18px;
   border: 1px solid rgba(226, 232, 240, 0.8);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.025);
-  transition: all 0.2s ease;
+  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .kpiCard:hover {
@@ -354,7 +354,7 @@
   border-radius: 14px;
   border: 1px solid rgba(226, 232, 240, 0.9);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
   user-select: none;
 }
 
@@ -448,7 +448,7 @@
   font-weight: 500;
   color: #334155;
   cursor: pointer;
-  transition: all 0.1s ease;
+  transition: transform 0.1s ease, opacity 0.1s ease, background-color 0.1s ease, border-color 0.1s ease, box-shadow 0.1s ease;
 }
 
 .filterDropdownOption:hover {
@@ -548,7 +548,7 @@
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnRefresh:hover {
@@ -577,7 +577,7 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .viewToggleBtnActive {
@@ -615,7 +615,7 @@
   flex-direction: column;
   gap: 16px;
   position: relative;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   overflow: hidden;
 }
 
@@ -760,7 +760,7 @@
   border-radius: 999px;
   background: rgba(34, 197, 94, 0.1);
   color: #15803d;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -808,13 +808,13 @@
 }
 
 .statBoxLabel {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   color: #64748b;
 }
 
 .statBoxPct {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   color: #10b981;
 }
@@ -865,7 +865,7 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
   white-space: nowrap;
 }
 
@@ -888,7 +888,7 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
   white-space: nowrap;
 }
 
@@ -961,7 +961,7 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnViewAllLogs:hover {
@@ -1065,11 +1065,11 @@
   max-width: 560px;
   width: 100%;
   box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
-  padding: 28px;
+  padding: 22px 24px 20px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  max-height: 90vh;
+  gap: 16px;
+  max-height: 86vh;
   overflow-y: auto;
 }
 
@@ -1201,7 +1201,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 48px 24px;
+  padding: 28px 20px;
   background: #ffffff;
   border-radius: 20px;
   border: 1px solid rgba(226, 232, 240, 0.85);
@@ -1240,7 +1240,7 @@
   font-weight: 700;
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnExport:hover {
@@ -1285,8 +1285,8 @@
 /* 2-Column Calendar Layout (Left: Grid, Right: Widgets) */
 .calendarLayout {
   display: grid;
-  grid-template-columns: 1fr 315px;
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 16px;
   align-items: start;
 }
 
@@ -1337,7 +1337,7 @@
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .viewModeBtnActive {
@@ -1363,7 +1363,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .navArrowBtn:hover {
@@ -1388,7 +1388,7 @@
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnToday:hover {
@@ -1415,7 +1415,7 @@
 
 .weekTable {
   width: 100%;
-  min-width: 820px;
+  min-width: 0;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -1514,7 +1514,7 @@
   border-radius: 10px;
   margin-bottom: 4px;
   cursor: pointer;
-  transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 0.15s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.15s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.15s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.15s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.15s cubic-bezier(0.4, 0, 0.2, 1);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1539,7 +1539,7 @@
 }
 
 .sessionChipVenue {
-  font-size: 10.5px;
+  font-size: 11px;
   color: #64748b;
   white-space: nowrap;
   overflow: hidden;
@@ -1547,7 +1547,7 @@
 }
 
 .sessionChipInstructor {
-  font-size: 10.5px;
+  font-size: 11px;
   color: #475569;
   font-weight: 500;
   white-space: nowrap;
@@ -1556,7 +1556,7 @@
 }
 
 .sessionChipTime {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   color: #64748b;
   margin-top: 1px;
@@ -1707,7 +1707,7 @@
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnScheduleSlot:hover {
@@ -1774,7 +1774,7 @@
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   text-align: center;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   color: #94a3b8;
   padding-bottom: 6px;
@@ -1799,7 +1799,7 @@
   color: #334155;
   border-radius: 50%;
   cursor: pointer;
-  transition: all 0.1s ease;
+  transition: transform 0.1s ease, opacity 0.1s ease, background-color 0.1s ease, border-color 0.1s ease, box-shadow 0.1s ease;
   position: relative;
 }
 
@@ -1834,7 +1834,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 10px;
+  font-size: 11px;
   color: #64748b;
   font-weight: 600;
   padding-top: 6px;
@@ -1938,7 +1938,7 @@
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
   margin-top: 4px;
 }
 
@@ -1995,7 +1995,7 @@
 }
 
 .todayStatLabel {
-  font-size: 10.5px;
+  font-size: 11px;
   color: #64748b;
   font-weight: 500;
 }
@@ -2019,7 +2019,7 @@
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
   text-align: left;
 }
 
@@ -2066,7 +2066,7 @@
   background: #f8fafc;
   border: 1px solid #e2e8f0;
   gap: 12px;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .agendaCard:hover {
@@ -2113,7 +2113,7 @@
 }
 
 .monthSessionPill {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   padding: 3px 6px;
   border-radius: 6px;
@@ -2214,7 +2214,7 @@
   border-radius: 12px;
   border: 1px solid rgba(226, 232, 240, 0.9);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
   user-select: none;
   text-align: left;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
@@ -2247,7 +2247,7 @@
 }
 
 .filterLabel {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   color: #94a3b8;
   text-transform: uppercase;
@@ -2298,7 +2298,7 @@
   font-weight: 500;
   color: #334155;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .filterOption:hover {
@@ -2326,7 +2326,7 @@
   border: none;
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(124, 58, 237, 0.25);
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
   white-space: nowrap;
 }
 
@@ -2348,7 +2348,7 @@
   font-weight: 600;
   border: 1px solid #cbd5e1;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
   white-space: nowrap;
 }
 
@@ -2387,7 +2387,7 @@
   background: transparent;
   border: none;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .viewPillBtn:hover {
@@ -2413,7 +2413,7 @@
   font-weight: 600;
   cursor: pointer;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnExportUpcoming:hover {
@@ -2444,7 +2444,7 @@
   align-items: center;
   gap: 14px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.02);
-  transition: all 0.2s ease;
+  transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .upcomingKpiCard:hover {
@@ -2525,7 +2525,7 @@
   width: 260px;
   font-size: 13px;
   color: #1e293b;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .upcomingSearchBox:focus-within {
@@ -2598,14 +2598,15 @@
 .upcomingSessionRow {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 14px;
   padding: 12px 16px;
-  gap: 14px;
-  transition: all 0.18s ease;
+  gap: 12px;
+  transition: transform 0.18s ease, opacity 0.18s ease, background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
   position: relative;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .upcomingSessionRow:hover {
@@ -2679,7 +2680,7 @@
 }
 
 .upcomingChip {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   border-radius: 6px;
   padding: 2px 7px;
@@ -2689,7 +2690,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 190px;
+  min-width: 130px;
   flex: 1.2;
 }
 
@@ -2752,7 +2753,7 @@
   font-weight: 600;
   color: #475569;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnUpcomingAction:hover {
@@ -2773,7 +2774,7 @@
   font-weight: 600;
   color: #dc2626;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnUpcomingCancel:hover {
@@ -2792,7 +2793,7 @@
   justify-content: center;
   color: #64748b;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnUpcomingMore:hover {
@@ -2814,7 +2815,7 @@
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .quickActionItemRow:hover {
@@ -2910,7 +2911,7 @@
   background: #ffffff;
   border: 1px solid #e2e8f0;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -2947,7 +2948,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.03);
 }
 
@@ -2969,7 +2970,7 @@
   align-items: center;
   gap: 8px;
   box-shadow: 0 4px 14px rgba(124, 58, 237, 0.32);
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnCreatePlan:hover {
@@ -3074,7 +3075,7 @@
   cursor: pointer;
   position: relative;
   user-select: none;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .plannerFilterItem:hover {
@@ -3129,7 +3130,7 @@
   font-weight: 500;
   color: #334155;
   cursor: pointer;
-  transition: all 0.12s ease;
+  transition: transform 0.12s ease, opacity 0.12s ease, background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
   white-space: nowrap;
 }
 
@@ -3404,7 +3405,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnPlanAction:hover {
@@ -3444,7 +3445,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .plannerPageBtn:hover:not(:disabled) {
@@ -3498,7 +3499,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .drawerCloseBtn:hover {
@@ -3540,7 +3541,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
   background: #e2e8f0;
   color: #64748b;
@@ -3663,7 +3664,7 @@
   font-weight: 600;
   color: #475569;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .dayChipActive {
@@ -3690,7 +3691,7 @@
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnDrawerCancel:hover {
@@ -3711,7 +3712,7 @@
   align-items: center;
   gap: 6px;
   box-shadow: 0 3px 10px rgba(124, 58, 237, 0.28);
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnDrawerNext:hover {
@@ -3731,7 +3732,7 @@
   align-items: center;
   gap: 6px;
   box-shadow: 0 3px 10px rgba(22, 163, 74, 0.28);
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnDrawerSubmit:hover {
@@ -3798,7 +3799,7 @@
   color: #1e293b;
   cursor: pointer;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .historyDateRangeBtn:hover {
@@ -3819,7 +3820,7 @@
   color: #7c3aed;
   cursor: pointer;
   box-shadow: 0 1px 2px rgba(124, 58, 237, 0.08);
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnExportHistory:hover {
@@ -4003,7 +4004,7 @@
 }
 
 .historyDonutCenterLabel {
-  font-size: 10px;
+  font-size: 11px;
   color: #94a3b8;
   font-weight: 600;
 }
@@ -4082,7 +4083,7 @@
   color: #1e293b;
   cursor: pointer;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
   position: relative;
 }
 
@@ -4101,7 +4102,7 @@
 }
 
 .historyFilterCategory {
-  font-size: 10px;
+  font-size: 11px;
   color: #94a3b8;
   font-weight: 600;
   line-height: 1;
@@ -4137,7 +4138,7 @@
   border-radius: 10px;
   padding: 8px 14px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .historySearchBox:focus-within {
@@ -4176,7 +4177,7 @@
   font-weight: 600;
   color: #334155;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnHistoryFilterAction:hover {
@@ -4196,7 +4197,7 @@
   font-weight: 600;
   color: #64748b;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnHistoryClearAll:hover {
@@ -4226,7 +4227,7 @@
   font-weight: 600;
   color: #64748b;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .historyViewPillBtnActive {
@@ -4409,7 +4410,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .historyActionBtn:hover {
@@ -4458,7 +4459,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .historyPageBtn:hover:not(:disabled) {
@@ -4542,7 +4543,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .historyDrawerCloseBtn:hover {
@@ -4596,7 +4597,7 @@
   border-radius: 5px;
   background: #ede9fe;
   color: #7c3aed;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 700;
 }
 
@@ -4805,7 +4806,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnHistoryEditSession:hover {
@@ -4826,7 +4827,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  transition: all 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .btnHistoryDeleteSession:hover {
@@ -4860,8 +4861,8 @@
   .plannerKpiIconBox, .historyKpiIconBox { width: 36px !important; height: 36px !important; flex-shrink: 0; }
   .plannerKpiIconBox svg, .historyKpiIconBox svg { width: 17px !important; height: 17px !important; }
   .plannerKpiValue, .historyKpiVal { font-size: 1.25rem !important; }
-  .plannerKpiLabel, .historyKpiLbl { font-size: 10px !important; }
-  .plannerKpiSub, .historyKpiSubtext { font-size: 10px !important; line-height: 1.3 !important; }
+  .plannerKpiLabel, .historyKpiLbl { font-size: 11px !important; }
+  .plannerKpiSub, .historyKpiSubtext { font-size: 11px !important; line-height: 1.3 !important; }
   .statsBoxGrid { gap: 8px !important; }
 }
 
@@ -4972,4 +4973,34 @@
   .btnUpcomingAction,
   .btnUpcomingCancel,
   .btnUpcomingMore { flex: 1; justify-content: center; }
+}
+
+/* Ensure modal footer buttons stay visible & upcoming details shrink cleanly */
+.modalFooter {
+  position: sticky;
+  bottom: -20px;
+  background: #ffffff;
+  padding-top: 12px;
+  padding-bottom: 4px;
+  z-index: 4;
+}
+.upcomingDetailsCol {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.upcomingActionsCol {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+/* ── Mobile smoothness & zero horizontal overflow ── */
+@media (max-width: 640px) {
+  .calendarLayout {
+    grid-template-columns: 1fr !important;
+    overflow-x: visible !important;
+  }
+  .weekGridScroll {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
 }

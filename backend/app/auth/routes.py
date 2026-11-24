@@ -1019,13 +1019,30 @@ def forgot_password():
     if not email or not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', email):
         return jsonify({'error': 'A valid email address is required.'}), 400
 
-    generic_msg = (
-        'If an active account matches that email, a password reset request has been logged '
-        'and your administrator has been notified.'
-    )
+    email_configured = bool(current_app.config.get('BREVO_API_KEY'))
+    otp_sent = False
     try:
         user = User.query.filter_by(email=email, is_active=True).first()
         if user:
+            # 1) Self-service 6-digit Email OTP when email delivery is available
+            import secrets as _secrets
+            code = f"{_secrets.randbelow(1_000_000):06d}"
+            otp = EmailOTP(
+                email=email,
+                purpose='password_reset',
+                code_hash=EmailOTP.hash_code(code),
+                expires_at=datetime.utcnow() + timedelta(minutes=OTP_EXPIRY_MINUTES),
+            )
+            db.session.add(otp)
+            db.session.flush()
+            sent, err = send_otp_email(email, code, 'password_reset')
+            if sent:
+                otp_sent = True
+            else:
+                db.session.delete(otp)
+                current_app.logger.warning('[auth.forgot_password] OTP email not sent: %s', err)
+
+            # 2) Also record audit + notify administrator as fallback
             from app.models.feedback import Notification
             if user.institution_id:
                 try:
@@ -1052,7 +1069,7 @@ def forgot_password():
                     message=f'{user.full_name} ({user.email}) requested a password reset.',
                 ))
             db.session.commit()
-            current_app.logger.info('[auth.forgot_password] reset request logged for user_id=%s', user.id)
+            current_app.logger.info('[auth.forgot_password] reset request logged for user_id=%s otp_sent=%s', user.id, otp_sent)
     except Exception as exc:
         try:
             db.session.rollback()
@@ -1060,5 +1077,80 @@ def forgot_password():
             pass
         current_app.logger.warning('[auth.forgot_password] error processing request: %s', exc)
 
-    return jsonify({'message': generic_msg}), 200
+    # Enumeration-safe response: report OTP step when email service is enabled (or otp_sent in dev sink)
+    use_otp_flow = email_configured or otp_sent
+    if use_otp_flow:
+        generic_msg = (
+            f'If an active account matches {email}, a 6-digit reset code has been sent. '
+            f'It expires in {OTP_EXPIRY_MINUTES} minutes.'
+        )
+    else:
+        generic_msg = (
+            'If an active account matches that email, a password reset request has been logged '
+            'and your administrator has been notified to issue a temporary password.'
+        )
+
+    return jsonify({'message': generic_msg, 'otp_sent': use_otp_flow}), 200
+
+
+@auth_bp.route('/reset-password', methods=['POST'])
+@limiter.limit("5 per 15 minutes")
+def reset_password():
+    """Self-service password reset using a 6-digit EmailOTP (purpose='password_reset')."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    raw_email = data.get('email')
+    raw_code = data.get('otp')
+    raw_pw = data.get('new_password')
+    if not all(isinstance(v, str) for v in (raw_email, raw_code, raw_pw)):
+        return jsonify({'error': 'email, otp, and new_password must be strings'}), 400
+
+    email = raw_email.strip().lower()
+    code = raw_code.strip()
+    new_pw = raw_pw
+
+    if not email or not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', email):
+        return jsonify({'error': 'A valid email address is required'}), 400
+    if len(code) != 6 or not code.isdigit():
+        return jsonify({'error': 'Enter the 6-digit verification code'}), 400
+    if len(new_pw.encode('utf-8')) > 72:
+        return jsonify({'error': 'Password must be at most 72 bytes'}), 400
+    if len(new_pw) < 8 or not (
+        re.search(r'[A-Z]', new_pw)
+        and re.search(r'[a-z]', new_pw)
+        and re.search(r'\d', new_pw)
+    ):
+        return jsonify({'error': 'Password must be at least 8 characters and contain an uppercase letter, a lowercase letter, and a number'}), 400
+
+    otp = EmailOTP.query.filter_by(email=email, purpose='password_reset').order_by(
+        EmailOTP.created_at.desc()
+    ).with_for_update().first()
+
+    if not otp or otp.verified:
+        return jsonify({'error': 'Invalid or already used reset code. Please request a new one.'}), 400
+    if otp.is_expired:
+        return jsonify({'error': 'Reset code expired. Please request a new one.'}), 400
+    if otp.attempts >= OTP_MAX_ATTEMPTS:
+        return jsonify({'error': 'Too many incorrect attempts. Please request a new code.'}), 400
+    if not otp.check_code(code):
+        otp.attempts += 1
+        db.session.commit()
+        return jsonify({'error': 'Incorrect verification code'}), 400
+
+    user = User.query.filter_by(email=email, is_active=True).first()
+    if not user:
+        return jsonify({'error': 'Invalid or expired reset code'}), 400
+
+    user.password_hash = bcrypt.hashpw(new_pw.encode(), bcrypt.gensalt()).decode()
+    user.must_change_password = False
+    user.force_logout_at = datetime.utcnow()
+    otp.verified = True
+    otp.verified_at = datetime.utcnow()
+    db.session.commit()
+
+    from app.auth.utils import invalidate_force_logout_cache
+    invalidate_force_logout_cache(user.id)
+
+    return jsonify({'message': 'Password reset successfully. You can now sign in with your new password.'}), 200
 

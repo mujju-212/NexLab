@@ -59,7 +59,7 @@ export default function ProfilePage() {
         setUser(freshUser);
         setBio(freshUser.bio || '');
         setPhone(freshUser.phone || '');
-        setLocation(freshUser.location || 'Bengaluru, Karnataka');
+        setLocation(freshUser.location || '');
         setGithubUrl(freshUser.github_url || '');
         setLinkedinUrl(freshUser.linkedin_url || '');
       })

@@ -154,7 +154,7 @@ export default function InstructorShell({ activePage, children, title, subtitle,
               <Image src="/logo.png" alt="NexLab" width={collapsed ? 42 : 88} height={collapsed ? 28 : 56} style={{ objectFit: 'contain' }} priority />
               {!collapsed && <span className={styles.roleBadge}>Instructor</span>}
             </div>
-            <button className={styles.collapseBtn} onClick={() => setCollapsed(p => !p)} title="Toggle Sidebar">
+            <button type="button" className={styles.collapseBtn} onClick={() => setCollapsed(p => !p)} title="Toggle Sidebar" aria-label="Toggle Sidebar">
               <Menu size={16} strokeWidth={2} />
             </button>
           </div>
@@ -244,6 +244,7 @@ export default function InstructorShell({ activePage, children, title, subtitle,
                 type="button"
                 onClick={() => go('Logout', '/login')}
                 title="Sign Out"
+                aria-label="Sign Out"
                 style={{
                   border: '1px solid rgba(220,38,38,0.2)',
                   background: '#fef2f2',

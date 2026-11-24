@@ -5,6 +5,8 @@ import {
   ResponsiveContainer,
   AreaChart,
   Area,
+  BarChart,
+  Bar,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -22,21 +24,32 @@ export function RiskTrendChart({ series }: RiskTrendChartProps) {
   const chartData = (series && series.length > 0)
     ? series.map(s => {
         const dStr = s.week || s.period || 'W';
+        const formatIsoWeek = (iso: string) => {
+          const m = iso.match(/^(\d{4})-W(\d{2})$/);
+          if (!m) return iso.replace(/^\d{4}-/, '');
+          const yr = Number(m[1]);
+          const wk = Number(m[2]);
+          const jan4 = new Date(Date.UTC(yr, 0, 4));
+          const dow = jan4.getUTCDay() || 7;
+          const mon = new Date(jan4.getTime() + ((wk - 1) * 7 - (dow - 1)) * 86400000);
+          const monLabel = mon.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+          return `${monLabel} (W${m[2]})`;
+        };
         return {
-          date: dStr.replace(/^(\d{4}-W\d{2}|.*-)/, 'W'),
+          date: formatIsoWeek(dStr),
           critical: s.risk_bands?.critical ?? 0,
           high: s.risk_bands?.high ?? 0,
           watch: s.risk_bands?.watch ?? 0,
           ok: s.risk_bands?.ok ?? 0,
         };
-      })
+      }).filter(pt => (pt.critical + pt.high + pt.watch + pt.ok) > 0)
     : [];
 
   return (
     <div
       style={{
         background: '#ffffff',
-        border: '1px solid #f1f5f9',
+        border: '1px solid #e2e8f0',
         borderRadius: 16,
         padding: '20px 22px',
         boxShadow: '0 2px 10px rgba(0, 0, 0, 0.02)',
@@ -59,20 +72,6 @@ export function RiskTrendChart({ series }: RiskTrendChartProps) {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <div
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: 8,
-              background: '#f3e8ff',
-              color: '#7c3aed',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <TrendingUp size={16} />
-          </div>
           <h3
             style={{
               margin: 0,
@@ -88,11 +87,11 @@ export function RiskTrendChart({ series }: RiskTrendChartProps) {
           {/* Inline Legend */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.75rem', marginLeft: 6 }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#475569', fontWeight: 600 }}>
-              <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#ef4444' }} />
+              <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#dc2626' }} />
               Critical
             </span>
             <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#475569', fontWeight: 600 }}>
-              <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#f59e0b' }} />
+              <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#f97316' }} />
               High
             </span>
             <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#475569', fontWeight: 600 }}>
@@ -100,32 +99,13 @@ export function RiskTrendChart({ series }: RiskTrendChartProps) {
               Watch
             </span>
             <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#475569', fontWeight: 600 }}>
-              <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#22c55e' }} />
-              OK
+              <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#10b981' }} />
+              Healthy
             </span>
           </div>
         </div>
 
-        <select
-          value={range}
-          onChange={e => setRange(e.target.value)}
-          style={{
-            height: 30,
-            padding: '0 8px',
-            borderRadius: 8,
-            border: '1px solid #e2e8f0',
-            background: '#ffffff',
-            fontSize: '0.75rem',
-            fontWeight: 600,
-            color: '#334155',
-            cursor: 'pointer',
-            outline: 'none',
-          }}
-        >
-          <option value="30">Last 30 Days</option>
-          <option value="60">Last 60 Days</option>
-          <option value="90">Last 90 Days</option>
-        </select>
+
       </div>
 
       {/* Area Chart */}
@@ -134,87 +114,56 @@ export function RiskTrendChart({ series }: RiskTrendChartProps) {
           <div style={{ color: '#94a3b8', fontSize: '0.85rem' }}>
             No longitudinal risk trend data available for current selection.
           </div>
+        ) : chartData.length === 1 ? (
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart
+              data={[
+                { band: 'Critical', count: chartData[0].critical, fill: '#dc2626' },
+                { band: 'High', count: chartData[0].high, fill: '#f97316' },
+                { band: 'Watch', count: chartData[0].watch, fill: '#eab308' },
+                { band: 'Healthy', count: chartData[0].ok, fill: '#10b981' },
+              ]}
+              margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
+            >
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+              <XAxis dataKey="band" tickLine={false} axisLine={false} tick={{ fill: '#64748b', fontSize: 11 }} />
+              <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fill: '#94a3b8', fontSize: 11 }} />
+              <Tooltip cursor={{ fill: 'rgba(124,58,237,0.05)' }} />
+              <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={42} />
+            </BarChart>
+          </ResponsiveContainer>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-            <defs>
-              <linearGradient id="gradCrit" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#ef4444" stopOpacity={0.25} />
-                <stop offset="95%" stopColor="#ef4444" stopOpacity={0.0} />
-              </linearGradient>
-              <linearGradient id="gradHigh" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.25} />
-                <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.0} />
-              </linearGradient>
-              <linearGradient id="gradWatch" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#eab308" stopOpacity={0.2} />
-                <stop offset="95%" stopColor="#eab308" stopOpacity={0.0} />
-              </linearGradient>
-              <linearGradient id="gradOk" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#22c55e" stopOpacity={0.2} />
-                <stop offset="95%" stopColor="#22c55e" stopOpacity={0.0} />
-              </linearGradient>
-            </defs>
-            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-            <XAxis
-              dataKey="date"
-              tickLine={false}
-              axisLine={false}
-              tick={{ fill: '#64748b', fontSize: 11 }}
-            />
-            <YAxis
-              tickLine={false}
-              axisLine={false}
-              tick={{ fill: '#94a3b8', fontSize: 11 }}
-            />
-            <Tooltip
-              contentStyle={{
-                background: '#ffffff',
-                borderRadius: 10,
-                border: '1px solid #ede9fe',
-                boxShadow: '0 6px 20px rgba(0,0,0,0.06)',
-                fontSize: 12,
-              }}
-            />
-            <Area
-              type="monotone"
-              dataKey="critical"
-              name="Critical"
-              stroke="#ef4444"
-              strokeWidth={2}
-              fillOpacity={1}
-              fill="url(#gradCrit)"
-              dot={{ r: 3, fill: '#ef4444' }}
-            />
-            <Area
-              type="monotone"
-              dataKey="high"
-              name="High"
-              stroke="#f59e0b"
-              strokeWidth={2}
-              fillOpacity={1}
-              fill="url(#gradHigh)"
-            />
-            <Area
-              type="monotone"
-              dataKey="watch"
-              name="Watch"
-              stroke="#eab308"
-              strokeWidth={2}
-              fillOpacity={1}
-              fill="url(#gradWatch)"
-            />
-            <Area
-              type="monotone"
-              dataKey="ok"
-              name="OK"
-              stroke="#22c55e"
-              strokeWidth={2}
-              fillOpacity={1}
-              fill="url(#gradOk)"
-            />
-          </AreaChart>
-        </ResponsiveContainer>
+            <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }} barCategoryGap="32%">
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+              <XAxis
+                dataKey="date"
+                tickLine={false}
+                axisLine={false}
+                tick={{ fill: '#64748b', fontSize: 11, fontWeight: 600 }}
+              />
+              <YAxis
+                allowDecimals={false}
+                tickLine={false}
+                axisLine={false}
+                tick={{ fill: '#94a3b8', fontSize: 11 }}
+              />
+              <Tooltip
+                cursor={{ fill: 'rgba(124, 58, 237, 0.05)' }}
+                contentStyle={{
+                  background: '#ffffff',
+                  borderRadius: 10,
+                  border: '1px solid #ede9fe',
+                  boxShadow: '0 6px 20px rgba(0,0,0,0.06)',
+                  fontSize: 12,
+                }}
+              />
+              <Bar dataKey="ok" name="Healthy" stackId="risk" fill="#10b981" stroke="#ffffff" strokeWidth={1.5} maxBarSize={38} />
+              <Bar dataKey="watch" name="Watch" stackId="risk" fill="#eab308" stroke="#ffffff" strokeWidth={1.5} maxBarSize={38} />
+              <Bar dataKey="high" name="High" stackId="risk" fill="#f97316" stroke="#ffffff" strokeWidth={1.5} maxBarSize={38} />
+              <Bar dataKey="critical" name="Critical" stackId="risk" fill="#dc2626" stroke="#ffffff" strokeWidth={1.5} radius={[5, 5, 0, 0]} maxBarSize={38} />
+            </BarChart>
+          </ResponsiveContainer>
         )}
       </div>
     </div>

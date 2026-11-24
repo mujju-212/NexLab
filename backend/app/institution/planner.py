@@ -45,14 +45,10 @@ def get_recurring_plans():
     List recurring plans with filters and overall planner statistics.
     Query params: status, department_id, batch_id, academic_year_id, search, page, per_page
     """
-    # Ensure tables exist
-    try:
-        db.create_all()
-    except Exception:
-        pass
-
     institution_id = g.institution_id
     query = RecurringPlan.query.filter_by(institution_id=institution_id)
+    if g.role == 'instructor':
+        query = query.filter(RecurringPlan.instructor_id == g.user_id)
 
     status = request.args.get('status', '').strip().lower()
     if status and status != 'all' and status != 'all status':
@@ -78,11 +74,14 @@ def get_recurring_plans():
 
     all_plans = query.order_by(RecurringPlan.created_at.asc()).all()
 
-    # Calculate overall metrics across the institution (unfiltered for top KPIs)
-    total_inst_plans = RecurringPlan.query.filter_by(institution_id=institution_id).all()
+    # Calculate overall metrics scoped to role
+    inst_q = RecurringPlan.query.filter_by(institution_id=institution_id)
+    if g.role == 'instructor':
+        inst_q = inst_q.filter(RecurringPlan.instructor_id == g.user_id)
+    total_inst_plans = inst_q.all()
     active_plans_count = sum(1 for p in total_inst_plans if p.status == 'active')
     total_sessions_generated = sum(p.sessions_generated_count or 0 for p in total_inst_plans)
-    
+
     # Calculate covered sections
     covered_sections = set()
     for p in total_inst_plans:
@@ -93,13 +92,26 @@ def get_recurring_plans():
                 covered_sections.add(str(s))
     sections_covered_count = len(covered_sections)
 
+    from app.services.session_utils import compute_institution_conflicts
+    real_conflicts, total_scanned = compute_institution_conflicts(
+        institution_id,
+        instructor_id=g.user_id if g.role == 'instructor' else None,
+    )
+    conflict_count = len(real_conflicts)
+    conflict_rate = round((conflict_count / total_scanned) * 100, 1) if total_scanned > 0 else 0.0
+    on_track_pct = (
+        max(0.0, round(((total_scanned - conflict_count) / total_scanned) * 100, 1))
+        if total_scanned > 0 else None
+    )
+
     stats = {
         'total_plans': len(total_inst_plans),
         'active_plans': active_plans_count,
         'sessions_generated': total_sessions_generated,
         'sections_covered': sections_covered_count,
-        'conflict_rate': 0,
-        'on_track_pct': 100,
+        'conflict_rate': conflict_rate,
+        'conflict_count': conflict_count,
+        'on_track_pct': on_track_pct,
     }
 
     return jsonify({
@@ -223,6 +235,8 @@ def get_single_plan(plan_id):
     plan = RecurringPlan.query.filter_by(id=plan_id, institution_id=g.institution_id).first()
     if not plan:
         return jsonify({'error': 'Plan not found'}), 404
+    if g.role == 'instructor' and plan.instructor_id != g.user_id:
+        return jsonify({'error': 'Forbidden'}), 403
     return jsonify({'plan': plan.to_dict()}), 200
 
 
@@ -490,63 +504,15 @@ def get_plan_templates():
 @require_role('institution_admin', 'instructor')
 def check_plan_conflicts():
     """Analyze timetable clashing between sections and instructors"""
+    from app.services.session_utils import compute_institution_conflicts
     iid = g.institution_id
-    sessions = (
-        db.session.query(LabSession, SectionSubject)
-        .join(SectionSubject, SectionSubject.id == LabSession.section_subject_id)
-        .filter(
-            LabSession.institution_id == iid,
-            LabSession.status.in_(['scheduled', 'active']),
-            LabSession.scheduled_at.isnot(None),
-        )
-        .all()
+    conflicts, total_sess_count = compute_institution_conflicts(
+        iid,
+        instructor_id=g.user_id if g.role == 'instructor' else None,
     )
-
-    conflicts = []
-    n = len(sessions)
-    for i in range(n):
-        sess_a, ss_a = sessions[i]
-        start_a = sess_a.scheduled_at
-        end_a = start_a + timedelta(minutes=sess_a.duration_minutes or 60)
-
-        for j in range(i + 1, n):
-            sess_b, ss_b = sessions[j]
-            start_b = sess_b.scheduled_at
-            end_b = start_b + timedelta(minutes=sess_b.duration_minutes or 60)
-
-            # Check overlap: (start_a < end_b) and (start_b < end_a)
-            if start_a < end_b and start_b < end_a:
-                conflict_type = None
-                reason = None
-                if ss_a.instructor_id and ss_a.instructor_id == ss_b.instructor_id:
-                    conflict_type = 'instructor_clash'
-                    inst = User.query.get(ss_a.instructor_id)
-                    reason = f"Instructor {inst.full_name if inst else 'Unknown'} double-booked"
-                elif ss_a.section_id and ss_a.section_id == ss_b.section_id:
-                    conflict_type = 'section_clash'
-                    sec = Section.query.get(ss_a.section_id)
-                    reason = f"Section {sec.name if sec else 'Unknown'} scheduled in overlapping slots"
-
-                if conflict_type:
-                    conflicts.append({
-                        'type': conflict_type,
-                        'reason': reason,
-                        'session_1': {
-                            'id': sess_a.id,
-                            'title': sess_a.title,
-                            'scheduled_at': sess_a.scheduled_at.isoformat() if sess_a.scheduled_at else None,
-                        },
-                        'session_2': {
-                            'id': sess_b.id,
-                            'title': sess_b.title,
-                            'scheduled_at': sess_b.scheduled_at.isoformat() if sess_b.scheduled_at else None,
-                        },
-                    })
-
     has_conflicts = len(conflicts) > 0
-    total_sess_count = len(sessions)
     conflict_count = len(conflicts)
-    on_track_pct = 100 if not has_conflicts else max(0, round(((total_sess_count - conflict_count) / max(total_sess_count, 1)) * 100, 1))
+    on_track_pct = None if total_sess_count == 0 else (100 if not has_conflicts else max(0, round(((total_sess_count - conflict_count) / max(total_sess_count, 1)) * 100, 1)))
 
     if not has_conflicts:
         msg = f"No timetable conflicts detected! All {total_sess_count} active sessions are running cleanly."

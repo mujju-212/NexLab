@@ -157,7 +157,7 @@
   font-weight: 700;
   letter-spacing: 0.07em;
   text-transform: uppercase;
-  color: #a39bb8;
+  color: #5c5373;
   margin: 14px 10px 6px;
 }
 
@@ -663,7 +663,7 @@
   font-weight: 800;
   letter-spacing: 0.09em;
   text-transform: uppercase;
-  color: #a39bb8;
+  color: #5c5373;
 }
 
 .moreSheetItem {
@@ -788,6 +788,7 @@
   }
 
   /* Avatar-only profile trigger in the phone app bar */
+  .mobileAvatarOnly { padding: 4px !important; gap: 0 !important; }
   .mobileAvatarOnly > span,
   .mobileAvatarOnly > svg {
     display: none;

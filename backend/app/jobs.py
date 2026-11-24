@@ -136,36 +136,37 @@ def _cleanup_telemetry():
       ai_agent_run_retention_days   (default 365)
     """
     from datetime import datetime, timedelta
-    from app.extensions import db
-    from app.models.institution import PlatformConfig
-    from app.models.proctor_event import ProctorEvent
-    from app.models.ai_usage import AIUsageLog, AIAgentRun
+    with scheduler.app.app_context():
+        from app.extensions import db
+        from app.models.institution import PlatformConfig
+        from app.models.proctor_event import ProctorEvent
+        from app.models.ai_usage import AIUsageLog, AIAgentRun
 
-    def _days(key, default):
-        try:
-            return max(7, int(PlatformConfig.get(key, default)))
-        except (TypeError, ValueError):
-            return default
+        def _days(key, default):
+            try:
+                return max(7, int(PlatformConfig.get(key, default)))
+            except (TypeError, ValueError):
+                return default
 
-    now = datetime.utcnow()
-    windows = (
-        (ProctorEvent, 'proctor_event_retention_days', 365),
-        (AIUsageLog,   'ai_usage_retention_days',      365),
-        (AIAgentRun,   'ai_agent_run_retention_days',  365),
-    )
-    for model, key, default in windows:
-        cutoff = now - timedelta(days=_days(key, default))
-        try:
-            ts_col = getattr(model, 'created_at', None) or getattr(model, 'recorded_at')
-            deleted = model.query.filter(ts_col < cutoff).delete()
-            db.session.commit()
-            if deleted:
-                scheduler.app.logger.info('[jobs] retention: pruned %d %s rows older than %s',
-                                          deleted, model.__tablename__, cutoff.date())
-        except Exception as exc:
-            db.session.rollback()
-            scheduler.app.logger.warning('[jobs] retention sweep failed for %s: %s',
-                                         model.__tablename__, exc)
+        now = datetime.utcnow()
+        windows = (
+            (ProctorEvent, 'proctor_event_retention_days', 365),
+            (AIUsageLog,   'ai_usage_retention_days',      365),
+            (AIAgentRun,   'ai_agent_run_retention_days',  365),
+        )
+        for model, key, default in windows:
+            cutoff = now - timedelta(days=_days(key, default))
+            try:
+                ts_col = getattr(model, 'created_at', None) or getattr(model, 'recorded_at')
+                deleted = model.query.filter(ts_col < cutoff).delete()
+                db.session.commit()
+                if deleted:
+                    scheduler.app.logger.info('[jobs] retention: pruned %d %s rows older than %s',
+                                              deleted, model.__tablename__, cutoff.date())
+            except Exception as exc:
+                db.session.rollback()
+                scheduler.app.logger.warning('[jobs] retention sweep failed for %s: %s',
+                                             model.__tablename__, exc)
 
 
 # ── Individual job functions ──────────────────────────────────────────────────
@@ -225,10 +226,14 @@ def _auto_end_expired_sessions():
             if session.started_at:
                 end_time = session.started_at + timedelta(minutes=session.duration_minutes)
                 if now > end_time + timedelta(minutes=5):  # 5 min grace period
-                    session.status   = 'ended'
-                    session.ended_at = end_time
-                    # Trigger post-session jobs
-                    _trigger_post_session_jobs(session)
+                    from app.services.session_closure import finalize_session_close
+                    finalize_session_close(
+                        session,
+                        ended_at=end_time,
+                        reason='duration_expired',
+                        emit_sockets=True,
+                        record_transition=False,
+                    )
 
         db.session.commit()
 

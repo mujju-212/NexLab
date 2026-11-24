@@ -198,7 +198,7 @@ Be encouraging. Use simple language. Ask guiding questions."""
     groq_messages.extend(sanitized_messages)   # last 10 sanitized messages for context
 
     try:
-        response, _, _, _ = guarded_ai_call(
+        response, model_used, is_fallback, _ = guarded_ai_call(
             'chat',
             institution_id=g.institution_id,
             user_id=g.user_id,
@@ -215,7 +215,15 @@ Be encouraging. Use simple language. Ask guiding questions."""
 
     _safe_increment_quota(g.institution_id)
 
-    return jsonify({'response': response}), 200
+    if is_fallback or not response:
+        response = "I'm temporarily unavailable. Please try again in a moment."
+        is_fallback = True
+
+    return jsonify({
+        'response': response,
+        'is_fallback': is_fallback,
+        'model_used': model_used,
+    }), 200
 
 
 @ai_bp.route('/viva/generate', methods=['POST'])
@@ -740,6 +748,10 @@ def code_assist():
 
     _safe_increment_quota(g.institution_id)
 
+    if is_fallback or not answer:
+        answer = "I'm temporarily unavailable. Please try again in a moment."
+        is_fallback = True
+
     return jsonify({
         'mode':        mode,
         'answer':      answer,
@@ -1158,19 +1170,26 @@ def _generate_smart_fallback_title(prompt: str) -> str:
     return ' '.join(words[:4]).title()
 
 
+def _scoped_chat_session_query(session_id=None):
+    """Return an AdminChatSession query strictly bound to g.user_id and g.institution_id."""
+    from app.models.admin_copilot import AdminChatSession
+    q = AdminChatSession.query.filter_by(user_id=g.user_id)
+    if session_id is not None:
+        q = q.filter_by(id=session_id)
+    if g.institution_id:
+        q = q.filter(AdminChatSession.institution_id == g.institution_id)
+    else:
+        q = q.filter(AdminChatSession.institution_id.is_(None))
+    return q
+
+
 @ai_bp.route('/chat/sessions', methods=['GET'])
 @ai_bp.route('/harness/sessions', methods=['GET'])
 @require_auth
 def list_chat_sessions():
-    """List all AI Harness chat sessions for the authenticated user across any role, pinned first."""
+    """List all AI Harness chat sessions for the authenticated user within their current tenant, pinned first."""
     from app.models.admin_copilot import AdminChatSession
-    q = AdminChatSession.query.filter_by(user_id=g.user_id)
-    if g.institution_id:
-        q = q.filter(
-            (AdminChatSession.institution_id == g.institution_id) |
-            (AdminChatSession.institution_id.is_(None))
-        )
-    sessions = q.order_by(
+    sessions = _scoped_chat_session_query().order_by(
         AdminChatSession.is_pinned.desc(),
         AdminChatSession.updated_at.desc()
     ).all()
@@ -1218,11 +1237,8 @@ def create_chat_session():
 @require_auth
 def get_chat_session(session_id):
     """Get full message history for a specific chat thread owned by the authenticated user."""
-    from app.models.admin_copilot import AdminChatSession, AdminChatMessage
-    session = AdminChatSession.query.filter_by(
-        id=session_id,
-        user_id=g.user_id,
-    ).first()
+    from app.models.admin_copilot import AdminChatMessage
+    session = _scoped_chat_session_query(session_id).first()
     if not session:
         return jsonify({'error': 'Session not found'}), 404
 
@@ -1238,11 +1254,7 @@ def get_chat_session(session_id):
 @require_auth
 def update_chat_session(session_id):
     """Rename, pin/unpin, or update live page_context on a chat session."""
-    from app.models.admin_copilot import AdminChatSession
-    session = AdminChatSession.query.filter_by(
-        id=session_id,
-        user_id=g.user_id,
-    ).first()
+    session = _scoped_chat_session_query(session_id).first()
     if not session:
         return jsonify({'error': 'Session not found'}), 404
 
@@ -1267,11 +1279,7 @@ def update_chat_session(session_id):
 @require_auth
 def delete_chat_session(session_id):
     """Delete a chat session and all its messages."""
-    from app.models.admin_copilot import AdminChatSession
-    session = AdminChatSession.query.filter_by(
-        id=session_id,
-        user_id=g.user_id,
-    ).first()
+    session = _scoped_chat_session_query(session_id).first()
     if not session:
         return jsonify({'error': 'Session not found'}), 404
 
@@ -1328,10 +1336,7 @@ def send_chat_message():
 
     session = None
     if session_id:
-        session = AdminChatSession.query.filter_by(
-            id=session_id,
-            user_id=g.user_id,
-        ).first()
+        session = _scoped_chat_session_query(session_id).first()
 
     from app.models.user import User
     current_user = User.query.get(g.user_id)

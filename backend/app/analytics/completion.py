@@ -315,7 +315,7 @@ def get_student_360_overview(
         grade_list.append({
             'experiment_id': g.experiment_id,
             'experiment_title': exp_name,
-            'final_grade': max(0.0, min(100.0, float(g.final_grade) / float(exp.grade_scale) * 100.0)),
+            'final_grade': max(0.0, min(100.0, float(g.final_grade))),
             'auto_grade': float(g.auto_grade) if g.auto_grade is not None else None,
             'manual_grade': float(g.manual_grade) if g.manual_grade is not None else None,
             'created_at': g.created_at.isoformat() if g.created_at else None,

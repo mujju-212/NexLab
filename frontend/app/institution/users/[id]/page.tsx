@@ -4,6 +4,9 @@ import { useEffect, useState, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import InstitutionShell from '@/components/layout/InstitutionShell';
+import RouteSkeleton from '@/components/layout/RouteSkeleton';
+import { TablePagination, usePagination } from '@/components/ui/TablePagination';
+import { getAvatarInitials } from '@/lib/name-utils';
 import { institutionService, type InstitutionUser, type UserEnrolment, type SectionSubjectDetail } from '@/services/institution.service';
 import {
   User, Mail, Phone, Hash, GraduationCap, BookOpen,
@@ -43,7 +46,7 @@ export default function UserDetailPage() {
   // One call returns the profile, section enrolments, and teaching load.
   // Shares the ['institution','users','record',id] cache key with the users
   // list drawer — opening a profile right after browsing the list is instant.
-  const { data, isPending: loading, isError } = useQuery({
+  const { data, isPending: loading, isError, refetch } = useQuery({
     queryKey: ['institution', 'users', 'record', id],
     queryFn: () => institutionService.getUser(id),
     staleTime: 30 * 1000,
@@ -51,18 +54,25 @@ export default function UserDetailPage() {
   });
 
   const isInstructor = data?.user?.role === 'instructor';
-  const { data: sessions = [] } = useQuery({
+  const { data: sessionsPayload = { sessions: [], total: 0 } } = useQuery({
     queryKey: ['institution', 'users', id, 'sessions'],
     queryFn: async () => {
       try {
         return await institutionService.getInstructorSessions(id);
       } catch {
-        return [];
+        return { sessions: [], total: 0 };
       }
     },
     enabled: Boolean(isInstructor),
     staleTime: 30 * 1000,
   });
+  const sessions = sessionsPayload.sessions;
+  const totalSessionsCount = sessionsPayload.total;
+  const sessionsPg = usePagination(sessions, 10);
+
+  useEffect(() => {
+    setActiveOverride(null);
+  }, [id]);
 
   const user = useMemo(() => {
     if (!data?.user) return null;
@@ -75,11 +85,6 @@ export default function UserDetailPage() {
   const sections = data?.enrolments ?? [];
   const teaching = data?.teaching ?? [];
 
-  // A failed load (deleted/foreign user) bounces back to the list.
-  useEffect(() => {
-    if (isError) router.push('/institution/users');
-  }, [isError, router]);
-
   const toggleActive = async () => {
     if (!user) return;
     try {
@@ -88,7 +93,9 @@ export default function UserDetailPage() {
       // keep list + record caches honest
       queryClient.invalidateQueries({ queryKey: ['institution', 'users'] });
       toast3(`${user.full_name} ${user.is_active ? 'deactivated' : 'activated'}.`);
-    } catch { toast3('Action failed.'); }
+    } catch (err: any) {
+      toast3(err?.response?.data?.error ?? 'Action failed.');
+    }
   };
 
   const forceLogout = async () => {
@@ -130,27 +137,45 @@ export default function UserDetailPage() {
   const handleCopyCredentials = () => {
     if (!user || !resetSuccessPassword) return;
     const loginUrl = typeof window !== 'undefined' ? `${window.location.origin}/login` : 'https://nexlab.app/login';
-    const text = `NexLab Account Credentials\nName: ${user.full_name}\nEmail: ${user.email}\nRole: ${user.role}\nPassword: ${resetSuccessPassword}\nLogin Portal: ${loginUrl}\nNote: Please change your password upon first login.`;
-    navigator.clipboard.writeText(text);
+    const note = mustChangePassword ? '\nNote: Please change your password upon first login.' : '';
+    const text = `NexLab Account Credentials\nName: ${user.full_name}\nEmail: ${user.email}\nRole: ${user.role}\nPassword: ${resetSuccessPassword}\nLogin Portal: ${loginUrl}${note}`;
+    navigator.clipboard?.writeText(text).catch(() => {});
     setCopiedResetCreds(true);
     setTimeout(() => setCopiedResetCreds(false), 2500);
   };
 
-  const initials = user?.full_name?.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() ?? '??';
-  const avatarBg = user?.role === 'student' ? '#9333ea' : '#10b981';
+  const initials = getAvatarInitials(user?.full_name, '??');
+  const avatarBg = user?.role === 'student' ? '#9333ea' : user?.role === 'institution_admin' ? '#ea580c' : '#10b981';
 
   if (loading) return (
-    <InstitutionShell activePage="Users" title="Loading…">
-      <div className={styles.emptyState}>Loading profile…</div>
+    <InstitutionShell activePage="Users" activeSubPageLabel="Loading profile">
+      <RouteSkeleton variant="detail" label="Loading user profile…" />
     </InstitutionShell>
   );
 
-  if (!user) return null;
+  if (isError || !user) return (
+    <InstitutionShell activePage="Users" title="User Not Found">
+      <div className={styles.emptyState} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+        <p style={{ margin: 0, color: '#475569', fontWeight: 600 }}>
+          We couldn&apos;t load this user profile. The account may have been removed or you may not have access.
+        </p>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+          <button type="button" className={styles.btnSecondary} onClick={() => router.push('/institution/users')}>
+            <ArrowLeft size={14} /> Back to Users
+          </button>
+          <button type="button" className={styles.btnPrimary} onClick={() => refetch()}>
+            <RefreshCw size={14} /> Retry
+          </button>
+        </div>
+      </div>
+    </InstitutionShell>
+  );
 
   return (
     <InstitutionShell activePage="Users"
+      activeSubPageLabel={user.full_name}
       title={user.full_name}
-      subtitle={user.role === 'student' ? 'Student Profile' : 'Instructor Profile'}>
+      subtitle={user.role === 'student' ? 'Student Profile' : user.role === 'institution_admin' ? 'Institution Admin Profile' : 'Instructor Profile'}>
 
       {toast && <div style={{ position:'fixed', bottom:24, right:24, zIndex:300, background:'#201b2e', color:'#fff', padding:'12px 20px', borderRadius:12, fontSize:14, fontWeight:600 }}>{toast}</div>}
 
@@ -172,8 +197,8 @@ export default function UserDetailPage() {
               </div>
               <div style={{ textAlign:'center' }}>
                 <p style={{ margin:0, fontSize:18, fontWeight:700, color:'#201b2e', fontFamily:'Space Grotesk,sans-serif' }}>{user.full_name}</p>
-                <span className={`${styles.badgeRole} ${user.role==='student'?styles.badgeStudent:styles.badgeInstructor}`} style={{ marginTop:4, display:'inline-block' }}>
-                  {user.role}
+                <span className={`${styles.badgeRole} ${user.role==='student'?styles.badgeStudent:styles.badgeInstructor}`} style={{ marginTop:4, display:'inline-block', ...(user.role==='institution_admin' ? { background:'#fff7ed', color:'#ea580c' } : {}) }}>
+                  {user.role === 'institution_admin' ? 'Institution Admin' : user.role === 'student' ? 'Student' : 'Instructor'}
                 </span>
               </div>
             </div>
@@ -182,12 +207,12 @@ export default function UserDetailPage() {
               {[
                 { Icon: Mail,  label: 'Email',       value: user.email },
                 { Icon: Phone, label: 'Phone',       value: user.phone ?? '—' },
-                { Icon: Hash,  label: 'Roll No.',    value: user.roll_number ?? '—' },
+                ...(user.role === 'student' ? [{ Icon: Hash, label: 'Roll No.', value: user.roll_number ?? '—' }] : []),
               ].map(({ Icon, label, value }) => (
                 <div key={label} style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', background:'rgba(245,243,255,0.5)', borderRadius:10 }}>
                   <Icon size={14} style={{ color:'#9333ea', flexShrink:0 }} />
                   <div>
-                    <p style={{ margin:0, fontSize:10.5, fontWeight:700, color:'#9891a6', textTransform:'uppercase', letterSpacing:'0.05em' }}>{label}</p>
+                    <p style={{ margin:0, fontSize:11, fontWeight:700, color:'#9891a6', textTransform:'uppercase', letterSpacing:'0.05em' }}>{label}</p>
                     <p style={{ margin:'2px 0 0', fontSize:13.5, fontWeight:600, color:'#201b2e' }}>{value}</p>
                   </div>
                 </div>
@@ -196,7 +221,7 @@ export default function UserDetailPage() {
               <div style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', background: user.is_active?'rgba(240,253,244,0.8)':'rgba(248,250,252,0.8)', borderRadius:10 }}>
                 <CheckCircle size={14} style={{ color: user.is_active?'#22c55e':'#9891a6', flexShrink:0 }} />
                 <div style={{ flex:1 }}>
-                  <p style={{ margin:0, fontSize:10.5, fontWeight:700, color:'#9891a6', textTransform:'uppercase', letterSpacing:'0.05em' }}>Status</p>
+                  <p style={{ margin:0, fontSize:11, fontWeight:700, color:'#9891a6', textTransform:'uppercase', letterSpacing:'0.05em' }}>Status</p>
                   <p style={{ margin:'2px 0 0', fontSize:13.5, fontWeight:600, color: user.is_active?'#16a34a':'#9891a6' }}>{user.is_active?'Active':'Inactive'}</p>
                 </div>
               </div>
@@ -206,6 +231,15 @@ export default function UserDetailPage() {
           {/* Actions */}
           <div style={{ background:'rgba(255,255,255,0.78)', borderRadius:16, border:'1px solid rgba(255,255,255,0.9)', padding:18, boxShadow:'0 2px 8px rgba(0,0,0,0.04)', display:'flex', flexDirection:'column', gap:10 }}>
             <p style={{ margin:'0 0 6px', fontSize:12, fontWeight:700, color:'#9891a6', textTransform:'uppercase', letterSpacing:'0.05em' }}>Actions</p>
+            {user.role === 'student' && (
+              <button
+                className={styles.btnPrimary}
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={() => router.push(`/institution/students/${user.id}`)}
+              >
+                View 360° Student Analytics
+              </button>
+            )}
             <button
               className={styles.btnSecondary}
               onClick={handleOpenResetModal}
@@ -224,6 +258,34 @@ export default function UserDetailPage() {
 
         {/* ── Right column ── */}
         <div style={{ display:'flex', flexDirection:'column', gap:16 }}>
+
+          {/* Institution Admin Overview (fills right column cleanly) */}
+          {user.role === 'institution_admin' && (
+            <div style={{ background:'rgba(255,255,255,0.84)', borderRadius:18, border:'1px solid #ede9fe', padding:24, boxShadow:'0 2px 12px rgba(0,0,0,0.04)' }}>
+              <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:16 }}>
+                <div style={{ width:34, height:34, borderRadius:10, background:'#fff7ed', display:'flex', alignItems:'center', justifyContent:'center', color:'#ea580c' }}>
+                  <CheckCircle size={17} strokeWidth={1.8} />
+                </div>
+                <div>
+                  <p style={{ margin:0, fontFamily:'Space Grotesk,sans-serif', fontSize:15, fontWeight:700, color:'#201b2e' }}>Administrative Access &amp; Scope</p>
+                  <p style={{ margin:'2px 0 0', fontSize:12, color:'#64748b' }}>Full tenant management privileges across this institution portal</p>
+                </div>
+              </div>
+              <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(200px, 1fr))', gap:12 }}>
+                {[
+                  { title: 'User & Role Governance', desc: 'Create, activate, reset passwords, and manage students & instructors.' },
+                  { title: 'Academic & Lab Operations', desc: 'Manage academic years, batches, live sessions, and environment requests.' },
+                  { title: 'Analytics & AI Quotas', desc: 'Access institution-wide insights, early warning alerts, and AI usage controls.' },
+                  { title: 'Billing & Security', desc: 'Configure organization settings, compliance policies, and subscription plan.' },
+                ].map(item => (
+                  <div key={item.title} style={{ padding:'12px 14px', borderRadius:12, background:'#faf8ff', border:'1px solid #f1ebff' }}>
+                    <p style={{ margin:0, fontSize:13, fontWeight:700, color:'#1e1b4b' }}>{item.title}</p>
+                    <p style={{ margin:'4px 0 0', fontSize:12, color:'#64748b', lineHeight:1.45 }}>{item.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Academic Enrollment (Students) */}
           {user.role === 'student' && (
@@ -294,7 +356,7 @@ export default function UserDetailPage() {
                 </div>
                 <div>
                   <p style={{ margin:0, fontFamily:'Space Grotesk,sans-serif', fontSize:15, fontWeight:700, color:'#201b2e' }}>Sessions Conducted</p>
-                  <p style={{ margin:0, fontSize:12, color:'#9891a6' }}>{sessions.length} total sessions</p>
+                  <p style={{ margin:0, fontSize:12, color:'#9891a6' }}>{totalSessionsCount} total session{totalSessionsCount === 1 ? '' : 's'}</p>
                 </div>
               </div>
 
@@ -303,22 +365,32 @@ export default function UserDetailPage() {
                   No sessions conducted yet.
                 </div>
               ) : (
-                <div className={styles.tableWrap}>
-                  <table className={styles.table}>
-                    <thead><tr><th>Session</th><th>Status</th><th>Date</th></tr></thead>
-                    <tbody>
-                      {sessions.slice(0, 10).map((s: any) => (
-                        <tr key={s.id}>
-                          <td style={{ fontWeight:600, color:'#201b2e' }}>{s.title ?? 'Lab Session'}</td>
-                          <td><span className={s.status==='active'?styles.badgeActive:styles.badgeInactive}>{s.status}</span></td>
-                          <td style={{ color:'#726a85', fontSize:13 }}>
-                            {new Date(s.scheduled_at).toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' })}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <>
+                  <div className={styles.tableWrap}>
+                    <table className={styles.table}>
+                      <thead><tr><th>Session</th><th>Status</th><th>Date</th></tr></thead>
+                      <tbody>
+                        {sessionsPg.pageItems.map((s: any) => (
+                          <tr key={s.id}>
+                            <td style={{ fontWeight:600, color:'#201b2e' }}>{s.title ?? 'Lab Session'}</td>
+                            <td><span className={s.status==='active'?styles.badgeActive:styles.badgeInactive}>{s.status ? s.status.charAt(0).toUpperCase() + s.status.slice(1).toLowerCase() : '—'}</span></td>
+                            <td style={{ color:'#726a85', fontSize:13 }}>
+                              {new Date(s.scheduled_at).toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' })}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <TablePagination
+                    page={sessionsPg.page}
+                    totalItems={sessionsPg.totalItems}
+                    pageSize={sessionsPg.pageSize}
+                    onPageChange={sessionsPg.setPage}
+                    onPageSizeChange={sessionsPg.setPageSize}
+                    itemLabel="sessions"
+                  />
+                </>
               )}
             </div>
           )}
@@ -444,7 +516,7 @@ export default function UserDetailPage() {
                       className={styles.input}
                       value={resetPasswordInput}
                       onChange={e => setResetPasswordInput(e.target.value)}
-                      placeholder="Enter new password (min. 6 characters)"
+                      placeholder="Min. 8 chars (upper, lower, digit)"
                       required
                       style={{
                         fontFamily: 'JetBrains Mono, monospace', fontSize: 13.5,
@@ -463,7 +535,7 @@ export default function UserDetailPage() {
                     </button>
                   </div>
                   <p style={{ margin: '6px 0 0', fontSize: 11.5, color: '#94a3b8' }}>
-                    Must be at least 6 characters. Leave as generated or type a custom one.
+                    Must be at least 8 characters with uppercase, lowercase, and a number.
                   </p>
                 </div>
 
@@ -495,7 +567,13 @@ export default function UserDetailPage() {
                   <button
                     type="submit"
                     className={styles.btnPrimary}
-                    disabled={isResetting || !resetPasswordInput.trim()}
+                    disabled={
+                      isResetting ||
+                      resetPasswordInput.trim().length < 8 ||
+                      !/[A-Z]/.test(resetPasswordInput) ||
+                      !/[a-z]/.test(resetPasswordInput) ||
+                      !/\d/.test(resetPasswordInput)
+                    }
                   >
                     {isResetting ? 'Resetting…' : 'Apply Password Reset'}
                   </button>

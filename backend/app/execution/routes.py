@@ -141,30 +141,50 @@ def run_code():
     tc_results = []
     tc_passed = 0
     tc_total = 0
+    tc_weighted_score = None
     if experiment_id:
         from app.models.experiment import TestCase
         cases = TestCase.query.filter_by(experiment_id=experiment_id).all()
         if cases:
             tc_total = len(cases)
+            total_weight = 0.0
+            earned_weight = 0.0
             for tc in cases:
                 tc_in = tc.input_data or ''
-                c_res, _ = _run_docker(primary_code, spec['id'], tc_in, g.user_id, packages=packages)
-                actual_stdout = c_res.get('stdout') or '' if c_res else ''
-                ok = bool(c_res and c_res.get('status_id') == 3 and _norm_stdout(actual_stdout) == _norm_stdout(tc.expected_output))
+                c_res, c_err = _run_docker(primary_code, spec['id'], tc_in, g.user_id, packages=packages)
+                if c_err:
+                    db.session.rollback()
+                    return c_err
+                if not isinstance(c_res, dict) or c_res.get('status_id') is None:
+                    db.session.rollback()
+                    return jsonify({'error': 'Code execution runner failed; submission was not graded.', 'infra_error': True}), 503
+                actual_stdout = c_res.get('stdout') or ''
+                ok = bool(c_res.get('status_id') == 3 and _norm_stdout(actual_stdout) == _norm_stdout(tc.expected_output))
+                try:
+                    w = float(tc.points_weight) if tc.points_weight is not None else 1.0
+                except (TypeError, ValueError):
+                    w = 1.0
+                if w <= 0:
+                    w = 1.0
+                total_weight += w
                 if ok:
                     tc_passed += 1
+                    earned_weight += w
                 tc_results.append({
                     'test_case_id': tc.id,
                     'passed': ok,
-                    'execution_time_ms': int(c_res.get('time_ms') or 0) if c_res else 0,
+                    'weight': w,
+                    'execution_time_ms': int(c_res.get('time_ms') or 0),
                     'is_hidden': bool(tc.is_hidden),
                     'input': tc_in if not tc.is_hidden else None,
                     'expected': tc.expected_output if not tc.is_hidden else None,
                     'actual': actual_stdout if not tc.is_hidden else None,
-                    'status': c_res.get('status') if c_res else 'error'
+                    'status': c_res.get('status') or 'error'
                 })
+            tc_weighted_score = round((earned_weight / total_weight) * 100.0, 2) if total_weight > 0 else 0.0
             result['test_cases_passed'] = tc_passed
             result['test_cases_total'] = tc_total
+            result['weighted_score'] = tc_weighted_score
             result['test_results'] = [
                 {
                     'test_case_id': r['test_case_id'],
@@ -205,6 +225,7 @@ def run_code():
             stderr=result.get('stderr'),
             test_cases_passed=tc_passed if tc_total > 0 else result.get('test_cases_passed', 0),
             test_cases_total=tc_total if tc_total > 0 else result.get('test_cases_total', 0),
+            weighted_score=tc_weighted_score,
             # runner.run() reports wall time already in ms and memory in KB —
             # no Judge0-style seconds→ms conversion needed.
             execution_time_ms=int(result.get('time_ms') or 0),
@@ -263,7 +284,7 @@ def run_code():
         _save_code_version(g.user_id, experiment_id, session_id, code_files, 'on_run')
         db.session.commit()
 
-        if is_submit:
+        if is_submit and result.get('status') not in ('infra_error', 'engine_unavailable', 'error'):
             result['quality_metrics'] = quality_metrics
             result['quality_score']   = quality_score
 
@@ -569,7 +590,7 @@ def _clean_and_parse_json(raw: str):
     return None
 
 
-def _generate_ai_execution_trace(code: str, language: str, stdin: str = '', actual_stdout: str = '', compile_error: str = ''):
+def _generate_ai_execution_trace(code: str, language: str, stdin: str = '', actual_stdout: str = '', compile_error: str = '', institution_id: str = None, user_id: str = None, user_role: str = 'student'):
     if compile_error:
         return {'steps': [], 'tail': '', 'error': compile_error, 'success': False}
 
@@ -623,9 +644,18 @@ def _generate_ai_execution_trace(code: str, language: str, stdin: str = '', actu
         {"role": "user", "content": user_prompt}
     ]
 
+    from app.ai.gate import guarded_ai_call, AIDisabled, AIQuotaExceeded
     try:
-        content, model, is_fallback, _ = groq_chat(
-            messages, pool="fast", max_tokens=2500, temperature=0.1, json_mode=True
+        content, model, is_fallback = guarded_ai_call(
+            feature='code_assist',
+            institution_id=institution_id,
+            user_id=user_id,
+            role=user_role,
+            messages=messages,
+            pool="fast",
+            max_tokens=2500,
+            temperature=0.1,
+            json_mode=True,
         )
         parsed = _clean_and_parse_json(content) if content else None
         if parsed and isinstance(parsed.get('steps'), list) and len(parsed['steps']) > 0:
@@ -657,6 +687,8 @@ def _generate_ai_execution_trace(code: str, language: str, stdin: str = '', actu
                 })
             if steps:
                 return {'steps': steps, 'tail': str(parsed.get('tail') or ''), 'success': True}
+    except (AIDisabled, AIQuotaExceeded):
+        raise
     except Exception as e:
         current_app.logger.warning(f"AI trace generation error: {e}")
 
@@ -711,11 +743,20 @@ def playground_trace():
                 compile_err = result.get('compile_output') or result.get('stderr') or 'Compilation error'
             actual_stdout = result.get('stdout') or ''
 
-    trace_data = _generate_ai_execution_trace(
-        code=code,
-        language=spec['id'],
-        stdin=stdin,
-        actual_stdout=actual_stdout,
-        compile_error=compile_err,
-    )
+    from app.ai.gate import AIDisabled, AIQuotaExceeded
+    try:
+        trace_data = _generate_ai_execution_trace(
+            code=code,
+            language=spec['id'],
+            stdin=stdin,
+            actual_stdout=actual_stdout,
+            compile_error=compile_err,
+            institution_id=getattr(g, 'institution_id', None),
+            user_id=getattr(g, 'user_id', None),
+            user_role=getattr(g, 'role', 'student'),
+        )
+    except AIDisabled as exc:
+        return jsonify({'error': str(exc)}), 403
+    except AIQuotaExceeded as exc:
+        return jsonify({'error': str(exc)}), 429
     return jsonify(trace_data), 200

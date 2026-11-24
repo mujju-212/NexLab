@@ -200,10 +200,10 @@ export function TopAtRiskTable({
                 letterSpacing: '-0.01em',
               }}
             >
-              Top At-Risk Students
+              Students Requiring Attention
             </h3>
             <p style={{ margin: '2px 0 0', fontSize: '0.75rem', color: '#64748b' }}>
-              Students who need immediate attention based on unified risk model
+              Watch (35–49.9), High (50–69.9) & Critical (≥70) students ranked by Unified Risk Index
             </p>
           </div>
         </div>
@@ -306,28 +306,28 @@ export function TopAtRiskTable({
                 />
               </th>
               <th style={{ padding: '10px 8px', color: '#64748b', fontWeight: 600, width: 36 }}>#</th>
-              <th onClick={() => handleSort('student')} style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600, cursor: 'pointer', userSelect: 'none' }}>
+              <th onClick={() => handleSort('student')} style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600, cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
                 <div style={{ display: 'inline-flex', alignItems: 'center' }}>Student {renderSortIcon('student')}</div>
               </th>
-              <th onClick={() => handleSort('risk_score')} style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600, cursor: 'pointer', userSelect: 'none' }}>
+              <th onClick={() => handleSort('risk_score')} style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600, cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
                 <div style={{ display: 'inline-flex', alignItems: 'center' }}>Risk Score {renderSortIcon('risk_score')}</div>
               </th>
-              <th onClick={() => handleSort('risk_band')} style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600, cursor: 'pointer', userSelect: 'none' }}>
+              <th onClick={() => handleSort('risk_band')} style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600, cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
                 <div style={{ display: 'inline-flex', alignItems: 'center' }}>Risk Band {renderSortIcon('risk_band')}</div>
               </th>
-              <th onClick={() => handleSort('primary_reason')} style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600, cursor: 'pointer', userSelect: 'none' }}>
+              <th onClick={() => handleSort('primary_reason')} style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600, cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
                 <div style={{ display: 'inline-flex', alignItems: 'center' }}>Primary Driver {renderSortIcon('primary_reason')}</div>
               </th>
-              <th onClick={() => handleSort('mastery')} style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600, cursor: 'pointer', userSelect: 'none' }}>
+              <th onClick={() => handleSort('mastery')} style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600, cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
                 <div style={{ display: 'inline-flex', alignItems: 'center' }}>Mastery {renderSortIcon('mastery')}</div>
               </th>
-              <th onClick={() => handleSort('grade')} style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600, cursor: 'pointer', userSelect: 'none' }}>
+              <th onClick={() => handleSort('grade')} style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600, cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
                 <div style={{ display: 'inline-flex', alignItems: 'center' }}>Grade Avg {renderSortIcon('grade')}</div>
               </th>
-              <th onClick={() => handleSort('attendance')} style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600, cursor: 'pointer', userSelect: 'none' }}>
+              <th onClick={() => handleSort('attendance')} style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600, cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
                 <div style={{ display: 'inline-flex', alignItems: 'center' }}>Attendance {renderSortIcon('attendance')}</div>
               </th>
-              <th onClick={() => handleSort('focus')} style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600, cursor: 'pointer', userSelect: 'none' }}>
+              <th onClick={() => handleSort('focus')} style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600, cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap' }}>
                 <div style={{ display: 'inline-flex', alignItems: 'center' }}>Engagement {renderSortIcon('focus')}</div>
               </th>
               <th style={{ padding: '10px 12px', color: '#64748b', fontWeight: 600 }}>Last Active</th>
@@ -343,7 +343,7 @@ export function TopAtRiskTable({
               </tr>
             ) : (
               paged.map((s, idx) => {
-                const riskVal = Math.round(s.risk_score ?? 0);
+                const riskVal = Number((s.risk_score ?? 0).toFixed(1));
                 const masteryVal = Math.round(s.components?.mastery ?? s.avg_mastery ?? 0);
                 const gradeVal = Math.round(s.components?.grade ?? 0);
                 const attVal = Math.round(s.components?.attendance ?? 0);
@@ -398,7 +398,7 @@ export function TopAtRiskTable({
                           {getInitials(s.full_name)}
                         </div>
                         <div>
-                          <div style={{ fontWeight: 700, color: '#0f172a' }}>{s.full_name}</div>
+                          <div style={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>{s.full_name}</div>
                           <div style={{ fontSize: '0.725rem', color: '#64748b' }}>
                             {s.roll_number || '—'}{s.section_name ? ` • ${s.section_name}` : ''}
                           </div>
@@ -409,8 +409,8 @@ export function TopAtRiskTable({
                     {/* Risk Score */}
                     <td style={{ padding: '12px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span style={{ fontWeight: 800, color: riskVal >= 70 ? '#dc2626' : '#d97706', width: 20 }}>
-                          {riskVal}
+                        <span style={{ fontWeight: 800, color: riskVal >= 70 ? '#dc2626' : '#d97706', minWidth: 32, fontVariantNumeric: 'tabular-nums' }}>
+                          {riskVal.toFixed(1)}
                         </span>
                         <div
                           style={{
@@ -546,7 +546,7 @@ export function TopAtRiskTable({
           <div>
             Showing <strong style={{ color: '#0f172a' }}>{(page - 1) * pageSize + 1}</strong> to{' '}
             <strong style={{ color: '#0f172a' }}>{Math.min(page * pageSize, filtered.length)}</strong> of{' '}
-            <strong style={{ color: '#0f172a' }}>{filtered.length}</strong> at-risk students
+            <strong style={{ color: '#0f172a' }}>{filtered.length}</strong> flagged students (Watch, High &amp; Critical)
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button

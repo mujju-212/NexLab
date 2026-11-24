@@ -423,8 +423,8 @@ export default function StudentLiveLabPage() {
         </div>
 
         {/* Notices and Errors */}
-        {error && <div className={styles.errorBox}>⚠️ {error}</div>}
-        {notice && <div className={styles.errorBox}>ℹ️ {notice}</div>}
+        {error && <div role="alert" className={styles.errorBox}>{error}</div>}
+        {notice && <div role="status" className={styles.errorBox}>{notice}</div>}
         {loading && (
           <div className={styles.loadingBox}>
             <Loader2 size={24} className={styles.spinner} />
@@ -795,7 +795,7 @@ export default function StudentLiveLabPage() {
                   <div className={styles.drawerChecklist}>
                     <div className={styles.checklistItem}>
                       <Video size={16} color="#7c3aed" />
-                      <span>Audio &amp; Video Connection: LiveKit / Jitsi Room</span>
+                      <span>Audio &amp; Video Connection: Integrated Live Classroom</span>
                     </div>
                     <div className={styles.checklistItem}>
                       <Terminal size={16} color="#7c3aed" />

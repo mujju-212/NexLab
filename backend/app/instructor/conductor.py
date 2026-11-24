@@ -325,53 +325,43 @@ def set_mode(session_id):
     if to_mode not in legal:
         return jsonify({'error': f'Invalid transition {from_mode} → {to_mode}'}), 409
 
-    sess.current_mode = to_mode
-    # Terminal mode = session ended
-    if to_mode == 'ended' and sess.status != 'ended':
-        sess.status = 'ended'
-        sess.ended_at = datetime.utcnow()
+    if to_mode == 'ended':
+        from app.services.session_closure import finalize_session_close
+        finalize_session_close(
+            sess,
+            reason=reason or 'conductor_end',
+            actor_id=g.user_id,
+            emit_sockets=True,
+            record_transition=True,
+        )
+    else:
+        sess.current_mode = to_mode
+        db.session.add(SessionModeTransition(
+            session_id=session_id, from_mode=from_mode, to_mode=to_mode,
+            actor_id=g.user_id, reason=reason,
+        ))
+        db.session.commit()
 
-    db.session.add(SessionModeTransition(
-        session_id=session_id, from_mode=from_mode, to_mode=to_mode,
-        actor_id=g.user_id, reason=reason,
-    ))
-    db.session.commit()
-
-    # D3 — ending the session triggers background grade finalization
-    # (quiz-grade population + final blend) without blocking the response.
-    if to_mode == 'ended' and sess.experiment_id:
-        _spawn_finalize_worker(session_id)
-
-    socketio.emit('session_mode_changed', {
-        'mode': to_mode,
-        'rules': MODE_RULES.get(to_mode, {}),
-        'from': from_mode,
-        'reason': reason,
-    }, room=f"session_{session_id}_students")
-
-    # Personal rooms are joined at connect and survive a missed session-room
-    # join, so mode changes reach every student even after a reconnect.
-    from app.models.academic import SectionSubject as _SS, SectionStudent as _SStu
-    _ss = _SS.query.get(sess.section_subject_id)
-    _roster = [e.student_id for e in
-               _SStu.query.filter_by(section_id=_ss.section_id).all()] if _ss else []
-    for _sid in _roster:
         socketio.emit('session_mode_changed', {
             'mode': to_mode,
             'rules': MODE_RULES.get(to_mode, {}),
             'from': from_mode,
             'reason': reason,
-        }, room=f"user_{_sid}")
+        }, room=f"session_{session_id}_students")
 
-    # Ending by mode change is still an end. The /end route emits session_ended,
-    # but the conductor's End button goes through here — so without this the
-    # student was never told, kept their LIVE badge and kept sharing their screen.
-    if to_mode == 'ended':
-        _ended_payload = {'session_id': session_id,
-                          'message': 'Session has ended. Please submit if you have not already.'}
-        socketio.emit('session_ended', _ended_payload, room=f"session_{session_id}_students")
+        # Personal rooms are joined at connect and survive a missed session-room
+        # join, so mode changes reach every student even after a reconnect.
+        from app.models.academic import SectionSubject as _SS, SectionStudent as _SStu
+        _ss = _SS.query.get(sess.section_subject_id)
+        _roster = [e.student_id for e in
+                   _SStu.query.filter_by(section_id=_ss.section_id).all()] if _ss else []
         for _sid in _roster:
-            socketio.emit('session_ended', _ended_payload, room=f"user_{_sid}")
+            socketio.emit('session_mode_changed', {
+                'mode': to_mode,
+                'rules': MODE_RULES.get(to_mode, {}),
+                'from': from_mode,
+                'reason': reason,
+            }, room=f"user_{_sid}")
 
     return jsonify({
         'mode': to_mode,
@@ -600,8 +590,52 @@ def force_submit(session_id):
         for tid in targets:
             socketio.emit('force_submission', payload, room=f"user_{tid}")
 
-    return jsonify({'ok': True, 'target': student_id or 'all',
-                    'delivered_to': len(targets)}), 200
+    from app.models.submission import CodeAttempt
+    from app.models.session import SessionAttendance
+
+    final_by_student = {}
+    if targets and sess.experiment_id:
+        for att in CodeAttempt.query.filter(
+            CodeAttempt.experiment_id == sess.experiment_id,
+            CodeAttempt.student_id.in_(targets),
+            CodeAttempt.is_final_submission.is_(True),
+        ).order_by(CodeAttempt.submitted_at.desc()).all():
+            final_by_student.setdefault(att.student_id, att.id)
+
+    joined_sids = set()
+    if targets:
+        for sa in SessionAttendance.query.filter(
+            SessionAttendance.session_id == session_id,
+            SessionAttendance.student_id.in_(targets),
+            SessionAttendance.joined_at.isnot(None),
+        ).all():
+            joined_sids.add(sa.student_id)
+
+    outcomes = []
+    already_submitted_count = 0
+    pending_client_count = 0
+    offline_count = 0
+    for tid in targets:
+        if tid in final_by_student:
+            already_submitted_count += 1
+            outcomes.append({'student_id': tid, 'status': 'already_submitted', 'attempt_id': final_by_student[tid]})
+        elif tid in joined_sids:
+            pending_client_count += 1
+            outcomes.append({'student_id': tid, 'status': 'requested', 'attempt_id': None})
+        else:
+            offline_count += 1
+            outcomes.append({'student_id': tid, 'status': 'offline', 'attempt_id': None})
+
+    return jsonify({
+        'ok': True,
+        'target': student_id or 'all',
+        'requested_count': len(targets),
+        'delivered_to': already_submitted_count + pending_client_count,
+        'already_submitted_count': already_submitted_count,
+        'pending_client_count': pending_client_count,
+        'offline_count': offline_count,
+        'outcomes': outcomes,
+    }), 200
 
 
 @conductor_bp.route('/sessions/<session_id>/broadcast', methods=['POST'])

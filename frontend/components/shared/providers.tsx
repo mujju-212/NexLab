@@ -70,8 +70,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
       {children}
       <MaintenanceBanner />
       <AppConfirmDialog />
-      {process.env.NODE_ENV === 'development' && (
-        <ReactQueryDevtools initialIsOpen={false} buttonPosition="bottom-left" />
+      {process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_ENABLE_RQ_DEVTOOLS === 'true' && (
+        <ReactQueryDevtools initialIsOpen={false} buttonPosition="top-right" />
       )}
     </QueryClientProvider>
   );

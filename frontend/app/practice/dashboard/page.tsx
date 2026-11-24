@@ -88,7 +88,7 @@ export default function IndividualDashboardPage() {
   }, [isReady, isAuthenticated, user, router, setUser]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || user.must_change_password) return;
 
     Promise.all([
       platformUserService.getProgress().catch(() => null),
@@ -123,7 +123,7 @@ export default function IndividualDashboardPage() {
 
   if (!isReady || !isAuthenticated || !user || loading) {
     return (
-      <IndividualShell activePage="dashboard">
+      <IndividualShell activePage="Dashboard">
         <DashboardSkeleton />
       </IndividualShell>
     );
@@ -182,13 +182,13 @@ export default function IndividualDashboardPage() {
   const recentRecords = (progress?.records ?? []).slice(0, 3);
 
   return (
-    <IndividualShell activePage="dashboard">
+    <IndividualShell activePage="Dashboard">
       <div className={styles.dashboardContainer}>
         {/* ── 1. Hero Header Card ─────────────────────────────────────── */}
         <div className={styles.heroCard}>
           <div className={styles.heroLeft}>
             <h1 className={styles.heroTitle}>
-              Welcome back, {firstName}
+              {totalXp === 0 && totalSolved === 0 ? `Welcome, ${firstName}` : `Welcome back, ${firstName}`}
             </h1>
                 <p className={styles.heroSubtitle}>
                   Keep the momentum going — pick up where you left off or explore something new.
@@ -226,15 +226,10 @@ export default function IndividualDashboardPage() {
                     className={`${styles.quickBtn} ${styles.btnPink}`}
                     onClick={() => router.push('/practice/playground')}
                   >
-                    <Terminal size={15} /> &gt;_ Open Playground
+                    <Terminal size={15} /> Open Playground
                   </button>
 
-                  <button
-                    className={`${styles.quickBtn} ${styles.btnOutlinePurple}`}
-                    onClick={() => router.push('/practice/library')}
-                  >
-                    <BookOpen size={15} /> Practice Library
-                  </button>
+
                 </div>
               </div>
 

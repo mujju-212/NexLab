@@ -63,7 +63,7 @@
   border-right: 1px solid #e8ecf4;
   display: flex;
   flex-direction: column;
-  padding: 20px 14px 16px;
+  padding: 14px 12px 12px;
   overflow-y: auto;
   overflow-x: hidden;
   transition: width 0.22s ease, padding 0.22s ease;
@@ -76,7 +76,7 @@
 .sidebarCollapsed .promoText { display: none; }
 .sidebarCollapsed .promoArrowBtn { display: none; }
 .sidebarCollapsed .navItem { justify-content: center; padding: 10px; }
-.sidebarCollapsed .sidebarTop { justify-content: center; }
+.sidebarCollapsed .sidebarTop { flex-direction: column; justify-content: center; gap: 10px; }
 .sidebarCollapsed .promoBanner { justify-content: center; padding: 10px; }
 .sidebarCollapsed .navItemActive::before { display: none; }
 
@@ -368,6 +368,45 @@
 
 .searchBar {
   width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #64748b;
+  font-size: 13.5px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.searchBar:focus-within {
+  border-color: rgba(124, 58, 237, 0.45);
+  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.1);
+}
+.searchBar :global(.searchIcon) {
+  color: #64748b;
+  flex-shrink: 0;
+}
+.searchBar input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 13.5px;
+  color: #0f172a;
+}
+.searchBar :global(.searchKbd) {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #475569;
+  font-family: var(--font-mono);
 }
 
 .headerRight {
@@ -617,8 +656,8 @@
     right: 0;
     height: calc(58px + env(safe-area-inset-bottom, 0px));
     padding-bottom: env(safe-area-inset-bottom, 0px);
-    background: rgba(255, 255, 255, 0.96);
-    backdrop-filter: blur(20px) saturate(180%);
+    background: #ffffff;
+    backdrop-filter: none;
     -webkit-backdrop-filter: blur(20px) saturate(180%);
     border-top: 1px solid rgba(226, 232, 240, 0.9);
     display: flex;

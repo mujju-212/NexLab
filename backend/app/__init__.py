@@ -289,7 +289,7 @@ def create_app(config_name=None):
 
     # ── Register background jobs ──────────────────────────────────────────
     from app import jobs
-    if not app.testing:
+    if not app.testing and os.environ.get('RUN_SCHEDULER', 'true').lower() == 'true':
         jobs.init_app(app)
         jobs.start()
 
@@ -363,15 +363,20 @@ def create_app(config_name=None):
                 "CREATE INDEX IF NOT EXISTS ix_platform_progress_user_course ON platform_progress (user_id, course_id, status)",
                 "CREATE INDEX IF NOT EXISTS ix_admin_chat_sessions_user_role ON admin_chat_sessions (user_id, role_scope)",
                 "CREATE INDEX IF NOT EXISTS ix_inst_docs_scope ON institution_documents (scope_type, scope_id)",
+                "ALTER TABLE code_attempts ADD COLUMN IF NOT EXISTS weighted_score DOUBLE PRECISION",
+                "ALTER TABLE exams ADD COLUMN IF NOT EXISTS is_archived BOOLEAN DEFAULT FALSE",
+                "ALTER TABLE exam_attempts ADD COLUMN IF NOT EXISTS question_snapshot JSON",
             ]
             for _ddl in _SCHEMA_AND_INDEX_DDL:
                 try:
                     with db.engine.begin() as _conn:
                         _conn.execute(_sa_text(_ddl))
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except Exception as _ddl_exc:
+                    msg = str(_ddl_exc).lower()
+                    if 'already exists' not in msg and 'duplicate column' not in msg:
+                        app.logger.warning('[startup-ddl] DDL failed (%s): %s', _ddl[:80], _ddl_exc)
+        except Exception as _outer_ddl_exc:
+            app.logger.warning('[startup-ddl] schema sync skipped: %s', _outer_ddl_exc)
 
     # ── Root & Health check routes ─────────────────────────────────────────
     @app.route('/')
@@ -387,11 +392,23 @@ def create_app(config_name=None):
 
     @app.route('/health')
     def health():
-        from sqlalchemy import text as _sqla_text
+        from sqlalchemy import text as _sqla_text, inspect as _sqla_inspect
         _t0 = time.perf_counter_ns()
         try:
             db.session.execute(_sqla_text('SELECT 1'))
+            required_tables = {'institutions', 'users', 'sections', 'section_students'}
+            existing_tables = set(_sqla_inspect(db.engine).get_table_names())
+            missing_tables = sorted(required_tables - existing_tables)
             db_latency_ms = round((time.perf_counter_ns() - _t0) / 1_000_000, 2)
+            if missing_tables:
+                return {
+                    'status': 'degraded',
+                    'service': 'virtual-lab-api',
+                    'database': 'schema_incomplete',
+                    'missing_tables': missing_tables,
+                    'db_latency_ms': db_latency_ms,
+                    'request_id': getattr(g, 'request_id', None),
+                }, 503
             return {
                 'status': 'ok',
                 'service': 'virtual-lab-api',

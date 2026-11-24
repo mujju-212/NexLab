@@ -8,17 +8,19 @@ without touching execution logic.
 """
 
 
-def build_flags(image: str, memory_mb: int, env: dict,
+def build_flags(image: str, memory_mb: int = 256, env: dict | None = None,
                 tmpfs: list | None = None,
                 fsize_bytes: int = 8388608,
-                allow_network: bool = False) -> list[str]:
+                allow_network: bool = False,
+                cpus: float = 1.0,
+                pids_limit: int = 64) -> list[str]:
     """
     Return the docker-run flag list (not including the image name or command).
 
     Parameters
     ----------
     image      : e.g. 'python:3.14-slim' or 'nexlab/jvm:25'
-    memory_mb  : hard RAM cap in megabytes (e.g. 256)
+    memory_mb  : hard RAM cap in megabytes (clamped to 64..2048)
     env        : dict of environment variables to inject (COMPILE_CMD, RUN_CMD)
     tmpfs      : optional list of container paths to mount as writable in-memory
                  tmpfs (e.g. ['/tmp']). Needed by toolchains that insist on
@@ -31,8 +33,26 @@ def build_flags(image: str, memory_mb: int, env: dict,
                  ftruncates to a large size, and an 8 MB cap makes that fail as
                  a bogus "Out of memory" abort — so the C# spec raises this.
     allow_network: if True, use bridge network for downloading packages during setup/compile.
+    cpus       : hard CPU core limit (clamped to 0.25..4.0)
+    pids_limit : max process/thread count inside container (clamped to 32..256)
     """
-    mem = f"{memory_mb}m"
+    env = env or {}
+    try:
+        safe_cpus = max(0.25, min(float(cpus if cpus is not None else 1.0), 4.0))
+    except (TypeError, ValueError):
+        safe_cpus = 1.0
+    try:
+        safe_mem = max(64, min(int(memory_mb if memory_mb is not None else 256), 2048))
+    except (TypeError, ValueError):
+        safe_mem = 256
+    try:
+        safe_pids = max(32, min(int(pids_limit if pids_limit is not None else 64), 256))
+    except (TypeError, ValueError):
+        safe_pids = 64
+
+    memory_mb = safe_mem
+    mem = f"{safe_mem}m"
+    cpus_arg = str(round(safe_cpus, 2))
     net_arg = "bridge" if allow_network else "none"
     flags = [
         # ── Network ─────────────────────────────────────────────────────────
@@ -43,10 +63,10 @@ def build_flags(image: str, memory_mb: int, env: dict,
         "--memory-swap", mem,         # equal → swap disabled (bomb dies, not thrash)
 
         # ── CPU ─────────────────────────────────────────────────────────────
-        "--cpus", "1.0",              # one core max
+        "--cpus", cpus_arg,           # clamped 0.25..4.0
 
         # ── Process limits ──────────────────────────────────────────────────
-        "--pids-limit", "64",         # kills fork bombs
+        "--pids-limit", str(safe_pids),  # kills fork bombs (clamped 32..256)
 
         # ── File descriptor / write limits ──────────────────────────────────
         "--ulimit", "nofile=256:256", # fd exhaustion

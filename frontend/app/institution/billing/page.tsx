@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import InstitutionShell from '@/components/layout/InstitutionShell';
 import { toast } from '@/components/ui/toast';
 import { confirmDialog } from '@/components/ui/confirm';
+import { SkeletonKpiRow, SkeletonTable, ErrorRetryBanner } from '@/components/ui/Skeleton';
+import { TablePagination, usePagination } from '@/components/ui/TablePagination';
 import { useAuthStore } from '@/store/auth-store';
 import {
   institutionService,
@@ -21,6 +23,9 @@ import {
   Crown,
   CreditCard,
   Download,
+  Trash2,
+  Clock,
+  Sparkles,
   Edit,
   Plus,
   RefreshCw,
@@ -38,7 +43,6 @@ import {
   HelpCircle,
   BarChart3,
   Loader2,
-  Sparkles,
   BookOpen,
   Send,
   Users,
@@ -47,6 +51,16 @@ import styles from './billing.module.css';
 
 type SubTab = 'overview' | 'plans' | 'invoices' | 'payment_methods' | 'usage' | 'settings';
 
+const formatBillingDate = (raw?: string | null): string => {
+  if (!raw) return '';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return raw;
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+};
+
+const isUnlimitedLimit = (limit?: number | null): boolean =>
+  typeof limit === 'number' && limit >= 9999;
+
 export default function BillingPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -54,6 +68,7 @@ export default function BillingPage() {
 
   // Loading and action states
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [activeTab, setActiveTab] = useState<SubTab>('overview');
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
 
@@ -67,8 +82,12 @@ export default function BillingPage() {
     currency: '₹',
     billing_cycle: 'monthly',
     next_billing_date: '',
-    auto_renewal: true,
+    auto_renewal: false,
   });
+  const [planHistory, setPlanHistory] = useState<Array<{ id: string; date: string; action: string; details: string; status: string }>>([]);
+  const [pendingRequests, setPendingRequests] = useState<Array<{ id: string; current_plan: string; requested_plan: string; billing_cycle: string; status: string; notes: string; review_note?: string; created_at?: string | null }>>([]);
+  const [deletingPmId, setDeletingPmId] = useState<string | null>(null);
+  const [cancellingReqId, setCancellingReqId] = useState<string | null>(null);
 
   const [usage, setUsage] = useState<PlanUsageBreakdown>({
     resets_on: '',
@@ -88,6 +107,13 @@ export default function BillingPage() {
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodItem[]>([]);
   const [recentInvoices, setRecentInvoices] = useState<InvoiceItem[]>([]);
   const [plansCatalog, setPlansCatalog] = useState<PlanCatalogItem[]>([]);
+
+  const invoicesPagination = usePagination(recentInvoices, 5);
+  const historyPagination = usePagination(planHistory, 8);
+  const isEnterprise = useMemo(
+    () => (plan.id || '').toLowerCase() === 'enterprise' || (plan.name || '').toLowerCase().includes('enterprise'),
+    [plan.id, plan.name],
+  );
 
   // Modals state
   const [showEditInfoModal, setShowEditInfoModal] = useState(false);
@@ -126,6 +152,7 @@ export default function BillingPage() {
   const loadBillingData = async (forceFresh = false) => {
     try {
       setLoading(true);
+      setLoadError('');
       if (forceFresh) {
         queryClient.removeQueries({ queryKey: ['institution', 'billing-overview'] });
       }
@@ -146,9 +173,13 @@ export default function BillingPage() {
       if (data.payment_methods) setPaymentMethods(data.payment_methods);
       if (data.recent_invoices) setRecentInvoices(data.recent_invoices);
       if (data.plans_catalog) setPlansCatalog(data.plans_catalog);
+      if ((data as any).plan_history) setPlanHistory((data as any).plan_history);
+      setPendingRequests((data as any).pending_requests || []);
     } catch (err: any) {
       console.error('Failed to load billing overview:', err);
-      showToast('Could not load billing information. Please try again.');
+      const msg = err?.response?.data?.error || 'Could not load billing information. Please try again.';
+      setLoadError(msg);
+      showToast(msg);
     } finally {
       setLoading(false);
     }
@@ -174,17 +205,16 @@ export default function BillingPage() {
     }
   };
 
-  // Switch Plan Tier
+  // Request Plan Upgrade or Downgrade
   const handleSelectPlan = async (targetPlanKey: string) => {
     if (targetPlanKey === plan.id) return;
-    if (targetPlanKey === 'enterprise') {
-      setShowContactModal(true);
-      return;
-    }
+    const isPaid = targetPlanKey !== 'free';
     if (!(await confirmDialog({
-      title: `Switch to ${targetPlanKey.toUpperCase()} plan?`,
-      message: `Your institution billing plan will change to ${targetPlanKey.toUpperCase()} (${billingCycle}).`,
-      confirmLabel: 'Confirm Plan Change',
+      title: isPaid ? `Request upgrade to ${targetPlanKey.toUpperCase()}?` : 'Downgrade to Free Tier?',
+      message: isPaid
+        ? `Submit a formal ${targetPlanKey.toUpperCase()} (${billingCycle}) plan request to Platform Admin for provisioning and invoicing.`
+        : 'Your institution will switch to the Free Tier (up to 100 active students). Auto-renewal will be disabled.',
+      confirmLabel: isPaid ? 'Submit Request' : 'Confirm Downgrade',
     }))) return;
     try {
       setUpdatingPlan(true);
@@ -192,13 +222,51 @@ export default function BillingPage() {
         plan: targetPlanKey,
         billing_cycle: billingCycle,
       });
-      showToast(res.message || `Switched to ${targetPlanKey.toUpperCase()}!`);
+      showToast(res.message || `Request submitted for ${targetPlanKey.toUpperCase()}.`);
       await loadBillingData(true);
     } catch (err: any) {
       console.error('Plan switch failed:', err);
       showToast(err?.response?.data?.error || 'Failed to update plan.');
     } finally {
       setUpdatingPlan(false);
+    }
+  };
+
+  const handleCancelPlanRequest = async (reqId: string) => {
+    if (!(await confirmDialog({
+      title: 'Cancel pending upgrade request?',
+      message: 'This will withdraw your pending plan upgrade request from the Platform Admin approval queue.',
+      confirmLabel: 'Cancel Request',
+      danger: true,
+    }))) return;
+    try {
+      setCancellingReqId(reqId);
+      await institutionService.cancelPlanChangeRequest(reqId);
+      showToast('Pending plan change request cancelled.');
+      await loadBillingData(true);
+    } catch (err: any) {
+      showToast(err?.response?.data?.error || 'Could not cancel plan request.');
+    } finally {
+      setCancellingReqId(null);
+    }
+  };
+
+  const handleDeletePaymentMethod = async (pmId: string, label: string) => {
+    if (!(await confirmDialog({
+      title: `Remove ${label}?`,
+      message: 'This payment card will be removed from your institution billing profile.',
+      confirmLabel: 'Remove Card',
+      danger: true,
+    }))) return;
+    try {
+      setDeletingPmId(pmId);
+      const res = await institutionService.deletePaymentMethod(pmId);
+      showToast(res.message || 'Payment method removed.');
+      await loadBillingData(true);
+    } catch (err: any) {
+      showToast(err?.response?.data?.error || 'Could not remove payment method.');
+    } finally {
+      setDeletingPmId(null);
     }
   };
 
@@ -326,30 +394,23 @@ export default function BillingPage() {
   return (
     <InstitutionShell activePage="Billing & Plan">
       {(loading && !plan.id) && (
-        <div style={{ padding: 72, textAlign: 'center', color: '#9891a6', fontWeight: 600, fontSize: 14 }}>
-          Loading billing overview…
+        <div className={styles.pageContainer} aria-busy="true" aria-label="Loading billing overview" style={{ display: 'grid', gap: 18 }}>
+          <SkeletonKpiRow count={4} />
+          <SkeletonTable rows={5} cols={5} />
         </div>
       )}
-      {(!loading || plan.id) && (
-      <div className={styles.pageContainer}>
-        {/* ── Breadcrumbs ───────────────────────────────────────────────────────── */}
-        <div className={styles.breadcrumbRow}>
-          <span
-            className={styles.breadcrumbLink}
-            onClick={() => router.push('/institution/dashboard')}
-          >
-            Institution
-          </span>
-          <span className={styles.breadcrumbSeparator}>&gt;</span>
-          <span
-            className={styles.breadcrumbLink}
-            onClick={() => router.push('/institution/settings')}
-          >
-            Settings
-          </span>
-          <span className={styles.breadcrumbSeparator}>&gt;</span>
-          <span className={styles.breadcrumbCurrent}>Billing &amp; Plan</span>
+      {(!loading && loadError && !plan.id) && (
+        <div className={styles.pageContainer}>
+          <ErrorRetryBanner message={loadError} onRetry={() => void loadBillingData(true)} />
         </div>
+      )}
+      {(!loading || plan.id) && (plan.id || !loadError) && (
+      <div className={styles.pageContainer}>
+        {loadError && (
+          <div style={{ marginBottom: 14 }}>
+            <ErrorRetryBanner message={loadError} onRetry={() => void loadBillingData(true)} />
+          </div>
+        )}
 
         {/* ── Header Row with Banner Card ─────────────────────────────────────── */}
         <div className={styles.headerRow}>
@@ -367,9 +428,11 @@ export default function BillingPage() {
                 <Crown size={20} />
               </div>
               <div className={styles.upgradeBannerText}>
-                <div className={styles.upgradeBannerTitle}>You&apos;re on NexLab Pro!</div>
+                <div className={styles.upgradeBannerTitle}>You&apos;re on NexLab {plan?.name || 'Active'}!</div>
                 <div className={styles.upgradeBannerDesc}>
-                  Unlock more power for your institution with advanced features.
+                  {isEnterprise
+                    ? 'You have our highest tier with dedicated capacity and custom support.'
+                    : 'Unlock more power for your institution with advanced features.'}
                 </div>
               </div>
             </div>
@@ -378,12 +441,14 @@ export default function BillingPage() {
               type="button"
               className={styles.upgradeBannerBtn}
               onClick={() => {
-                if (plansSectionRef.current) {
+                if (isEnterprise) {
+                  setShowContactModal(true);
+                } else if (plansSectionRef.current) {
                   plansSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }
               }}
             >
-              Upgrade Plan
+              {isEnterprise ? 'Manage Enterprise' : 'Upgrade Plan'}
             </button>
           </div>
         </div>
@@ -430,11 +495,15 @@ export default function BillingPage() {
 
                   <div className={styles.planPriceCol}>
                     <div className={styles.planPrice}>
-                      {plan.currency}{plan.price.toLocaleString()}
-                      <span className={styles.planPricePeriod}> / month</span>
+                      {isEnterprise ? 'Custom' : `${plan.currency}${(plan.price || 0).toLocaleString()}`}
+                      {!isEnterprise && (
+                        <span className={styles.planPricePeriod}>
+                          {plan.billing_cycle === 'yearly' ? ' / mo (yearly)' : ' / month'}
+                        </span>
+                      )}
                     </div>
                     <div className={styles.planBillingDate}>
-                      Next billing date: {plan.next_billing_date}
+                      Next billing date: {formatBillingDate(plan.next_billing_date) || (plan.price === 0 ? 'No renewal (Free Tier)' : 'Not scheduled')}
                     </div>
                   </div>
                 </div>
@@ -458,12 +527,14 @@ export default function BillingPage() {
                     type="button"
                     className={styles.upgradePlanActionBtn}
                     onClick={() => {
-                      if (plansSectionRef.current) {
+                      if (isEnterprise) {
+                        setShowContactModal(true);
+                      } else if (plansSectionRef.current) {
                         plansSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
                       }
                     }}
                   >
-                    Upgrade Plan
+                    {isEnterprise ? 'Contact Sales' : 'Upgrade Plan'}
                   </button>
                 </div>
 
@@ -475,7 +546,7 @@ export default function BillingPage() {
                 <div className={styles.usageHeader}>
                   <div className={styles.usageTitleGroup}>
                     <h3 className={styles.usageTitle}>Plan Usage</h3>
-                    <p className={styles.usageResetSub}>Resets on {usage.resets_on}</p>
+                    <p className={styles.usageResetSub}>Resets on {usage.resets_on || '1st of next month'}</p>
                   </div>
                   <button
                     type="button"
@@ -489,73 +560,132 @@ export default function BillingPage() {
 
                 <div className={styles.usageMetersList}>
                   {/* Students Meter */}
-                  <div className={styles.usageMeterItem}>
-                    <div className={styles.meterIconBox}>
-                      <Users size={16} />
-                    </div>
-                    <div className={styles.meterContent}>
-                      <div className={styles.meterLabelsRow}>
-                        <span className={styles.meterLabel}>Students</span>
-                        <div>
-                          <span className={styles.meterFraction}>{usage.students.used}</span>
-                          <span className={styles.meterLimit}> / {usage.students.limit}</span>
+                  {(() => {
+                    const unlimited = isUnlimitedLimit(usage.students.limit);
+                    return (
+                      <div className={styles.usageMeterItem}>
+                        <div className={styles.meterIconBox}>
+                          <Users size={16} />
                         </div>
+                        <div className={styles.meterContent}>
+                          <div className={styles.meterLabelsRow}>
+                            <span className={styles.meterLabel}>Students</span>
+                            <div style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
+                              <span className={styles.meterFraction}>{usage.students.used}</span>
+                              <span className={styles.meterLimit}>
+                                {' '}/ {unlimited ? 'Unlimited' : usage.students.limit}
+                              </span>
+                            </div>
+                          </div>
+                          {!unlimited && (
+                            <div className={styles.meterProgressBarBg}>
+                              <div
+                                className={styles.meterProgressBarFill}
+                                style={{ width: `${Math.min(100, usage.students.percent)}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                        <div className={styles.meterPercent}>{unlimited ? '∞' : `${usage.students.percent}%`}</div>
                       </div>
-                      <div className={styles.meterProgressBarBg}>
-                        <div
-                          className={styles.meterProgressBarFill}
-                          style={{ width: `${usage.students.percent}%` }}
-                        />
-                      </div>
-                    </div>
-                    <div className={styles.meterPercent}>{usage.students.percent}%</div>
-                  </div>
+                    );
+                  })()}
 
                   {/* Instructors Meter */}
-                  <div className={styles.usageMeterItem}>
-                    <div className={styles.meterIconBox}>
-                      <User size={16} />
-                    </div>
-                    <div className={styles.meterContent}>
-                      <div className={styles.meterLabelsRow}>
-                        <span className={styles.meterLabel}>Instructors</span>
-                        <div>
-                          <span className={styles.meterFraction}>{usage.instructors.used}</span>
-                          <span className={styles.meterLimit}> / {usage.instructors.limit}</span>
+                  {(() => {
+                    const unlimited = isUnlimitedLimit(usage.instructors.limit);
+                    return (
+                      <div className={styles.usageMeterItem}>
+                        <div className={styles.meterIconBox}>
+                          <User size={16} />
                         </div>
+                        <div className={styles.meterContent}>
+                          <div className={styles.meterLabelsRow}>
+                            <span className={styles.meterLabel}>Instructors</span>
+                            <div style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
+                              <span className={styles.meterFraction}>{usage.instructors.used}</span>
+                              <span className={styles.meterLimit}>
+                                {' '}/ {unlimited ? 'Unlimited' : usage.instructors.limit}
+                              </span>
+                            </div>
+                          </div>
+                          {!unlimited && (
+                            <div className={styles.meterProgressBarBg}>
+                              <div
+                                className={styles.meterProgressBarFill}
+                                style={{ width: `${Math.min(100, usage.instructors.percent)}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                        <div className={styles.meterPercent}>{unlimited ? '∞' : `${usage.instructors.percent}%`}</div>
                       </div>
-                      <div className={styles.meterProgressBarBg}>
-                        <div
-                          className={styles.meterProgressBarFill}
-                          style={{ width: `${usage.instructors.percent}%` }}
-                        />
-                      </div>
-                    </div>
-                    <div className={styles.meterPercent}>{usage.instructors.percent}%</div>
-                  </div>
+                    );
+                  })()}
 
                   {/* Subjects Meter */}
-                  <div className={styles.usageMeterItem}>
-                    <div className={styles.meterIconBox}>
-                      <BookOpen size={16} />
-                    </div>
-                    <div className={styles.meterContent}>
-                      <div className={styles.meterLabelsRow}>
-                        <span className={styles.meterLabel}>Subjects</span>
-                        <div>
-                          <span className={styles.meterFraction}>{usage.subjects.used}</span>
-                          <span className={styles.meterLimit}> / {usage.subjects.limit}</span>
+                  {(() => {
+                    const unlimited = isUnlimitedLimit(usage.subjects.limit);
+                    return (
+                      <div className={styles.usageMeterItem}>
+                        <div className={styles.meterIconBox}>
+                          <BookOpen size={16} />
                         </div>
+                        <div className={styles.meterContent}>
+                          <div className={styles.meterLabelsRow}>
+                            <span className={styles.meterLabel}>Subjects</span>
+                            <div style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
+                              <span className={styles.meterFraction}>{usage.subjects.used}</span>
+                              <span className={styles.meterLimit}>
+                                {' '}/ {unlimited ? 'Unlimited' : usage.subjects.limit}
+                              </span>
+                            </div>
+                          </div>
+                          {!unlimited && (
+                            <div className={styles.meterProgressBarBg}>
+                              <div
+                                className={styles.meterProgressBarFill}
+                                style={{ width: `${Math.min(100, usage.subjects.percent)}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                        <div className={styles.meterPercent}>{unlimited ? '∞' : `${usage.subjects.percent}%`}</div>
                       </div>
-                      <div className={styles.meterProgressBarBg}>
-                        <div
-                          className={styles.meterProgressBarFill}
-                          style={{ width: `${usage.subjects.percent}%` }}
-                        />
+                    );
+                  })()}
+
+                  {/* AI Tokens Meter */}
+                  {usage.ai_tokens && (() => {
+                    const unlimited = isUnlimitedLimit(usage.ai_tokens.limit);
+                    return (
+                      <div className={styles.usageMeterItem}>
+                        <div className={styles.meterIconBox}>
+                          <Sparkles size={16} />
+                        </div>
+                        <div className={styles.meterContent}>
+                          <div className={styles.meterLabelsRow}>
+                            <span className={styles.meterLabel}>AI Tokens (Monthly)</span>
+                            <div style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
+                              <span className={styles.meterFraction}>{usage.ai_tokens.used.toLocaleString()}</span>
+                              <span className={styles.meterLimit}>
+                                {' '}/ {unlimited ? 'Unlimited' : usage.ai_tokens.limit.toLocaleString()}
+                              </span>
+                            </div>
+                          </div>
+                          {!unlimited && (
+                            <div className={styles.meterProgressBarBg}>
+                              <div
+                                className={styles.meterProgressBarFill}
+                                style={{ width: `${Math.min(100, usage.ai_tokens.percent)}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                        <div className={styles.meterPercent}>{unlimited ? '∞' : `${usage.ai_tokens.percent}%`}</div>
                       </div>
-                    </div>
-                    <div className={styles.meterPercent}>{usage.subjects.percent}%</div>
-                  </div>
+                    );
+                  })()}
                 </div>
               </div>
             </div>
@@ -595,176 +725,95 @@ export default function BillingPage() {
                 </div>
               </div>
 
-              {/* 3 Columns Grid */}
-              <div className={styles.planColsGrid}>
-                {/* 1. Starter */}
-                <div className={styles.planColCard}>
-                  <div className={styles.planColTop}>
-                    <div className={`${styles.planColIconBox} ${styles.planColIconPurple}`}>
-                      <GraduationCap size={20} />
-                    </div>
-                    <div className={styles.planColName}>Starter</div>
-                    <div className={styles.planColSubtitle}>
-                      Perfect for small institutions getting started.
-                    </div>
-
-                    <div className={styles.planColPriceBox}>
-                      <span className={styles.planColPriceAmount}>
-                        ₹{billingCycle === 'yearly' ? '1,599' : '1,999'}
-                      </span>
-                      <span className={styles.planColPricePeriod}>/ month</span>
-                    </div>
-
-                    <ul className={styles.planFeaturesList}>
-                      <li className={styles.planFeatureItem}>
-                        <Check size={15} className={styles.planFeatureCheck} />
-                        <span>Up to 100 students</span>
-                      </li>
-                      <li className={styles.planFeatureItem}>
-                        <Check size={15} className={styles.planFeatureCheck} />
-                        <span>Up to 10 instructors</span>
-                      </li>
-                      <li className={styles.planFeatureItem}>
-                        <Check size={15} className={styles.planFeatureCheck} />
-                        <span>Basic analytics</span>
-                      </li>
-                      <li className={styles.planFeatureItem}>
-                        <Check size={15} className={styles.planFeatureCheck} />
-                        <span>Email support</span>
-                      </li>
-                    </ul>
+              {pendingRequests.length > 0 && (
+                <div style={{
+                  display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12,
+                  padding: '12px 16px', borderRadius: 12, background: '#fffbeb', border: '1px solid #fde68a', marginBottom: 16,
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, color: '#92400e' }}>
+                    <Clock size={16} style={{ flexShrink: 0 }} />
+                    <span>
+                      <strong>Pending Plan Request:</strong> Upgrade from <b>{pendingRequests[0].current_plan.toUpperCase()}</b> to{' '}
+                      <b>{pendingRequests[0].requested_plan.toUpperCase()}</b> ({pendingRequests[0].billing_cycle}) is awaiting Platform Admin approval.
+                    </span>
                   </div>
-
-                  {plan.id === 'starter' ? (
-                    <button type="button" className={styles.currentPlanBtn}>
-                      Current Plan
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className={styles.selectPlanBtn}
-                      onClick={() => handleSelectPlan('starter')}
-                      disabled={updatingPlan}
-                    >
-                      {updatingPlan ? 'Updating…' : 'Select Plan'}
-                    </button>
-                  )}
-                </div>
-
-                {/* 2. Pro (Featured / Current) */}
-                <div className={`${styles.planColCard} ${styles.planColFeatured}`}>
-                  <div className={styles.popularBadge}>Most Popular</div>
-                  <div className={styles.planColTop}>
-                    <div className={`${styles.planColIconBox} ${styles.planColIconGold}`}>
-                      <Crown size={20} />
-                    </div>
-                    <div className={styles.planColName}>Pro</div>
-                    <div className={styles.planColSubtitle}>
-                      For growing institutions with advanced needs.
-                    </div>
-
-                    <div className={styles.planColPriceBox}>
-                      <span className={styles.planColPriceAmount}>
-                        ₹{billingCycle === 'yearly' ? '3,999' : '4,999'}
-                      </span>
-                      <span className={styles.planColPricePeriod}>/ month</span>
-                    </div>
-
-                    <ul className={styles.planFeaturesList}>
-                      <li className={styles.planFeatureItem}>
-                        <Check size={15} className={styles.planFeatureCheck} />
-                        <span>Up to 500 students</span>
-                      </li>
-                      <li className={styles.planFeatureItem}>
-                        <Check size={15} className={styles.planFeatureCheck} />
-                        <span>Up to 50 instructors</span>
-                      </li>
-                      <li className={styles.planFeatureItem}>
-                        <Check size={15} className={styles.planFeatureCheck} />
-                        <span>Advanced analytics</span>
-                      </li>
-                      <li className={styles.planFeatureItem}>
-                        <Check size={15} className={styles.planFeatureCheck} />
-                        <span>Priority support</span>
-                      </li>
-                      <li className={styles.planFeatureItem}>
-                        <Check size={15} className={styles.planFeatureCheck} />
-                        <span>Custom branding</span>
-                      </li>
-                      <li className={styles.planFeatureItem}>
-                        <Check size={15} className={styles.planFeatureCheck} />
-                        <span>API access</span>
-                      </li>
-                    </ul>
-                  </div>
-
-                  {plan.id === 'pro' ? (
-                    <button type="button" className={styles.currentPlanBtn}>
-                      Current Plan
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className={styles.selectPlanBtn}
-                      onClick={() => handleSelectPlan('pro')}
-                      disabled={updatingPlan}
-                    >
-                      {updatingPlan ? 'Updating…' : 'Select Plan'}
-                    </button>
-                  )}
-                </div>
-
-                {/* 3. Enterprise */}
-                <div className={styles.planColCard}>
-                  <div className={styles.planColTop}>
-                    <div className={`${styles.planColIconBox} ${styles.planColIconPurple}`}>
-                      <Building2 size={20} />
-                    </div>
-                    <div className={styles.planColName}>Enterprise</div>
-                    <div className={styles.planColSubtitle}>
-                      For large institutions with custom requirements.
-                    </div>
-
-                    <div className={styles.planColPriceBox}>
-                      <span className={styles.planColPriceAmount}>Custom</span>
-                    </div>
-
-                    <ul className={styles.planFeaturesList}>
-                      <li className={styles.planFeatureItem}>
-                        <Check size={15} className={styles.planFeatureCheck} />
-                        <span>Unlimited students</span>
-                      </li>
-                      <li className={styles.planFeatureItem}>
-                        <Check size={15} className={styles.planFeatureCheck} />
-                        <span>Unlimited instructors</span>
-                      </li>
-                      <li className={styles.planFeatureItem}>
-                        <Check size={15} className={styles.planFeatureCheck} />
-                        <span>Dedicated support</span>
-                      </li>
-                      <li className={styles.planFeatureItem}>
-                        <Check size={15} className={styles.planFeatureCheck} />
-                        <span>SSO / SAML</span>
-                      </li>
-                      <li className={styles.planFeatureItem}>
-                        <Check size={15} className={styles.planFeatureCheck} />
-                        <span>On-premise option</span>
-                      </li>
-                      <li className={styles.planFeatureItem}>
-                        <Check size={15} className={styles.planFeatureCheck} />
-                        <span>Custom integrations</span>
-                      </li>
-                    </ul>
-                  </div>
-
                   <button
                     type="button"
-                    className={styles.contactSalesBtn}
-                    onClick={() => setShowContactModal(true)}
+                    disabled={cancellingReqId === pendingRequests[0].id}
+                    onClick={() => handleCancelPlanRequest(pendingRequests[0].id)}
+                    style={{
+                      padding: '6px 12px', borderRadius: 8, border: '1px solid #fca5a5', background: '#fff',
+                      color: '#b91c1c', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                    }}
                   >
-                    Contact Sales
+                    {cancellingReqId === pendingRequests[0].id ? 'Cancelling…' : 'Cancel Request'}
                   </button>
                 </div>
+              )}
+
+              {/* Dynamic Plan Catalog Grid (all 4 tiers from PlatformConfig) */}
+              <div className={styles.planColsGrid} style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 215px), 1fr))' }}>
+                {(plansCatalog.length > 0 ? plansCatalog : [
+                  { key: 'free', name: 'Free Tier', subtitle: 'For small pilot labs.', price_monthly: 0, price_yearly: 0, popular: false, features: ['Up to 100 students', 'Up to 10 instructors'] },
+                  { key: 'starter', name: 'Starter', subtitle: 'For growing departments.', price_monthly: 1999, price_yearly: 1599, popular: false, features: ['Up to 250 students', 'Up to 25 instructors'] },
+                  { key: 'pro', name: 'NexLab Pro', subtitle: 'For institutions at scale.', price_monthly: 4999, price_yearly: 3999, popular: true, features: ['Up to 500 students', 'Up to 50 instructors'] },
+                  { key: 'enterprise', name: 'Enterprise', subtitle: 'Custom capacity & SSO.', price_monthly: null, price_yearly: null, price_label: 'Custom', popular: false, features: ['Unlimited students', 'Dedicated support'] },
+                ]).map((tier) => {
+                  const isCurrent = plan.id === tier.key;
+                  const isPendingTarget = pendingRequests.some(r => r.requested_plan === tier.key);
+                  const priceVal = billingCycle === 'yearly' ? tier.price_yearly : tier.price_monthly;
+                  return (
+                    <div
+                      key={tier.key}
+                      className={`${styles.planColCard} ${tier.popular ? styles.planColFeatured : ''}`}
+                    >
+                      {tier.popular && <div className={styles.popularBadge}>Most Popular</div>}
+                      <div className={styles.planColTop}>
+                        <div className={`${styles.planColIconBox} ${tier.popular ? styles.planColIconGold : styles.planColIconPurple}`}>
+                          {tier.key === 'enterprise' ? <Building2 size={20} /> : tier.popular ? <Crown size={20} /> : <GraduationCap size={20} />}
+                        </div>
+                        <div className={styles.planColName}>{tier.name}</div>
+                        <div className={styles.planColSubtitle}>{tier.subtitle}</div>
+                        <div className={styles.planColPriceBox}>
+                          {priceVal === null || priceVal === undefined ? (
+                            <span className={styles.planColPriceAmount}>{tier.price_label || 'Custom'}</span>
+                          ) : (
+                            <>
+                              <span className={styles.planColPriceAmount}>₹{priceVal.toLocaleString()}</span>
+                              <span className={styles.planColPricePeriod}>/ month</span>
+                            </>
+                          )}
+                        </div>
+                        <ul className={styles.planFeaturesList}>
+                          {(tier.features || []).map((feat, idx) => (
+                            <li key={idx} className={styles.planFeatureItem}>
+                              <Check size={15} className={styles.planFeatureCheck} />
+                              <span>{feat}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                      {isCurrent ? (
+                        <button type="button" className={styles.currentPlanBtn} disabled>
+                          Current Plan
+                        </button>
+                      ) : isPendingTarget ? (
+                        <button type="button" className={styles.currentPlanBtn} disabled style={{ background: '#fef3c7', color: '#92400e', borderColor: '#fde68a' }}>
+                          Pending Approval
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className={tier.key === 'enterprise' ? styles.contactSalesBtn : styles.selectPlanBtn}
+                          onClick={() => handleSelectPlan(tier.key)}
+                          disabled={updatingPlan || (pendingRequests.length > 0 && tier.key !== 'free')}
+                        >
+                          {updatingPlan ? 'Submitting…' : tier.key === 'free' ? 'Switch to Free' : 'Request Plan'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -772,14 +821,6 @@ export default function BillingPage() {
             <div ref={invoicesSectionRef} className={styles.invoicesCard}>
               <div className={styles.invoicesHeader}>
                 <h3 className={styles.invoicesTitle}>Recent Invoices</h3>
-                <button
-                  type="button"
-                  className={styles.viewAllLink}
-                  onClick={() => showToast('Displaying full invoice history.')}
-                >
-                  <span>View All</span>
-                  <ChevronRight size={13} />
-                </button>
               </div>
 
               {recentInvoices.length === 0 ? (
@@ -787,53 +828,120 @@ export default function BillingPage() {
                   No recent invoices found.
                 </div>
               ) : (
-                <div style={{ overflowX: 'auto' }}>
-                  <table className={styles.invoicesTable}>
-                    <thead>
-                      <tr>
-                        <th>Invoice #</th>
-                        <th>Date</th>
-                        <th>Plan</th>
-                        <th>Amount</th>
-                        <th>Status</th>
-                        <th>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {recentInvoices.map((inv) => (
-                        <tr key={inv.id}>
-                          <td className={styles.invoiceNumber}>{inv.invoice_number}</td>
-                          <td>{inv.date}</td>
-                          <td>{inv.plan}</td>
-                          <td style={{ fontWeight: 600 }}>{inv.amount_formatted}</td>
-                          <td>
-                            <span className={styles.paidStatusBadge}>
-                              <span style={{ fontSize: 9 }}>●</span>
-                              <span>{inv.status.charAt(0).toUpperCase() + inv.status.slice(1)}</span>
-                            </span>
-                          </td>
-                          <td>
-                            <button
-                              type="button"
-                              className={styles.downloadInvoiceBtn}
-                              onClick={() => handleDownloadInvoice(inv)}
-                              disabled={downloadingInvId === inv.id}
-                            >
-                              {downloadingInvId === inv.id ? (
-                                <Loader2 size={13} className={styles.spin} />
-                              ) : (
-                                <Download size={13} />
-                              )}
-                              <span>Download</span>
-                            </button>
-                          </td>
+                <>
+                  <div style={{ overflowX: 'auto' }}>
+                    <table className={styles.invoicesTable}>
+                      <thead>
+                        <tr>
+                          <th>Invoice #</th>
+                          <th>Date</th>
+                          <th>Plan</th>
+                          <th>Amount</th>
+                          <th>Status</th>
+                          <th>Actions</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {invoicesPagination.pageItems.map((inv) => (
+                          <tr key={inv.id}>
+                            <td className={styles.invoiceNumber}>{inv.invoice_number}</td>
+                            <td>{inv.date}</td>
+                            <td>{inv.plan}</td>
+                            <td style={{ fontWeight: 600 }}>{inv.amount_formatted}</td>
+                            <td>
+                              <span
+                                className={styles.paidStatusBadge}
+                                style={
+                                  inv.status === 'paid'
+                                    ? undefined
+                                    : inv.status === 'pending'
+                                    ? { background: '#fef3c7', color: '#92400e' }
+                                    : { background: '#fef2f2', color: '#b91c1c' }
+                                }
+                              >
+                                <span style={{ fontSize: 9 }}>●</span>
+                                <span>{inv.status.charAt(0).toUpperCase() + inv.status.slice(1)}</span>
+                              </span>
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className={styles.downloadInvoiceBtn}
+                                onClick={() => handleDownloadInvoice(inv)}
+                                disabled={downloadingInvId === inv.id}
+                              >
+                                {downloadingInvId === inv.id ? (
+                                  <Loader2 size={13} className={styles.spin} />
+                                ) : (
+                                  <Download size={13} />
+                                )}
+                                <span>Download</span>
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <TablePagination
+                    page={invoicesPagination.page}
+                    totalItems={invoicesPagination.totalItems}
+                    pageSize={invoicesPagination.pageSize}
+                    onPageChange={invoicesPagination.setPage}
+                    onPageSizeChange={invoicesPagination.setPageSize}
+                    pageSizeOptions={[5, 10, 20]}
+                    itemLabel="invoices"
+                    compact
+                    hideIfSinglePage
+                  />
+                </>
               )}
             </div>
+
+            {/* Card 5: Plan & Subscription History */}
+            {planHistory.length > 0 && (
+              <div className={styles.invoicesCard}>
+                <div className={styles.invoicesHeader}>
+                  <h3 className={styles.invoicesTitle}>Plan & Subscription History</h3>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {historyPagination.pageItems.map((item) => (
+                    <div
+                      key={item.id}
+                      style={{
+                        display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12,
+                        padding: '10px 12px', borderRadius: 10, background: '#faf9ff', border: '1px solid #f1f5f9',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: '#1e1b4b' }}>{item.action}</div>
+                        {item.details && <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>{item.details}</div>}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                        <span style={{ fontSize: 11.5, color: '#64748b' }}>{item.date}</span>
+                        <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: '#ede9fe', color: '#6d28d9' }}>
+                          {item.status}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div style={{ marginTop: 12 }}>
+                  <TablePagination
+                    page={historyPagination.page}
+                    totalItems={historyPagination.totalItems}
+                    pageSize={historyPagination.pageSize}
+                    onPageChange={historyPagination.setPage}
+                    onPageSizeChange={historyPagination.setPageSize}
+                    pageSizeOptions={[8, 16, 32]}
+                    itemLabel="events"
+                    compact
+                    hideIfSinglePage
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           {/* ════ RIGHT COLUMN ════ */}
@@ -865,7 +973,7 @@ export default function BillingPage() {
                   <Mail size={16} className={styles.infoIconBox} />
                   <div className={styles.infoContent}>
                     <span className={styles.infoLabel}>Billing Email</span>
-                    <span className={styles.infoValue}>{billingInfo.billing_email}</span>
+                    <span className={styles.infoValue}>{billingInfo.billing_email || 'Not provided'}</span>
                   </div>
                 </div>
 
@@ -873,7 +981,11 @@ export default function BillingPage() {
                   <User size={16} className={styles.infoIconBox} />
                   <div className={styles.infoContent}>
                     <span className={styles.infoLabel}>Contact Person</span>
-                    <span className={styles.infoValue}>{billingInfo.contact_person}</span>
+                    <span className={styles.infoValue}>
+                      {(billingInfo.contact_person && billingInfo.contact_person.trim() && billingInfo.contact_person.trim() !== 'Institution Admin')
+                        ? billingInfo.contact_person
+                        : (user?.full_name || 'Institution Admin')}
+                    </span>
                   </div>
                 </div>
 
@@ -881,7 +993,7 @@ export default function BillingPage() {
                   <Phone size={16} className={styles.infoIconBox} />
                   <div className={styles.infoContent}>
                     <span className={styles.infoLabel}>Phone Number</span>
-                    <span className={styles.infoValue}>{billingInfo.phone}</span>
+                    <span className={styles.infoValue}>{billingInfo.phone || 'Not provided'}</span>
                   </div>
                 </div>
 
@@ -889,7 +1001,7 @@ export default function BillingPage() {
                   <MapPin size={16} className={styles.infoIconBox} />
                   <div className={styles.infoContent}>
                     <span className={styles.infoLabel}>Address</span>
-                    <span className={styles.infoValue}>{billingInfo.address}</span>
+                    <span className={styles.infoValue}>{billingInfo.address || 'Not provided'}</span>
                   </div>
                 </div>
               </div>
@@ -927,17 +1039,15 @@ export default function BillingPage() {
                   </div>
                 ))
               ) : (
-                <div className={styles.cardTile}>
-                  <div className={styles.cardTileLeft}>
-                    <span className={styles.cardBrandBadge}>VISA</span>
-                    <div className={styles.cardDetails}>
-                      <div className={styles.cardMask}>•••• 4242</div>
-                      <div className={styles.cardExpiry}>Expires 04/2028</div>
-                    </div>
-                  </div>
-                  <div className={styles.cardTileRight}>
-                    <span className={styles.defaultPill}>Default</span>
-                  </div>
+                <div style={{ padding: '16px 14px', borderRadius: 12, border: '1px dashed #cbd5e1', background: '#f8fafc', textAlign: 'center', marginBottom: 12 }}>
+                  <p style={{ margin: '0 0 4px', fontSize: 13, fontWeight: 700, color: '#334155' }}>No payment method saved</p>
+                  <p style={{ margin: 0, fontSize: 12, color: '#64748b' }}>
+                    {isEnterprise
+                      ? 'Enterprise billing is handled by invoice. You may optionally add a backup card.'
+                      : (plan?.price ?? 0) > 0
+                        ? 'Add a payment method to manage automatic renewals and invoices.'
+                        : 'Add a card when you are ready to upgrade to a paid plan.'}
+                  </p>
                 </div>
               )}
 
@@ -948,7 +1058,7 @@ export default function BillingPage() {
                   <div className={styles.autoRenewalText}>
                     <div className={styles.autoRenewalTitle}>Auto-Renewal</div>
                     <div className={styles.autoRenewalDesc}>
-                      Your subscription will automatically renew on {plan.next_billing_date}. You&apos;ll be charged {plan.currency}{plan.price.toLocaleString()}.
+                      {plan?.next_billing_date ? `Your subscription will automatically renew on ${formatBillingDate(plan.next_billing_date)}.` : 'Your current plan has no upcoming renewal charge.'} You&apos;ll be charged {plan.currency}{plan.price.toLocaleString()}.
                     </div>
                   </div>
                 </div>
@@ -1291,7 +1401,9 @@ export default function BillingPage() {
                   <div style={{ background: '#f8fafc', padding: 14, borderRadius: 10, border: '1px solid #e2e8f0' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 700 }}>
                       <span>Student Seats</span>
-                      <span>{usage.students.used} / {usage.students.limit} seats</span>
+                      <span>
+                        {usage.students.used} / {isUnlimitedLimit(usage.students.limit) ? 'Unlimited' : `${usage.students.limit} seats`}
+                      </span>
                     </div>
                     <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
                       Active student accounts enrolled across all academic sections.
@@ -1301,7 +1413,9 @@ export default function BillingPage() {
                   <div style={{ background: '#f8fafc', padding: 14, borderRadius: 10, border: '1px solid #e2e8f0' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 700 }}>
                       <span>Instructor Seats</span>
-                      <span>{usage.instructors.used} / {usage.instructors.limit} seats</span>
+                      <span>
+                        {usage.instructors.used} / {isUnlimitedLimit(usage.instructors.limit) ? 'Unlimited' : `${usage.instructors.limit} seats`}
+                      </span>
                     </div>
                     <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
                       Faculty and lab conductors with experiment authoring access.
@@ -1311,7 +1425,9 @@ export default function BillingPage() {
                   <div style={{ background: '#f8fafc', padding: 14, borderRadius: 10, border: '1px solid #e2e8f0' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 700 }}>
                       <span>Subjects &amp; Course Labs</span>
-                      <span>{usage.subjects.used} / {usage.subjects.limit} active</span>
+                      <span>
+                        {usage.subjects.used} / {isUnlimitedLimit(usage.subjects.limit) ? 'Unlimited' : `${usage.subjects.limit} active`}
+                      </span>
                     </div>
                     <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
                       Total course laboratories configured with virtual execution profiles.

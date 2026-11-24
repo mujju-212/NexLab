@@ -1007,7 +1007,7 @@ export default function CompilerPlayground({ Shell = StudentShell }: CompilerPla
           {/* Storage Quota & Status */}
           <div className={styles.storageSection}>
             <div className={styles.storageTextRow}>
-              <span>{files.length + 1} files</span>
+              <span>{files.length + 1} {files.length + 1 === 1 ? "file" : "files"}</span>
               <span>{(totalBytes / 1024).toFixed(1)} KB used</span>
             </div>
             <div className={styles.storageBarTrack}>

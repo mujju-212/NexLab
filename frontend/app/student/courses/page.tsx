@@ -65,7 +65,10 @@ export default function StudentCoursesPage() {
       {loading && <div className={styles.loadingBox}><Loader2 size={20} className={styles.spinner} /> Loading courses…</div>}
       {error && <div className={styles.errorBox}>⚠️ {error}</div>}
       {!loading && !error && courses.length === 0 && (
-        <div className={styles.errorBox}>No courses published yet. Check back soon!</div>
+        <div style={{ padding: '40px 24px', borderRadius: 16, border: '1px dashed #cbd5e1', background: '#f8fafc', textAlign: 'center', color: '#475569' }}>
+          <p style={{ margin: '0 0 6px', fontSize: 15, fontWeight: 700, color: '#1e293b' }}>No courses published yet</p>
+          <p style={{ margin: 0, fontSize: 13 }}>New guided courses will appear here as soon as your institution publishes them.</p>
+        </div>
       )}
 
       <div className={styles.grid}>

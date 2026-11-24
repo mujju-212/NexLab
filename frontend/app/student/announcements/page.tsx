@@ -117,7 +117,7 @@ export default function StudentAnnouncementsPage() {
   }, [announcements, filter]);
 
   return (
-    <StudentShell activePage="Announcements" title="Announcements" subtitle="Stay informed with class updates, lab schedules, and campus notices.">
+    <StudentShell activePage="Announcements">
       {toast && (
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 1100,

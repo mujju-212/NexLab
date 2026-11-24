@@ -26,6 +26,7 @@
 }
 
 .breadcrumbLink {
+  text-decoration: none;
   color: #7c3aed;
   text-decoration: none;
   cursor: pointer;
@@ -206,6 +207,7 @@
 }
 
 .avatarCameraBadge {
+  padding: 0;
   position: absolute;
   bottom: 0;
   right: 0;
@@ -892,14 +894,39 @@
   }
 }
 
+.skeletonBar {
+  display: inline-block;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #ede9fe 25%, #f5f3ff 50%, #ede9fe 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s infinite;
+  vertical-align: middle;
+}
+
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
 /* ── Mobile (≤640px): app-style single-column layout ─────────────────────── */
 @media (max-width: 640px) {
   .contentGrid, .infoGrid, .securityGrid { grid-template-columns: 1fr !important; }
+  .heroCard, .sectionCard, .securityCard { padding: 16px !important; }
+  .heroLeft { flex-wrap: wrap; gap: 14px; max-width: 100%; }
+  .identityInfo { min-width: 0; flex: 1 1 180px; }
+  .heroContactRow { flex-wrap: wrap; gap: 8px 14px; }
+  .heroContactItem { min-width: 0; overflow-wrap: anywhere; }
+  .sectionHeader { flex-wrap: wrap; gap: 12px; }
 }
 
 /* ══ Touch targets (≤768px): finger-sized controls — desktop untouched ══ */
 @media (max-width: 768px) {
-  .tabItem, .fieldInput, .changePhotoBtn, .updatePasswordBtn, .enableTwoFactorBtn, .disableTwoFactorBtn, .cancelBtn, .eyeBtn { min-height: 44px; }
+  .tabItem, .fieldInput, .changePhotoBtn, .updatePasswordBtn, .cancelBtn, .eyeBtn { min-height: 44px; }
   .actionItem { min-height: 56px; }
   .modalCloseBtn { width: 44px; height: 44px; }
+}
+
+.fieldInput::placeholder, .passwordInput::placeholder {
+  color: #64748b;
+  opacity: 1;
 }

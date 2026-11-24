@@ -50,7 +50,10 @@
   justify-content: space-between;
   align-items: center;
   gap: 24px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
   margin-bottom: 20px;
 }
 
@@ -152,9 +155,12 @@
 .tabsRow {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
   gap: 6px;
   margin-bottom: 24px;
-  overflow-x: auto;
   padding-bottom: 4px;
 }
 
@@ -233,6 +239,7 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
+  gap: 16px;
   z-index: 1;
 }
 
@@ -273,6 +280,8 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
+  flex-shrink: 0;
+  text-align: right;
 }
 
 .planPrice {
@@ -286,9 +295,11 @@
   font-size: 12px;
   color: #ddd6fe;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .planBillingDate {
+  white-space: nowrap;
   font-size: 11px;
   color: #c4b5fd;
   margin-top: 4px;
@@ -455,6 +466,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   font-size: 12.5px;
 }
 
@@ -466,11 +478,15 @@
 .meterFraction {
   font-weight: 700;
   color: #1e1b4b;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .meterLimit {
   font-weight: 500;
   color: #94a3b8;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .meterProgressBarBg {
@@ -612,6 +628,7 @@
 }
 
 .popularBadge {
+  white-space: nowrap;
   position: absolute;
   top: -11px;
   left: 50%;
@@ -1362,4 +1379,25 @@
 @media (max-width: 768px) {
   .tabItem, .cycleToggleBtn, .selectPlanBtn, .downloadInvoiceBtn, .managePlanBtn, .addCardBtn, .contactSalesBtn, .saveModalBtn, .currentPlanBtn, .editBtn, .cancelBtn { min-height: 44px; }
   .modalCloseBtn { width: 44px; height: 44px; }
+}
+
+
+/* Responsive safety for Current Plan hero & tabs on narrow viewports */
+@media (max-width: 640px) {
+  .planCardTop {
+    flex-direction: column;
+    align-items: flex-start !important;
+    gap: 12px;
+  }
+  .planPriceBlock,
+  .planPriceSection {
+    text-align: left !important;
+    align-items: flex-start !important;
+  }
+  .tabsBar,
+  .tabsContainer,
+  .tabRow {
+    flex-wrap: wrap !important;
+    overflow-x: visible !important;
+  }
 }

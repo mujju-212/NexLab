@@ -101,7 +101,7 @@ export default function InstructorAnnouncementsPage() {
               <label style={label} htmlFor="announcement-target">Assigned class</label>
               <select id="announcement-target" style={field} value={target} onChange={e => setTarget(e.target.value)} required>
                 <option value="">Select a class</option>
-                {recipients.map(item => <option key={item.section_subject_id} value={item.section_subject_id}>{item.subject_name} · Section {item.section_name} · {item.student_count} students</option>)}
+                {recipients.map(item => <option key={item.section_subject_id} value={item.section_subject_id}>{item.subject_name} · {item.section_name?.startsWith('Section') ? item.section_name : `Section ${item.section_name}`} · {item.student_count} students</option>)}
               </select>
               {selected && <p style={{ margin: '6px 0 0', fontSize: 11.5, color: '#746d82', display: 'flex', alignItems: 'center', gap: 5 }}><Users size={12} /> {selected.student_count} enrolled recipients</p>}
             </div>

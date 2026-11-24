@@ -71,6 +71,7 @@ function RegisterPageInner() {
   const [form, setForm] = useState<RegisterDto>({ full_name: '', email: '', password: '', phone: '' });
   const [confirmPw, setConfirmPw] = useState('');
   const [showPw, setShowPw] = useState(false);
+  const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -428,6 +429,10 @@ function RegisterPageInner() {
         <div className={styles.formPane}>
           {/* Fixed Header & Switcher */}
           <div className={styles.formTop}>
+            <div className={styles.mobileBrandHeader}>
+              <span className={styles.mobileBrandBadge}>N</span>
+              <span className={styles.mobileBrandName}>NexLab</span>
+            </div>
             <div className={styles.formHeader}>
               <h2 className={styles.formTitle}>
                 {accountType === 'individual' ? 'Create Account' : 'Register Institution'}
@@ -468,16 +473,19 @@ function RegisterPageInner() {
               {accountType === 'institution' && (
                 <>
                   <div className={styles.formGroup}>
-                    <label className={styles.inputLabel}>Institution Name</label>
+                    <label htmlFor="reg-inst-name" className={styles.inputLabel}>Institution Name <span className={styles.reqStar}>*</span></label>
                     <div className={styles.inputWrapper}>
                       <span className={styles.inputIcon}>
                         <Building2 size={16} />
                       </span>
                       <input
+                        id="reg-inst-name"
+                        name="institution_name"
+                        autoComplete="organization"
                         className={styles.textInput}
-                        placeholder="e.g. ABC Engineering College"
+                        placeholder="e.g. St. Xavier's Engineering College"
                         value={institutionName}
-                        onChange={e => setInstitutionName(e.target.value.replace(/[^A-Za-z\s]/g, ''))}
+                        onChange={e => setInstitutionName(e.target.value.replace(/[^A-Za-z0-9\s.'&,-]/g, ''))}
                         required
                       />
                     </div>
@@ -485,12 +493,14 @@ function RegisterPageInner() {
 
                   <div className={styles.fieldRow}>
                     <div className={styles.formGroup}>
-                      <label className={styles.inputLabel}>Institution Type</label>
+                      <label htmlFor="reg-inst-type" className={styles.inputLabel}>Institution Type <span className={styles.reqStar}>*</span></label>
                       <div className={styles.inputWrapper}>
                         <span className={styles.inputIcon}>
                           <Building2 size={16} />
                         </span>
                         <select
+                          id="reg-inst-type"
+                          name="institution_type"
                           className={styles.selectInput}
                           value={institutionType}
                           onChange={e => setInstitutionType(e.target.value)}
@@ -582,32 +592,38 @@ function RegisterPageInner() {
 
                   <div className={styles.fieldRow}>
                     <div className={styles.formGroup}>
-                      <label className={styles.inputLabel}>Admin First Name</label>
+                      <label htmlFor="reg-first-name" className={styles.inputLabel}>Admin First Name <span className={styles.reqStar}>*</span></label>
                       <div className={styles.inputWrapper}>
                         <span className={styles.inputIcon}>
                           <User size={16} />
                         </span>
                         <input
+                          id="reg-first-name"
+                          name="first_name"
+                          autoComplete="given-name"
                           className={styles.textInput}
-                          placeholder="First name"
+                          placeholder="e.g. Dr. Kavita"
                           value={firstName}
-                          onChange={e => setFirstName(e.target.value.replace(/[^A-Za-z\s]/g, ''))}
+                          onChange={e => setFirstName(e.target.value.replace(/[^A-Za-z\s.'-]/g, ''))}
                           required
                         />
                       </div>
                     </div>
 
                     <div className={styles.formGroup}>
-                      <label className={styles.inputLabel}>Admin Last Name</label>
+                      <label htmlFor="reg-last-name" className={styles.inputLabel}>Admin Last Name <span className={styles.reqStar}>*</span></label>
                       <div className={styles.inputWrapper}>
                         <span className={styles.inputIcon}>
                           <User size={16} />
                         </span>
                         <input
+                          id="reg-last-name"
+                          name="last_name"
+                          autoComplete="family-name"
                           className={styles.textInput}
                           placeholder="Last name"
                           value={lastName}
-                          onChange={e => setLastName(e.target.value.replace(/[^A-Za-z\s]/g, ''))}
+                          onChange={e => setLastName(e.target.value.replace(/[^A-Za-z\s.'-]/g, ''))}
                           required
                         />
                       </div>
@@ -636,12 +652,15 @@ function RegisterPageInner() {
               {/* ─── Individual: Full Name ─── */}
               {accountType === 'individual' && (
                 <div className={styles.formGroup}>
-                  <label className={styles.inputLabel}>Full Name</label>
+                  <label htmlFor="reg-full-name" className={styles.inputLabel}>Full Name <span className={styles.reqStar}>*</span></label>
                   <div className={styles.inputWrapper}>
                     <span className={styles.inputIcon}>
                       <User size={16} />
                     </span>
                     <input
+                      id="reg-full-name"
+                      name="full_name"
+                      autoComplete="name"
                       className={styles.textInput}
                       placeholder="e.g. Alex Johnson"
                       value={form.full_name}
@@ -654,13 +673,16 @@ function RegisterPageInner() {
 
               {/* ─── Email with OTP Verification ─── */}
               <div className={styles.formGroup}>
-                <label className={styles.inputLabel}>Email Address</label>
+                <label htmlFor="reg-email" className={styles.inputLabel}>Email Address <span className={styles.reqStar}>*</span></label>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <div className={styles.inputWrapper} style={{ flex: 1 }}>
                     <span className={styles.inputIcon}>
                       <Mail size={16} />
                     </span>
                     <input
+                      id="reg-email"
+                      name="email"
+                      autoComplete="email"
                       className={styles.textInput}
                       type="email"
                       placeholder={accountType === 'institution' ? 'admin@institution.edu' : 'you@example.com'}
@@ -698,13 +720,16 @@ function RegisterPageInner() {
               {/* Verification Code input */}
               {otpSent && !otpVerified && (
                 <div className={styles.formGroup}>
-                  <label className={styles.inputLabel}>Verification Code</label>
+                  <label htmlFor="reg-otp" className={styles.inputLabel}>Verification Code <span className={styles.reqStar}>*</span></label>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <div className={styles.inputWrapper} style={{ flex: 1 }}>
                       <span className={styles.inputIcon}>
                         <ShieldCheck size={16} />
                       </span>
                       <input
+                        id="reg-otp"
+                        name="otp"
+                        autoComplete="one-time-code"
                         className={styles.textInput}
                         inputMode="numeric"
                         maxLength={6}
@@ -750,12 +775,15 @@ function RegisterPageInner() {
               {/* ─── Passwords ─── */}
               <div className={styles.fieldRow}>
                 <div className={styles.formGroup}>
-                  <label className={styles.inputLabel}>Password</label>
+                  <label htmlFor="reg-password" className={styles.inputLabel}>Password <span className={styles.reqStar}>*</span></label>
                   <div className={styles.inputWrapper}>
                     <span className={styles.inputIcon}>
                       <Lock size={16} />
                     </span>
                     <input
+                      id="reg-password"
+                      name="password"
+                      autoComplete="new-password"
                       className={styles.textInput}
                       type={showPw ? 'text' : 'password'}
                       placeholder="Min. 8 characters"
@@ -788,20 +816,41 @@ function RegisterPageInner() {
                 </div>
 
                 <div className={styles.formGroup}>
-                  <label className={styles.inputLabel}>Confirm Password</label>
+                  <label htmlFor="reg-confirm-password" className={styles.inputLabel}>Confirm Password <span className={styles.reqStar}>*</span></label>
                   <div className={styles.inputWrapper}>
                     <span className={styles.inputIcon}>
                       <Lock size={16} />
                     </span>
                     <input
+                      id="reg-confirm-password"
+                      name="confirm_password"
+                      autoComplete="new-password"
                       className={styles.textInput}
-                      type={showPw ? 'text' : 'password'}
+                      type={showConfirmPw ? 'text' : 'password'}
                       placeholder="Re-enter password"
                       value={confirmPw}
                       onChange={e => setConfirmPw(e.target.value)}
                       required
                     />
+                    <button
+                      type="button"
+                      className={styles.pwToggleBtn}
+                      onClick={() => setShowConfirmPw(v => !v)}
+                      aria-label={showConfirmPw ? 'Hide confirm password' : 'Show confirm password'}
+                    >
+                      {showConfirmPw ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
                   </div>
+                  {confirmPw.length > 0 && form.password !== confirmPw && (
+                    <span style={{ display: 'block', fontSize: 11.5, color: '#dc2626', fontWeight: 600, marginTop: 4 }}>
+                      Passwords do not match
+                    </span>
+                  )}
+                  {confirmPw.length > 0 && form.password === confirmPw && form.password.length >= 8 && (
+                    <span style={{ display: 'block', fontSize: 11.5, color: '#15803d', fontWeight: 600, marginTop: 4 }}>
+                      ✓ Passwords match
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -842,7 +891,8 @@ function RegisterPageInner() {
                   loading ||
                   (accountType === 'individual' && !form.full_name) ||
                   !form.email ||
-                  !form.password ||
+                  form.password.length < 8 ||
+                  form.password !== confirmPw ||
                   !otpVerified
                 }
               >
@@ -867,31 +917,13 @@ function RegisterPageInner() {
             {/* Bottom Links */}
             <div className={styles.bottomLinksWrap}>
               <p className={styles.bottomLinkText}>
-                Already have an account?{' '}
+                {accountType === 'institution'
+                  ? 'Already have an account (student, instructor, or admin)? '
+                  : 'Already have an account? '}
                 <Link href="/login" className={styles.bottomLinkAccent}>
                   Sign in →
                 </Link>
               </p>
-              {accountType === 'individual' && (
-                <p className={styles.bottomLinkText}>
-                  Registering an institution?{' '}
-                  <button
-                    type="button"
-                    className={styles.switchTypeBtn}
-                    onClick={() => handleTypeSwitch('institution')}
-                  >
-                    Register Institution →
-                  </button>
-                </p>
-              )}
-              {accountType === 'institution' && (
-                <p className={styles.bottomLinkText}>
-                  Student or instructor?{' '}
-                  <Link href="/login" className={styles.bottomLinkAccent}>
-                    Login with your credentials →
-                  </Link>
-                </p>
-              )}
             </div>
 
             {/* Bottom Security Trust Badge */}

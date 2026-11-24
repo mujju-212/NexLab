@@ -146,37 +146,51 @@ def _grade_attempt(exam, raw_answers):
     from app.execution.languages import resolve as resolve_language
     from app.student.routes import _norm_output
 
-    questions = _get_exam_questions_list(exam)
+    # Support frozen attempt question_snapshot dicts as well as live ExamQuestion rows
+    if isinstance(exam, tuple):
+        exam, snapshot_questions = exam
+    else:
+        snapshot_questions = None
+
+    if snapshot_questions is not None:
+        questions = snapshot_questions
+    else:
+        questions = _get_exam_questions_list(exam)
+
+    def _qget(qobj, key, default=None):
+        return qobj.get(key, default) if isinstance(qobj, dict) else getattr(qobj, key, default)
+
     max_points = 0.0
     earned_total = 0.0
     detail = {}
 
     for q in questions:
-        pts = float(q.points or 0)
+        qid = _qget(q, 'id')
+        pts = float(_qget(q, 'points') or 0)
         max_points += pts
-        raw = (raw_answers or {}).get(q.id)
-        qtype = q.question_type or 'mcq'
+        raw = (raw_answers or {}).get(qid)
+        qtype = _qget(q, 'question_type') or 'mcq'
 
         if qtype == 'mcq':
-            correct_key = normalize_mcq_correct_answer(q.options, q.correct_answer)
+            correct_key = normalize_mcq_correct_answer(_qget(q, 'options'), _qget(q, 'correct_answer'))
             correct = _norm_mcq(raw) is not None and _norm_mcq(raw) == _norm_mcq(correct_key)
             earned = pts if correct else 0.0
             earned_total += earned
-            detail[q.id] = {'answer': raw, 'correct': correct, 'earned': earned, 'points': pts}
+            detail[qid] = {'answer': raw, 'correct': correct, 'earned': earned, 'points': pts}
             continue
 
         # ── Coding question ────────────────────────────────────────────────
         code = raw.strip() if isinstance(raw, str) else ''
-        cases = q.test_cases or []
-        language = q.language or 'python'
+        cases = _qget(q, 'test_cases') or []
+        language = _qget(q, 'language') or 'python'
         spec = resolve_language(language)
         if not code or not spec or not cases:
-            detail[q.id] = {'answer': raw, 'correct': False, 'earned': 0.0,
-                            'points': pts, 'results': []}
+            detail[qid] = {'answer': raw, 'correct': False, 'earned': 0.0,
+                           'points': pts, 'results': []}
             continue
         if spec['engine'] == 'browser':
-            detail[q.id] = {'answer': raw, 'correct': False, 'earned': 0.0,
-                            'points': pts, 'results': [], 'error': 'browser-language'}
+            detail[qid] = {'answer': raw, 'correct': False, 'earned': 0.0,
+                           'points': pts, 'results': [], 'error': 'browser-language'}
             continue
 
         q_earned_w = 0.0
@@ -217,9 +231,9 @@ def _grade_attempt(exam, raw_answers):
         frac = (q_earned_w / q_total_w) if q_total_w > 0 else 0.0
         earned = pts * frac
         earned_total += earned
-        detail[q.id] = {'answer': raw, 'correct': frac >= 1.0, 'earned': round(earned, 4),
-                        'points': pts, 'results': results,
-                        'passed_weight': q_earned_w, 'total_weight': q_total_w}
+        detail[qid] = {'answer': raw, 'correct': frac >= 1.0, 'earned': round(earned, 4),
+                       'points': pts, 'results': results,
+                       'passed_weight': q_earned_w, 'total_weight': q_total_w}
 
     score = (earned_total / max_points * 100) if max_points > 0 else 0.0
     passed = score >= (exam.pass_threshold or 0)
@@ -232,9 +246,20 @@ def _grade_attempt(exam, raw_answers):
     }, None
 
 
-def _finalize_attempt(exam, attempt, raw_answers, force_expired=False):
-    """Grade + persist an attempt. Returns (attempt, None) or (None, error)."""
-    graded, err = _grade_attempt(exam, raw_answers)
+def _finalize_attempt(exam, attempt, raw_answers, force_expired=False, submitted_at=None):
+    """Grade + persist an attempt using a receipt-first timestamp and frozen question snapshot."""
+    receipt_at = submitted_at or attempt.submitted_at or datetime.utcnow()
+    expired = force_expired or (attempt.expires_at and receipt_at > attempt.expires_at + timedelta(seconds=_GRACE_SECONDS))
+
+    # Commit server-timestamped receipt BEFORE running grading so runner errors or
+    # Docker latency never lose the student's submission or flip on-time to expired.
+    attempt.answers = raw_answers
+    attempt.submitted_at = receipt_at
+    attempt.status = 'expired' if expired else 'submitted'
+    db.session.commit()
+
+    grade_target = (exam, attempt.question_snapshot) if getattr(attempt, 'question_snapshot', None) else exam
+    graded, err = _grade_attempt(grade_target, raw_answers)
     if err:
         return None, err
     now = datetime.utcnow()
@@ -243,8 +268,7 @@ def _finalize_attempt(exam, attempt, raw_answers, force_expired=False):
     attempt.total_points = graded['earned']
     attempt.max_points = graded['max_points']
     attempt.passed = graded['passed']
-    attempt.submitted_at = now
-    expired = force_expired or (attempt.expires_at and now > attempt.expires_at + timedelta(seconds=_GRACE_SECONDS))
+    attempt.submitted_at = receipt_at
     attempt.status = 'expired' if expired else 'submitted'
 
     # Sync the exam result into the canonical Grade model so it rolls up to the
@@ -304,8 +328,44 @@ def _violation_summary(exam_id, attempt_id):
     return {'total': len(rows), 'by_type': counts}
 
 
+def _snapshot_questions(exam, attempt_id):
+    """Capture an immutable instructor-complete question snapshot bound to an attempt."""
+    questions = _get_exam_questions_list(exam)
+    if getattr(exam, 'shuffle_questions', False):
+        random.Random(attempt_id).shuffle(questions)
+    return [q.to_dict(instructor=True) for q in questions]
+
+
+def _student_safe_snapshot(snapshot):
+    out = []
+    for q in snapshot or []:
+        item = {
+            'id': q.get('id'),
+            'exam_id': q.get('exam_id'),
+            'experiment_id': q.get('experiment_id'),
+            'question_type': q.get('question_type') or 'mcq',
+            'prompt': q.get('prompt'),
+            'points': q.get('points'),
+            'display_order': q.get('display_order'),
+            'explanation': None,
+        }
+        if item['question_type'] == 'mcq':
+            item['options'] = q.get('options') or []
+        else:
+            item['language'] = q.get('language')
+            item['starter_code'] = q.get('starter_code')
+            item['test_cases'] = [
+                {'input': c.get('input', ''), 'expected': c.get('expected', ''), 'hidden': False}
+                for c in (q.get('test_cases') or []) if not c.get('hidden')
+            ]
+        out.append(item)
+    return out
+
+
 def _questions_for_attempt(exam, attempt):
-    """Student-safe question list, deterministically shuffled per attempt."""
+    """Student-safe question list, reading frozen snapshot when present."""
+    if getattr(attempt, 'question_snapshot', None):
+        return _student_safe_snapshot(attempt.question_snapshot)
     questions = _get_exam_questions_list(exam)
     if exam.shuffle_questions:
         random.Random(attempt.id).shuffle(questions)
@@ -330,6 +390,7 @@ def list_exams():
         Exam.institution_id == g.institution_id,
         Exam.subject_id.in_(subject_ids),
         Exam.is_published.is_(True),
+        or_(Exam.is_archived.is_(False), Exam.is_archived.is_(None)),
     ).order_by(Exam.due_at.asc().nullsfirst(), Exam.created_at.desc()).all()
 
     # Also include experiments authored with delivery_mode == 'exam'
@@ -546,7 +607,10 @@ def start_exam(exam_id):
     natural_expiry = now + timedelta(minutes=dur_mins)
     expires_at = min(natural_expiry, exam.due_at) if exam.due_at else natural_expiry
 
+    import uuid as _uuid
+    new_attempt_id = str(_uuid.uuid4())
     attempt = ExamAttempt(
+        id=new_attempt_id,
         exam_id=None if is_unified else exam.id,
         experiment_id=exam.id if is_unified else None,
         student_id=g.user_id,
@@ -554,6 +618,7 @@ def start_exam(exam_id):
         expires_at=expires_at,
         status='in_progress',
         answers={},
+        question_snapshot=_snapshot_questions(exam, new_attempt_id),
     )
     db.session.add(attempt)
     db.session.commit()
@@ -689,8 +754,11 @@ def save_attempt(exam_id, attempt_id):
     now = datetime.utcnow()
     if attempt.expires_at and now > attempt.expires_at + timedelta(seconds=_GRACE_SECONDS):
         return jsonify({
-            'error': 'Time is up for this attempt. Your saved answers have been submitted.',
+            'error': 'Time is up for this attempt. New changes were not saved; submit to finalize previously saved answers.',
+            'saved': False,
+            'submitted': False,
             'expired': True,
+            'attempt_status': attempt.status,
             'expires_at': _iso_z(attempt.expires_at),
             'server_now': _iso_z(now),
         }), 403
@@ -752,12 +820,22 @@ def submit_attempt(exam_id, attempt_id):
         valid_qids = {str(q.id) for q in _get_exam_questions_list(exam)}
         raw.update({str(k): v for k, v in body_answers.items() if str(k) in valid_qids})
 
-    attempt, ferr = _finalize_attempt(exam, attempt, raw, force_expired=is_past_deadline)
+    finalized, ferr = _finalize_attempt(
+        exam, attempt, raw, force_expired=is_past_deadline, submitted_at=now
+    )
     if ferr:
-        return ferr
-    return jsonify({'attempt': attempt.to_dict(include_answers=True),
-                    'score': attempt.score, 'passed': attempt.passed,
-                    'status': attempt.status}), 200
+        return jsonify({
+            'receipt': True,
+            'submitted_at': _iso_z(attempt.submitted_at),
+            'status': attempt.status,
+            'grading_pending': True,
+            'error': 'Submission received and timestamped; grading is temporarily deferred.',
+        }), 202
+    return jsonify({'attempt': finalized.to_dict(include_answers=True),
+                    'receipt': True,
+                    'submitted_at': _iso_z(finalized.submitted_at),
+                    'score': finalized.score, 'passed': finalized.passed,
+                    'status': finalized.status}), 200
 
 
 @student_exam_bp.route('/exams/<exam_id>/result', methods=['GET'])

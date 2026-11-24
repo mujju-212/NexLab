@@ -432,7 +432,7 @@ export function SectionBenchmarkTable({
 
                     {/* Department */}
                     <td style={{ padding: '12px', color: '#475569', fontWeight: 500 }}>
-                      {sec.department_name || 'General Science'}
+                      {sec.department_name || 'Unassigned'}
                     </td>
 
                     {/* Students */}

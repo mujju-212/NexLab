@@ -1,21 +1,23 @@
 'use client';
 
-import React, { useId } from 'react';
-import { ArrowUp, ArrowDown, Minus } from 'lucide-react';
+import React from 'react';
+import { ArrowUp, ArrowDown, Info } from 'lucide-react';
 import styles from './analytics.module.css';
 
 interface KpiCardProps {
   label: string;
   value: string | number | null;
   delta?: {
-    value: number | null; // null = no comparable period
-    unit?: string;  // e.g. "%" or "pts"
-    label?: string; // e.g. "1,864 in previous period"
-    isPositiveGood?: boolean; // default true (false for e.g. risk or drop-off)
+    value: number | null;
+    unit?: string;
+    label?: string;
+    isPositiveGood?: boolean;
   };
-  note?: string;
+  note?: React.ReactNode;
+  tooltip?: string;
   icon?: React.ReactNode;
   accentColor?: string;
+  /** Kept for backwards-compatibility with callers; decorative sparklines are intentionally omitted in favor of a restrained enterprise accent bar. */
   sparklineVariant?: 'purple' | 'blue' | 'red' | 'green' | 'amber';
   sparklinePoints?: number[];
 }
@@ -25,41 +27,23 @@ export function KpiCard({
   value,
   delta,
   note,
+  tooltip,
   icon,
   accentColor = '#7c3aed',
-  sparklineVariant,
-  sparklinePoints,
 }: KpiCardProps) {
-  const uid = useId().replace(/:/g, '');
-  const hasDelta = !!delta && typeof delta.value === 'number';
-  const dv = hasDelta ? (delta!.value as number) : 0;
+  const hasMeaningfulDelta =
+    !!delta &&
+    typeof delta.value === 'number' &&
+    Number.isFinite(delta.value) &&
+    delta.value !== 0;
+
+  const dv = hasMeaningfulDelta ? (delta!.value as number) : 0;
   const isPositiveGood = delta?.isPositiveGood ?? true;
-  const isUp = hasDelta && dv > 0;
-  const isDown = hasDelta && dv < 0;
-  const isNeutral = hasDelta && dv === 0;
+  const isUp = hasMeaningfulDelta && dv > 0;
+  const isDown = hasMeaningfulDelta && dv < 0;
 
-  const isGood = hasDelta ? (isPositiveGood ? isUp : isDown) : false;
-  const isBad = hasDelta ? (isPositiveGood ? isDown : isUp) : false;
-
-  // Real wave only. A hard-coded 10-point "trend" fallback used to live here,
-  // drawing a decorative slope for every metric with no history at all.
-  const wavePoints = (sparklinePoints || []).filter((p) => typeof p === 'number' && Number.isFinite(p));
-  const hasWave = wavePoints.length >= 2;
-
-  // Construct SVG smooth cubic path across 200 units width
-  const step = hasWave ? 200 / (wavePoints.length - 1) : 0;
-  const pathD = wavePoints.reduce((acc, pt, idx) => {
-    if (idx === 0) return `M 0,${pt}`;
-    const prevX = (idx - 1) * step;
-    const prevY = wavePoints[idx - 1];
-    const currX = idx * step;
-    const currY = pt;
-    const c1X = prevX + (currX - prevX) / 2;
-    const c2X = prevX + (currX - prevX) / 2;
-    return `${acc} C ${c1X},${prevY} ${c2X},${currY} ${currX},${currY}`;
-  }, '');
-
-  const areaD = hasWave ? `${pathD} L 200,40 L 0,40 Z` : '';
+  const isGood = hasMeaningfulDelta ? (isPositiveGood ? isUp : isDown) : false;
+  const isBad = hasMeaningfulDelta ? (isPositiveGood ? isDown : isUp) : false;
 
   return (
     <div
@@ -68,78 +52,99 @@ export function KpiCard({
         position: 'relative',
         overflow: 'hidden',
         background: '#ffffff',
-        border: '1px solid #f1f5f9',
-        borderRadius: 16,
-        padding: '18px 20px 22px 20px',
-        boxShadow: '0 2px 10px rgba(0, 0, 0, 0.02)',
+        border: '1px solid #e2e8f0',
+        borderRadius: 12,
+        padding: '13px 14px 12px 14px',
+        boxShadow: '0 1px 2px rgba(15, 23, 42, 0.03)',
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
-        minHeight: 142,
+        minHeight: 112,
       }}
     >
-      {/* Top row: Icon + Label */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-        {icon && (
-          <div
+      {/* Restrained enterprise surface — no rainbow top border */}
+
+      {/* Top row: Icon + Single-line Label + Optional Info Tooltip */}
+      <div className={styles.kpiCardTop} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          {icon && (
+            <div
+              style={{
+                width: 28,
+                height: 28,
+                borderRadius: 8,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: accentColor === '#ef4444' || accentColor === '#dc2626' ? '#dc2626' : '#475569',
+                background: accentColor === '#ef4444' || accentColor === '#dc2626' ? '#fef2f2' : '#f1f5f9',
+                border: `1px solid ${accentColor === '#ef4444' || accentColor === '#dc2626' ? '#fecaca' : '#e2e8f0'}`,
+                flexShrink: 0,
+              }}
+            >
+              {icon}
+            </div>
+          )}
+          <span
+            title={label}
             style={{
-              width: 36,
-              height: 36,
-              borderRadius: 10,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: accentColor,
-              background: `${accentColor}18`,
-              flexShrink: 0,
+              fontSize: '0.77rem',
+              fontWeight: 600,
+              color: '#475569',
+              letterSpacing: '-0.01em',
+              lineHeight: 1.25,
             }}
           >
-            {icon}
-          </div>
+            {label}
+          </span>
+        </div>
+
+        {tooltip && (
+          <span
+            title={tooltip}
+            aria-label={tooltip}
+            style={{ color: '#94a3b8', display: 'inline-flex', alignItems: 'center', flexShrink: 0, cursor: 'help' }}
+          >
+            <Info size={13} />
+          </span>
         )}
-        <span
-          style={{
-            fontSize: '0.8125rem',
-            fontWeight: 600,
-            color: '#475569',
-            letterSpacing: '-0.01em',
-          }}
-        >
-          {label}
-        </span>
       </div>
 
-      {/* Middle row: Big Value + Delta Badge */}
-      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, zIndex: 1 }}>
+      {/* Middle row: Tabular Value + Real Non-Zero Delta Pill */}
+      <div className={styles.kpiCardMid} style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
         <div
           style={{
-            fontSize: '1.75rem',
+            fontSize: '1.625rem',
             fontWeight: 800,
             color: '#0f172a',
             lineHeight: 1.1,
             letterSpacing: '-0.03em',
+            fontVariantNumeric: 'tabular-nums',
+            whiteSpace: 'nowrap',
           }}
         >
           {value ?? '—'}
         </div>
-        {hasDelta && (
+
+        {hasMeaningfulDelta && (
           <span
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 3,
-              fontSize: '0.725rem',
+              gap: 2,
+              fontSize: '0.7rem',
               fontWeight: 700,
-              padding: '3px 8px',
+              padding: '2px 7px',
               borderRadius: 9999,
               background: isGood ? '#ecfdf5' : isBad ? '#fef2f2' : '#f8fafc',
               color: isGood ? '#059669' : isBad ? '#dc2626' : '#64748b',
               border: `1px solid ${isGood ? '#a7f3d0' : isBad ? '#fecaca' : '#e2e8f0'}`,
+              fontVariantNumeric: 'tabular-nums',
+              whiteSpace: 'nowrap',
             }}
           >
-            {isUp && <ArrowUp size={11} strokeWidth={3} />}
-            {isDown && <ArrowDown size={11} strokeWidth={3} />}
-            {isNeutral && <Minus size={11} strokeWidth={3} />}
+            {isUp && <ArrowUp size={10} strokeWidth={2.75} />}
+            {isDown && <ArrowDown size={10} strokeWidth={2.75} />}
             <span>
               {Math.abs(dv)}
               {delta!.unit ?? '%'}
@@ -148,46 +153,21 @@ export function KpiCard({
         )}
       </div>
 
-      {/* Bottom row: Subtitle Note */}
+      {/* Bottom row: Contextual Subtitle */}
       {(delta?.label || note) && (
         <div
           style={{
-            fontSize: '0.725rem',
-            color: '#94a3b8',
+            fontSize: '0.71rem',
+            color: '#64748b',
             marginTop: 6,
             fontWeight: 500,
-            zIndex: 1,
+            lineHeight: 1.3,
           }}
+          className={styles.kpiCardNote}
+          title={typeof (delta?.label || note) === 'string' ? String(delta?.label || note) : undefined}
         >
           {delta?.label || note}
         </div>
-      )}
-
-      {/* Soft Wave Sparkline SVG at the bottom — only with real history */}
-      {hasWave && (
-      <svg
-        viewBox="0 0 200 40"
-        preserveAspectRatio="none"
-        style={{
-          position: 'absolute',
-          bottom: 0,
-          left: 0,
-          right: 0,
-          width: '100%',
-          height: 38,
-          pointerEvents: 'none',
-          zIndex: 0,
-        }}
-      >
-        <defs>
-          <linearGradient id={`spark-${uid}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={accentColor} stopOpacity={0.22} />
-            <stop offset="100%" stopColor={accentColor} stopOpacity={0.0} />
-          </linearGradient>
-        </defs>
-        <path d={areaD} fill={`url(#spark-${uid})`} />
-        <path d={pathD} fill="none" stroke={accentColor} strokeWidth="2.2" strokeLinecap="round" opacity={0.85} />
-      </svg>
       )}
     </div>
   );
@@ -198,9 +178,9 @@ export function KpiCardGrid({ children }: { children: React.ReactNode }) {
     <div
       style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-        gap: 16,
-        marginBottom: 20,
+        gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))',
+        gap: 14,
+        marginBottom: 16,
       }}
     >
       {children}

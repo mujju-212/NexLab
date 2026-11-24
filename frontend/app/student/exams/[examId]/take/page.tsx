@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  Loader2, Timer, Send, ChevronLeft, ChevronRight, HelpCircle, Code2, ArrowLeft,
-  Play, Terminal,
+  AlertTriangle, ArrowLeft, Check, CheckCircle2, ChevronLeft, ChevronRight,
+  Code2, Eye, HelpCircle, Loader2, Play, Send, Terminal, Timer, XCircle,
 } from 'lucide-react';
+import CodeEditor from '@/components/editor/code-editor';
 import StudentShell from '@/components/layout/StudentShell';
 import styles from '../../exams.module.css';
 import {
@@ -223,12 +224,6 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
         report('devtools', `blocked shortcut ${e.key}`);
       }
     };
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (submittedRef.current) return;
-      e.preventDefault();
-      e.returnValue = '';
-    };
-
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('blur', onBlur);
     document.addEventListener('fullscreenchange', onFullscreen);
@@ -237,7 +232,6 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
     document.addEventListener('paste', onPaste);
     document.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('beforeunload', onBeforeUnload);
 
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
@@ -248,10 +242,21 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
       document.removeEventListener('paste', onPaste);
       document.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('beforeunload', onBeforeUnload);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [proctor, attempt, examId, submitting, router]);
+
+  // ── Accidental tab-close / reload guard for ALL live attempts ────────────
+  useEffect(() => {
+    if (!attempt || submitting || submittedRef.current) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (submittedRef.current) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [attempt, submitting]);
 
   // ── Auto-submit when the countdown hits zero ─────────────────────────────
   useEffect(() => {
@@ -304,7 +309,7 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
   if (error && !attempt) {
     return (
       <StudentShell activePage="Exams" title="Exam" subtitle="Unable to start">
-        <div className={styles.errorBox}>⚠️ {error}</div>
+        <div role="alert" className={styles.errorBox}><AlertTriangle size={15} style={{ verticalAlign: -2, marginRight: 6 }} />{error}</div>
         <button type="button" className={styles.secondaryBtn}
           onClick={() => router.push(examId ? `/student/exams/${examId}` : '/student/exams')}>
           <ArrowLeft size={16} /> Back
@@ -317,22 +322,18 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
   const answeredCount = questions.filter(isAnswered).length;
 
   return (
-    <StudentShell activePage="Exams" chrome={false} hideAgent title={exam?.title || 'Exam'} subtitle="Answer every question — your work auto-saves">
-      {error && <div className={styles.errorBox}>⚠️ {error}</div>}
+    <StudentShell activePage="Exams" chrome={false} hideAgent>
+      {error && <div role="alert" className={styles.errorBox}><AlertTriangle size={15} style={{ verticalAlign: -2, marginRight: 6 }} />{error}</div>}
 
       {/* Proctoring: the student is told, in advance and as it happens. */}
       {proctor && (proctor.focus_enabled || proctor.lockdown_enabled) && (
         <div
-          style={{
-            display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12,
-            padding: '10px 14px', borderRadius: 10,
-            background: violationCount > 0 ? '#fef2f2' : '#f5f3ff',
-            border: `1px solid ${violationCount > 0 ? '#fecaca' : '#ddd6fe'}`,
-            color: violationCount > 0 ? '#991b1b' : '#5b21b6',
-            fontSize: 13, fontWeight: 500,
-          }}
+          role={violationCount > 0 ? 'alert' : 'status'}
+          className={`${styles.proctorBanner} ${violationCount > 0 ? styles.proctorBannerAlert : ''}`}
         >
-          <span style={{ fontSize: 16 }}>{violationCount > 0 ? '⚠️' : '👁️'}</span>
+          <span className={styles.proctorIcon}>
+            {violationCount > 0 ? <AlertTriangle size={16} /> : <Eye size={16} />}
+          </span>
           <span>
             {violationNotice
               ?? `This exam is proctored${proctor.focus_enabled ? ' — leaving this tab or losing focus is recorded' : ''}${proctor.lockdown_enabled ? '; copy, paste and right-click are blocked' : ''}.`}
@@ -341,7 +342,7 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
             )}
           </span>
           {violationCount > 0 && (
-            <strong style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }}>
+            <strong className={styles.proctorCount}>
               {violationCount} violation{violationCount === 1 ? '' : 's'}
               {proctor.max_violations > 0 ? ` / ${proctor.max_violations}` : ''}
             </strong>
@@ -358,7 +359,7 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
           <p style={{ margin: '5px 0 0', fontSize: 12.5, color: '#6b7280' }}>
             Question {questions.length ? current + 1 : 0} of {questions.length} · {answeredCount} answered
             {saveState === 'saving' && <span style={{ color: '#b45309' }}> · Saving…</span>}
-            {saveState === 'saved' && <span style={{ color: '#059669' }}> · Saved ✓</span>}
+            {saveState === 'saved' && <span className={styles.savedStatus}><Check size={12} /> Saved</span>}
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -439,51 +440,43 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
                 </div>
               ) : (
                 <>
-                  <textarea
-                    className={styles.codeEditor}
-                    spellCheck={false}
-                    value={typeof answers[q.id] === 'string' ? (answers[q.id] as string) : (q.starter_code ?? '')}
-                    onChange={e => setAnswer(q.id, e.target.value)}
-                    placeholder="# Write your exam solution code here..."
-                  />
+                  <div className={styles.codeEditorShell}>
+                    <CodeEditor
+                      value={typeof answers[q.id] === 'string' ? (answers[q.id] as string) : (q.starter_code ?? '')}
+                      onChange={val => setAnswer(q.id, val)}
+                      mode={q.language || 'python'}
+                      lineComment={q.language === 'python' || !q.language ? '#' : '//'}
+                      onRun={() => handleRunSampleTests(q)}
+                      ariaLabel={`Code editor for question ${current + 1}`}
+                      theme="dark"
+                    />
+                  </div>
 
                   {/* Run Sample Tests Action Row */}
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, flexWrap: 'wrap', gap: 10 }}>
+                  <div className={styles.runTestsRow}>
                     <button
                       type="button"
                       disabled={runningQuestionId === q.id}
                       onClick={() => handleRunSampleTests(q)}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        padding: '9px 18px',
-                        background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
-                        color: '#ffffff',
-                        border: 'none',
-                        borderRadius: 8,
-                        fontSize: 13,
-                        fontWeight: 700,
-                        cursor: runningQuestionId === q.id ? 'not-allowed' : 'pointer',
-                        boxShadow: '0 2px 8px rgba(37, 99, 235, 0.25)',
-                      }}
+                      className={styles.runTestsBtn}
                     >
                       {runningQuestionId === q.id ? (
-                        <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} />
+                        <Loader2 size={14} className={styles.spinner} />
                       ) : (
-                        <Play size={14} fill="#ffffff" />
+                        <Play size={14} fill="currentColor" />
                       )}
                       <span>{runningQuestionId === q.id ? 'Running Tests…' : 'Run Sample Tests'}</span>
                     </button>
 
-                    <span style={{ fontSize: 12, color: '#64748b' }}>
-                      Tests your code against public sample cases (does not submit exam attempt).
+                    <span className={styles.runTestsHint}>
+                      Tests your code against public sample cases (Ctrl/Cmd+Enter · does not submit exam).
                     </span>
                   </div>
 
                   {runError[q.id] && (
-                    <div style={{ marginTop: 12, padding: '10px 14px', borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#dc2626', fontSize: 13 }}>
-                      ⚠️ {runError[q.id]}
+                    <div role="alert" className={styles.runErrorBox}>
+                      <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+                      <span>{runError[q.id]}</span>
                     </div>
                   )}
 
@@ -514,7 +507,10 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
                                 background: r.passed ? 'rgba(74, 222, 128, 0.15)' : 'rgba(239, 68, 68, 0.15)',
                                 color: r.passed ? '#4ade80' : '#f87171'
                               }}>
-                                {r.passed ? 'PASSED ✅' : 'FAILED ❌'} {r.time_ms != null ? `· ${r.time_ms}ms` : ''}
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                  {r.passed ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+                                  {r.passed ? 'PASSED' : 'FAILED'}{r.time_ms != null ? ` · ${r.time_ms}ms` : ''}
+                                </span>
                               </span>
                             </div>
                             <div style={{ fontSize: 12, fontFamily: 'monospace' }}>

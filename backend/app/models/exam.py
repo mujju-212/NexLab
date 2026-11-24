@@ -91,6 +91,7 @@ class Exam(db.Model):
     pass_threshold    = db.Column(db.Integer, default=40)         # % to pass
     shuffle_questions = db.Column(db.Boolean, default=True)
     is_published      = db.Column(db.Boolean, default=False)
+    is_archived       = db.Column(db.Boolean, default=False)
     # Contribution to the student's final grade (0.0–1.0 = 0–100%).
     # e.g. 0.3 means this exam counts as 30% of the overall grade.
     grade_weight      = db.Column(db.Float, default=0.0)
@@ -142,6 +143,7 @@ class Exam(db.Model):
             'proctor_lockdown_enabled': bool(self.proctor_lockdown_enabled),
             'max_violations': int(self.max_violations or 0),
             'is_published': bool(self.is_published),
+            'is_archived': bool(self.is_archived),
             'grade_weight': float(self.grade_weight or 0.0),
             'window_state': self.window_state(),
             'question_count': self.questions.count(),
@@ -244,6 +246,7 @@ class ExamAttempt(db.Model):
     #   { "<question_id>": {"answer": ..., "earned": float, "points": float,
     #                        "correct": bool, "results": [...]} }
     answers       = db.Column(db.JSON)
+    question_snapshot = db.Column(db.JSON)
 
     created_at    = db.Column(db.DateTime, default=datetime.utcnow)
 

@@ -1697,3 +1697,8 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Visual QA status bar nowrap */
+.editorStatusBar { white-space: nowrap; overflow-x: auto; gap: 12px; }
+.editorStatusLeft, .editorStatusRight { display: flex; align-items: center; gap: 10px; flex-shrink: 0; white-space: nowrap; }
+.editorStatusLeft span, .editorStatusRight span { white-space: nowrap; flex-shrink: 0; }

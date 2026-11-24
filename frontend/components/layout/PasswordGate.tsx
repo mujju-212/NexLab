@@ -1,44 +1,92 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Lock, Eye, EyeOff } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import {
+  Lock,
+  KeyRound,
+  Eye,
+  EyeOff,
+  CheckCircle2,
+  Circle,
+  ShieldCheck,
+  AlertCircle,
+  LogOut,
+  Check,
+  ArrowRight,
+} from 'lucide-react';
 import { authService } from '@/services/auth.service';
 import { useAuthStore } from '@/store/auth-store';
+import styles from './PasswordGate.module.css';
 
 /**
  * Blocks the whole shell until the user replaces an admin-issued temp
- * password. The backend enforces the same rule (403 PASSWORD_CHANGE_REQUIRED
- * on every gated endpoint) — this is the friendly face of that gate.
- * Shown as a full-screen overlay so no page content is reachable underneath.
+ * password. Styled to match NexLab's light lavender/white auth system.
  */
 export default function PasswordGate({ children }: { children: React.ReactNode }) {
-  const { user, setUser } = useAuthStore();
+  const router = useRouter();
+  const { user, setUser, clearAuth } = useAuthStore();
   const needsChange = !!user?.must_change_password;
 
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [show, setShow] = useState(false);
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [showNext, setShowNext] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Keep the store in sync if the flag is cleared elsewhere (e.g. re-login).
-  useEffect(() => { /* reactive via zustand — nothing to fetch */ }, [user]);
+  useEffect(() => { /* reactive via zustand */ }, [user]);
 
   if (!needsChange) return <>{children}</>;
+
+  const rules = [
+    { label: 'At least 8 characters', ok: next.length >= 8 },
+    { label: 'One uppercase letter (A–Z)', ok: /[A-Z]/.test(next) },
+    { label: 'One lowercase letter (a–z)', ok: /[a-z]/.test(next) },
+    { label: 'One number (0–9)', ok: /\d/.test(next) },
+  ];
+  const allRulesOk = rules.every((r) => r.ok);
+  const differsFromCurrent = !current || !next || next !== current;
+  const matchesConfirm = confirm.length > 0 && next === confirm;
+  const canSubmit = !busy && current.length > 0 && allRulesOk && differsFromCurrent && matchesConfirm;
+
+  const initials = (user?.full_name || 'U')
+    .split(' ')
+    .filter(Boolean)
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+  const handleSignOut = async () => {
+    await authService.logout();
+    clearAuth();
+    router.push('/login');
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (next.length < 8) { setError('New password must be at least 8 characters.'); return; }
-    if (next !== confirm) { setError('Passwords do not match.'); return; }
-    if (next === current) { setError('New password must be different.'); return; }
+    if (!allRulesOk) {
+      setError('Password must be at least 8 characters with uppercase, lowercase, and a number.');
+      return;
+    }
+    if (next !== confirm) {
+      setError('Passwords do not match.');
+      return;
+    }
+    if (next === current) {
+      setError('New password must be different from your temporary password.');
+      return;
+    }
     setBusy(true);
     try {
-      // The response carries a fresh token (old JWT has the expired-password
-      // claim) and the updated user — swap both in.
       const data = await authService.changePassword(current, next);
-      if (data.user) setUser({ ...user!, ...data.user, must_change_password: false });
+      if (data.user) {
+        setUser({ ...user!, ...data.user, must_change_password: false });
+      }
     } catch (err: unknown) {
       const e2 = err as { response?: { data?: { error?: string } } };
       setError(e2?.response?.data?.error ?? 'Failed to change password. Try again.');
@@ -48,86 +96,211 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
   };
 
   return (
-    <div style={{
-      position: 'fixed', inset: 0, zIndex: 10000, display: 'flex',
-      alignItems: 'center', justifyContent: 'center', padding: 20,
-      background: 'linear-gradient(135deg, #170f26 0%, #2b1f42 100%)',
-      overflowY: 'auto',
-    }}>
-      <form onSubmit={submit} style={{
-        width: '100%', maxWidth: 420, background: 'rgba(255,255,255,0.96)',
-        borderRadius: 20, padding: '34px 30px', boxShadow: '0 24px 60px rgba(0,0,0,0.45)',
-      }}>
-        <div style={{
-          width: 52, height: 52, borderRadius: 14, display: 'flex',
-          alignItems: 'center', justifyContent: 'center',
-          background: 'rgba(147,51,234,0.1)', color: '#9333ea', marginBottom: 16,
-        }}>
-          <Lock size={24} />
-        </div>
-        <h1 style={{ margin: '0 0 6px', fontSize: 20, fontWeight: 700, color: '#201b2e', fontFamily: "'Space Grotesk', sans-serif" }}>
-          Set your own password
-        </h1>
-        <p style={{ margin: '0 0 20px', fontSize: 13.5, color: '#6b6480', lineHeight: 1.5 }}>
-          You&apos;re signed in with a password issued by your institution&apos;s
-          administrator. Choose your own password to continue — you won&apos;t be
-          asked again.
-        </p>
+    <div className={styles.stage}>
+      <div className={styles.blob1} aria-hidden="true" />
+      <div className={styles.blob2} aria-hidden="true" />
 
-        <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#201b2e', marginBottom: 6 }}>
-          Temporary password
-        </label>
-        <div style={{ position: 'relative', marginBottom: 14 }}>
-          <input
-            type={show ? 'text' : 'password'}
-            value={current}
-            onChange={e => setCurrent(e.target.value)}
-            placeholder="Paste the temporary password"
-            autoFocus
-            style={{ width: '100%', padding: '11px 40px 11px 13px', borderRadius: 10, border: '1px solid #ddd6ee', fontSize: 14, outline: 'none', boxSizing: 'border-box' }}
-          />
-          <button type="button" onClick={() => setShow(s => !s)} aria-label="Toggle visibility"
-            style={{ position: 'absolute', right: 10, top: 9, background: 'none', border: 'none', cursor: 'pointer', color: '#9891a6' }}>
-            {show ? <EyeOff size={17} /> : <Eye size={17} />}
+      <div className={styles.panel}>
+        {/* Left NexLab context & onboarding progress rail */}
+        <aside className={styles.sideRail}>
+          <div className={styles.dotGrid} aria-hidden="true" />
+          <div className={styles.railTop}>
+            <div className={styles.brandRow}>
+              <span className={styles.brandMark}>N</span>
+              <span className={styles.brandName}>NexLab</span>
+            </div>
+
+            <div className={styles.accountCard}>
+              <div className={styles.avatar}>{initials}</div>
+              <div className={styles.accountMeta}>
+                <p className={styles.accountName}>{user?.full_name || 'NexLab User'}</p>
+                <p className={styles.accountEmail}>{user?.email}</p>
+              </div>
+            </div>
+
+            <ol className={styles.steps}>
+              <li className={`${styles.step} ${styles.stepDone}`}>
+                <span className={`${styles.stepDot} ${styles.stepDotDone}`}>
+                  <Check size={12} strokeWidth={3} />
+                </span>
+                <span>Sign in with temporary password</span>
+              </li>
+              <li className={`${styles.step} ${styles.stepActive}`}>
+                <span className={`${styles.stepDot} ${styles.stepDotActive}`}>2</span>
+                <span>Choose your permanent password</span>
+              </li>
+              <li className={styles.step}>
+                <span className={`${styles.stepDot} ${styles.stepDotTodo}`}>3</span>
+                <span>Enter your NexLab workspace</span>
+              </li>
+            </ol>
+          </div>
+
+          <div className={styles.railFooter}>
+            <button type="button" className={styles.signOutBtn} onClick={handleSignOut}>
+              <LogOut size={15} />
+              <span>Sign out &amp; switch account</span>
+            </button>
+          </div>
+        </aside>
+
+        {/* Right Password Update Form */}
+        <form onSubmit={submit} className={styles.formPane} noValidate>
+          <div className={styles.mobileBrand}>
+            <div className={styles.brandRow}>
+              <span className={styles.brandMark}>N</span>
+              <span className={styles.brandName}>NexLab</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: '#645d78',
+                fontSize: 13,
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+              }}
+            >
+              <LogOut size={14} /> Sign out
+            </button>
+          </div>
+
+          <h1 className={styles.heading}>Set your own password</h1>
+          <p className={styles.subtitle}>
+            Your administrator issued a temporary password for this account. Set a private password to continue.
+          </p>
+
+          <div className={styles.field}>
+            <label htmlFor="pg-current" className={styles.label}>
+              Temporary password <span className={styles.req}>*</span>
+            </label>
+            <div className={styles.inputWrap}>
+              <span className={styles.inputIcon}><KeyRound size={16} /></span>
+              <input
+                id="pg-current"
+                name="current_password"
+                type={showCurrent ? 'text' : 'password'}
+                autoComplete="current-password"
+                value={current}
+                onChange={(e) => setCurrent(e.target.value)}
+                placeholder="Paste the temporary password"
+                autoFocus
+                required
+                className={styles.input}
+              />
+              <button
+                type="button"
+                onClick={() => setShowCurrent((s) => !s)}
+                aria-label={showCurrent ? 'Hide temporary password' : 'Show temporary password'}
+                className={styles.eyeBtn}
+              >
+                {showCurrent ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+          </div>
+
+          <div className={styles.field}>
+            <label htmlFor="pg-next" className={styles.label}>
+              New password <span className={styles.req}>*</span>
+            </label>
+            <div className={styles.inputWrap}>
+              <span className={styles.inputIcon}><Lock size={16} /></span>
+              <input
+                id="pg-next"
+                name="new_password"
+                type={showNext ? 'text' : 'password'}
+                autoComplete="new-password"
+                value={next}
+                onChange={(e) => setNext(e.target.value)}
+                placeholder="Create a strong password"
+                required
+                className={styles.input}
+              />
+              <button
+                type="button"
+                onClick={() => setShowNext((s) => !s)}
+                aria-label={showNext ? 'Hide new password' : 'Show new password'}
+                className={styles.eyeBtn}
+              >
+                {showNext ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+
+            <div className={styles.rulesBox}>
+              {rules.map((r) => (
+                <div key={r.label} className={`${styles.ruleItem} ${r.ok ? styles.ruleOk : ''}`}>
+                  {r.ok ? <CheckCircle2 size={13} color="#16a34a" /> : <Circle size={13} color="#a1a1aa" />}
+                  <span>{r.label}</span>
+                </div>
+              ))}
+            </div>
+
+            {current && next && next === current && (
+              <p className={`${styles.inlineHint} ${styles.hintErr}`}>
+                New password must be different from your temporary password.
+              </p>
+            )}
+          </div>
+
+          <div className={styles.field}>
+            <label htmlFor="pg-confirm" className={styles.label}>
+              Confirm new password <span className={styles.req}>*</span>
+            </label>
+            <div className={styles.inputWrap}>
+              <span className={styles.inputIcon}><Lock size={16} /></span>
+              <input
+                id="pg-confirm"
+                name="confirm_password"
+                type={showConfirm ? 'text' : 'password'}
+                autoComplete="new-password"
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+                placeholder="Type it once more"
+                required
+                className={`${styles.input} ${
+                  confirm.length > 0 ? (matchesConfirm ? styles.inputValid : styles.inputInvalid) : ''
+                }`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirm((s) => !s)}
+                aria-label={showConfirm ? 'Hide confirm password' : 'Show confirm password'}
+                className={styles.eyeBtn}
+              >
+                {showConfirm ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+
+            {confirm.length > 0 && (
+              <p className={`${styles.inlineHint} ${matchesConfirm ? styles.hintOk : styles.hintErr}`}>
+                {matchesConfirm ? '✓ Passwords match' : 'Passwords do not match'}
+              </p>
+            )}
+          </div>
+
+          {error && (
+            <div role="alert" className={styles.errorBox}>
+              <AlertCircle size={15} />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <button type="submit" disabled={!canSubmit} className={styles.submitBtn}>
+            <span>{busy ? 'Saving password…' : 'Save password & continue'}</span>
+            {!busy && <ArrowRight size={16} />}
           </button>
-        </div>
 
-        <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#201b2e', marginBottom: 6 }}>
-          New password
-        </label>
-        <input
-          type="password"
-          value={next}
-          onChange={e => setNext(e.target.value)}
-          placeholder="At least 8 characters"
-          style={{ width: '100%', padding: '11px 13px', borderRadius: 10, border: '1px solid #ddd6ee', fontSize: 14, outline: 'none', boxSizing: 'border-box', marginBottom: 14 }}
-        />
-
-        <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#201b2e', marginBottom: 6 }}>
-          Confirm new password
-        </label>
-        <input
-          type="password"
-          value={confirm}
-          onChange={e => setConfirm(e.target.value)}
-          placeholder="Type it once more"
-          style={{ width: '100%', padding: '11px 13px', borderRadius: 10, border: '1px solid #ddd6ee', fontSize: 14, outline: 'none', boxSizing: 'border-box', marginBottom: 16 }}
-        />
-
-        {error && (
-          <p style={{ margin: '0 0 14px', fontSize: 12.5, color: '#dc2626', fontWeight: 600 }}>{error}</p>
-        )}
-
-        <button type="submit" disabled={busy || !current || !next || !confirm}
-          style={{
-            width: '100%', padding: '12px 0', borderRadius: 10, border: 'none',
-            fontSize: 14.5, fontWeight: 700, color: '#fff', cursor: 'pointer',
-            background: 'linear-gradient(135deg, #9333ea, #7c3aed)',
-            opacity: busy || !current || !next || !confirm ? 0.6 : 1,
-          }}>
-          {busy ? 'Saving…' : 'Save password & continue'}
-        </button>
-      </form>
+          <div className={styles.trustFoot}>
+            <ShieldCheck size={16} className={styles.trustFootIcon} />
+            <span>Your new password is encrypted and immediately revokes older sessions.</span>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }

@@ -147,7 +147,7 @@ def build_academic_dashboard_payload(
         weight = float(exp.weightage or 0)
         if scale <= 0 or weight <= 0:
             return None
-        return max(0.0, min(100.0, float(grade.final_grade) / scale * 100.0))
+        return max(0.0, min(100.0, float(grade.final_grade)))
 
     def _weighted_average(grades: List[Grade]) -> Optional[float]:
         latest_by_experiment = {}

@@ -15,7 +15,8 @@ export function OutcomesMasteryList({ subjects }: OutcomesMasteryListProps) {
     ? subjects
         .map(s => ({
           name: s.subject_name,
-          pct: Math.round(s.pass_rate_pct ?? s.avg_grade ?? 0),
+          n: (s as any).enrolled_count ?? (s as any).students_count ?? (s as any).graded_count ?? null,
+          pct: Number(((s as any).mastery_rate ?? s.pass_rate_pct ?? s.avg_grade ?? 0).toFixed(1)),
         }))
         .sort((a, b) => b.pct - a.pct)
         .slice(0, Number(filter) || 6)
@@ -25,7 +26,7 @@ export function OutcomesMasteryList({ subjects }: OutcomesMasteryListProps) {
     <div
       style={{
         background: '#ffffff',
-        border: '1px solid #f1f5f9',
+        border: '1px solid #e2e8f0',
         borderRadius: 16,
         padding: '20px 22px',
         boxShadow: '0 2px 10px rgba(0, 0, 0, 0.02)',
@@ -42,87 +43,99 @@ export function OutcomesMasteryList({ subjects }: OutcomesMasteryListProps) {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          gap: 12,
           marginBottom: 16,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: 8,
-              background: '#f3e8ff',
-              color: '#7c3aed',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Sparkles size={16} />
-          </div>
-          <h3
-            style={{
-              margin: 0,
-              fontSize: '0.95rem',
-              fontWeight: 700,
-              color: '#0f172a',
-              letterSpacing: '-0.01em',
-            }}
-          >
-            Learning Outcomes Mastery
-          </h3>
-        </div>
-
-        <select
-          value={filter}
-          onChange={e => setFilter(e.target.value)}
+        <h3
           style={{
-            height: 30,
-            padding: '0 8px',
-            borderRadius: 8,
-            border: '1px solid #e2e8f0',
-            background: '#ffffff',
-            fontSize: '0.75rem',
-            fontWeight: 600,
-            color: '#334155',
-            cursor: 'pointer',
-            outline: 'none',
+            margin: 0,
+            fontSize: '0.95rem',
+            fontWeight: 700,
+            color: '#0f172a',
+            letterSpacing: '-0.01em',
           }}
         >
-          <option value="6">Top 6 Subjects</option>
-          <option value="8">Top 8 Subjects</option>
-          <option value="12">All Subjects</option>
-        </select>
+          Outcome Mastery
+        </h3>
+
+        {(subjects?.length ?? 0) > 6 ? (
+          <select
+            value={filter}
+            onChange={e => setFilter(e.target.value)}
+            style={{
+              height: 28,
+              padding: '0 8px',
+              borderRadius: 8,
+              border: '1px solid #e2e8f0',
+              background: '#ffffff',
+              fontSize: '0.72rem',
+              fontWeight: 600,
+              color: '#334155',
+              cursor: 'pointer',
+              outline: 'none',
+              flexShrink: 0,
+            }}
+          >
+            <option value="6">Top 6</option>
+            <option value="8">Top 8</option>
+            <option value="12">All</option>
+          </select>
+        ) : (
+          <span style={{ fontSize: '0.7rem', fontWeight: 600, color: '#64748b', whiteSpace: 'nowrap' }}>
+            Pass score ≥ 50%
+          </span>
+        )}
       </div>
 
       {/* Progress Bars List */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 13, flex: 1, justifyContent: 'center' }}>
+      <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: 13, flex: 1, justifyContent: 'center' }}>
         {items.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '32px 16px', color: '#94a3b8', fontSize: '0.85rem' }}>
             No learning outcomes mastery data available for current selection.
           </div>
         ) : (
-          items.map(item => (
+          <>
+          {items.map(item => (
             <div key={item.name} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.78rem' }}>
                 <span style={{ fontWeight: 600, color: '#1e293b' }}>
                   {item.name}
+                  {item.n != null && Number(item.n) > 0 && (
+                    <span style={{ fontWeight: 500, color: '#94a3b8', marginLeft: 5, fontSize: '0.72rem' }}>
+                      (n={item.n})
+                    </span>
+                  )}
                 </span>
                 <span style={{ fontWeight: 700, color: '#6d28d9' }}>
-                  {item.pct}%
+                  {item.pct.toFixed(1)}%
                 </span>
               </div>
 
-              {/* Pill Progress Bar */}
+              {/* Pill Progress Bar with 50% pass benchmark */}
               <div
                 style={{
+                  position: 'relative',
                   width: '100%',
-                  height: 8,
+                  height: 9,
                   borderRadius: 9999,
                   background: '#f1f5f9',
-                  overflow: 'hidden',
+                  overflow: 'visible',
                 }}
               >
+                <div
+                  title="50% Pass Threshold"
+                  style={{
+                    position: 'absolute',
+                    left: '50%',
+                    top: -4,
+                    bottom: -4,
+                    width: 0,
+                    borderLeft: '2px dashed #475569',
+                    zIndex: 3,
+                    pointerEvents: 'none',
+                  }}
+                />
                 <div
                   style={{
                     width: `${Math.min(100, Math.max(5, item.pct))}%`,
@@ -134,7 +147,18 @@ export function OutcomesMasteryList({ subjects }: OutcomesMasteryListProps) {
                 />
               </div>
             </div>
-          ))
+          ))}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.65rem', fontWeight: 600, color: '#94a3b8', paddingTop: 4, borderTop: '1px solid #f1f5f9', fontVariantNumeric: 'tabular-nums' }}>
+            <span>0%</span>
+            <span style={{ color: '#475569', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <svg width="14" height="4" viewBox="0 0 14 4" aria-hidden="true" style={{ display: 'inline-block', flexShrink: 0 }}>
+                <line x1="0" y1="2" x2="14" y2="2" stroke="#475569" strokeWidth="1.75" strokeDasharray="3 2" />
+              </svg>
+              <span>50% benchmark</span>
+            </span>
+            <span>100%</span>
+          </div>
+          </>
         )}
       </div>
     </div>

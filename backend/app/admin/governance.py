@@ -16,7 +16,7 @@ import json
 import os
 from datetime import datetime, timedelta
 
-from flask import Blueprint, Response, jsonify, request, g, send_file
+from flask import Blueprint, Response, jsonify, request, g, send_file, stream_with_context
 
 from app.auth.utils import require_role, build_jwt_claims
 from app.extensions import db
@@ -88,21 +88,45 @@ def _audit(action, detail, target_type, target_id, severity='medium'):
 
 # ══ Two-person user role / institution changes ════════════════════════════
 
+def _change_request_payloads(items):
+    if not items:
+        return []
+    user_ids = set()
+    inst_ids = set()
+    for item in items:
+        if item.user_id:
+            user_ids.add(item.user_id)
+        if item.requested_by:
+            user_ids.add(item.requested_by)
+        if item.approved_by:
+            user_ids.add(item.approved_by)
+        if item.from_institution_id:
+            inst_ids.add(item.from_institution_id)
+        if item.to_institution_id:
+            inst_ids.add(item.to_institution_id)
+    users = {u.id: u for u in User.query.filter(User.id.in_(user_ids)).all()} if user_ids else {}
+    insts = {i.id: i for i in Institution.query.filter(Institution.id.in_(inst_ids)).all()} if inst_ids else {}
+    out = []
+    for item in items:
+        user = users.get(item.user_id)
+        requester = users.get(item.requested_by)
+        reviewer = users.get(item.approved_by) if item.approved_by else None
+        from_inst = insts.get(item.from_institution_id) if item.from_institution_id else None
+        to_inst = insts.get(item.to_institution_id) if item.to_institution_id else None
+        out.append({
+            **item.to_dict(),
+            'user_name': user.full_name if user else None,
+            'user_email': user.email if user else None,
+            'requester_name': requester.full_name if requester else None,
+            'reviewer_name': reviewer.full_name if reviewer else None,
+            'from_institution_name': from_inst.name if from_inst else None,
+            'to_institution_name': to_inst.name if to_inst else None,
+        })
+    return out
+
+
 def _change_request_payload(item):
-    user = User.query.get(item.user_id)
-    requester = User.query.get(item.requested_by)
-    reviewer = User.query.get(item.approved_by) if item.approved_by else None
-    from_inst = Institution.query.get(item.from_institution_id) if item.from_institution_id else None
-    to_inst = Institution.query.get(item.to_institution_id) if item.to_institution_id else None
-    return {
-        **item.to_dict(),
-        'user_name': user.full_name if user else None,
-        'user_email': user.email if user else None,
-        'requester_name': requester.full_name if requester else None,
-        'reviewer_name': reviewer.full_name if reviewer else None,
-        'from_institution_name': from_inst.name if from_inst else None,
-        'to_institution_name': to_inst.name if to_inst else None,
-    }
+    return _change_request_payloads([item])[0]
 
 
 @admin_governance_bp.route('/user-change-requests', methods=['GET'])
@@ -115,7 +139,7 @@ def list_user_change_requests():
             return jsonify({'error': 'status must be pending, approved, rejected, or all.'}), 400
         query = query.filter_by(status=status)
     rows = query.order_by(PlatformUserChangeRequest.created_at.desc()).limit(200).all()
-    return jsonify({'requests': [_change_request_payload(row) for row in rows]}), 200
+    return jsonify({'requests': _change_request_payloads(rows)}), 200
 
 
 @admin_governance_bp.route('/user-change-requests', methods=['POST'])
@@ -200,17 +224,45 @@ def _decide_user_change(change_id, decision):
     change.review_note = note.strip() or None
     change.decided_at = datetime.utcnow()
     if decision == 'approved':
+        from app.models.academic import SectionStudent, SectionSubject
+        inst_changed = (change.from_institution_id != change.to_institution_id)
+        leaving_instructor = inst_changed or (change.from_role == 'instructor' and change.to_role != 'instructor')
+        leaving_student = inst_changed or (change.from_role == 'student' and change.to_role != 'student')
+
+        if leaving_instructor:
+            primary_teaching = SectionSubject.query.filter_by(instructor_id=target.id).all()
+            if primary_teaching:
+                db.session.rollback()
+                return jsonify({
+                    'error': 'Cannot approve transfer while user is primary instructor on active section subjects; reassign those classes first.',
+                    'active_section_subject_ids': [ss.id for ss in primary_teaching],
+                }), 409
+
+        removed_enrollments = 0
+        cleared_co_teaching = 0
+        if leaving_student:
+            removed_enrollments = SectionStudent.query.filter_by(student_id=target.id).delete(synchronize_session=False)
+        if leaving_instructor:
+            cleared_co_teaching = (
+                SectionSubject.query
+                .filter_by(co_instructor_id=target.id)
+                .update({SectionSubject.co_instructor_id: None}, synchronize_session=False)
+            )
+
         old_department_id = target.department_id
         target.role = change.to_role
         target.institution_id = change.to_institution_id
-        if change.from_institution_id != change.to_institution_id:
+        if inst_changed:
             # Department IDs are institution-scoped; retaining the old FK would
             # leave the new tenant with a cross-tenant department assignment.
             target.department_id = None
         target.force_logout_at = datetime.utcnow()
         department_note = ' Cleared old tenant department assignment.' if old_department_id and target.department_id is None else ''
+        membership_note = ''
+        if removed_enrollments or cleared_co_teaching:
+            membership_note = f' Cleaned {removed_enrollments} section enrollments and {cleared_co_teaching} co-instructor assignments.'
         _audit('admin.user.change_request.approve',
-               f'Approved request {change.id}: {target.email} now {target.role} at institution {target.institution_id}.{department_note}',
+               f'Approved request {change.id}: {target.email} now {target.role} at institution {target.institution_id}.{department_note}{membership_note}',
                'user', target.id, severity='high')
     else:
         _audit('admin.user.change_request.reject',
@@ -356,6 +408,7 @@ def _build_export_bundle(user):
     from app.models.submission import CodeAttempt
     from sqlalchemy import or_
 
+    student_xp = StudentXP.query.filter_by(student_id=user.id).first()
     bundle = {
         'generated_at': datetime.utcnow().isoformat() + 'Z',
         'kind': 'gdpr_portability_bundle',
@@ -369,8 +422,7 @@ def _build_export_bundle(user):
         'grades': [gr.to_dict() for gr in Grade.query.filter_by(student_id=user.id).all()],
         'exam_attempts': [ea.to_dict() for ea in
                           ExamAttempt.query.filter_by(student_id=user.id).all()],
-        'xp': (StudentXP.query.filter_by(student_id=user.id).first() or None).to_dict()
-              if StudentXP.query.filter_by(student_id=user.id).first() else None,
+        'xp': student_xp.to_dict() if student_xp else None,
         'audit_about_user': [l.to_dict() for l in
                              AuditLog.query.filter(
                                  AuditLog.target_id == user.id,
@@ -431,6 +483,7 @@ def create_export(user_id):
             requested_by=_actor,
             kind=_kind,
             status='failed',
+            expires_at=datetime.utcnow() + timedelta(hours=24),
         )
         db.session.add(job)
         _audit('admin.user.export', f'GDPR export FAILED for user {_uid}: {exc}',
@@ -466,12 +519,19 @@ def download_export(job_id):
         return jsonify({'error': 'Export unavailable.'}), 410
     if not os.path.isfile(path):
         return jsonify({'error': 'Export unavailable or expired.'}), 410
+    _audit('admin.user.export_download',
+           f'GDPR export {job.id} downloaded for user {job.user_id}',
+           'data_export', job.id, severity='high')
+    db.session.commit()
     return send_file(path, as_attachment=True,
                      download_name=os.path.basename(path),
                      mimetype='application/json')
 
 
-# ══ Jobs monitor ════════════════════════════════════════════════════════════
+# ══ Jobs monitor & control ══════════════════════════════════════════════════
+
+_JOB_MANUAL_STATE = {}  # fallback in-memory tracking when scheduler isn't running
+
 
 @admin_governance_bp.route('/jobs', methods=['GET'])
 @require_role('platform_admin')
@@ -479,36 +539,365 @@ def jobs_monitor():
     from app.jobs import scheduler
     from sqlalchemy import text
     from datetime import timezone
+
     def _iso_utc(dt):
         if not dt:
             return None
         if dt.tzinfo is not None:
             return dt.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z')
         return dt.isoformat() + 'Z'
+
     jobs = []
     try:
         for j in scheduler.get_jobs():
+            next_run = getattr(j, 'next_run_time', None)
+            paused = (next_run is None) or bool(_JOB_MANUAL_STATE.get(j.id, {}).get('paused', False))
             jobs.append({
                 'id': j.id,
+                'name': getattr(j, 'name', None) or j.id,
                 'trigger': str(j.trigger),
-                'next_run': _iso_utc(getattr(j, 'next_run_time', None)),
+                'schedule': str(j.trigger),
+                'next_run': _iso_utc(next_run),
+                'paused': paused,
+                'status': 'paused' if paused else 'scheduled',
+                'last_manual_run': _JOB_MANUAL_STATE.get(j.id, {}).get('last_manual_run'),
             })
     except Exception as exc:
         from flask import current_app
         current_app.logger.warning('[governance] scheduler.get_jobs failed: %s', exc)
-    snap = db.session.execute(text("""
-        SELECT metric, MAX(day) AS last_day, MAX(computed_at) AS last_computed
-        FROM platform_metrics_daily GROUP BY metric ORDER BY metric
-    """)).fetchall()
+    snap = []
+    try:
+        snap = db.session.execute(text("""
+            SELECT metric, MAX(day) AS last_day, MAX(computed_at) AS last_computed
+            FROM platform_metrics_daily GROUP BY metric ORDER BY metric
+        """)).fetchall()
+    except Exception:
+        db.session.rollback()
     return jsonify({
         'scheduler_running': bool(scheduler.running),
         'jobs': jobs,
         'metric_snapshots': [{
             'metric': r[0],
-            'last_day': r[1].isoformat() if r[1] else None,
-            'last_computed': _iso_utc(r[2]),
+            'last_day': r[1].isoformat() if hasattr(r[1], 'isoformat') else (str(r[1]) if r[1] else None),
+            'last_computed': _iso_utc(r[2]) if hasattr(r[2], 'isoformat') else (str(r[2]) if r[2] else None),
         } for r in snap],
     }), 200
+
+
+@admin_governance_bp.route('/jobs/<job_id>/run', methods=['POST'])
+@require_role('platform_admin')
+def run_job_now(job_id):
+    """Trigger a scheduled background job immediately or record a manual run."""
+    from app.jobs import scheduler
+    now_iso = datetime.utcnow().isoformat() + 'Z'
+    job = None
+    try:
+        job = scheduler.get_job(job_id)
+    except Exception:
+        job = None
+
+    ran_inline = False
+    error_msg = None
+    if job is not None and callable(getattr(job, 'func', None)):
+        try:
+            job.func()
+            ran_inline = True
+        except Exception as exc:
+            error_msg = str(exc)[:300]
+
+    state = _JOB_MANUAL_STATE.setdefault(job_id, {})
+    state['last_manual_run'] = now_iso
+    _audit(
+        'admin.jobs.manual_run',
+        f'Triggered job {job_id!r} (found={job is not None}, ran_inline={ran_inline}'
+        + (f', error={error_msg}' if error_msg else '') + ')',
+        'job', job_id, severity='medium',
+    )
+    db.session.commit()
+
+    if error_msg:
+        return jsonify({
+            'job_id': job_id,
+            'status': 'error',
+            'ran_inline': False,
+            'last_manual_run': now_iso,
+            'error': error_msg,
+        }), 500
+    return jsonify({
+        'job_id': job_id,
+        'status': 'completed' if ran_inline else 'recorded',
+        'job_found': job is not None,
+        'ran_inline': ran_inline,
+        'last_manual_run': now_iso,
+    }), 200
+
+
+@admin_governance_bp.route('/jobs/<job_id>/toggle', methods=['POST'])
+@require_role('platform_admin')
+def toggle_job(job_id):
+    """Pause or resume a scheduled background job."""
+    from app.jobs import scheduler
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+
+    state = _JOB_MANUAL_STATE.setdefault(job_id, {})
+    if 'paused' in data and isinstance(data['paused'], bool):
+        new_paused = data['paused']
+    elif 'enabled' in data and isinstance(data['enabled'], bool):
+        new_paused = not data['enabled']
+    else:
+        new_paused = not bool(state.get('paused', False))
+
+    scheduler_updated = False
+    try:
+        job = scheduler.get_job(job_id)
+        if job is not None:
+            if new_paused:
+                scheduler.pause_job(job_id)
+            else:
+                scheduler.resume_job(job_id)
+            scheduler_updated = True
+    except Exception as exc:
+        from flask import current_app
+        current_app.logger.warning('[governance] toggle_job %s failed: %s', job_id, exc)
+
+    state['paused'] = new_paused
+    _audit(
+        'admin.jobs.toggle',
+        f'Job {job_id!r} set to {"paused" if new_paused else "active"} (scheduler_updated={scheduler_updated})',
+        'job', job_id, severity='medium',
+    )
+    db.session.commit()
+    return jsonify({
+        'job_id': job_id,
+        'paused': new_paused,
+        'status': 'paused' if new_paused else 'scheduled',
+        'scheduler_updated': scheduler_updated,
+    }), 200
+
+
+# ══ Cross-tenant integrity escalations ══════════════════════════════════════
+
+@admin_governance_bp.route('/integrity/escalations', methods=['GET'])
+@require_role('platform_admin')
+def integrity_escalations():
+    """Paginated cross-tenant view of high-severity proctor events & unresolved plagiarism flags."""
+    from app.models.proctor_event import ProctorEvent
+    from app.models.feedback import PlagiarismFlag
+
+    kind = (request.args.get('type') or 'all').strip().lower()  # all | proctor | plagiarism
+    institution_id = (request.args.get('institution_id') or '').strip()
+    try:
+        page = max(int(request.args.get('page', 1) or 1), 1)
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        per_page = min(max(int(request.args.get('per_page', 30) or 30), 1), 100)
+    except (TypeError, ValueError):
+        per_page = 30
+
+    proctor_items = []
+    plagiarism_items = []
+    proctor_total = 0
+    plagiarism_total = 0
+
+    if kind in ('all', 'proctor'):
+        pq = ProctorEvent.query.filter(ProctorEvent.severity == 'high')
+        if institution_id:
+            pq = pq.filter(ProctorEvent.institution_id == institution_id)
+        proctor_total = pq.count()
+        proctor_items = pq.order_by(ProctorEvent.recorded_at.desc()).limit(per_page * page).all()
+
+    if kind in ('all', 'plagiarism'):
+        fq = PlagiarismFlag.query.filter(PlagiarismFlag.status.in_(['pending', 'open', 'flagged']))
+        if institution_id:
+            fq = fq.filter(PlagiarismFlag.institution_id == institution_id)
+        plagiarism_total = fq.count()
+        plagiarism_items = fq.order_by(PlagiarismFlag.detected_at.desc()).limit(per_page * page).all()
+
+    inst_ids = (
+        {e.institution_id for e in proctor_items if e.institution_id}
+        | {f.institution_id for f in plagiarism_items if f.institution_id}
+    )
+    user_ids = (
+        {e.student_id for e in proctor_items if e.student_id}
+        | {f.student_a_id for f in plagiarism_items if f.student_a_id}
+        | {f.student_b_id for f in plagiarism_items if f.student_b_id}
+    )
+    inst_map = {i.id: i.name for i in Institution.query.filter(Institution.id.in_(inst_ids)).all()} if inst_ids else {}
+    user_map = {u.id: u.full_name for u in User.query.filter(User.id.in_(user_ids)).all()} if user_ids else {}
+
+    combined = []
+    for e in proctor_items:
+        combined.append({
+            'id': e.id,
+            'type': 'proctor',
+            'institution_id': e.institution_id,
+            'institution_name': inst_map.get(e.institution_id, 'Unknown'),
+            'severity': e.severity or 'high',
+            'status': 'open',
+            'event_type': e.event_type,
+            'student_id': e.student_id,
+            'student_name': user_map.get(e.student_id, 'Student'),
+            'session_id': e.session_id,
+            'exam_id': e.exam_id,
+            'timestamp': e.recorded_at.isoformat() + 'Z' if e.recorded_at else None,
+        })
+    for f in plagiarism_items:
+        combined.append({
+            'id': f.id,
+            'type': 'plagiarism',
+            'institution_id': f.institution_id,
+            'institution_name': inst_map.get(f.institution_id, 'Unknown'),
+            'severity': 'high' if (f.similarity_pct or 0) >= 85 else 'medium',
+            'status': f.status,
+            'similarity_pct': float(f.similarity_pct or 0),
+            'student_a_id': f.student_a_id,
+            'student_a_name': user_map.get(f.student_a_id, 'Student A'),
+            'student_b_id': f.student_b_id,
+            'student_b_name': user_map.get(f.student_b_id, 'Student B'),
+            'session_id': f.session_id,
+            'experiment_id': f.experiment_id,
+            'timestamp': f.detected_at.isoformat() + 'Z' if f.detected_at else None,
+        })
+
+    combined.sort(key=lambda x: x.get('timestamp') or '', reverse=True)
+    total = proctor_total + plagiarism_total
+    start_idx = (page - 1) * per_page
+    paged_items = combined[start_idx:start_idx + per_page]
+
+    return jsonify({
+        'escalations': paged_items,
+        'total': total,
+        'counts': {
+            'proctor_high': proctor_total,
+            'plagiarism_unresolved': plagiarism_total,
+            'total': total,
+        },
+        'page': page,
+        'per_page': per_page,
+    }), 200
+
+
+# ══ GDPR Erasure ════════════════════════════════════════════════════════════
+
+@admin_governance_bp.route('/users/<user_id>/gdpr-erase', methods=['POST'])
+@require_role('platform_admin')
+def gdpr_erase_user(user_id):
+    """Anonymize PII on a user account and deactivate it. Requires confirm=True."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or data.get('confirm') is not True:
+        return jsonify({'error': 'Explicit confirmation ({"confirm": true}) is required for GDPR erasure.'}), 400
+
+    user = User.query.get(user_id)
+    if not user:
+        return jsonify({'error': 'User not found.'}), 404
+    if user.role == 'platform_admin':
+        return jsonify({'error': 'Platform admin accounts cannot be GDPR-erased via this endpoint.'}), 403
+    if user.id == g.user_id:
+        return jsonify({'error': 'You cannot erase your own account.'}), 400
+
+    reason = str(data.get('reason') or 'GDPR right-to-erasure request').strip()[:500]
+    original_email = user.email
+    anon_token = user.id[:8]
+
+    user.email = f'deleted-{user.id}@anonymized.nexlab.local'
+    user.full_name = f'Deleted User {anon_token}'
+    user.first_name = None
+    user.last_name = None
+    user.phone = None
+    user.location = ''
+    user.profile_pic_url = None
+    user.bio = ''
+    user.website = None
+    user.github_url = None
+    user.linkedin_url = None
+    user.roll_number = None
+    user.staff_id = None
+    user.totp_secret = None
+    user.two_factor_enabled = False
+    user.is_active = False
+    user.status = 'pending_deletion'
+    user.suspension_reason = f'GDPR erased: {reason}'
+    user.force_logout_at = datetime.utcnow()
+
+    _audit(
+        'admin.user.gdpr_erase',
+        f'GDPR erased PII for user {user.id} (formerly {original_email}). Reason: {reason}',
+        'user', user.id, severity='critical',
+    )
+    db.session.commit()
+    try:
+        from app.auth.utils import invalidate_force_logout_cache
+        invalidate_force_logout_cache(user.id)
+    except Exception:
+        pass
+    return jsonify({
+        'erased': True,
+        'user_id': user.id,
+        'anonymized_email': user.email,
+        'is_active': False,
+        'status': user.status,
+    }), 200
+
+
+# ══ Expanded Feature Flags ══════════════════════════════════════════════════
+
+_GOVERNANCE_FEATURE_FLAGS = (
+    'ai_enabled',
+    'ai_agent_enabled',
+    'livekit_enabled',
+    'proctoring_enabled',
+    'plagiarism_enabled',
+    'allow_self_registration',
+    'ai_hints_enabled',
+    'code_execution_enabled',
+)
+
+
+@admin_governance_bp.route('/governance/features', methods=['GET'])
+@require_role('platform_admin')
+def get_governance_features():
+    """Return expanded platform-wide feature flags."""
+    from app.models.institution import PlatformConfig
+    flags = {
+        k: str(PlatformConfig.get(k, 'true')).lower() == 'true'
+        for k in _GOVERNANCE_FEATURE_FLAGS
+    }
+    return jsonify({'features': flags}), 200
+
+
+@admin_governance_bp.route('/governance/features', methods=['PATCH'])
+@require_role('platform_admin')
+def update_governance_features():
+    """Batch-update one or more expanded platform-wide feature flags."""
+    from app.models.institution import PlatformConfig
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
+        return jsonify({'error': 'Request body must be a non-empty JSON object.'}), 400
+    unknown = sorted(set(data) - set(_GOVERNANCE_FEATURE_FLAGS))
+    if unknown:
+        return jsonify({'error': f'Unsupported flags: {", ".join(unknown)}'}), 400
+
+    changed = []
+    for k, v in data.items():
+        if not isinstance(v, bool):
+            return jsonify({'error': f'Flag {k!r} must be a boolean.'}), 400
+        PlatformConfig.set(k, 'true' if v else 'false', updated_by=g.user_id)
+        changed.append(f'{k}={v}')
+
+    _audit(
+        'admin.governance.features_update',
+        f'Updated feature flags: {", ".join(changed)}',
+        'platform_config', 'features', severity='high',
+    )
+    db.session.commit()
+    flags = {
+        k: str(PlatformConfig.get(k, 'true')).lower() == 'true'
+        for k in _GOVERNANCE_FEATURE_FLAGS
+    }
+    return jsonify({'features': flags, 'updated': sorted(data.keys())}), 200
 
 
 # ══ Audit CSV export ═══════════════════════════════════════════════════════
@@ -516,39 +905,69 @@ def jobs_monitor():
 @admin_governance_bp.route('/governance/audit-logs/export', methods=['GET'])
 @require_role('platform_admin')
 def audit_csv():
+    from sqlalchemy.orm import joinedload
+
     try:
         days = min(max(int(request.args.get('days', 30) or 30), 1), 365)
     except (TypeError, ValueError):
         days = 30
+    try:
+        limit = min(max(int(request.args.get('limit', 20000) or 20000), 1), 20000)
+    except (TypeError, ValueError):
+        limit = 20000
+    action = (request.args.get('action') or '').strip()
+    severity = (request.args.get('severity') or '').strip().lower()
+
     since = datetime.utcnow() - timedelta(days=days)
-    q = AuditLog.query.filter(AuditLog.created_at >= since)
+    q = AuditLog.query.options(joinedload(AuditLog.actor)).filter(AuditLog.created_at >= since)
     if request.args.get('institution_id'):
         q = q.filter_by(institution_id=request.args['institution_id'])
-    logs = q.order_by(AuditLog.created_at.desc()).limit(20000).all()
+    if action:
+        q = q.filter_by(action=action)
+    if severity in ('low', 'medium', 'high', 'critical'):
+        q = q.filter_by(severity=severity)
+    q = q.order_by(AuditLog.created_at.desc()).limit(limit)
 
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(['id', 'created_at', 'actor', 'action', 'severity', 'module',
-                'institution_id', 'target_type', 'target_id', 'detail', 'ip'])
     def _csv_safe(v):
         if isinstance(v, str) and v and v[0] in ('=', '+', '-', '@', '\t', '\r'):
             return "'" + v
         return v
 
-    for l in logs:
-        w.writerow([_csv_safe(c) for c in [
-            l.id,
-            l.created_at.isoformat() if l.created_at else '',
-            l.actor.full_name if l.actor else l.actor_id,
-            l.action, l.severity, l.module or '',
-            l.institution_id or 'platform', l.target_type or '', l.target_id or '',
-            (l.detail or '').replace('\n', ' '),
-            l.ip_address or '',
-        ]])
-    _audit('admin.audit.export', f'Audit CSV export: {len(logs)} rows ({days}d)',
-           'system', 'audit_logs', severity='medium')
-    db.session.commit()
+    def generate():
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(['id', 'created_at', 'actor', 'action', 'severity', 'module',
+                    'institution_id', 'target_type', 'target_id', 'detail', 'ip'])
+        yield buf.getvalue()
+        buf.seek(0)
+        buf.truncate(0)
+        count = 0
+        for l in q.yield_per(500):
+            actor_name = l.actor.full_name if l.actor else l.actor_id
+            w.writerow([_csv_safe(c) for c in [
+                l.id,
+                l.created_at.isoformat() if l.created_at else '',
+                actor_name,
+                l.action, l.severity, l.module or '',
+                l.institution_id or 'platform', l.target_type or '', l.target_id or '',
+                (l.detail or '').replace('\n', ' '),
+                l.ip_address or '',
+            ]])
+            count += 1
+            if count % 500 == 0:
+                yield buf.getvalue()
+                buf.seek(0)
+                buf.truncate(0)
+        remaining = buf.getvalue()
+        if remaining:
+            yield remaining
+        _audit('admin.audit.export', f'Audit CSV export: {count} rows ({days}d)',
+               'system', 'audit_logs', severity='medium')
+        db.session.commit()
+
     return Response(
-        buf.getvalue(), mimetype='text/csv',
+        stream_with_context(generate()),
+        mimetype='text/csv',
         headers={'Content-Disposition':
-                 f'attachment; filename=nexlab_audit_{datetime.utcnow().strftime("%Y%m%d")}.csv'})
+                 f'attachment; filename=nexlab_audit_{datetime.utcnow().strftime("%Y%m%d")}.csv'},
+    )

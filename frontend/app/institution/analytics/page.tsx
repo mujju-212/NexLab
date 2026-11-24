@@ -65,6 +65,9 @@ import {
   AIUsageTelemetryTab,
   AIUsageHowItWorksModal,
   InstructorsTab,
+  AcademicYearCompareCard,
+  SectionDetailModal,
+  AnalyticsConfigModal,
 } from '@/components/analytics';
 import {
   AlertTriangle,
@@ -74,6 +77,7 @@ import {
   CheckCircle,
   BarChart2,
   ShieldAlert,
+  Activity,
   Cpu,
   BookOpen,
   UserCheck,
@@ -88,6 +92,7 @@ import {
   Trophy,
   HelpCircle,
   Target,
+  Sliders,
 } from 'lucide-react';
 import { scoreColor, riskColor, riskBandLabel, fmt, pct, exportCSV } from '@/lib/analytics-utils';
 import styles from '@/components/analytics/analytics.module.css';
@@ -129,11 +134,14 @@ function AnalyticsContent() {
   const currentTab: Tab = rawTab === 'ai' ? 'ai-usage' : ((rawTab as Tab) || 'overview');
   const activeTabConfig = TABS.find(t => t.id === currentTab) ?? TABS[0];
   const [days, setDays] = useState<number>(Number(searchParams.get('range')) || 30);
+  const [academicYearId, setAcademicYearId] = useState<string>(searchParams.get('academic_year') || '');
   const [deptId, setDeptId] = useState<string>(searchParams.get('dept') || '');
   const [secId, setSecId] = useState<string>(searchParams.get('section') || '');
   const [batchId, setBatchId] = useState<string>(searchParams.get('batch') || '');
   const [subjectId, setSubjectId] = useState<string>(searchParams.get('subject') || '');
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
+  const [configModalOpen, setConfigModalOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [comparePeriod, setComparePeriod] = useState<boolean>(searchParams.get('compare') === 'true');
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
@@ -149,6 +157,12 @@ function AnalyticsContent() {
   };
 
   // Academic scope lists for cascading filter
+  const { data: academicYears = [] } = useQuery({
+    queryKey: ['institution', 'academic-years', 'analytics-filter'],
+    queryFn: () => institutionService.getAcademicYears(),
+    staleTime: 5 * 60 * 1000,
+  });
+
   const { data: depts = [] } = useQuery({
     queryKey: ['institution', 'departments', 'analytics-filter'],
     queryFn: () => institutionService.listDepartments(),
@@ -189,6 +203,17 @@ function AnalyticsContent() {
     return result;
   }, [sections, deptId, batchId]);
 
+  const handleAcademicYearChange = (newYr: string) => {
+    setAcademicYearId(newYr);
+    setBatchId('');
+    setSecId('');
+  };
+
+  const filteredBatches = useMemo(() => {
+    if (!academicYearId) return batches;
+    return batches.filter((b: any) => b.year_id === academicYearId);
+  }, [batches, academicYearId]);
+
   const handleDepartmentChange = (newDept: string) => {
     setDeptId(newDept);
     setSecId('');
@@ -226,6 +251,7 @@ function AnalyticsContent() {
   // Filter payload
   const filterParams = {
     days,
+    academic_year_id: academicYearId || undefined,
     department_id: deptId || undefined,
     section_id: secId || undefined,
     batch_id: batchId || undefined,
@@ -237,104 +263,117 @@ function AnalyticsContent() {
   const riskQuery = useQuery({
     queryKey: ['institution', 'analytics', 'risk', filterParams],
     queryFn: () => institutionService.getRiskOverview(filterParams),
-    enabled: currentTab === 'risk',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'risk',
   });
 
   const riskTrendsQuery = useQuery({
     queryKey: ['institution', 'analytics', 'risk-trends', filterParams],
     queryFn: () => institutionService.getRiskTrends({ weeks: 8, ...filterParams }),
-    enabled: currentTab === 'risk',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'risk',
   });
 
   const overviewQuery = useQuery({
     queryKey: ['institution', 'analytics', 'overview', filterParams],
     queryFn: () => institutionService.getAnalyticsOverview(filterParams),
-    enabled: currentTab === 'overview',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'overview',
   });
 
   const sectionCompQuery = useQuery({
     queryKey: ['institution', 'analytics', 'section-comp', filterParams],
     queryFn: () => institutionService.getSectionComparison(filterParams),
-    enabled: currentTab === 'overview',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'overview',
   });
 
   const trendsQuery = useQuery({
     queryKey: ['institution', 'analytics', 'trends', filterParams],
     queryFn: () => institutionService.getAnalyticsTrends({ weeks: 8, days }),
-    enabled: currentTab === 'overview',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'overview',
   });
 
   const outcomesOverviewQuery = useQuery({
-    queryKey: ['institution', 'analytics', 'outcomes-overview', deptId],
-    queryFn: () => institutionService.getOutcomes({ department_id: deptId || undefined }),
-    enabled: currentTab === 'overview',
+    queryKey: ['institution', 'analytics', 'outcomes-overview', filterParams],
+    queryFn: () => institutionService.getOutcomes({ academic_year_id: academicYearId || undefined, department_id: deptId || undefined, section: secId || undefined, batch: batchId || undefined, range: days }),
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'overview',
   });
 
   const studentsAtRiskQuery = useQuery({
     queryKey: ['institution', 'analytics', 'students-at-risk', filterParams],
     queryFn: () => institutionService.getAtRiskStudents(filterParams),
-    enabled: currentTab === 'overview',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'overview',
+  });
+
+  const academicYearsCompareQuery = useQuery({
+    queryKey: ['institution', 'analytics', 'academic-years-compare'],
+    queryFn: () => institutionService.getAcademicYearsCompare(),
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'overview',
   });
 
   const outcomesQuery = useQuery({
     queryKey: ['institution', 'analytics', 'outcomes', filterParams],
     queryFn: () =>
       institutionService.getOutcomes({
+        academic_year_id: academicYearId || undefined,
         department_id: deptId || undefined,
         dept: deptId || undefined,
         section: secId || undefined,
         batch: batchId || undefined,
         range: days,
       }),
-    enabled: currentTab === 'outcomes',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'outcomes',
   });
 
   const funnelQuery = useQuery({
     queryKey: ['institution', 'analytics', 'funnel', filterParams],
     queryFn: () => institutionService.getFunnel(filterParams),
-    enabled: currentTab === 'funnel',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'funnel',
   });
 
   const benchmarkQuery = useQuery({
     queryKey: ['institution', 'analytics', 'benchmark', filterParams],
-    queryFn: () => institutionService.getBenchmark({ entity_type: 'section', days, department_id: deptId || undefined }),
-    enabled: currentTab === 'benchmark',
+    queryFn: () => institutionService.getBenchmark({
+      entity_type: 'section',
+      days,
+      academic_year_id: academicYearId || undefined,
+      department_id: deptId || undefined,
+      batch_id: batchId || undefined,
+    }),
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'benchmark',
   });
 
   const attendanceQuery = useQuery({
     queryKey: ['institution', 'analytics', 'attendance', filterParams],
     queryFn: () => institutionService.getAnalyticsAttendance(filterParams),
-    enabled: currentTab === 'attendance',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'attendance',
   });
 
   const gradesQuery = useQuery({
     queryKey: ['institution', 'analytics', 'grades', filterParams],
     queryFn: () => institutionService.getAnalyticsGrades(filterParams),
-    enabled: currentTab === 'grades',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'grades',
   });
 
   const integrityQuery = useQuery({
     queryKey: ['institution', 'analytics', 'integrity', filterParams],
     queryFn: () => institutionService.getIntegrity(filterParams),
-    enabled: currentTab === 'integrity',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'integrity',
   });
 
   const engagementQuery = useQuery({
     queryKey: ['institution', 'analytics', 'engagement', filterParams],
     queryFn: () => institutionService.getAnalyticsEngagement(filterParams),
-    enabled: currentTab === 'engagement',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'engagement',
   });
 
   const aiQuery = useQuery({
     queryKey: ['institution', 'analytics', 'ai-usage', filterParams],
     queryFn: () => institutionService.getAnalyticsAIUsage(filterParams),
-    enabled: currentTab === 'ai-usage',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'ai-usage',
   });
 
   const instructorsQuery = useQuery({
     queryKey: ['institution', 'analytics', 'instructors', filterParams],
     queryFn: () => institutionService.getAnalyticsInstructors(filterParams),
-    enabled: currentTab === 'instructors',
+    staleTime: 2 * 60 * 1000, enabled: currentTab === 'instructors',
   });
 
   return (
@@ -346,30 +385,29 @@ function AnalyticsContent() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
           gap: 14,
           marginBottom: 2,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}>
+        <div className={styles.mobileHidePageTitle} style={{ display: 'flex', alignItems: 'center', gap: 12, flex: '1 1 260px', minWidth: 0 }}>
           <div
             style={{
-              width: 40,
-              height: 40,
-              borderRadius: 12,
-              background: currentTab === 'risk'
-                ? 'linear-gradient(135deg, rgba(239, 68, 68, 0.12), rgba(124, 58, 237, 0.2))'
-                : 'linear-gradient(135deg, rgba(147, 51, 234, 0.15), rgba(124, 58, 237, 0.25))',
-              border: '1px solid rgba(147, 51, 234, 0.25)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#7c3aed',
+              display: 'none',
             }}
           >
             {currentTab === 'risk' || currentTab === 'integrity' ? (
               <ShieldAlert size={22} strokeWidth={2.2} />
-            ) : currentTab === 'outcomes' ? (
+            ) : currentTab === 'attendance' ? (
+              <CalendarCheck size={22} strokeWidth={2.2} />
+            ) : currentTab === 'engagement' ? (
+              <Activity size={22} strokeWidth={2.2} />
+            ) : currentTab === 'ai-usage' || currentTab === 'outcomes' ? (
               <Sparkles size={22} strokeWidth={2.2} />
+            ) : currentTab === 'grades' ? (
+              <Award size={22} strokeWidth={2.2} />
+            ) : currentTab === 'instructors' ? (
+              <GraduationCap size={22} strokeWidth={2.2} />
             ) : currentTab === 'funnel' ? (
               <Filter size={22} strokeWidth={2.2} />
             ) : (
@@ -397,15 +435,15 @@ function AnalyticsContent() {
                 : currentTab === 'funnel'
                 ? 'Student Funnel'
                 : currentTab === 'overview'
-                ? 'Institution Overview'
+                ? 'Analytics Overview'
                 : currentTab === 'grades'
                 ? 'Grades & Marks'
                 : currentTab === 'attendance'
-                ? 'Attendance Matrix'
+                ? 'Attendance'
                 : currentTab === 'engagement'
                 ? 'Engagement Signals'
                 : currentTab === 'ai-usage'
-                ? 'AI Usage & Telemetry'
+                ? 'AI Usage'
                 : currentTab === 'instructors'
                 ? 'Instructors'
                 : (activeTabConfig?.label || 'Overview')}
@@ -415,7 +453,7 @@ function AnalyticsContent() {
                 {currentTab === 'instructors'
                   ? 'Compare teaching effectiveness, student outcomes, and engagement across your institution.'
                   : currentTab === 'integrity'
-                  ? 'Monitor academic integrity through proctoring events, detect unusual behavior, and identify at-risk students.'
+                  ? 'Monitor proctoring events, unusual behavior, and flagged student conduct.'
                   : currentTab === 'risk'
                   ? 'Identify at-risk students early using AI-powered analysis of mastery, grades, attendance, engagement and recency.'
                   : currentTab === 'benchmark'
@@ -425,45 +463,73 @@ function AnalyticsContent() {
                   : currentTab === 'funnel'
                   ? "Track how students progress from enrollment to mastery, and identify where they're dropping off."
                   : currentTab === 'overview'
-                  ? "A holistic view of your institution's academic health, engagement, risk and learning outcomes."
+                  ? 'Academic health, student engagement, early risk, and learning outcomes.'
                   : currentTab === 'grades'
                   ? 'Comprehensive analysis of academic performance, grade distribution and assessment outcomes.'
                   : currentTab === 'attendance'
-                  ? 'Comprehensive view of attendance patterns, session-wise participation and student engagement.'
+                  ? 'Attendance patterns, session participation, and student engagement.'
                   : currentTab === 'engagement'
-                  ? 'Understand student engagement through lab attendance, activity patterns, focus behavior, and learning consistency.'
+                  ? 'Lab participation, activity patterns, focus telemetry, and learning consistency.'
                   : currentTab === 'ai-usage'
-                  ? 'Insights into how students use AI tools, hints, and code assistance across labs and assessments.'
+                  ? 'AI tool usage, hints, and code assistance across labs and assessments.'
                   : 'Standardized telemetry and performance insights across your institution.'}
               </p>
-              {(currentTab === 'integrity' || currentTab === 'risk' || currentTab === 'benchmark' || currentTab === 'outcomes' || currentTab === 'funnel' || currentTab === 'attendance' || currentTab === 'engagement' || currentTab === 'ai-usage') && (
-                <button
-                  type="button"
-                  onClick={() => setHowItWorksOpen(true)}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    padding: '3px 10px',
-                    borderRadius: 9999,
-                    border: '1px solid #ddd6fe',
-                    background: '#f5f3ff',
-                    color: '#7c3aed',
-                    fontSize: '0.75rem',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease',
-                  }}
-                >
-                  <HelpCircle size={13} />
-                  <span>How it works?</span>
-                </button>
-              )}
+
             </div>
           </div>
         </div>
 
-        {/* Export Report Dropdown */}
+        {/* Header Action Buttons: How It Works + Formulas Config + Export Report */}
+        <div className={styles.mobileCompactActions} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {(currentTab === 'overview' || currentTab === 'integrity' || currentTab === 'risk' || currentTab === 'benchmark' || currentTab === 'outcomes' || currentTab === 'funnel' || currentTab === 'attendance' || currentTab === 'engagement' || currentTab === 'ai-usage') && (
+            <button
+              type="button"
+              onClick={() => setHowItWorksOpen(true)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '9px 12px',
+                borderRadius: 10,
+                border: '1px solid transparent',
+                background: 'transparent',
+                color: '#64748b',
+                fontSize: '0.8rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <HelpCircle size={14} />
+              <span className={styles.desktopFullLabel}>How it works?</span>
+              <span className={styles.mobileShortLabel}>Guide</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setConfigModalOpen(true)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 7,
+              padding: '9px 14px',
+              borderRadius: 10,
+              border: '1px solid #e2e8f0',
+              background: '#ffffff',
+              color: '#334155',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <Sliders size={14} style={{ color: '#6d28d9' }} />
+            <span className={styles.desktopFullLabel}>Formulas &amp; Thresholds</span>
+            <span className={styles.mobileShortLabel}>Formulas</span>
+          </button>
+
+        {/* Export Report Dropdown (Primary CTA) */}
         <div style={{ position: 'relative' }}>
           <button
             type="button"
@@ -471,21 +537,23 @@ function AnalyticsContent() {
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 8,
+              gap: 7,
               padding: '9px 16px',
               borderRadius: 10,
-              border: '1px solid #e2e8f0',
-              background: '#ffffff',
-              color: '#334155',
+              border: '1px solid #4f46e5',
+              background: '#4f46e5',
+              color: '#ffffff',
               fontSize: '0.8125rem',
               fontWeight: 600,
               cursor: 'pointer',
-              boxShadow: '0 1px 3px rgba(0,0,0,0.02)',
+              whiteSpace: 'nowrap',
+              boxShadow: '0 1px 3px rgba(79,70,229,0.18)',
             }}
           >
-            <Download size={14} style={{ color: '#64748b' }} />
-            <span>Export Report</span>
-            <ChevronDown size={14} style={{ color: '#94a3b8' }} />
+            <Download size={14} style={{ color: '#ffffff' }} />
+            <span className={styles.desktopFullLabel}>Export Report</span>
+            <span className={styles.mobileShortLabel}>Export</span>
+            <ChevronDown size={14} style={{ color: '#c7d2fe' }} />
           </button>
           {exportMenuOpen && (
             <div
@@ -541,7 +609,7 @@ function AnalyticsContent() {
                       const exportData = (riskQuery.data.students || []).map((st: any) => ({
                         Student: st.full_name,
                         RollNumber: st.roll_number || st.email,
-                        Section: st.section_name || 'Section A',
+                        Section: st.section_name || 'Unassigned',
                         Department: st.department_name || '',
                         RiskScore: st.risk_score,
                         RiskBand: st.risk_band,
@@ -805,7 +873,7 @@ function AnalyticsContent() {
                         { Metric: 'Engagement Rate', Value: `${d.kpis?.engagement_rate ?? d.engagement_rate}%` },
                         { Metric: 'Active Learners', Value: d.kpis?.active_students ?? d.active_students },
                         { Metric: 'Dormant Students', Value: d.kpis?.dormant_students ?? d.dormant_students },
-                        { Metric: 'Avg Focus Score', Value: d.kpis?.avg_focus_score ?? 76.3 },
+                        { Metric: 'Avg Focus Score', Value: d.kpis?.avg_focus_score ?? 'Not measured' },
                         { Metric: 'Total Registered Students', Value: d.total_students },
                       ], `engagement-signals-kpis-${new Date().toISOString().slice(0, 10)}`);
                     }}
@@ -868,7 +936,7 @@ function AnalyticsContent() {
                         { Metric: 'Total AI Queries', Value: d.total_queries ?? d.total_calls },
                         { Metric: 'Total Tokens Consumed', Value: d.total_tokens },
                         { Metric: 'Active Consumers', Value: d.active_consumers ?? d.top_consumers?.length ?? 0 },
-                        { Metric: 'High Reliance Students', Value: d.high_reliance_students_count ?? 86 },
+                        { Metric: 'High Reliance Students', Value: d.high_reliance_students_count ?? 0 },
                       ], `ai-usage-overview-${new Date().toISOString().slice(0, 10)}`);
                     }}
                     style={{
@@ -1019,7 +1087,7 @@ function AnalyticsContent() {
                           Instructor: b.full_name,
                           Department: b.department_name,
                           AvgGrade: `${b.avg_grade}%`,
-                          InstitutionBaseline: `${instructorsQuery.data.grade_benchmark?.institution_avg ?? 76.8}%`,
+                          InstitutionBaseline: instructorsQuery.data.grade_benchmark?.institution_avg != null ? `${instructorsQuery.data.grade_benchmark.institution_avg}%` : 'N/A',
                           SessionsRun: b.sessions_run,
                         })),
                         `instructor-grade-benchmarks-${new Date().toISOString().slice(0, 10)}`
@@ -1108,7 +1176,7 @@ function AnalyticsContent() {
                   if (benchmarkQuery.data?.entities) {
                     exportCSV(benchmarkQuery.data.entities.map(e => ({
                       Section: e.name || e.section_name,
-                      Department: e.department_name || 'General Science',
+                      Department: e.department_name || 'Unassigned',
                       Students: e.student_count,
                       AvgGrade: e.avg_grade,
                       ZScore: e.z_score,
@@ -1188,20 +1256,24 @@ function AnalyticsContent() {
             </div>
           )}
         </div>
+        </div>
       </div>
 
       {/* Global Filter Bar */}
       <FilterBar
         days={days}
         onDaysChange={setDays}
+        academicYears={academicYears.map((y: any) => ({ id: y.id, name: y.year_label || y.name, is_active: y.is_active }))}
+        selectedAcademicYear={academicYearId}
+        onAcademicYearChange={handleAcademicYearChange}
         departments={depts.map(d => ({ id: d.id, name: d.name }))}
         selectedDepartment={deptId}
         onDepartmentChange={handleDepartmentChange}
         sections={filteredSections.map((s: any) => ({ id: s.id, name: s.full_name || s.name }))}
         selectedSection={secId}
         onSectionChange={setSecId}
-        batches={batches.map(b => ({ id: b.id, name: b.name }))}
-        selectedBatch={batchId}
+        batches={filteredBatches.map(b => ({ id: b.id, name: b.name }))}
+        selectedBatch={batchId || 'all'}
         onBatchChange={handleBatchChange}
         subjects={filteredSubjects.map((s: any) => ({ id: s.id, name: s.name }))}
         selectedSubject={subjectId}
@@ -1211,18 +1283,9 @@ function AnalyticsContent() {
         onRefresh={handleRefresh}
       />
 
-      {/* Horizontal Tab Strip Matching UI Screenshot */}
-      <div
-        style={{
-          display: 'flex',
-          gap: 4,
-          alignItems: 'center',
-          overflowX: 'auto',
-          borderBottom: '1.5px solid #ede9fe',
-          paddingBottom: 0,
-          marginTop: -2,
-        }}
-      >
+      {/* Mobile/Tablet Single-Row Scrollable Tab Strip (hidden on desktop where sidebar provides Analytics sub-nav) */}
+      <div className={styles.analyticsMobileTabStripWrap}>
+      <div className={styles.analyticsMobileTabStrip}>
         {TABS.map(t => {
           const isActive = currentTab === t.id;
           return (
@@ -1234,8 +1297,9 @@ function AnalyticsContent() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 6,
-                padding: '10px 14px',
-                fontSize: '0.8125rem',
+                padding: '9px 10px',
+                fontSize: '0.78rem',
+                flexShrink: 0,
                 fontWeight: isActive ? 700 : 500,
                 cursor: 'pointer',
                 border: 'none',
@@ -1252,6 +1316,7 @@ function AnalyticsContent() {
             </button>
           );
         })}
+      </div>
       </div>
 
       {/* ── TAB 1: RISK & EARLY WARNING (Landing Tab) ── */}
@@ -1288,79 +1353,79 @@ function AnalyticsContent() {
           style={{
 
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
                   gap: 16,
                 }}
               >
                 <KpiCard
                   label="Total Students"
                   value={(overviewQuery.data.students?.total ?? 0).toLocaleString()}
-                  delta={{
-                    value: overviewQuery.data.wow_deltas?.students_delta ?? 0,
+                  note="Enrolled in selected scope"
+                  tooltip="Unique active students enrolled across matching departments and sections."
+                  delta={comparePeriod ? {
+                    value: (overviewQuery.data.previous_period?.students ?? 0) > 0 ? (overviewQuery.data.wow_deltas?.students_delta ?? null) : null,
                     unit: '%',
                     isPositiveGood: true,
-                    label: `${(overviewQuery.data.previous_period?.students ?? overviewQuery.data.students?.total ?? 0).toLocaleString()} in previous period`,
-                  }}
-                  icon={<Users size={18} />}
+                    label: `${(overviewQuery.data.previous_period?.students ?? 0).toLocaleString()} in previous period`,
+                  } : undefined}
+                  icon={<Users size={16} />}
                   accentColor="#7c3aed"
-                  sparklineVariant="purple"
-                  sparklinePoints={overviewQuery.data.sparklines?.students ?? []}
                 />
                 <KpiCard
-                  label="Active Instructors"
+                  label="Instructors"
                   value={overviewQuery.data.instructors?.active_this_period ?? 0}
-                  delta={{
-                    value: overviewQuery.data.wow_deltas?.instructors_delta ?? 0,
+                  note="Taught or graded in window"
+                  tooltip="Instructors with assigned sections, lab sessions, or graded work."
+                  delta={comparePeriod ? {
+                    value: (overviewQuery.data.previous_period?.instructors ?? 0) > 0 ? (overviewQuery.data.wow_deltas?.instructors_delta ?? null) : null,
                     unit: '%',
                     isPositiveGood: true,
-                    label: `${overviewQuery.data.previous_period?.instructors ?? overviewQuery.data.instructors?.active_this_period ?? 0} in previous period`,
-                  }}
-                  icon={<GraduationCap size={18} />}
+                    label: `${overviewQuery.data.previous_period?.instructors ?? 0} in previous period`,
+                  } : undefined}
+                  icon={<GraduationCap size={16} />}
                   accentColor="#0284c7"
-                  sparklineVariant="blue"
-                  sparklinePoints={overviewQuery.data.sparklines?.instructors ?? []}
                 />
                 <KpiCard
                   label="At-Risk Students"
                   value={(overviewQuery.data.students?.at_risk ?? 0).toLocaleString()}
-                  delta={{
-                    value: overviewQuery.data.wow_deltas?.at_risk_delta ?? 0,
+                  note="High & Critical risk (≥50)"
+                  tooltip="Students scoring ≥50 on the Unified Risk Index (High and Critical bands)."
+                  delta={comparePeriod ? {
+                    value: (overviewQuery.data.previous_period?.at_risk ?? 0) > 0 ? (overviewQuery.data.wow_deltas?.at_risk_delta ?? null) : null,
                     unit: '%',
                     isPositiveGood: false,
-                    label: `${(overviewQuery.data.previous_period?.at_risk ?? overviewQuery.data.students?.at_risk ?? 0).toLocaleString()} in previous period`,
-                  }}
-                  icon={<ShieldAlert size={18} />}
+                    label: `${(overviewQuery.data.previous_period?.at_risk ?? 0).toLocaleString()} in previous period`,
+                  } : undefined}
+                  icon={<ShieldAlert size={16} />}
                   accentColor="#ef4444"
-                  sparklineVariant="red"
-                  sparklinePoints={overviewQuery.data.sparklines?.at_risk ?? []}
                 />
                 <KpiCard
-                  label="Avg. Academic Score"
-                  value={`${fmt(overviewQuery.data.campus_avg_grade ?? outcomesOverviewQuery.data?.summary?.campus_avg_grade ?? 0)} / 100`}
-                  delta={{
-                    value: overviewQuery.data.wow_deltas?.grade_delta ?? 0,
+                  label="Avg. Score"
+                  value={`${fmt(overviewQuery.data.campus_avg_grade ?? outcomesOverviewQuery.data?.summary?.campus_avg_grade ?? 0)}%`}
+                  note="Weighted lab & exam mean"
+                  tooltip="Mean final grade across all graded lab experiments in scope."
+                  delta={comparePeriod ? {
+                    value: overviewQuery.data.previous_period?.campus_avg_grade != null ? (overviewQuery.data.wow_deltas?.grade_delta ?? null) : null,
                     unit: 'pts',
                     isPositiveGood: true,
-                    label: `${fmt(overviewQuery.data.previous_period?.campus_avg_grade ?? overviewQuery.data.campus_avg_grade ?? 0)} in previous period`,
-                  }}
-                  icon={<Award size={18} />}
+                    label: `${fmt(overviewQuery.data.previous_period?.campus_avg_grade ?? 0)}% in previous period`,
+                  } : undefined}
+                  icon={<Award size={16} />}
                   accentColor="#10b981"
-                  sparklineVariant="green"
-                  sparklinePoints={overviewQuery.data.sparklines?.grades ?? []}
                 />
                 <KpiCard
-                  label="Session Completion"
-                  value={`${overviewQuery.data.sessions?.completion_rate_pct ?? 0}%`}
-                  delta={{
-                    value: overviewQuery.data.wow_deltas?.completion_delta ?? 0,
+                  label="Completion"
+                  value={`${fmt(overviewQuery.data.sessions?.completion_rate_pct ?? 0)}%`}
+                  note="Completed / scheduled labs"
+                  tooltip="Percentage of scheduled lab sessions marked completed in the selected window."
+                  delta={comparePeriod ? {
+                    value: overviewQuery.data.previous_period?.completion_rate_pct != null ? (overviewQuery.data.wow_deltas?.completion_delta ?? null) : null,
                     unit: '%',
                     isPositiveGood: true,
-                    label: `${fmt(overviewQuery.data.previous_period?.completion_rate_pct ?? overviewQuery.data.sessions?.completion_rate_pct ?? 0)}% in previous period`,
-                  }}
-                  icon={<CalendarCheck size={18} />}
+                    label: `${fmt(overviewQuery.data.previous_period?.completion_rate_pct ?? 0)}% in previous period`,
+                  } : undefined}
+                  icon={<CalendarCheck size={16} />}
                   accentColor="#f59e0b"
-                  sparklineVariant="amber"
-                  sparklinePoints={overviewQuery.data.sparklines?.completion ?? []}
                 />
               </div>
 
@@ -1399,6 +1464,14 @@ function AnalyticsContent() {
                 />
                 <OutcomesMasteryList subjects={outcomesOverviewQuery.data?.subjects} />
               </div>
+
+              {/* Row 3.5: Academic Year YoY Comparison (Active & Archived) */}
+              <AcademicYearCompareCard
+                data={academicYearsCompareQuery.data}
+                isLoading={academicYearsCompareQuery.isLoading}
+                selectedYearId={academicYearId}
+                onSelectYear={handleAcademicYearChange}
+              />
 
               {/* Row 4: Top At-Risk Students Table */}
               <TopAtRiskTable
@@ -1474,7 +1547,7 @@ function AnalyticsContent() {
                   }}
                   note={
                     outcomesQuery.data.kpis?.curriculum_completion?.subtitle ??
-                    'Laboratories passed + assigned'
+                    'Laboratories passed / assigned'
                   }
                   icon={<CheckCircle size={18} />}
                   accentColor="#06b6d4"
@@ -1508,7 +1581,8 @@ function AnalyticsContent() {
               <CurriculumRollupTable
                 subjects={outcomesQuery.data.subjects}
                 onViewSubject={subId => {
-                  showToast(`Opening syllabus and telemetry details for subject: ${subId}`);
+                  setSubjectId(subId);
+                  setTab('grades');
                 }}
               />
             </div>
@@ -1660,13 +1734,13 @@ function AnalyticsContent() {
               {/* Row 4: Section Statistical Benchmark Table */}
               <SectionBenchmarkTable
                 sections={benchmarkQuery.data.entities}
-                onViewSection={id => setSelectedStudentId(id)}
+                onViewSection={id => setSelectedSectionId(id)}
                 onExportCSV={() => {
                   if (benchmarkQuery.data?.entities) {
                     exportCSV(
                       benchmarkQuery.data.entities.map(e => ({
                         Section: e.name || e.section_name,
-                        Department: e.department_name || 'General Science',
+                        Department: e.department_name || 'Unassigned',
                         Students: e.student_count,
                         AvgGrade: e.avg_grade,
                         ZScore: e.z_score,
@@ -1839,6 +1913,20 @@ function AnalyticsContent() {
         studentId={selectedStudentId}
         isOpen={Boolean(selectedStudentId)}
         onClose={() => setSelectedStudentId(null)}
+      />
+
+      {/* Section Detail Drilldown Modal */}
+      <SectionDetailModal
+        sectionId={selectedSectionId}
+        days={days}
+        onClose={() => setSelectedSectionId(null)}
+        onSelectStudent={sid => setSelectedStudentId(sid)}
+      />
+
+      {/* Canonical Analytics Formulas & Thresholds Modal */}
+      <AnalyticsConfigModal
+        isOpen={configModalOpen}
+        onClose={() => setConfigModalOpen(false)}
       />
 
       {/* Cohort Benchmark How It Works Modal */}

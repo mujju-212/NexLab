@@ -1,6 +1,7 @@
 'use client';
 
 import styles from './analytics.module.css';
+import DeltaPill from './DeltaPill';
 import React, { useState, useMemo } from 'react';
 import {
   BarChart,
@@ -804,7 +805,7 @@ export default function GradesMarksTab({
 
           <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
             <div style={{ fontSize: '1.65rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-              {kpis?.avg_gpa || '3.42 / 4.00'}
+              {kpis?.avg_gpa || '—'}
             </div>
             <div
               style={{
@@ -819,12 +820,12 @@ export default function GradesMarksTab({
                 fontWeight: 700,
               }}
             >
-              {kpis?.gpa_delta_pct != null ? `↑ ${kpis.gpa_delta_pct}%` : '—'}
+              <DeltaPill delta={kpis?.gpa_delta_pct} higherIsBetter={true} />
             </div>
           </div>
 
           <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 4, marginBottom: 12 }}>
-            {kpis?.gpa_delta_value != null ? `+${kpis.gpa_delta_value} vs previous period` : 'No previous-period comparison'}
+            {kpis?.gpa_delta_value != null ? `${Number(kpis.gpa_delta_value) >= 0 ? '+' : ''}${kpis.gpa_delta_value} vs previous period` : 'No previous-period comparison'}
           </div>
 
           {/* Smooth purple wave */}
@@ -881,7 +882,7 @@ export default function GradesMarksTab({
 
           <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
             <div style={{ fontSize: '1.65rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-              {kpis?.pass_rate != null ? `${kpis.pass_rate}%` : '92.4%'}
+              {kpis?.pass_rate != null ? `${kpis.pass_rate}%` : '—'}
             </div>
             <div
               style={{
@@ -896,12 +897,14 @@ export default function GradesMarksTab({
                 fontWeight: 700,
               }}
             >
-              {kpis?.pass_rate_delta_pct != null ? `↑ ${kpis.pass_rate_delta_pct}%` : '—'}
+              <DeltaPill delta={kpis?.pass_rate_delta_pct} higherIsBetter={true} />
             </div>
           </div>
 
           <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 4, marginBottom: 12 }}>
-            +{kpis?.pass_rate_delta_value ?? '1.9'}% vs previous period
+            {kpis?.pass_rate_delta_value != null
+              ? `${Number(kpis.pass_rate_delta_value) >= 0 ? '+' : ''}${kpis.pass_rate_delta_value}% vs previous period`
+              : 'No previous-period comparison'}
           </div>
 
           {/* Smooth cyan wave */}
@@ -960,7 +963,7 @@ export default function GradesMarksTab({
 
           <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
             <div style={{ fontSize: '1.65rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-              {kpis?.total_submissions != null ? kpis.total_submissions.toLocaleString() : '1,842'}
+              {kpis?.total_submissions != null ? kpis.total_submissions.toLocaleString() : '0'}
             </div>
             <div
               style={{
@@ -975,12 +978,14 @@ export default function GradesMarksTab({
                 fontWeight: 700,
               }}
             >
-              {kpis?.submissions_delta_pct != null ? `↑ ${kpis.submissions_delta_pct}%` : '—'}
+              <DeltaPill delta={kpis?.submissions_delta_pct} higherIsBetter={true} />
             </div>
           </div>
 
           <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 4, marginBottom: 12 }}>
-            +{kpis?.submissions_delta_value ?? '205'} vs previous period
+            {kpis?.submissions_delta_value != null
+              ? `${Number(kpis.submissions_delta_value) >= 0 ? '+' : ''}${kpis.submissions_delta_value} vs previous period`
+              : 'No previous-period comparison'}
           </div>
 
           {/* Smooth green wave */}
@@ -1054,7 +1059,7 @@ export default function GradesMarksTab({
                 fontWeight: 700,
               }}
             >
-              {kpis?.at_risk_delta_pct != null ? `↑ ${kpis.at_risk_delta_pct}%` : '—'}
+              <DeltaPill delta={kpis?.at_risk_delta_pct} higherIsBetter={false} />
             </div>
           </div>
 
@@ -1173,7 +1178,7 @@ export default function GradesMarksTab({
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={activeHistogramData}
-                margin={{ top: 25, right: 10, left: -10, bottom: 0 }}
+                margin={{ top: 25, right: 10, left: 16, bottom: 0 }}
                 barCategoryGap="28%"
               >
                 <defs>
@@ -1197,9 +1202,10 @@ export default function GradesMarksTab({
                     value: 'Number of Students',
                     angle: -90,
                     position: 'insideLeft',
-                    fontSize: 10,
+                    fontSize: 11,
                     fill: '#94a3b8',
-                    offset: 15,
+                    offset: -4,
+                    style: { textAnchor: 'middle' },
                   }}
                 />
                 <Tooltip

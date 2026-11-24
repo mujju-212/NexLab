@@ -1,5 +1,5 @@
 import RouteSkeleton from '@/components/layout/RouteSkeleton';
 
 export default function Loading() {
-  return <RouteSkeleton label="Loading academic structure…" />;
+  return <RouteSkeleton variant="table" label="Loading academic structure…" />;
 }

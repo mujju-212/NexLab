@@ -1,11 +1,13 @@
 'use client';
 
-import { confirmDialog } from '@/components/ui/confirm';
-import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Check, Clock3, Loader2, RefreshCw, X } from 'lucide-react';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertTriangle, Boxes, Check, Clock3, Cpu, HardDrive, Loader2, MemoryStick, Pencil, RefreshCw, Server, Shield, Timer, X } from 'lucide-react';
 import AdminShell from '@/components/layout/AdminShell';
-import { adminService } from '@/services/admin.service';
-import styles from './page.module.css';
+import RouteSkeleton from '@/components/layout/RouteSkeleton';
+import { promptDialog } from '@/components/ui/confirm';
+import { toast } from '@/components/ui/toast';
+import { adminService, type EnvironmentProfile, type EnvironmentResourcesPayload } from '@/services/admin.service';
 
 type EnvironmentRequest = {
   id: string;
@@ -13,6 +15,11 @@ type EnvironmentRequest = {
   display_name: string;
   docker_image: string;
   institution_id: string | null;
+  institution_name?: string;
+  requester_name?: string;
+  reviewer_name?: string | null;
+  review_note?: string;
+  decided_at?: string | null;
   is_platform_default: boolean;
   pip_packages: string[];
   apt_packages: string[];
@@ -20,105 +27,543 @@ type EnvironmentRequest = {
   created_at: string | null;
 };
 
-export default function AdminEnvironmentsPage() {
-  const [requests, setRequests] = useState<EnvironmentRequest[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [workingId, setWorkingId] = useState<string | null>(null);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+function EditResourcesModal({
+  env,
+  onClose,
+  onSaved,
+}: {
+  env: EnvironmentProfile;
+  onClose: () => void;
+  onSaved: (msg: string) => void;
+}) {
+  const [cpuLimit, setCpuLimit] = useState(env.cpu_limit != null ? String(env.cpu_limit) : '');
+  const [memoryMb, setMemoryMb] = useState(env.memory_mb != null ? String(env.memory_mb) : '');
+  const [diskMb, setDiskMb] = useState(env.disk_mb != null ? String(env.disk_mb) : '');
+  const [timeoutSec, setTimeoutSec] = useState(
+    env.timeout_sec != null
+      ? String(env.timeout_sec)
+      : env.run_timeout_sec != null
+        ? String(env.run_timeout_sec)
+        : '',
+  );
+  const [compileTimeoutSec, setCompileTimeoutSec] = useState(
+    env.compile_timeout_sec != null ? String(env.compile_timeout_sec) : '',
+  );
+  const [pidsLimit, setPidsLimit] = useState(env.pids_limit != null ? String(env.pids_limit) : '');
+  const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const result = await adminService.getPendingEnvironments();
-      setRequests(result.pending || []);
-    } catch (e) {
-      setError((e as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not load environment requests.');
-    } finally {
-      setLoading(false);
+  const mutation = useMutation({
+    mutationFn: (payload: EnvironmentResourcesPayload) =>
+      adminService.updateEnvironmentResources(env.id, payload),
+    onSuccess: (res) => {
+      onSaved(res.message || `Updated resource limits for ${env.display_name}.`);
+      onClose();
+    },
+    onError: (err: unknown) => {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || 'Could not update resource limits.';
+      setError(msg);
+    },
+  });
+
+  const parseOpt = (val: string) => {
+    const t = val.trim();
+    if (t === '') return null;
+    const n = Number(t);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const payload: EnvironmentResourcesPayload = {
+      cpu_limit: parseOpt(cpuLimit),
+      memory_mb: parseOpt(memoryMb),
+      disk_mb: parseOpt(diskMb),
+      timeout_sec: parseOpt(timeoutSec),
+      compile_timeout_sec: parseOpt(compileTimeoutSec),
+      pids_limit: parseOpt(pidsLimit),
+    };
+    if (payload.cpu_limit != null && payload.cpu_limit <= 0) {
+      setError('CPU limit must be greater than 0.');
+      return;
     }
-  }, []);
-
-  useEffect(() => { void load(); }, [load]);
-
-  const decide = async (request: EnvironmentRequest, action: 'approve' | 'reject') => {
-    if (action === 'reject' && !(await confirmDialog({ title: 'Reject environment request?', message: `Reject the request “${request.display_name}”?`, confirmLabel: 'Reject', danger: true }))) return;
-    setWorkingId(request.id);
-    setError('');
-    setNotice('');
-    try {
-      const result = action === 'approve'
-        ? await adminService.approveEnvironment(request.id)
-        : await adminService.rejectEnvironment(request.id);
-      setNotice(result.message || `Request ${action}d.`);
-      await load();
-    } catch (e) {
-      setError((e as { response?: { data?: { error?: string } } })?.response?.data?.error || `Could not ${action} request.`);
-    } finally {
-      setWorkingId(null);
+    if (payload.memory_mb != null && payload.memory_mb <= 0) {
+      setError('Memory limit (MB) must be greater than 0.');
+      return;
     }
+    setError(null);
+    mutation.mutate(payload);
+  };
+
+  const inputStyle: React.CSSProperties = {
+    width: '100%',
+    boxSizing: 'border-box',
+    padding: '8px 10px',
+    borderRadius: 8,
+    border: '1px solid #cbd5e1',
+    background: '#ffffff',
+    color: '#0f172a',
+    fontSize: 13.5,
+    fontVariantNumeric: 'tabular-nums',
+  };
+
+  const labelStyle: React.CSSProperties = {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 5,
+    fontSize: 12,
+    fontWeight: 700,
+    color: '#334155',
   };
 
   return (
-    <AdminShell activePage="Environment Profiles" title="Environment Profiles" subtitle="Review environment profile requests">
-      <div className={styles.pageWrap}>
-        <div className={styles.header}>
+    <div
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 120,
+        background: 'rgba(15, 23, 42, 0.45)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 16,
+      }}
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Edit resource limits for ${env.display_name}`}
+        style={{
+          width: '100%',
+          maxWidth: 520,
+          background: '#ffffff',
+          border: '1px solid #e2e8f0',
+          borderRadius: 14,
+          boxShadow: '0 24px 60px rgba(15, 23, 42, 0.2)',
+          overflow: 'hidden',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', padding: '18px 22px 14px', borderBottom: '1px solid #f1f5f9' }}>
           <div>
-            <h1 className={styles.pageTitle}>Environment requests</h1>
-            <p className={styles.pageSub}>Review pending requests and record an approval decision.</p>
+            <h2 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#0f172a' }}>Edit Resource Limits</h2>
+            <p style={{ margin: '3px 0 0', fontSize: 12.5, color: '#64748b' }}>
+              {env.display_name}{(env.name || env.docker_image) ? <> · <span style={{ fontFamily: 'JetBrains Mono, monospace' }}>{env.name || env.docker_image}</span></> : null}
+            </p>
           </div>
-          <button type="button" onClick={() => void load()} disabled={loading} className={styles.btn}>
-            <RefreshCw size={15} /> Refresh
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            style={{ border: 0, background: 'transparent', color: '#64748b', cursor: 'pointer', padding: 4 }}
+          >
+            <X size={18} />
           </button>
         </div>
 
-        <div className={styles.note}>
-          <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
-          <span><strong>Approval is governance-only.</strong> This workspace has no image builder, and approved custom Docker images are not run by the execution service. Do not treat approval as a completed build or runtime activation.</span>
+        <form onSubmit={handleSubmit}>
+          <div style={{ padding: '18px 22px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12 }}>
+            <label style={labelStyle}>
+              CPU Cores Limit
+              <input type="number" step="0.1" min="0.1" placeholder="e.g. 1.0" value={cpuLimit} onChange={(e) => setCpuLimit(e.target.value)} style={inputStyle} />
+            </label>
+            <label style={labelStyle}>
+              Memory Limit (MB)
+              <input type="number" step="64" min="64" placeholder="e.g. 512" value={memoryMb} onChange={(e) => setMemoryMb(e.target.value)} style={inputStyle} />
+            </label>
+            <label style={labelStyle}>
+              Disk Limit (MB)
+              <input type="number" step="64" min="64" placeholder="e.g. 1024" value={diskMb} onChange={(e) => setDiskMb(e.target.value)} style={inputStyle} />
+            </label>
+            <label style={labelStyle}>
+              Run Timeout (sec)
+              <input type="number" step="1" min="1" placeholder="e.g. 30" value={timeoutSec} onChange={(e) => setTimeoutSec(e.target.value)} style={inputStyle} />
+            </label>
+            <label style={labelStyle}>
+              Compile Timeout (sec)
+              <input type="number" step="1" min="1" placeholder="e.g. 30" value={compileTimeoutSec} onChange={(e) => setCompileTimeoutSec(e.target.value)} style={inputStyle} />
+            </label>
+            <label style={labelStyle}>
+              PIDs Limit
+              <input type="number" step="1" min="8" placeholder="e.g. 64" value={pidsLimit} onChange={(e) => setPidsLimit(e.target.value)} style={inputStyle} />
+            </label>
+            {error && (
+              <div style={{ gridColumn: '1 / -1', padding: '10px 12px', borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: 12.5, fontWeight: 600 }}>
+                {error}
+              </div>
+            )}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '14px 22px 18px', borderTop: '1px solid #f1f5f9' }}>
+            <button
+              type="button"
+              onClick={onClose}
+              style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#334155', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={mutation.isPending}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#ffffff', fontSize: 13, fontWeight: 600, cursor: 'pointer', opacity: mutation.isPending ? 0.6 : 1 }}
+            >
+              {mutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+              Save Limits
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+export default function AdminEnvironmentsPage() {
+  const queryClient = useQueryClient();
+  const [status, setStatus] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
+  const [editingEnv, setEditingEnv] = useState<EnvironmentProfile | null>(null);
+
+  const allEnvsQuery = useQuery({
+    queryKey: ['admin-environments-all'],
+    queryFn: () => adminService.listAllEnvironments(),
+  });
+
+  const envsQuery = useQuery({
+    queryKey: ['admin-environments', status],
+    queryFn: () => adminService.getPendingEnvironments(status),
+  });
+
+  const decideMutation = useMutation({
+    mutationFn: async ({ id, action, note }: { id: string; action: 'approve' | 'reject'; note: string }) =>
+      action === 'approve'
+        ? adminService.approveEnvironment(id, note)
+        : adminService.rejectEnvironment(id, note),
+    onSuccess: (res, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['admin-environments'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-environments-all'] });
+      toast.success(res.message || `Environment request ${vars.action}d.`);
+    },
+    onError: (err: unknown, vars) => {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error || `Could not ${vars.action} request.`;
+      toast.error(msg);
+    },
+  });
+
+  const allEnvs = allEnvsQuery.data?.environments || [];
+  const specDefaults = ((allEnvsQuery.data as unknown as { default_runtimes?: EnvironmentProfile[] })?.default_runtimes || []);
+  const dbDefaults = allEnvs.filter((e) => e.is_platform_default);
+  const defaultRuntimes = dbDefaults.length > 0 ? dbDefaults : specDefaults;
+  const requests = (envsQuery.data?.environments || envsQuery.data?.pending || []) as EnvironmentRequest[];
+  const counts = envsQuery.data?.counts || { pending: 0, approved: 0, rejected: 0 };
+
+  const handleRefresh = () => {
+    void allEnvsQuery.refetch();
+    void envsQuery.refetch();
+  };
+
+  const handleDecide = async (request: EnvironmentRequest, action: 'approve' | 'reject') => {
+    const note = await promptDialog({
+      title: action === 'approve' ? 'Approve environment request?' : 'Reject environment request?',
+      message: `${action === 'approve' ? 'Approve' : 'Reject'} "${request.display_name}" for ${request.institution_name || 'this institution'}?`,
+      label: 'Review note (optional — shown to institution admin)',
+      placeholder: action === 'approve' ? 'e.g. Approved for Fall ML track…' : 'e.g. Unsupported base image…',
+      confirmLabel: action === 'approve' ? 'Approve' : 'Reject',
+      danger: action === 'reject',
+      required: false,
+    });
+    if (note === null) return;
+    decideMutation.mutate({ id: request.id, action, note });
+  };
+
+  const badgeStyle = (s: string) => {
+    if (s === 'approved' || s === 'active' || s === 'ready') return { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' };
+    if (s === 'rejected' || s === 'failed') return { bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' };
+    return { bg: '#fffbeb', color: '#b45309', border: '#fde68a' };
+  };
+
+  const resourceBadgeStyle: React.CSSProperties = {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 4,
+    padding: '4px 8px',
+    borderRadius: 7,
+    background: '#f8fafc',
+    border: '1px solid #e2e8f0',
+    fontSize: 11.5,
+    fontWeight: 600,
+    color: '#334155',
+    fontVariantNumeric: 'tabular-nums',
+    whiteSpace: 'nowrap',
+  };
+
+  return (
+    <AdminShell activePage="Environment Profiles">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 24, paddingBottom: 80 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
+              Environment Profiles
+            </h1>
+            <p style={{ margin: '4px 0 0', fontSize: 13.5, color: '#475569' }}>
+              Configure platform default runtime limits and review custom Docker environment requests from institutions.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleRefresh}
+            disabled={envsQuery.isFetching || allEnvsQuery.isFetching}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 13px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+          >
+            <RefreshCw size={14} className={envsQuery.isFetching || allEnvsQuery.isFetching ? 'animate-spin' : ''} /> Refresh
+          </button>
         </div>
 
-        {error && <div role="alert" className={styles.alert}>{error}</div>}
-        {notice && <div role="status" className={styles.success}>{notice}</div>}
+        {/* ── Section 1: Platform Default Runtimes ── */}
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Server size={18} color="#4f46e5" />
+              <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#0f172a' }}>
+                Platform Default Runtimes
+              </h2>
+              <span style={{ padding: '2px 8px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, background: '#eef2ff', color: '#4f46e5', fontVariantNumeric: 'tabular-nums' }}>
+                {defaultRuntimes.length}
+              </span>
+            </div>
+            <span style={{ fontSize: 12, color: '#64748b' }}>
+              Live container CPU, memory, disk, timeout, and PID limits
+            </span>
+          </div>
 
-        {loading ? (
-          <div className={styles.loading}><Loader2 size={20} className="spin" /> Loading requests…</div>
-        ) : requests.length === 0 ? (
-          <div className={styles.empty}>
-            <Clock3 size={24} style={{ margin: '0 auto 10px', opacity: .65 }} />
-            <div className={styles.emptyTitle}>No pending requests</div>
-            <div className={styles.emptySub}>New profile requests will appear here for review.</div>
+          {allEnvsQuery.isLoading ? (
+            <RouteSkeleton label="Loading platform runtimes…" variant="dashboard" />
+          ) : allEnvsQuery.isError ? (
+            <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 12, padding: 16, color: '#b91c1c', fontSize: 13, fontWeight: 600 }}>
+              Could not load platform default runtimes.
+            </div>
+          ) : defaultRuntimes.length === 0 ? (
+            <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 32, textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+              No platform default runtimes registered.
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: 12 }}>
+              {defaultRuntimes.map((env) => {
+                const badge = badgeStyle(env.build_status || 'active');
+                const timeoutVal = ('timeout_sec' in env ? env.timeout_sec : undefined) ?? ('run_timeout_sec' in env ? env.run_timeout_sec : undefined);
+                return (
+                  <article
+                    key={env.id}
+                    style={{
+                      background: '#ffffff',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: 12,
+                      padding: 16,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 12,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 14.5, fontWeight: 700, color: '#0f172a' }}>{env.display_name}</div>
+                        <div style={{ fontSize: 11.5, color: '#64748b', fontFamily: 'JetBrains Mono, monospace', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {env.docker_image}
+                        </div>
+                      </div>
+                      <span style={{ padding: '2px 8px', borderRadius: 999, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', background: badge.bg, color: badge.color, border: `1px solid ${badge.border}`, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                        {env.build_status || 'active'}
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      <span style={resourceBadgeStyle}>
+                        <Cpu size={12} color="#4f46e5" />
+                        {env.cpu_limit != null ? `${env.cpu_limit} CPU` : 'CPU: default'}
+                      </span>
+                      <span style={resourceBadgeStyle}>
+                        <MemoryStick size={12} color="#0284c7" />
+                        {env.memory_mb != null ? `${env.memory_mb} MB RAM` : 'RAM: default'}
+                      </span>
+                      <span style={resourceBadgeStyle}>
+                        <HardDrive size={12} color="#059669" />
+                        {env.disk_mb != null ? `${env.disk_mb} MB Disk` : 'Disk: default'}
+                      </span>
+                      <span style={resourceBadgeStyle}>
+                        <Timer size={12} color="#d97706" />
+                        {timeoutVal != null ? `${timeoutVal}s timeout` : 'Timeout: default'}
+                      </span>
+                      <span style={resourceBadgeStyle}>
+                        <Shield size={12} color="#64748b" />
+                        {env.pids_limit != null ? `${env.pids_limit} PIDs` : 'PIDs: default'}
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto', paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
+                      <span style={{ fontSize: 11.5, color: '#64748b', fontFamily: 'JetBrains Mono, monospace' }}>
+                        {env.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setEditingEnv(env)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          padding: '6px 11px',
+                          borderRadius: 7,
+                          border: '1px solid #cbd5e1',
+                          background: '#ffffff',
+                          color: '#0f172a',
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Pencil size={12} /> Edit Resource Limits
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* ── Section 2: Custom Institution Environment Requests ── */}
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Boxes size={18} color="#4f46e5" />
+            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#0f172a' }}>
+              Custom Institution Environment Requests
+            </h2>
           </div>
-        ) : (
-          <div className={styles.requestList}>
-            {requests.map(request => (
-              <article key={request.id} className={styles.requestCard}>
-                <div className={styles.requestTop}>
-                  <div>
-                    <div className={styles.requestName}>{request.display_name}</div>
-                    <div className={styles.requestMeta}>{request.name} · {request.institution_id ? `Institution ${request.institution_id}` : 'Platform request'}</div>
-                  </div>
-                  <span className={styles.pendingBadge}>PENDING REVIEW</span>
-                </div>
-                <dl className={styles.requestDl}>
-                  <dt>Image reference</dt><dd>{request.docker_image}</dd>
-                  <dt>Python packages</dt><dd>{request.pip_packages?.length ? request.pip_packages.join(', ') : 'None listed'}</dd>
-                  <dt>System packages</dt><dd>{request.apt_packages?.length ? request.apt_packages.join(', ') : 'None listed'}</dd>
-                  {request.created_at && <><dt>Submitted</dt><dd>{new Date(request.created_at).toLocaleString()}</dd></>}
-                </dl>
-                <div className={styles.requestActions}>
-                  <button type="button" onClick={() => void decide(request, 'reject')} disabled={workingId === request.id} className={styles.btnDanger}>
-                    {workingId === request.id ? <Loader2 size={15} className="spin" /> : <X size={15} />} Reject
-                  </button>
-                  <button type="button" onClick={() => void decide(request, 'approve')} disabled={workingId === request.id} className={styles.btnPrimary}>
-                    {workingId === request.id ? <Loader2 size={15} className="spin" /> : <Check size={15} />} Approve request
-                  </button>
-                </div>
-              </article>
-            ))}
+
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', borderBottom: '1px solid #e2e8f0', paddingBottom: 10 }}>
+            {([
+              { key: 'pending', label: `Pending (${counts.pending})` },
+              { key: 'approved', label: `Approved (${counts.approved})` },
+              { key: 'rejected', label: `Rejected (${counts.rejected})` },
+              { key: 'all', label: 'All' },
+            ] as const).map((t) => {
+              const active = status === t.key;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setStatus(t.key)}
+                  style={{
+                    padding: '7px 14px',
+                    borderRadius: 8,
+                    border: `1px solid ${active ? '#4f46e5' : '#e2e8f0'}`,
+                    background: active ? '#4f46e5' : '#ffffff',
+                    color: active ? '#ffffff' : '#475569',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    fontVariantNumeric: 'tabular-nums',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
           </div>
-        )}
+
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '12px 14px', borderRadius: 10, background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e', fontSize: 12.5, lineHeight: 1.5 }}>
+            <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span><strong>Approval is governance-only.</strong> This workspace does not include an automated image builder, and approved custom Docker images are not launched by the execution service automatically.</span>
+          </div>
+
+          {envsQuery.isLoading ? (
+            <RouteSkeleton label="Loading environment requests…" variant="table" />
+          ) : requests.length === 0 ? (
+            <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 48, textAlign: 'center' }}>
+              <Clock3 size={28} color="#94a3b8" style={{ margin: '0 auto 10px' }} />
+              <div style={{ fontSize: 14.5, fontWeight: 700, color: '#0f172a' }}>No {status === 'all' ? '' : status} requests</div>
+              <p style={{ margin: '4px 0 0', fontSize: 12.5, color: '#475569' }}>Environment profile requests matching this filter will appear here.</p>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {requests.map((request) => {
+                const badge = badgeStyle(request.build_status);
+                const busy = decideMutation.isPending && decideMutation.variables?.id === request.id;
+                return (
+                  <article key={request.id} style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <div style={{ width: 34, height: 34, borderRadius: 9, background: '#eef2ff', color: '#4f46e5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <Boxes size={17} />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a' }}>{request.display_name}</div>
+                          <div style={{ fontSize: 12, color: '#475569' }}>
+                            {request.name} · {request.institution_name || 'Platform request'}
+                            {request.requester_name ? ` · by ${request.requester_name}` : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <span style={{ padding: '3px 9px', borderRadius: 999, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', background: badge.bg, color: badge.color, border: `1px solid ${badge.border}`, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                        {request.build_status}
+                      </span>
+                    </div>
+
+                    <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: '150px 1fr', gap: '6px 12px', fontSize: 12.5, padding: '10px 12px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                      <dt style={{ color: '#64748b', fontWeight: 600 }}>Image Reference</dt>
+                      <dd style={{ margin: 0, color: '#0f172a', fontFamily: 'JetBrains Mono, monospace', fontSize: 12 }}>{request.docker_image}</dd>
+                      <dt style={{ color: '#64748b', fontWeight: 600 }}>Python Packages</dt>
+                      <dd style={{ margin: 0, color: '#334155' }}>{request.pip_packages?.length ? request.pip_packages.join(', ') : 'None listed'}</dd>
+                      <dt style={{ color: '#64748b', fontWeight: 600 }}>System Packages</dt>
+                      <dd style={{ margin: 0, color: '#334155' }}>{request.apt_packages?.length ? request.apt_packages.join(', ') : 'None listed'}</dd>
+                      {request.created_at && (
+                        <>
+                          <dt style={{ color: '#64748b', fontWeight: 600 }}>Submitted</dt>
+                          <dd style={{ margin: 0, color: '#334155', fontVariantNumeric: 'tabular-nums' }}>{new Date(request.created_at).toLocaleString()}</dd>
+                        </>
+                      )}
+                      {request.review_note && (
+                        <>
+                          <dt style={{ color: '#64748b', fontWeight: 600 }}>Review Note</dt>
+                          <dd style={{ margin: 0, color: '#334155' }}>{request.review_note}</dd>
+                        </>
+                      )}
+                    </dl>
+
+                    {request.build_status === 'pending' && (
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleDecide(request, 'reject')}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 13px', borderRadius: 8, border: '1px solid #fecaca', background: '#fef2f2', color: '#b91c1c', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                        >
+                          {busy ? <Loader2 size={14} className="animate-spin" /> : <X size={14} />} Reject
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleDecide(request, 'approve')}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 13px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#ffffff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                        >
+                          {busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Approve Request
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
       </div>
+
+      {editingEnv && (
+        <EditResourcesModal
+          env={editingEnv}
+          onClose={() => setEditingEnv(null)}
+          onSaved={(msg) => {
+            toast.success(msg);
+            void queryClient.invalidateQueries({ queryKey: ['admin-environments-all'] });
+            void queryClient.invalidateQueries({ queryKey: ['admin-environments'] });
+          }}
+        />
+      )}
     </AdminShell>
   );
 }

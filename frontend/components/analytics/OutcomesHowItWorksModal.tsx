@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X, Sparkles, BookOpen, Target, CheckCircle2, Award, HelpCircle } from 'lucide-react';
 
 interface OutcomesHowItWorksModalProps {
@@ -12,6 +12,13 @@ export function OutcomesHowItWorksModal({
   isOpen,
   onClose,
 }: OutcomesHowItWorksModalProps) {
+  
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
   if (!isOpen) return null;
 
   return (

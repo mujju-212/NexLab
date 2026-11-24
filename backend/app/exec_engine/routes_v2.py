@@ -10,25 +10,22 @@ Code execution itself is served by /api/execution/playground and /run
 """
 import subprocess
 from flask import Blueprint, jsonify, current_app
-from app.auth.utils import require_auth
+from app.auth.utils import require_role
 from app.exec_engine.availability import execution_is_enabled
 
 exec_v2_bp = Blueprint('exec_v2', __name__)
 
-# Images backing the Docker language specs — used for the health endpoint
-_DOCKER_IMAGES = [
-    'nexlab/python:3.12',
-    'gcc:16',
-    'r-base:latest',
-    'nexlab/csharp:10',
-    'nexlab/jvm:25',
-    'nexlab/node:24',
-    'nexlab/shell:1',
-]
+# Images backing the Docker language specs — derived directly from specs.SPECS
+from app.exec_engine import specs as _specs
+
+_DOCKER_IMAGES = list(dict.fromkeys(
+    s['image'] for s in _specs.SPECS
+    if s.get('engine') == 'docker' and s.get('image')
+))
 
 
 @exec_v2_bp.route('/engine-health', methods=['GET'])
-@require_auth
+@require_role('platform_admin')
 def engine_health():
     """
     Reports Docker engine availability, image presence, per-language routing,

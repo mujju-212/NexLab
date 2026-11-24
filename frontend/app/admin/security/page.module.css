@@ -48,15 +48,7 @@
   .tableWrap { overflow-x: auto; }
   .table { min-width: 640px; }
 }
-@media (max-width: 900px) {
-  .auditKpiGrid { grid-template-columns: repeat(2, 1fr); }
-  .table { min-width: 780px; }
-}
-@media (max-width: 640px) {
-  .auditKpiGrid { grid-template-columns: 1fr; }
-  .auditToolbar { gap: 7px; }
-  .auditSelect { flex: 1; max-width: none; }
-}
+
 
 
 /* =================== Audit Logs (added) =================== */
@@ -76,6 +68,7 @@
 .auditAvatar { width:29px; height:29px; border-radius:50%; background:linear-gradient(135deg,#a78bfa,#7c3aed); color:#fff; font-size:10.5px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; letter-spacing:.02em; }
 .auditRow { cursor:pointer; }
 .sevPill { display:inline-block; padding:3px 10px; border-radius:999px; font-size:11px; font-weight:800; text-transform:capitalize; }
+.sevCritical { background:rgba(220,38,38,.18); color:#991b1b; }
 .sevHigh { background:rgba(254,226,226,.75); color:#b91c1c; }
 .sevMedium { background:rgba(254,243,199,.8); color:#946200; }
 .sevLow { background:rgba(233,213,255,.45); color:#615a72; }

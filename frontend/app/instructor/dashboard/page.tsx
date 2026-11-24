@@ -117,6 +117,7 @@ export default function InstructorDashboard() {
   const { data, isLoading: loading, error } = useQuery({
     queryKey: ['instructor', 'dashboard'],
     queryFn: () => sessionService.getDashboard(),
+    enabled: !!user && !user.must_change_password,
     staleTime: 60 * 1000,
   });
 
@@ -924,7 +925,7 @@ export default function InstructorDashboard() {
                   <div className={styles.insightCallout}>
                     <div className={styles.insightIcon}>💡</div>
                     <div className={styles.insightText}>
-                      <strong>{performance.performing_well_pct}% of your students are performing well!</strong>
+                      <strong>{performance.performing_well_pct}% of graded students are currently above benchmark.</strong>
                       <p>
                         {performance.at_risk > 0 ? (
                           <>

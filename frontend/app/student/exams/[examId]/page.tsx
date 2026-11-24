@@ -72,6 +72,8 @@ export default function StudentExamDetailPage({ params }: { params: Promise<{ ex
   }
 
   const graded = latest && (latest.status === 'submitted' || latest.status === 'expired');
+  const requiresCodeRunner = exam != null && exam.exam_type !== 'mcq';
+  const codeRunnerBlocked = requiresCodeRunner && !codeExecutionAvailable;
 
   return (
     <StudentShell activePage="Exams" title={exam?.title || 'Exam'} subtitle="Read the instructions carefully before you start">
@@ -86,8 +88,13 @@ export default function StudentExamDetailPage({ params }: { params: Promise<{ ex
         )}
       </div>
 
-      {error && <div className={styles.errorBox}>⚠️ {error}</div>}
-      {!codeExecutionAvailable && (
+      {error && (
+        <div role="alert" className={styles.errorBox} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+          <span>{error}</span>
+        </div>
+      )}
+      {codeRunnerBlocked && (
         <div role="alert" className={styles.errorBox} style={{ display: 'flex', alignItems: 'flex-start', gap: 9, marginBottom: 16 }}>
           <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
           <span>Coding execution is unavailable on this server, so this coding assessment cannot be started or resumed here.</span>
@@ -140,20 +147,20 @@ export default function StudentExamDetailPage({ params }: { params: Promise<{ ex
               )}
 
               {inProgress ? (
-                codeExecutionAvailable ? (
+                !codeRunnerBlocked ? (
                   <button type="button" className={styles.primaryBtn} onClick={() => router.push(`/student/exams/${examId}/take`)}>
                     <Play size={17} /> Resume Attempt
                   </button>
                 ) : (
                   <button type="button" className={styles.primaryBtn} disabled>Code Runner Unavailable</button>
                 )
-              ) : canStart ? (
+              ) : !codeRunnerBlocked && canStart ? (
                 <button type="button" className={styles.primaryBtn} onClick={() => router.push(`/student/exams/${examId}/take`)}>
                   <Play size={17} /> Start Exam
                 </button>
               ) : (
                 <button type="button" className={styles.primaryBtn} disabled>
-                  {!codeExecutionAvailable ? 'Code Runner Unavailable'
+                  {codeRunnerBlocked ? 'Code Runner Unavailable'
                     : exam.window_state === 'upcoming' ? 'Not Started Yet'
                       : exam.window_state === 'closed' ? 'Deadline Passed'
                         : attemptsRemaining <= 0 ? 'No Attempts Left' : 'Unavailable'}

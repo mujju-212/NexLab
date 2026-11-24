@@ -43,9 +43,9 @@ class User(db.Model):
     semester        = db.Column(db.Integer)        # students only, e.g. 1-12
 
     phone           = db.Column(db.String(15))
-    location        = db.Column(db.String(100), default='Bengaluru, Karnataka')
+    location        = db.Column(db.String(100), default='')
     profile_pic_url = db.Column(db.Text)
-    bio             = db.Column(db.Text, default='Empowering education through technology.')
+    bio             = db.Column(db.Text, default='')
     timezone        = db.Column(db.String(50), default='(GMT+05:30) Asia/Kolkata')
     language        = db.Column(db.String(50), default='English (India)')
     two_factor_enabled = db.Column(db.Boolean, default=False)
@@ -87,9 +87,9 @@ class User(db.Model):
             'year_of_study': self.year_of_study,
             'semester': self.semester,
             'phone': self.phone,
-            'location': self.location or 'Bengaluru, Karnataka',
+            'location': self.location or '',
             'profile_pic_url': self.profile_pic_url,
-            'bio': self.bio or 'Empowering education through technology.',
+            'bio': self.bio or '',
             'timezone': self.timezone or '(GMT+05:30) Asia/Kolkata',
             'language': self.language or 'English (India)',
             'two_factor_enabled': bool(self.two_factor_enabled),

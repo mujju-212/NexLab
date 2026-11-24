@@ -244,6 +244,7 @@
 .searchBarWrapper {
   display: flex;
   align-items: center;
+  gap: 8px;
   background: #ffffff;
   border: 1.5px solid #c4b5fd;
   border-radius: 12px;
@@ -251,6 +252,8 @@
   box-shadow: 0 4px 12px rgba(124, 58, 237, 0.08);
   margin-bottom: 14px;
   transition: border-color 0.15s ease;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .searchBarWrapper:focus-within {
@@ -260,7 +263,7 @@
 
 .searchIcon {
   color: #7c3aed;
-  margin-right: 10px;
+  margin-right: 4px;
   flex-shrink: 0;
 }
 
@@ -270,7 +273,10 @@
   outline: none;
   font-size: 13.5px;
   color: #1e293b;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px 8px 0;
+  text-overflow: ellipsis;
 }
 
 .searchSubmitBtn {
@@ -282,6 +288,8 @@
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
   transition: all 0.15s ease;
 }
 
@@ -400,8 +408,9 @@
   border-radius: 14px;
   padding: 18px 16px;
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
-  gap: 14px;
+  gap: 10px;
   background: #ffffff;
   cursor: pointer;
   transition: all 0.18s ease;
@@ -1152,4 +1161,19 @@
   .tabItem, .channelBtn, .searchSubmitBtn, .contactSupportBtn, .rateBtn, .cancelBtn, .saveModalBtn, .chatSendBtn { min-height: 44px; }
   .textInput, .searchInput { min-height: 44px; }
   .modalCloseBtn { width: 44px; height: 44px; }
+}
+
+/* Prevent hero illustration from overlapping Search button */
+.searchHeroContent {
+  position: relative;
+  z-index: 2;
+  max-width: calc(100% - 210px);
+}
+@media (max-width: 1200px) {
+  .searchHeroContent {
+    max-width: 100%;
+  }
+  .searchIllustrationBox {
+    display: none !important;
+  }
 }

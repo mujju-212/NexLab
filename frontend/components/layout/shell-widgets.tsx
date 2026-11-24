@@ -78,12 +78,27 @@ export function ShellNotifications({
 
   useEffect(() => {
     refreshUnread();
+    const onSync = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail && typeof detail.unread === 'number') {
+        setUnread(detail.unread);
+        if (detail.unread === 0) setRows(curr => curr.map(r => ({ ...r, is_read: true })));
+      } else if (detail && typeof detail.delta === 'number') {
+        setUnread(curr => Math.max(0, curr + detail.delta));
+      } else {
+        refreshUnread();
+      }
+    };
+    window.addEventListener('nexlab:notifications-updated', onSync);
     const t = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (open) refreshFull();
       else refreshUnread();
     }, 120_000);
-    return () => clearInterval(t);
+    return () => {
+      window.removeEventListener('nexlab:notifications-updated', onSync);
+      clearInterval(t);
+    };
   }, [open, refreshUnread, refreshFull]);
 
   useEffect(() => {
@@ -278,8 +293,9 @@ export function ShellProfileMenu({
     const close = (e: MouseEvent) => { if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false); };
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
     document.addEventListener('mousedown', close);
+    document.addEventListener('click', close);
     document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', onKey); };
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('click', close); document.removeEventListener('keydown', onKey); };
   }, [open]);
 
   const go = (href: string) => { setOpen(false); router.push(href); };

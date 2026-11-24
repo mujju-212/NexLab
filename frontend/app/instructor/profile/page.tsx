@@ -83,7 +83,7 @@ export default function InstructorProfilePage() {
     .toUpperCase() || 'DI';
 
   const departmentName = user?.department_name || 'Computer Science & Engineering';
-  const employeeId = user?.staff_id || 'FAC-CS-1024';
+  const employeeId = user?.staff_id || 'Not assigned';
   const designation = user?.designation || 'Assistant Professor';
   const joinedDate = '15 Aug 2023';
 
@@ -215,7 +215,7 @@ export default function InstructorProfilePage() {
             title="Preview public profile"
           >
             <Eye size={15} />
-            <span>View as Instructor</span>
+            <span>Preview Public Profile</span>
           </button>
         </div>
 

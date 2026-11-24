@@ -2,16 +2,22 @@
 :root {
   /* Brand */
   --primary:          #7c3aed;
+  --primary-hover:    #6d28d9;
+  --primary-light:    #9333ea;
+  --primary-soft:     #ede9fe;
+  --primary-tint:     #f5f3ff;
+  --primary-pale:     #faf5ff;
+  --primary-glow:     rgba(124,58,237,0.16);
+  --accent:           #9333ea;
+  --accent-lavender:  #9333ea;
+  --accent-indigo:    #6366f1;
+  --text-on-accent:   #ffffff;
+
   /* System font stacks (self-hosted by design — see app/layout.tsx: no remote
      font fetches). Display = headings, Sans = UI, Mono = code. */
   --font-display:    'Space Grotesk', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-sans:       'Manrope', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono:       'JetBrains Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace;
-  --primary-light:    #9333ea;
-  --primary-pale:     #faf5ff;
-  --primary-glow:     rgba(124,58,237,0.16);
-  --accent:           #9333ea;
-  --accent-lavender:  #9333ea;
 
   /* Semantic */
   --success:          #10b981;
@@ -21,6 +27,7 @@
   --danger:           #ef4444;
   --danger-pale:      #fef2f2;
   --info:             #9333ea;
+
   /* Analytics Semantic Tokens */
   --an-pos:           #22c55e;
   --an-warn:          #eab308;
@@ -38,20 +45,38 @@
   --an-chart-6:       #8b5cf6;
   --an-chart-7:       #ec4899;
 
-  /* Text */
+  /* Text (Neutral Gray Ramp) */
   --text-1:           #111827;
   --text-2:           #374151;
   --text-3:           #6b7280;
   --text-4:           #9ca3af;
 
-  /* Backgrounds */
+  /* Slate Neutral Ramp (Student & Modern Portal Modules) */
+  --ink-900:          #0f172a;
+  --ink-800:          #1e293b;
+  --ink-700:          #334155;
+  --ink-600:          #475569;
+  --ink-500:          #64748b;
+  --ink-400:          #94a3b8;
+  --ink-plum:         #201b2e;
+
+  /* Backgrounds & Borders */
   --bg:               #f8f9ff;
   --surface:          rgba(255,255,255,0.80);
   --surface-hover:    rgba(255,255,255,0.96);
   --surface-elevated: #ffffff;
+  --surface-subtle:   #f8fafc;
+  --surface-muted:    #f1f5f9;
   --border:           rgba(255,255,255,0.88);
   --border-subtle:    rgba(229,231,235,0.8);
   --border-input:     #e5e7eb;
+  --border-default:   #e2e8f0;
+  --border-strong:    #cbd5e1;
+
+  /* IDE / Dark Console Surfaces */
+  --editor-bg:        #18181b;
+  --editor-border:    #27272a;
+  --editor-text:      #f4f4f5;
 
   /* Shadows */
   --shadow-xs:        0 1px 4px rgba(124,58,237,.05);
@@ -86,27 +111,26 @@
 
 /*
  * Font stack — system fonts only, zero network dependency.
- * Previously this app loaded Inter via next/font/google plus Space Grotesk /
- * Manrope / JetBrains Mono via a <link> to fonts.googleapis.com. Both require a
- * live round-trip to Google's font CDN (at build time for next/font, and on every
- * page load for the <link> tag). On slow/unstable/restricted networks that was
- * the main cause of slow or hanging page loads. Every font-family declaration in
- * this codebase already lists a generic fallback (sans-serif/monospace) as the
- * final value, so removing the remote fonts is a pure performance win with no
- * visual breakage — text now renders instantly using the OS's native font.
  */
 html, body {
   max-width: 100vw;
   overflow-x: hidden;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, Roboto, sans-serif;
+  font-family: var(--font-sans);
   background: var(--bg);
   color: var(--text-1);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 a { color: inherit; text-decoration: none; }
-h1, h2, h3, h4 { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, Roboto, sans-serif; }
+h1, h2, h3, h4 { font-family: var(--font-display); }
+
+/* Accessible keyboard focus ring across all interactive elements */
+:where(button, a, input, select, textarea, [tabindex], [role="button"]):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
 
 /* Shared loading spinner utility */
 @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
@@ -167,15 +191,20 @@ body:has([aria-modal="true"]) [class*="copilotContainer"]:not([class*="copilotCo
   }
 }
 
-/* ══ Smooth interaction polish (both desktop and mobile) ══ */
+/* ══ Smooth interaction polish (GPU-composited, zero layout thrashing) ══ */
 button, [role="button"] {
-  transition: transform .12s ease, box-shadow .15s ease, opacity .15s ease, background-color .15s ease, border-color .15s ease, color .15s ease;
+  transition: transform var(--duration-fast) var(--ease),
+              box-shadow var(--duration-fast) var(--ease),
+              opacity var(--duration-fast) var(--ease),
+              background-color var(--duration-fast) var(--ease),
+              border-color var(--duration-fast) var(--ease),
+              color var(--duration-fast) var(--ease);
 }
-button:active, [role="button"]:active {
+button:active:not(:disabled), [role="button"]:active:not([aria-disabled="true"]) {
   transform: scale(.98);
 }
 @media (prefers-reduced-motion: reduce) {
-  button:active, [role="button"]:active { transform: none; }
+  button:active:not(:disabled), [role="button"]:active:not([aria-disabled="true"]) { transform: none; }
 }
 
 /* Session Creation Wizard (instructor) — lift the AI copilot FAB above the
@@ -185,5 +214,17 @@ button:active, [role="button"]:active {
 @media (max-width: 768px) {
   body[data-schedule-wizard='1'] [class*='copilotContainer']:not([class*='copilotContainerOpen']) {
     bottom: calc(152px + env(safe-area-inset-bottom)) !important;
+  }
+}
+
+/* ══ NATIVE MOBILE APP DESIGN SYSTEM LAYER (≤768px) ══ */
+@media (max-width: 768px) {
+  [data-portal="institution"] [class*="breadcrumb"],
+  [data-portal="institution"] [class*="Breadcrumb"] {
+    display: none !important;
+  }
+  [data-portal="institution"] [class*="tabsRow"]::-webkit-scrollbar,
+  [data-portal="institution"] [class*="tabsContainer"]::-webkit-scrollbar {
+    display: none;
   }
 }

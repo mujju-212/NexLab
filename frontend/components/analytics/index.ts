@@ -46,3 +46,7 @@ export { default as AIUsageTelemetryTab } from './AIUsageTelemetryTab';
 export * from './AIUsageHowItWorksModal';
 export { default as InstructorsTab } from './InstructorsTab';
 
+
+export * from './AcademicYearCompareCard';
+export * from './SectionDetailModal';
+export * from './AnalyticsConfigModal';

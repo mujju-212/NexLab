@@ -8,6 +8,7 @@ import {
   XAxis,
   YAxis,
   CartesianGrid,
+  ReferenceLine,
   Tooltip,
   LabelList,
 } from 'recharts';
@@ -38,7 +39,7 @@ export function AcademicPerformanceChart({
     .filter(sec => (sec.enrolled ?? 0) > 0 && pick(sec) !== null)
     .slice(0, 8)
     .map(sec => ({
-    name: (sec.section_name || '').replace(/Section\s*/i, '').slice(0, 14) || '—',
+    name: `${(sec.section_name || '').replace(/Section\s*/i, '').slice(0, 10) || '—'} (n=${sec.enrolled ?? 0})`,
     fullName: sec.section_name,
     value: pick(sec),
     enrolled: sec.enrolled ?? 0,
@@ -59,8 +60,8 @@ export function AcademicPerformanceChart({
   const chartData = rows.map(r => ({
     name: r.name,
     fullName: r.fullName,
-    sectionAverage: r.value === null ? null : Math.round(r.value),
-    campusMean: campusMean === null ? null : Math.round(campusMean),
+    sectionAverage: r.value === null ? null : Math.round(r.value * 10) / 10,
+    campusMean: campusMean === null ? null : Math.round(campusMean * 10) / 10,
     enrolled: r.enrolled,
   }));
 
@@ -68,7 +69,7 @@ export function AcademicPerformanceChart({
     <div
       style={{
         background: '#ffffff',
-        border: '1px solid #f1f5f9',
+        border: '1px solid #e2e8f0',
         borderRadius: 16,
         padding: '20px 22px',
         boxShadow: '0 2px 10px rgba(0, 0, 0, 0.02)',
@@ -85,91 +86,78 @@ export function AcademicPerformanceChart({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          marginBottom: 14,
-          flexWrap: 'wrap',
-          gap: 12,
+          marginBottom: 8,
+          flexWrap: 'nowrap',
+          gap: 10,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div
+        <div style={{ minWidth: 0 }}>
+          <h3
             style={{
-              width: 32,
-              height: 32,
-              borderRadius: 8,
-              background: '#f3e8ff',
-              color: '#7c3aed',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
+              margin: 0,
+              fontSize: '0.94rem',
+              fontWeight: 700,
+              color: '#0f172a',
+              letterSpacing: '-0.01em',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
             }}
           >
-            <Users size={16} />
-          </div>
-          <div>
-            <h3
-              style={{
-                margin: 0,
-                fontSize: '0.95rem',
-                fontWeight: 700,
-                color: '#0f172a',
-                letterSpacing: '-0.01em',
-              }}
-            >
-              Academic Performance vs Campus Mean
-            </h3>
-            <p style={{ margin: '2px 0 0', fontSize: '0.75rem', color: '#64748b' }}>
-              Average grades across sections with campus comparison
-            </p>
-          </div>
+            Academic Performance
+          </h3>
+          <p style={{ margin: '2px 0 0', fontSize: '0.72rem', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'flex', alignItems: 'center', gap: 6 }}>
+            {campusMean != null ? (
+              <>
+                <span>Sections vs</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#334155', fontWeight: 600 }}>
+                  <span style={{ display: 'inline-block', width: 12, borderTop: '1.5px dashed #475569' }} />
+                  <span>Campus Mean ({metric === 'risk' ? campusMean.toFixed(1) : `${campusMean.toFixed(1)}%`})</span>
+                </span>
+              </>
+            ) : (
+              'Average scores across sections'
+            )}
+          </p>
         </div>
 
-        {/* Metric Selector & Legend */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          {/* Legend */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: '0.75rem' }}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#475569', fontWeight: 600 }}>
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#8b5cf6' }} />
-              Section Average
-            </span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#64748b', fontWeight: 500 }}>
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#ddd6fe' }} />
-              Campus Mean
-            </span>
-          </div>
-
-          <select
-            value={metric}
-            onChange={e => setMetric(e.target.value as any)}
-            style={{
-              height: 32,
-              padding: '0 8px',
-              borderRadius: 8,
-              border: '1px solid #e2e8f0',
-              background: '#ffffff',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              color: '#334155',
-              cursor: 'pointer',
-              outline: 'none',
-            }}
-          >
-            <option value="grade">Average Grade</option>
-            <option value="attendance">Attendance Rate</option>
-            <option value="focus">Focus Score</option>
-            <option value="risk">Risk Score</option>
-          </select>
-        </div>
+        {/* Metric Selector right-aligned in card header */}
+        <select
+          value={metric}
+          onChange={e => setMetric(e.target.value as any)}
+          aria-label="Chart metric"
+          style={{
+            height: 28,
+            padding: '0 24px 0 10px',
+            borderRadius: 8,
+            border: '1px solid #e2e8f0',
+            background: `#f8fafc url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 7px center`,
+            appearance: 'none',
+            WebkitAppearance: 'none',
+            fontSize: '0.73rem',
+            fontWeight: 600,
+            color: '#334155',
+            cursor: 'pointer',
+            outline: 'none',
+            flexShrink: 0,
+          }}
+        >
+          <option value="grade">Avg. Score</option>
+          <option value="attendance">Attendance Rate</option>
+          <option value="focus">Focus Score</option>
+          <option value="risk">Risk Score</option>
+        </select>
       </div>
 
       {/* Chart */}
-      <div style={{ width: '100%', height: 260, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div style={{ width: '100%', height: 245, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         {chartData.length === 0 ? (
           <div style={{ color: '#94a3b8', fontSize: '0.85rem' }}>
             No section academic performance data available for this selection.
           </div>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartData} margin={{ top: 20, right: 10, left: -20, bottom: 0 }} barGap={3}>
+            <BarChart data={chartData} margin={{ top: 20, right: 16, left: -18, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
               <XAxis
                 dataKey="name"
@@ -179,6 +167,7 @@ export function AcademicPerformanceChart({
               />
               <YAxis
                 domain={[0, 100]}
+                tickFormatter={(v: number) => metric === 'risk' ? `${v}` : `${v}%`}
                 ticks={[0, 20, 40, 60, 80, 100]}
                 tickLine={false}
                 axisLine={false}
@@ -189,31 +178,34 @@ export function AcademicPerformanceChart({
                 contentStyle={{
                   background: '#ffffff',
                   borderRadius: 10,
-                  border: '1px solid #ede9fe',
+                  border: '1px solid #e2e8f0',
                   boxShadow: '0 6px 20px rgba(0,0,0,0.06)',
                   fontSize: 12,
                 }}
-                formatter={(val: any, name: any) => [
-                  `${val} ${metric === 'grade' ? 'pts' : '%'}`,
-                  name === 'sectionAverage' ? 'Section Avg' : 'Campus Mean',
+                formatter={(val: any) => [
+                  metric === 'risk' ? `${val}` : `${val}%`,
+                  'Section Avg',
                 ]}
                 labelFormatter={(label, items) => {
                   const item = items?.[0]?.payload;
                   return `${item?.fullName || label} (${item?.enrolled ?? 0} students)`;
                 }}
               />
-              <Bar dataKey="sectionAverage" fill="#8b5cf6" radius={[4, 4, 0, 0]} maxBarSize={22}>
+              {campusMean != null && (
+                <ReferenceLine
+                  y={Math.round(campusMean * 10) / 10}
+                  stroke="#475569"
+                  strokeDasharray="4 4"
+                  strokeWidth={1.5}
+                />
+              )}
+              <Bar dataKey="sectionAverage" fill="#7c3aed" radius={[6, 6, 0, 0]} maxBarSize={42}>
                 <LabelList
                   dataKey="sectionAverage"
-                  position="top"
-                  style={{ fontSize: 10, fill: '#1e293b', fontWeight: 700 }}
-                />
-              </Bar>
-              <Bar dataKey="campusMean" fill="#ddd6fe" radius={[4, 4, 0, 0]} maxBarSize={22}>
-                <LabelList
-                  dataKey="campusMean"
-                  position="top"
-                  style={{ fontSize: 10, fill: '#64748b', fontWeight: 600 }}
+                  position="insideTop"
+                  offset={10}
+                  formatter={(v: any) => (v == null ? '' : metric === 'risk' ? `${Number(v).toFixed(1)}` : `${Number(v).toFixed(1)}%`)}
+                  style={{ fontSize: 10.5, fill: '#ffffff', fontWeight: 700 }}
                 />
               </Bar>
             </BarChart>

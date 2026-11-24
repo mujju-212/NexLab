@@ -1218,7 +1218,7 @@ def generate_test_cases(exp_id):
     exp, err = _require_experiment_access(exp_id)
     if err:
         return err
-    from app.ai.groq_client import groq_single
+    from app.ai.gate import guarded_ai_call, AIDisabled, AIQuotaExceeded
     import json, re
 
     req_data = request.get_json(silent=True) or {}
@@ -1236,9 +1236,21 @@ Problem: {exp.problem_statement}
 Input format: {exp.input_format}
 Output format: {exp.output_format}"""
 
-    content, model_used, is_fallback, _ = groq_single(
-        prompt, pool='quality', max_tokens=800, temperature=0.3
-    )
+    try:
+        content, model_used, is_fallback = guarded_ai_call(
+            feature='code_assist',
+            institution_id=g.institution_id,
+            user_id=g.user_id,
+            role=g.role,
+            messages=[{'role': 'user', 'content': prompt}],
+            pool='quality',
+            max_tokens=800,
+            temperature=0.3,
+        )
+    except AIDisabled as exc:
+        return jsonify({'error': str(exc)}), 403
+    except AIQuotaExceeded as exc:
+        return jsonify({'error': str(exc)}), 429
     if is_fallback or content is None:
         return jsonify({'error': 'AI generator temporarily unavailable (all Groq models rate-limited). Try again in a minute.'}), 503
 
@@ -1274,7 +1286,7 @@ def generate_test_cases_preview():
     The instructor stages the returned cases client-side and they are saved
     (via the normal batch add-test-cases route) once the experiment is created.
     """
-    from app.ai.groq_client import groq_single
+    from app.ai.gate import guarded_ai_call, AIDisabled, AIQuotaExceeded
     import json, re
 
     data = request.get_json() or {}
@@ -1292,9 +1304,21 @@ Problem: {problem}
 Input format: {data.get('input_format') or ''}
 Output format: {data.get('output_format') or ''}"""
 
-    content, model_used, is_fallback, _ = groq_single(
-        prompt, pool='quality', max_tokens=800, temperature=0.3
-    )
+    try:
+        content, model_used, is_fallback = guarded_ai_call(
+            feature='code_assist',
+            institution_id=g.institution_id,
+            user_id=g.user_id,
+            role=g.role,
+            messages=[{'role': 'user', 'content': prompt}],
+            pool='quality',
+            max_tokens=800,
+            temperature=0.3,
+        )
+    except AIDisabled as exc:
+        return jsonify({'error': str(exc)}), 403
+    except AIQuotaExceeded as exc:
+        return jsonify({'error': str(exc)}), 429
     if is_fallback or content is None:
         return jsonify({'error': 'AI generator temporarily unavailable (all Groq models rate-limited). Try again in a minute.'}), 503
 
@@ -1570,6 +1594,7 @@ def video_control(session_id):
         return jsonify({'error': 'Student is not enrolled in this session.'}), 404
 
     # Emit media_control event over Socket.IO to student's private room so client immediately syncs
+    socket_ok = False
     try:
         from app.sockets.events import socketio
         socketio.emit('media_control', {
@@ -1577,17 +1602,31 @@ def video_control(session_id):
             'value': value,
             'student_id': student_id,
         }, room=f"student_{student_id}")
+        socket_ok = True
     except Exception as err:
         current_app.logger.warning(f"Socket emit media_control failed: {err}")
 
     # If LiveKit room is provisioned, also update the LiveKit track
+    result = None
     if session.jitsi_room_name:
         result = control_participant(
             session.jitsi_room_name, f"student-{student_id[:8]}", action, value)
         if result and result.get('ok'):
-            return jsonify(result), 200
+            return jsonify({**result, 'socket_dispatched': socket_ok, 'livekit_ok': True}), 200
+        if isinstance(result, dict) and result.get('ok') is False:
+            return jsonify({
+                'ok': False,
+                'socket_dispatched': socket_ok,
+                'livekit_ok': False,
+                'error': result.get('error', 'LiveKit participant control failed.'),
+            }), 502
 
-    return jsonify({'ok': True, 'detail': f'{action} signal dispatched'}), 200
+    return jsonify({
+        'ok': True,
+        'socket_dispatched': socket_ok,
+        'livekit_ok': False,
+        'detail': f'{action} signal dispatched via socket (LiveKit unavailable)',
+    }), 200
 
 
 @instructor_bp.route('/sessions/<session_id>/start', methods=['POST'])
@@ -1604,9 +1643,11 @@ def start_session(session_id):
     if session.status != 'scheduled':
         return jsonify({'error': f'Session is already {session.status}'}), 400
 
-    # A live session is not allowed to start unless the proctoring/video room can
-    # issue a token. This keeps the compulsory student screen-share gate real.
+    # Proctored sessions (focus ML or lockdown) require a LiveKit room token so
+    # the compulsory student screen-share gate is enforced. Non-proctored sessions
+    # degrade gracefully when LiveKit is unconfigured.
     from app.livekit_helper import make_token
+    proctoring_required = bool(session.focus_ml_enabled or session.lockdown_enabled)
     livekit_token = make_token(
         room_name=session.jitsi_room_name,
         identity=f"instructor-{g.user_id[:8]}",
@@ -1614,8 +1655,10 @@ def start_session(session_id):
         can_publish=True,
         can_subscribe=True,
     )
-    if not livekit_token:
+    if proctoring_required and not livekit_token:
         return jsonify({'error': 'LiveKit is unavailable; the session cannot start without the required proctoring connection.'}), 503
+    if not livekit_token:
+        current_app.logger.warning('LiveKit unconfigured — starting non-proctored session %s without video room', session.id)
 
     # Gate on the code execution engine — warn if Docker is disabled, but don't
     # block session start. Code submission will degrade gracefully if Docker is
@@ -1728,50 +1771,14 @@ def end_session(session_id):
     session = _require_instructor_session(session_id)
     if not session:
         return jsonify({'error': 'Session not found'}), 404
-    session.status   = 'ended'
-    session.ended_at = datetime.utcnow()
-    session.current_mode = 'ended'   # D1 terminal mode
-
-    # Finalize attendance statuses and commit session termination FIRST so a
-    # downstream grade sync error can never roll back session end.
-    _finalize_attendance(session_id)
-    db.session.commit()
-
-    # Finalize grades (D3) in an isolated transaction
-    grades_finalized = True
-    try:
-        _finalize_session_grades(session_id, session.experiment_id)
-        db.session.commit()
-    except Exception as exc:
-        grades_finalized = False
-        db.session.rollback()
-        import logging
-        logging.getLogger(__name__).warning(
-            '[instructor] end_session grade finalization failed for %s: %s', session_id, exc
-        )
-
-    # Broadcast session end to all students
-    from app.extensions import socketio
-    socketio.emit('session_ended', {
-        'session_id': session_id,
-        'message': 'Session has ended. Please submit if you have not already.'
-    }, room=f"session_{session_id}_students")
-    socketio.emit('session_mode_changed', {
-        'mode': 'ended',
-        'rules': {'code': 'read_only', 'quiz': 'locked', 'submit': False, 'proctor': 'off', 'label': 'Ended'},
-    }, room=f"session_{session_id}_students")
-
-    # Also notify students in their personal rooms so student dashboards update immediately
-    ss = SectionSubject.query.get(session.section_subject_id)
-    if ss:
-        students = SectionStudent.query.filter_by(section_id=ss.section_id).all()
-        for enrollment in students:
-            socketio.emit('session_ended', {
-                'session_id': session_id,
-                'message': 'Session has ended.'
-            }, room=f"user_{enrollment.student_id}")
-
-    return jsonify({'status': 'ended', 'grades_finalized': grades_finalized}), 200
+    from app.services.session_closure import finalize_session_close
+    outcome = finalize_session_close(
+        session,
+        reason='manual_end',
+        actor_id=g.user_id,
+        emit_sockets=True,
+    )
+    return jsonify(outcome), 200
 
 
 def _finalize_session_grades(session_id, experiment_id):
@@ -1835,13 +1842,21 @@ def _finalize_attendance(session_id):
     )
     started_at = session.started_at if session else None
 
+    duration_min = (
+        session.duration_minutes
+        if (session and session.duration_minutes and session.duration_minutes > 0)
+        else 60
+    )
+    # Duration-aware threshold: 50% of scheduled duration, capped at 30 min (1800s), floor 60s
+    present_threshold_sec = min(1800, max(60, int(duration_min * 60 * 0.5)))
+
     for att in attendances:
         if att.override_reason:  # manually overridden — don't touch
             continue
         total_sec = att.total_time_seconds or 0
         if not att.joined_at:
             att.status = 'absent'
-        elif total_sec >= 1800:   # 30 minutes
+        elif total_sec >= present_threshold_sec:
             att.status = 'present'
             if started_at and att.joined_at > started_at:
                 late_threshold = started_at + timedelta(minutes=late_window)
@@ -2009,7 +2024,9 @@ def subject_grade_summary(subject_id):
         if section_id_param and sid not in enrolled_student_ids:
             continue
         student_ids.add(sid)
-        val = float(g_obj.final_grade or 0)
+        if g_obj.final_grade is None:
+            continue
+        val = max(0.0, min(100.0, float(g_obj.final_grade)))
         if val >= grade_map.get(sid, {}).get(eid, -1.0):
             grade_map.setdefault(sid, {})[eid] = val
             att = attempt_by_stu_exp.get((sid, eid))
@@ -2021,7 +2038,6 @@ def subject_grade_summary(subject_id):
                 "quiz_grade": g_obj.quiz_grade,
                 "code_quality_grade": g_obj.code_quality_grade,
                 "manual_feedback": g_obj.manual_feedback,
-                "graded_at": g_obj.graded_at.isoformat() if g_obj.graded_at else None,
                 # Keep student submission time separate from instructor grading time.
                 # A grade timestamp is not evidence that the student submitted code.
                 "submitted_at": att.submitted_at.isoformat() if att and att.submitted_at else None,
@@ -2094,7 +2110,7 @@ def subject_grade_summary(subject_id):
             exp_scores[x.id] = exam_grade_map.get(sid, {}).get(x.id, 0.0)
 
         rollup = sum(
-            (exp_scores.get(e.id, 0) / (e.grade_scale or 100)) * (e.weightage or 0)
+            (exp_scores.get(e.id, 0) / 100.0) * (e.weightage or 0)
             for e in graded_exps
         )
         # Add contribution from standalone exams
@@ -2168,7 +2184,7 @@ def subject_grade_summary(subject_id):
     lab_stats = {}
     for e in exps:
         vals = [
-            _pct(float(s['experiment_scores'][e.id]), e.grade_scale)
+            _pct(float(s['experiment_scores'][e.id]), 100.0)
             for s in students_out
             if s['experiment_scores'].get(e.id) is not None
         ]
@@ -2620,6 +2636,7 @@ def save_grade():
             graded_by=g.user_id,
             component_scores=component_scores,
             assessed=assessed,
+            force=bool(data.get('force')),
         )
     except TypeError as exc:
         return jsonify({'error': str(exc)}), 400

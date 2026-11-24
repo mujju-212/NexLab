@@ -1,5 +1,5 @@
 import RouteSkeleton from '@/components/layout/RouteSkeleton';
 
 export default function Loading() {
-  return <RouteSkeleton label="Loading help center…" />;
+  return <RouteSkeleton variant="help" label="Loading help center…" />;
 }

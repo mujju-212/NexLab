@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X, Calendar, UserCheck, AlertTriangle, Clock, Layers, CheckCircle2 } from 'lucide-react';
 
 interface AttendanceHowItWorksModalProps {
@@ -9,6 +9,13 @@ interface AttendanceHowItWorksModalProps {
 }
 
 export function AttendanceHowItWorksModal({ isOpen, onClose }: AttendanceHowItWorksModalProps) {
+  
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
   if (!isOpen) return null;
 
   return (

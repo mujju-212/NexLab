@@ -75,3 +75,24 @@ def mark_one_read(notif_id):
     row.is_read = True
     db.session.commit()
     return jsonify({'message': 'Marked read.'}), 200
+
+
+@notif_bp.route('/notifications/<notif_id>', methods=['DELETE'])
+@require_auth
+def delete_notification(notif_id):
+    row = Notification.query.filter_by(
+        id=notif_id, user_id=g.user_id).first()
+    if not row:
+        return jsonify({'error': 'Notification not found.'}), 404
+    db.session.delete(row)
+    db.session.commit()
+    return jsonify({'message': 'Notification deleted.'}), 200
+
+
+@notif_bp.route('/notifications/clear-read', methods=['DELETE'])
+@require_auth
+def clear_read_notifications():
+    deleted = Notification.query.filter_by(
+        user_id=g.user_id, is_read=True).delete()
+    db.session.commit()
+    return jsonify({'message': 'Read notifications cleared.', 'deleted': deleted}), 200

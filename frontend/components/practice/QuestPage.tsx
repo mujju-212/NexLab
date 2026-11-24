@@ -158,6 +158,8 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
   } | null>(null);
   const [achievementQuests, setAchievementQuests] = useState<AchievementItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
+  const [lbError, setLbError] = useState<string | null>(null);
 
   // Filter Pill state
   const [activeTab, setActiveTab] = useState<'all' | 'daily' | 'weekly' | 'skill' | 'badge' | 'achievement'>('all');
@@ -174,6 +176,7 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const loadDashboard = async () => {
+    setDashboardError(null);
     try {
       const res = await apiClient.get('/practice/quest/dashboard');
       const data = res.data;
@@ -184,7 +187,7 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
       setWeeklyQuests(data.weekly_quests);
       setAchievementQuests(data.achievement_quests?.items || []);
     } catch (e) {
-      console.error('Failed to load quest dashboard:', e);
+      setDashboardError(e instanceof Error ? e.message : 'Could not load your quest dashboard. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -192,14 +195,15 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
 
   const loadLeaderboard = async (s: 'institution' | 'global') => {
     setLbLoading(true);
+    setLbError(null);
     try {
       const res = await apiClient.get(`/practice/quest/leaderboard?scope=${s}`);
       setBoard(res.data.leaderboard || []);
       setMyRank(res.data.my_rank ?? null);
       setCanViewInstitution(!!res.data.can_view_institution);
       setScope(res.data.scope || s);
-    } catch (e) {
-      console.error('Failed to load leaderboard:', e);
+    } catch {
+      setLbError('Could not load leaderboard. Please try again.');
     } finally {
       setLbLoading(false);
     }
@@ -218,12 +222,11 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
         // Refresh dashboard data to reflect claimed state & new XP
         loadDashboard();
       }
-    } catch (e: any) {
-      console.error('Claim error:', e);
-      if (e?.response?.data?.error) {
-        setToastMsg(e.response.data.error);
-        setTimeout(() => setToastMsg(null), 3000);
-      }
+    } catch (e: unknown) {
+      const msg = (e as { response?: { data?: { error?: string } } })?.response?.data?.error
+        || 'Could not claim quest reward. Please try again.';
+      setToastMsg(msg);
+      setTimeout(() => setToastMsg(null), 3500);
     }
   };
 
@@ -270,6 +273,44 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
 
   return (
     <div className={styles.container}>
+      {dashboardError && (
+        <div
+          role="alert"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            padding: '12px 16px',
+            marginBottom: 16,
+            borderRadius: 'var(--radius-md)',
+            background: 'var(--danger-pale)',
+            border: '1px solid rgba(239, 68, 68, 0.28)',
+            color: '#991b1b',
+            fontSize: 13.5,
+            fontWeight: 500,
+          }}
+        >
+          <span>{dashboardError}</span>
+          <button
+            type="button"
+            onClick={() => { setLoading(true); loadDashboard(); }}
+            style={{
+              padding: '6px 14px',
+              borderRadius: 'var(--radius-sm)',
+              border: '1px solid var(--danger)',
+              background: 'var(--surface-elevated)',
+              color: 'var(--danger)',
+              fontWeight: 600,
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* ══ 1. HEADER ROW ══ */}
       <div className={styles.headerRow}>
         <div className={styles.headerLeft}>
@@ -852,6 +893,41 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
 
             {lbLoading ? (
               <div className={styles.loadingSpinner}>Loading leaderboard…</div>
+            ) : lbError ? (
+              <div
+                role="alert"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  padding: '12px 16px',
+                  borderRadius: 'var(--radius-md)',
+                  background: 'var(--danger-pale)',
+                  border: '1px solid var(--danger)',
+                  color: '#991b1b',
+                  fontSize: 13.5,
+                  fontWeight: 500,
+                }}
+              >
+                <span>{lbError}</span>
+                <button
+                  type="button"
+                  onClick={() => loadLeaderboard(scope)}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: 'var(--radius-sm)',
+                    border: '1px solid var(--danger)',
+                    background: 'var(--surface-elevated)',
+                    color: 'var(--danger)',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  Retry
+                </button>
+              </div>
             ) : board.length === 0 ? (
               <div style={{ padding: 24, textAlign: 'center', color: '#64748b', fontSize: 14 }}>
                 No ranked players found. Solve a problem to climb the ranks!

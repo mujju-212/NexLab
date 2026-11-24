@@ -46,11 +46,30 @@ def _embed_local(text: str, dim: int) -> list[float]:
     return [v / norm for v in vec]
 
 
-def get_embedding(text: str, dim: int = None) -> list[float]:
+def get_embedding(text: str, dim: int = None, institution_id: str = None) -> list[float]:
     """Return a float vector of length `dim` for `text`. Never raises."""
     dim = dim or _DIM
     if not (text or '').strip():
         return [0.0] * dim
+    # Respect AI kill switches and approved provider allowlist before calling external SDK
+    try:
+        from flask import has_app_context
+        if has_app_context():
+            from app.models.institution import PlatformConfig
+            if str(PlatformConfig.get('ai_enabled', 'true')).lower() == 'false':
+                return _embed_local(text, dim)
+            if institution_id:
+                from app.models.ai_usage import AIPolicy
+                pol = AIPolicy.query.filter_by(institution_id=institution_id).first()
+                if pol is not None and not pol.ai_enabled_global:
+                    return _embed_local(text, dim)
+    except Exception:
+        return _embed_local(text, dim)
+
+    allowed = {p.strip().lower() for p in os.environ.get('AI_APPROVED_PROVIDERS', 'groq,deepseek,openrouter,gemini').split(',') if p.strip()}
+    if 'gemini' not in allowed:
+        return _embed_local(text, dim)
+
     try:
         import google.generativeai as genai  # type: ignore
         api_key = os.environ.get('GEMINI_API_KEY') or os.environ.get('GOOGLE_API_KEY')

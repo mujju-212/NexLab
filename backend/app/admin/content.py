@@ -175,14 +175,32 @@ def _course_stats():
 
 # ── courses ────────────────────────────────────────────────────────────────
 
+def _bounded_int(value, default, minimum, maximum):
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = default
+    return min(max(parsed, minimum), maximum)
+
+
 @admin_content_bp.route('/content/courses', methods=['GET'])
 @require_role('platform_admin')
 def list_courses():
+    page = _bounded_int(request.args.get('page'), 1, 1, 100_000)
+    per_page = _bounded_int(request.args.get('per_page'), 50, 1, 100)
     ex_counts, solve_counts = _course_stats()
-    courses = PlatformCourse.query.order_by(
+    q = PlatformCourse.query.order_by(
         PlatformCourse.order_index.asc(), PlatformCourse.created_at.asc(), PlatformCourse.id.asc()
-    ).all()
-    return jsonify({'courses': [_course_row(c, ex_counts, solve_counts) for c in courses]}), 200
+    )
+    total = q.count()
+    courses = q.paginate(page=page, per_page=per_page, error_out=False).items
+    return jsonify({
+        'total': total,
+        'page': page,
+        'per_page': per_page,
+        'pages': max(1, -(-total // per_page)),
+        'courses': [_course_row(c, ex_counts, solve_counts) for c in courses],
+    }), 200
 
 
 @admin_content_bp.route('/content/courses', methods=['POST'])
@@ -316,6 +334,13 @@ def update_course(course_id):
                 if invalid:
                     return jsonify({'error': f'Exercise “{exercise.title}” is incomplete: {invalid}'}), 400
         course.is_published = data['is_published']; changed.append('is_published')
+    if 'free_preview_count' in data:
+        fpc = data['free_preview_count']
+        if fpc is not None and (isinstance(fpc, bool) or not isinstance(fpc, int) or fpc < 0):
+            return jsonify({'error': 'free_preview_count must be a non-negative integer or null.'}), 400
+        if hasattr(course, 'free_preview_count'):
+            course.free_preview_count = fpc
+        changed.append(f'free_preview_count={fpc}')
     if not changed:
         return jsonify({'error': 'Nothing to update.'}), 400
     _audit('admin.content.course_update',
@@ -373,9 +398,19 @@ def _ex_row(e):
 def list_exercises(course_id):
     if not PlatformCourse.query.get(course_id):
         return jsonify({'error': 'Course not found.'}), 404
-    exs = PlatformExercise.query.filter_by(course_id=course_id) \
-        .order_by(PlatformExercise.order_index.asc(), PlatformExercise.created_at.asc(), PlatformExercise.id.asc()).all()
-    return jsonify({'exercises': [_ex_row(e) for e in exs]}), 200
+    page = _bounded_int(request.args.get('page'), 1, 1, 100_000)
+    per_page = _bounded_int(request.args.get('per_page'), 50, 1, 100)
+    q = PlatformExercise.query.filter_by(course_id=course_id) \
+        .order_by(PlatformExercise.order_index.asc(), PlatformExercise.created_at.asc(), PlatformExercise.id.asc())
+    total = q.count()
+    exs = q.paginate(page=page, per_page=per_page, error_out=False).items
+    return jsonify({
+        'total': total,
+        'page': page,
+        'per_page': per_page,
+        'pages': max(1, -(-total // per_page)),
+        'exercises': [_ex_row(e) for e in exs],
+    }), 200
 
 
 @admin_content_bp.route('/content/courses/<course_id>/exercises', methods=['POST'])
@@ -788,6 +823,22 @@ def _problem_payload_error(data, *, partial=False):
         if not isinstance(data['is_active'], bool):
             return 'is_active must be a boolean.', {}
         normalized['is_active'] = data['is_active']
+    if 'is_daily' in data:
+        if not isinstance(data['is_daily'], bool):
+            return 'is_daily must be a boolean.', {}
+        normalized['is_daily'] = data['is_daily']
+    if 'daily_date' in data:
+        dd = data['daily_date']
+        if dd is None or (isinstance(dd, str) and not dd.strip()):
+            normalized['daily_date'] = None
+        elif isinstance(dd, str):
+            from datetime import date as _date
+            try:
+                normalized['daily_date'] = _date.fromisoformat(dd.strip())
+            except ValueError:
+                return 'daily_date must be YYYY-MM-DD.', {}
+        else:
+            return 'daily_date must be YYYY-MM-DD or null.', {}
     if 'lc_id' not in normalized and 'lc_id' in data:
         if data['lc_id'] is not None:
             return 'lc_id must be text or null.', {}
@@ -869,7 +920,8 @@ def toggle_problem(problem_id):
         return jsonify({'error': 'Add at least one test case before enabling this problem.'}), 400
     changed = []
     for field in ('title', 'slug', 'lc_id', 'difficulty', 'nexlab_topic', 'description',
-                  'topics', 'constraints', 'hints', 'examples', 'starter_code', 'is_active'):
+                  'topics', 'constraints', 'hints', 'examples', 'starter_code', 'is_active',
+                  'is_daily', 'daily_date'):
         if field in values:
             setattr(problem, field, values[field])
             changed.append(field)
@@ -881,3 +933,601 @@ def toggle_problem(problem_id):
     _audit('admin.content.problem_update', f'Updated problem {problem.slug!r}: {", ".join(changed) or "no fields"}', 'problem', problem.id, severity='medium')
     db.session.commit()
     return jsonify({'problem': _admin_problem_detail(problem)}), 200
+
+
+# ── daily challenge schedule ───────────────────────────────────────────────
+
+@admin_content_bp.route('/content/daily-schedule', methods=['GET'])
+@require_role('platform_admin')
+def list_daily_schedule():
+    """List problems scheduled as daily challenges (optional start/end YYYY-MM-DD)."""
+    from datetime import date as _date
+    q = Problem.query.filter(Problem.is_daily.is_(True), Problem.daily_date.isnot(None))
+    start_s = (request.args.get('start') or '').strip()
+    end_s = (request.args.get('end') or '').strip()
+    if start_s:
+        try:
+            q = q.filter(Problem.daily_date >= _date.fromisoformat(start_s))
+        except ValueError:
+            return jsonify({'error': 'start must be YYYY-MM-DD.'}), 400
+    if end_s:
+        try:
+            q = q.filter(Problem.daily_date <= _date.fromisoformat(end_s))
+        except ValueError:
+            return jsonify({'error': 'end must be YYYY-MM-DD.'}), 400
+
+    page = _bounded_int(request.args.get('page'), 1, 1, 100_000)
+    per_page = _bounded_int(request.args.get('per_page'), 31, 1, 100)
+    q = q.order_by(Problem.daily_date.asc())
+    total = q.count()
+    items = q.paginate(page=page, per_page=per_page, error_out=False).items
+    return jsonify({
+        'total': total,
+        'page': page,
+        'per_page': per_page,
+        'pages': max(1, -(-total // per_page)),
+        'schedule': [{
+            'date': p.daily_date.isoformat() if p.daily_date else None,
+            'problem_id': p.id,
+            'slug': p.slug,
+            'title': p.title,
+            'difficulty': p.difficulty,
+            'is_active': bool(p.is_active),
+        } for p in items],
+    }), 200
+
+
+@admin_content_bp.route('/content/daily-schedule', methods=['POST'])
+@require_role('platform_admin')
+def assign_daily_schedule():
+    """Assign a problem to a specific daily challenge date."""
+    from datetime import date as _date
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    raw_date = (data.get('date') or data.get('daily_date') or '').strip()
+    problem_ref = (data.get('problem_id') or data.get('slug') or '').strip()
+    if not raw_date or not problem_ref:
+        return jsonify({'error': 'date and problem_id (or slug) are required.'}), 400
+    try:
+        target_date = _date.fromisoformat(raw_date)
+    except ValueError:
+        return jsonify({'error': 'date must be YYYY-MM-DD.'}), 400
+
+    problem = Problem.query.filter(
+        db.or_(Problem.id == problem_ref, Problem.slug == problem_ref)
+    ).first()
+    if not problem:
+        return jsonify({'error': 'Problem not found.'}), 404
+
+    # Clear any previous problem assigned to this date
+    prev = Problem.query.filter(Problem.daily_date == target_date, Problem.id != problem.id).all()
+    for p in prev:
+        p.is_daily = False
+        p.daily_date = None
+
+    problem.is_daily = True
+    problem.daily_date = target_date
+    _audit('admin.content.daily_assign',
+           f'Assigned {problem.slug!r} as daily challenge for {target_date.isoformat()}',
+           'problem', problem.id, severity='low')
+    db.session.commit()
+    return jsonify({
+        'assignment': {
+            'date': target_date.isoformat(),
+            'problem_id': problem.id,
+            'slug': problem.slug,
+            'title': problem.title,
+            'difficulty': problem.difficulty,
+        }
+    }), 200
+
+
+# ── study plans & sections CRUD ────────────────────────────────────────────
+
+@admin_content_bp.route('/content/study-plans', methods=['GET'])
+@require_role('platform_admin')
+def list_study_plans():
+    from app.models.practice import StudyPlan, StudyPlanSection
+    page = _bounded_int(request.args.get('page'), 1, 1, 100_000)
+    per_page = _bounded_int(request.args.get('per_page'), 50, 1, 100)
+    q = StudyPlan.query.order_by(StudyPlan.order_index.asc(), StudyPlan.created_at.asc())
+    total = q.count()
+    plans = q.paginate(page=page, per_page=per_page, error_out=False).items
+    plan_ids = [p.id for p in plans]
+    sections_by_plan = {}
+    if plan_ids:
+        secs = StudyPlanSection.query.filter(StudyPlanSection.plan_id.in_(plan_ids)) \
+            .order_by(StudyPlanSection.order_index.asc()).all()
+        for s in secs:
+            sections_by_plan.setdefault(s.plan_id, []).append(s.to_dict())
+    result = []
+    for p in plans:
+        d = p.to_dict()
+        d['is_premium'] = bool(p.is_premium)
+        d['order_index'] = p.order_index
+        d['sections'] = sections_by_plan.get(p.id, [])
+        result.append(d)
+    return jsonify({
+        'total': total,
+        'page': page,
+        'per_page': per_page,
+        'pages': max(1, -(-total // per_page)),
+        'study_plans': result,
+    }), 200
+
+
+@admin_content_bp.route('/content/study-plans', methods=['POST'])
+@require_role('platform_admin')
+def create_study_plan():
+    from app.models.practice import StudyPlan
+    from sqlalchemy.exc import IntegrityError
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    slug = (data.get('slug') or '').strip().lower()
+    title = (data.get('title') or '').strip()
+    if not slug or not title:
+        return jsonify({'error': 'slug and title are required.'}), 400
+    if StudyPlan.query.filter_by(slug=slug).first():
+        return jsonify({'error': 'A study plan with this slug already exists.'}), 409
+
+    plan = StudyPlan(
+        slug=slug,
+        title=title,
+        description=(data.get('description') or '').strip() or None,
+        icon=(data.get('icon') or '🎯').strip(),
+        difficulty_mix=(data.get('difficulty_mix') or 'Mixed').strip(),
+        estimated_days=data.get('estimated_days'),
+        is_premium=bool(data.get('is_premium', False)),
+        badge_id=(data.get('badge_id') or '').strip() or None,
+        order_index=_bounded_int(data.get('order_index'), 0, 0, 10_000),
+    )
+    try:
+        db.session.add(plan)
+        db.session.flush()
+        _audit('admin.content.study_plan_create', f'Created study plan {slug!r}', 'study_plan', plan.id)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': 'A study plan with this slug already exists.'}), 409
+    d = plan.to_dict()
+    d['is_premium'] = bool(plan.is_premium)
+    d['order_index'] = plan.order_index
+    d['sections'] = []
+    return jsonify({'study_plan': d}), 201
+
+
+@admin_content_bp.route('/content/study-plans/<plan_id>', methods=['PATCH'])
+@require_role('platform_admin')
+def update_study_plan(plan_id):
+    from app.models.practice import StudyPlan
+    plan = StudyPlan.query.get(plan_id)
+    if not plan:
+        return jsonify({'error': 'Study plan not found.'}), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    changed = []
+    for field in ('title', 'description', 'icon', 'difficulty_mix', 'badge_id'):
+        if field in data:
+            val = data[field]
+            if val is not None and not isinstance(val, str):
+                return jsonify({'error': f'{field} must be text or null.'}), 400
+            setattr(plan, field, val.strip() if isinstance(val, str) else None)
+            changed.append(field)
+    if 'estimated_days' in data:
+        plan.estimated_days = data['estimated_days']
+        changed.append('estimated_days')
+    if 'is_premium' in data:
+        if not isinstance(data['is_premium'], bool):
+            return jsonify({'error': 'is_premium must be a boolean.'}), 400
+        plan.is_premium = data['is_premium']
+        changed.append('is_premium')
+    if 'order_index' in data:
+        plan.order_index = _bounded_int(data['order_index'], plan.order_index or 0, 0, 10_000)
+        changed.append('order_index')
+    if not changed:
+        return jsonify({'error': 'Nothing to update.'}), 400
+    _audit('admin.content.study_plan_update', f'Updated study plan {plan.slug!r}: {", ".join(changed)}', 'study_plan', plan.id)
+    db.session.commit()
+    d = plan.to_dict()
+    d['is_premium'] = bool(plan.is_premium)
+    d['order_index'] = plan.order_index
+    return jsonify({'study_plan': d}), 200
+
+
+@admin_content_bp.route('/content/study-plans/<plan_id>', methods=['DELETE'])
+@require_role('platform_admin')
+def delete_study_plan(plan_id):
+    from app.models.practice import StudyPlan
+    plan = StudyPlan.query.get(plan_id)
+    if not plan:
+        return jsonify({'error': 'Study plan not found.'}), 404
+    slug = plan.slug
+    db.session.delete(plan)
+    _audit('admin.content.study_plan_delete', f'Deleted study plan {slug!r}', 'study_plan', plan_id, severity='high')
+    db.session.commit()
+    return jsonify({'deleted': True}), 200
+
+
+@admin_content_bp.route('/content/study-plans/<plan_id>/sections', methods=['POST'])
+@require_role('platform_admin')
+def add_study_plan_section(plan_id):
+    from app.models.practice import StudyPlan, StudyPlanSection
+    plan = StudyPlan.query.get(plan_id)
+    if not plan:
+        return jsonify({'error': 'Study plan not found.'}), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    title = (data.get('title') or '').strip()
+    if not title:
+        return jsonify({'error': 'title is required.'}), 400
+    problem_ids = data.get('problem_ids', [])
+    if not isinstance(problem_ids, list) or not all(isinstance(x, str) for x in problem_ids):
+        return jsonify({'error': 'problem_ids must be an array of problem slugs.'}), 400
+    last_order = db.session.query(db.func.max(StudyPlanSection.order_index)).filter_by(plan_id=plan.id).scalar()
+    order_index = _bounded_int(data.get('order_index'), (last_order if last_order is not None else -1) + 1, 0, 10_000)
+
+    sec = StudyPlanSection(
+        plan_id=plan.id,
+        title=title,
+        order_index=order_index,
+        problem_ids=problem_ids,
+    )
+    db.session.add(sec)
+    db.session.flush()
+    _audit('admin.content.study_plan_section_add', f'Added section {title!r} to plan {plan.slug!r}', 'study_plan_section', sec.id)
+    db.session.commit()
+    return jsonify({'section': sec.to_dict()}), 201
+
+
+@admin_content_bp.route('/content/study-plans/<plan_id>/sections/<section_id>', methods=['DELETE'])
+@require_role('platform_admin')
+def delete_study_plan_section(plan_id, section_id):
+    from app.models.practice import StudyPlanSection
+    sec = StudyPlanSection.query.filter_by(id=section_id, plan_id=plan_id).first()
+    if not sec:
+        return jsonify({'error': 'Study plan section not found.'}), 404
+    title = sec.title
+    db.session.delete(sec)
+    _audit('admin.content.study_plan_section_delete', f'Deleted section {title!r} from plan {plan_id}', 'study_plan_section', section_id)
+    db.session.commit()
+    return jsonify({'deleted': True}), 200
+
+
+@admin_content_bp.route('/content/study-plans/<plan_id>/sections', methods=['DELETE'])
+@require_role('platform_admin')
+def delete_study_plan_section_by_param(plan_id):
+    data = request.get_json(silent=True) or {}
+    section_id = (request.args.get('section_id') or data.get('section_id') or '').strip()
+    if not section_id:
+        return jsonify({'error': 'section_id is required.'}), 400
+    return delete_study_plan_section(plan_id, section_id)
+
+
+# ── quests CRUD ────────────────────────────────────────────────────────────
+
+@admin_content_bp.route('/content/quests', methods=['GET'])
+@require_role('platform_admin')
+def list_quests():
+    from app.models.certificates import QuestDefinition
+    page = _bounded_int(request.args.get('page'), 1, 1, 100_000)
+    per_page = _bounded_int(request.args.get('per_page'), 50, 1, 100)
+    q = QuestDefinition.query.order_by(QuestDefinition.created_at.desc())
+    total = q.count()
+    items = q.paginate(page=page, per_page=per_page, error_out=False).items
+    return jsonify({
+        'total': total, 'page': page, 'per_page': per_page,
+        'pages': max(1, -(-total // per_page)),
+        'quests': [x.to_dict() for x in items],
+    }), 200
+
+
+@admin_content_bp.route('/content/quests', methods=['POST'])
+@require_role('platform_admin')
+def create_quest():
+    from app.models.certificates import QuestDefinition
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    slug = (data.get('slug') or '').strip().lower()
+    title = (data.get('title') or '').strip()
+    quest_type = (data.get('quest_type') or 'daily').strip().lower()
+    if not slug or not title:
+        return jsonify({'error': 'slug and title are required.'}), 400
+    if quest_type not in {'daily', 'weekly', 'milestone'}:
+        return jsonify({'error': 'quest_type must be daily, weekly, or milestone.'}), 400
+    if QuestDefinition.query.filter_by(slug=slug).first():
+        return jsonify({'error': 'A quest with this slug already exists.'}), 409
+
+    quest = QuestDefinition(
+        slug=slug,
+        title=title,
+        description=(data.get('description') or '').strip() or None,
+        quest_type=quest_type,
+        target_count=_bounded_int(data.get('target_count'), 1, 1, 100_000),
+        xp_reward=_bounded_int(data.get('xp_reward'), 25, 0, 100_000),
+        is_active=bool(data.get('is_active', True)),
+    )
+    db.session.add(quest)
+    db.session.flush()
+    _audit('admin.content.quest_create', f'Created quest {slug!r}', 'quest', quest.id)
+    db.session.commit()
+    return jsonify({'quest': quest.to_dict()}), 201
+
+
+@admin_content_bp.route('/content/quests/<quest_id>', methods=['PATCH'])
+@require_role('platform_admin')
+def update_quest(quest_id):
+    from app.models.certificates import QuestDefinition
+    quest = QuestDefinition.query.get(quest_id)
+    if not quest:
+        return jsonify({'error': 'Quest not found.'}), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    changed = []
+    if 'title' in data and isinstance(data['title'], str) and data['title'].strip():
+        quest.title = data['title'].strip(); changed.append('title')
+    if 'description' in data:
+        quest.description = (data['description'] or '').strip() or None if isinstance(data['description'], str) else None
+        changed.append('description')
+    if 'quest_type' in data:
+        qt = str(data['quest_type'] or '').strip().lower()
+        if qt not in {'daily', 'weekly', 'milestone'}:
+            return jsonify({'error': 'quest_type must be daily, weekly, or milestone.'}), 400
+        quest.quest_type = qt; changed.append('quest_type')
+    if 'target_count' in data:
+        quest.target_count = _bounded_int(data['target_count'], quest.target_count, 1, 100_000)
+        changed.append('target_count')
+    if 'xp_reward' in data:
+        quest.xp_reward = _bounded_int(data['xp_reward'], quest.xp_reward, 0, 100_000)
+        changed.append('xp_reward')
+    if 'is_active' in data and isinstance(data['is_active'], bool):
+        quest.is_active = data['is_active']; changed.append('is_active')
+    if not changed:
+        return jsonify({'error': 'Nothing to update.'}), 400
+    _audit('admin.content.quest_update', f'Updated quest {quest.slug!r}: {", ".join(changed)}', 'quest', quest.id)
+    db.session.commit()
+    return jsonify({'quest': quest.to_dict()}), 200
+
+
+@admin_content_bp.route('/content/quests/<quest_id>', methods=['DELETE'])
+@require_role('platform_admin')
+def delete_quest(quest_id):
+    from app.models.certificates import QuestDefinition
+    quest = QuestDefinition.query.get(quest_id)
+    if not quest:
+        return jsonify({'error': 'Quest not found.'}), 404
+    slug = quest.slug
+    db.session.delete(quest)
+    _audit('admin.content.quest_delete', f'Deleted quest {slug!r}', 'quest', quest_id)
+    db.session.commit()
+    return jsonify({'deleted': True}), 200
+
+
+# ── badges CRUD ────────────────────────────────────────────────────────────
+
+@admin_content_bp.route('/content/badges', methods=['GET'])
+@require_role('platform_admin')
+def list_badges():
+    from app.models.certificates import BadgeDefinition
+    page = _bounded_int(request.args.get('page'), 1, 1, 100_000)
+    per_page = _bounded_int(request.args.get('per_page'), 50, 1, 100)
+    q = BadgeDefinition.query.order_by(BadgeDefinition.created_at.desc())
+    total = q.count()
+    items = q.paginate(page=page, per_page=per_page, error_out=False).items
+    return jsonify({
+        'total': total, 'page': page, 'per_page': per_page,
+        'pages': max(1, -(-total // per_page)),
+        'badges': [x.to_dict() for x in items],
+    }), 200
+
+
+@admin_content_bp.route('/content/badges', methods=['POST'])
+@require_role('platform_admin')
+def create_badge():
+    from app.models.certificates import BadgeDefinition
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    slug = (data.get('slug') or '').strip().lower()
+    name = (data.get('name') or '').strip()
+    if not slug or not name:
+        return jsonify({'error': 'slug and name are required.'}), 400
+    if BadgeDefinition.query.filter_by(slug=slug).first():
+        return jsonify({'error': 'A badge with this slug already exists.'}), 409
+
+    criteria = data.get('criteria')
+    criteria_json = json.dumps(criteria) if isinstance(criteria, dict) else (data.get('criteria_json') if isinstance(data.get('criteria_json'), str) else None)
+    badge = BadgeDefinition(
+        slug=slug,
+        name=name,
+        description=(data.get('description') or '').strip() or None,
+        icon=(data.get('icon') or '🏅').strip(),
+        category=(data.get('category') or 'general').strip(),
+        criteria_json=criteria_json,
+        is_active=bool(data.get('is_active', True)),
+    )
+    db.session.add(badge)
+    db.session.flush()
+    _audit('admin.content.badge_create', f'Created badge {slug!r}', 'badge', badge.id)
+    db.session.commit()
+    return jsonify({'badge': badge.to_dict()}), 201
+
+
+@admin_content_bp.route('/content/badges/<badge_id>', methods=['PATCH'])
+@require_role('platform_admin')
+def update_badge(badge_id):
+    from app.models.certificates import BadgeDefinition
+    badge = BadgeDefinition.query.get(badge_id)
+    if not badge:
+        return jsonify({'error': 'Badge not found.'}), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    changed = []
+    for field in ('name', 'description', 'icon', 'category'):
+        if field in data:
+            val = data[field]
+            setattr(badge, field, val.strip() if isinstance(val, str) else None)
+            changed.append(field)
+    if 'criteria' in data:
+        badge.criteria_json = json.dumps(data['criteria']) if isinstance(data['criteria'], dict) else None
+        changed.append('criteria')
+    if 'is_active' in data and isinstance(data['is_active'], bool):
+        badge.is_active = data['is_active']; changed.append('is_active')
+    if not changed:
+        return jsonify({'error': 'Nothing to update.'}), 400
+    _audit('admin.content.badge_update', f'Updated badge {badge.slug!r}: {", ".join(changed)}', 'badge', badge.id)
+    db.session.commit()
+    return jsonify({'badge': badge.to_dict()}), 200
+
+
+@admin_content_bp.route('/content/badges/<badge_id>', methods=['DELETE'])
+@require_role('platform_admin')
+def delete_badge(badge_id):
+    from app.models.certificates import BadgeDefinition
+    badge = BadgeDefinition.query.get(badge_id)
+    if not badge:
+        return jsonify({'error': 'Badge not found.'}), 404
+    slug = badge.slug
+    db.session.delete(badge)
+    _audit('admin.content.badge_delete', f'Deleted badge {slug!r}', 'badge', badge_id)
+    db.session.commit()
+    return jsonify({'deleted': True}), 200
+
+
+# ── coding contests CRUD ───────────────────────────────────────────────────
+
+def _parse_iso_dt(val):
+    if not isinstance(val, str) or not val.strip():
+        return None
+    from datetime import timezone as _tz
+    parsed = datetime.fromisoformat(val.strip().replace('Z', '+00:00'))
+    return parsed.astimezone(_tz.utc).replace(tzinfo=None) if parsed.tzinfo else parsed
+
+
+@admin_content_bp.route('/content/contests', methods=['GET'])
+@require_role('platform_admin')
+def list_contests():
+    from app.models.practice_extras import CodingContest
+    page = _bounded_int(request.args.get('page'), 1, 1, 100_000)
+    per_page = _bounded_int(request.args.get('per_page'), 25, 1, 100)
+    q = CodingContest.query.order_by(CodingContest.starts_at.desc())
+    total = q.count()
+    items = q.paginate(page=page, per_page=per_page, error_out=False).items
+    out = []
+    for c in items:
+        d = c.to_dict()
+        d['problem_ids'] = c.problem_ids or []
+        d['status'] = c.status_now()
+        out.append(d)
+    return jsonify({
+        'total': total, 'page': page, 'per_page': per_page,
+        'pages': max(1, -(-total // per_page)),
+        'contests': out,
+    }), 200
+
+
+@admin_content_bp.route('/content/contests', methods=['POST'])
+@require_role('platform_admin')
+def create_contest():
+    from app.models.practice_extras import CodingContest
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    title = (data.get('title') or '').strip()
+    if not title:
+        return jsonify({'error': 'title is required.'}), 400
+    try:
+        starts_at = _parse_iso_dt(data.get('starts_at'))
+        ends_at = _parse_iso_dt(data.get('ends_at'))
+    except ValueError:
+        return jsonify({'error': 'starts_at and ends_at must be valid ISO-8601 timestamps.'}), 400
+    if not starts_at or not ends_at or ends_at <= starts_at:
+        return jsonify({'error': 'starts_at and ends_at are required, and ends_at must be after starts_at.'}), 400
+    problem_ids = data.get('problem_ids', [])
+    if not isinstance(problem_ids, list) or not all(isinstance(x, str) for x in problem_ids):
+        return jsonify({'error': 'problem_ids must be an array of problem IDs or slugs.'}), 400
+
+    contest = CodingContest(
+        title=title,
+        description=(data.get('description') or '').strip() or None,
+        starts_at=starts_at,
+        ends_at=ends_at,
+        problem_ids=problem_ids,
+        created_by=g.user_id,
+    )
+    db.session.add(contest)
+    db.session.flush()
+    _audit('admin.content.contest_create', f'Created contest {title!r}', 'contest', contest.id)
+    db.session.commit()
+    d = contest.to_dict()
+    d['problem_ids'] = contest.problem_ids or []
+    d['status'] = contest.status_now()
+    return jsonify({'contest': d}), 201
+
+
+@admin_content_bp.route('/content/contests/<contest_id>', methods=['PATCH'])
+@require_role('platform_admin')
+def update_contest(contest_id):
+    from app.models.practice_extras import CodingContest
+    contest = CodingContest.query.get(contest_id)
+    if not contest:
+        return jsonify({'error': 'Contest not found.'}), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    changed = []
+    if 'title' in data and isinstance(data['title'], str) and data['title'].strip():
+        contest.title = data['title'].strip(); changed.append('title')
+    if 'description' in data:
+        contest.description = (data['description'] or '').strip() or None if isinstance(data['description'], str) else None
+        changed.append('description')
+    if 'starts_at' in data:
+        try:
+            dt = _parse_iso_dt(data['starts_at'])
+        except ValueError:
+            return jsonify({'error': 'starts_at must be a valid ISO-8601 timestamp.'}), 400
+        if not dt:
+            return jsonify({'error': 'starts_at cannot be empty.'}), 400
+        contest.starts_at = dt; changed.append('starts_at')
+    if 'ends_at' in data:
+        try:
+            dt = _parse_iso_dt(data['ends_at'])
+        except ValueError:
+            return jsonify({'error': 'ends_at must be a valid ISO-8601 timestamp.'}), 400
+        if not dt:
+            return jsonify({'error': 'ends_at cannot be empty.'}), 400
+        contest.ends_at = dt; changed.append('ends_at')
+    if contest.ends_at <= contest.starts_at:
+        return jsonify({'error': 'ends_at must be after starts_at.'}), 400
+    if 'problem_ids' in data:
+        if not isinstance(data['problem_ids'], list) or not all(isinstance(x, str) for x in data['problem_ids']):
+            return jsonify({'error': 'problem_ids must be an array of strings.'}), 400
+        contest.problem_ids = data['problem_ids']; changed.append('problem_ids')
+    if not changed:
+        return jsonify({'error': 'Nothing to update.'}), 400
+    _audit('admin.content.contest_update', f'Updated contest {contest.title!r}: {", ".join(changed)}', 'contest', contest.id)
+    db.session.commit()
+    d = contest.to_dict()
+    d['problem_ids'] = contest.problem_ids or []
+    d['status'] = contest.status_now()
+    return jsonify({'contest': d}), 200
+
+
+@admin_content_bp.route('/content/contests/<contest_id>', methods=['DELETE'])
+@require_role('platform_admin')
+def delete_contest(contest_id):
+    from app.models.practice_extras import CodingContest
+    contest = CodingContest.query.get(contest_id)
+    if not contest:
+        return jsonify({'error': 'Contest not found.'}), 404
+    title = contest.title
+    db.session.delete(contest)
+    _audit('admin.content.contest_delete', f'Deleted contest {title!r}', 'contest', contest_id, severity='high')
+    db.session.commit()
+    return jsonify({'deleted': True}), 200

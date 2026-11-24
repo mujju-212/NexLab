@@ -16,7 +16,12 @@ export function ActivityHeatmap({ dayHourMatrix, peakHours }: ActivityHeatmapPro
   const [hoveredCell, setHoveredCell] = useState<{ day: string; hour: number; count: number } | null>(null);
 
   const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  const hourBuckets = [0, 4, 8, 12, 16, 20];
+  const hasOvernight = (dayHourMatrix || []).some(m =>
+    (m.buckets || []).some(b => (b.hour === 0 || b.hour === 4) && b.count > 0)
+  );
+  const hourBuckets = hasOvernight ? [0, 4, 8, 12, 16, 20] : [8, 12, 16, 20];
+  const formatBlockLabel = (h: number) =>
+    h === 0 ? '12a–4a' : h === 4 ? '4a–8a' : h === 8 ? '8a–12p' : h === 12 ? '12p–4p' : h === 16 ? '4p–8p' : '8p–12a';
 
   // Map from dayHourMatrix or zeros
   const rows = days.map((d, dIdx) => {
@@ -56,7 +61,7 @@ export function ActivityHeatmap({ dayHourMatrix, peakHours }: ActivityHeatmapPro
     <div
       style={{
         background: '#ffffff',
-        border: '1px solid #f1f5f9',
+        border: '1px solid #e2e8f0',
         borderRadius: 16,
         padding: '20px 22px',
         boxShadow: '0 2px 10px rgba(0, 0, 0, 0.02)',
@@ -74,49 +79,30 @@ export function ActivityHeatmap({ dayHourMatrix, peakHours }: ActivityHeatmapPro
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          gap: 12,
           marginBottom: 12,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: 8,
-              background: '#f3e8ff',
-              color: '#7c3aed',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Clock size={16} />
-          </div>
-          <h3
-            style={{
-              margin: 0,
-              fontSize: '0.95rem',
-              fontWeight: 700,
-              color: '#0f172a',
-              letterSpacing: '-0.01em',
-            }}
-          >
-            Campus Peak Hours - Lab Activity
-          </h3>
-        </div>
+        <h3
+          style={{
+            margin: 0,
+            fontSize: '0.95rem',
+            fontWeight: 700,
+            color: '#0f172a',
+            letterSpacing: '-0.01em',
+          }}
+        >
+          Peak Lab Hours
+        </h3>
 
-        {/* Legend color scale */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.7rem', color: '#64748b' }}>
-          <span>High</span>
-          <div
-            style={{
-              width: 50,
-              height: 10,
-              borderRadius: 4,
-              background: 'linear-gradient(90deg, #4c1d95, #7c3aed, rgba(124, 58, 237, 0.2))',
-            }}
-          />
-          <span>Low</span>
+        {/* Discrete Legend Ticks */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.68rem', color: '#64748b', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+          <span>0</span>
+          <span style={{ width: 9, height: 9, borderRadius: 2, background: '#f1f5f9', border: '1px solid #e2e8f0' }} />
+          <span style={{ width: 9, height: 9, borderRadius: 2, background: 'rgba(124, 58, 237, 0.28)' }} />
+          <span style={{ width: 9, height: 9, borderRadius: 2, background: 'rgba(109, 40, 217, 0.68)' }} />
+          <span style={{ width: 9, height: 9, borderRadius: 2, background: 'rgba(76, 29, 149, 0.92)' }} />
+          <span>{maxCount} sessions</span>
         </div>
       </div>
 
@@ -158,7 +144,7 @@ export function ActivityHeatmap({ dayHourMatrix, peakHours }: ActivityHeatmapPro
                       boxShadow: isHovered ? '0 2px 8px rgba(124, 58, 237, 0.35)' : 'none',
                       zIndex: isHovered ? 2 : 1,
                     }}
-                    title={`${r.day} ${b.hour}:00 - ${b.hour + 4}:00: ${b.count} sessions`}
+                    title={`${r.day} ${formatBlockLabel(b.hour)}: ${b.count} ${b.count === 1 ? 'session' : 'sessions'}`}
                   />
                 );
               })}
@@ -179,7 +165,7 @@ export function ActivityHeatmap({ dayHourMatrix, peakHours }: ActivityHeatmapPro
                   color: '#94a3b8',
                 }}
               >
-                {h}h
+                {formatBlockLabel(h)}
               </span>
             ))}
           </div>
@@ -203,7 +189,7 @@ export function ActivityHeatmap({ dayHourMatrix, peakHours }: ActivityHeatmapPro
             zIndex: 10,
           }}
         >
-          {hoveredCell.day} {hoveredCell.hour}:00–{hoveredCell.hour + 4}:00 : {hoveredCell.count} sessions
+          {hoveredCell.day} {formatBlockLabel(hoveredCell.hour)}: {hoveredCell.count} {hoveredCell.count === 1 ? 'session' : 'sessions'}
         </div>
       )}
     </div>

@@ -1,12 +1,14 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
+import DeltaPill from './DeltaPill';
 import {
   PieChart,
   Pie,
   Cell,
   BarChart,
   Bar,
+  LabelList,
   Line,
   ComposedChart,
   XAxis,
@@ -14,14 +16,13 @@ import {
   CartesianGrid,
   Tooltip as RechartsTooltip,
   ResponsiveContainer,
-  LabelList,
 } from 'recharts';
 import {
   Cpu,
   Sparkles,
   Users,
   AlertTriangle,
-  Clock,
+  PieChart as PieChartIcon,
   BarChart2,
   BookOpen,
   Search,
@@ -40,6 +41,7 @@ import { exportCSV } from '@/lib/analytics-utils';
 import { experienceService } from '@/services/experience.service';
 import { toast } from '@/components/ui/toast';
 import styles from './analytics.module.css';
+import { KpiCard } from './KpiCard';
 
 interface AIUsageTelemetryTabProps {
   data: AIUsageReport;
@@ -160,16 +162,20 @@ export default function AIUsageTelemetryTab({
   };
 
   const sparklines = data?.sparklines || {
-    queries: [0, 0, 0, 0, 0, 0, 0],
-    tokens: [0, 0, 0, 0, 0, 0, 0],
-    consumers: [0, 0, 0, 0, 0, 0, 0],
-    high_reliance: [0, 0, 0, 0, 0, 0, 0],
+    queries: [],
+    tokens: [],
+    consumers: [],
+    high_reliance: [],
   };
 
   // 1. AI Usage by Feature breakdown
   const featureBreakdown = useMemo(() => {
+    const ENTERPRISE_PALETTE = ['#7c3aed', '#0d9488', '#2563eb', '#4f46e5', '#64748b'];
     if (data?.by_feature_breakdown && data.by_feature_breakdown.length > 0) {
-      return data.by_feature_breakdown;
+      return data.by_feature_breakdown.map((item: any, idx: number) => ({
+        ...item,
+        color: ENTERPRISE_PALETTE[idx % ENTERPRISE_PALETTE.length],
+      }));
     }
     return [];
   }, [data?.by_feature_breakdown]);
@@ -181,6 +187,22 @@ export default function AIUsageTelemetryTab({
     }
     return [];
   }, [data?.usage_trend]);
+
+  const { qTop, qTicks, uTop, uTicks } = useMemo(() => {
+    const maxQ = Math.max(4, ...usageTrendData.map((d: any) => Number(d.queries || 0)));
+    const qStep = maxQ <= 8 ? 2 : maxQ <= 20 ? 5 : maxQ <= 40 ? 10 : Math.ceil(maxQ / 4 / 5) * 5;
+    const computedQTop = Math.ceil((maxQ * 1.15) / qStep) * qStep;
+    const computedQTicks: number[] = [];
+    for (let v = 0; v <= computedQTop; v += qStep) computedQTicks.push(v);
+
+    const maxU = Math.max(4, ...usageTrendData.map((d: any) => Number(d.active_users || 0)));
+    const uStep = maxU <= 8 ? 2 : maxU <= 16 ? 4 : maxU <= 25 ? 5 : Math.ceil(maxU / 4 / 5) * 5;
+    const computedUTop = Math.ceil((maxU * 1.15) / uStep) * uStep;
+    const computedUTicks: number[] = [];
+    for (let v = 0; v <= computedUTop; v += uStep) computedUTicks.push(v);
+
+    return { qTop: computedQTop, qTicks: computedQTicks, uTop: computedUTop, uTicks: computedUTicks };
+  }, [usageTrendData]);
 
   // 3. AI Usage by Subject
   const subjectUsageList = useMemo(() => {
@@ -273,362 +295,46 @@ export default function AIUsageTelemetryTab({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, width: '100%' }}>
       {/* ── TOP 4 KPI CARDS ─────────────────────────────────────────────────── */}
-      <div className={styles.aiUsageKpiGrid}>
-        {/* KPI 1: Total AI Queries */}
-        <div
-          style={{
-            background: '#ffffff',
-            borderRadius: 16,
-            border: '1px solid #e2e8f0',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.02), 0 4px 12px rgba(0,0,0,0.03)',
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            position: 'relative',
-            minHeight: 154,
-          }}
-        >
-          <div style={{ padding: '20px 22px 0 22px', position: 'relative', zIndex: 2 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#f5f3ff',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#7c3aed',
-                }}
-              >
-                <Cpu size={18} />
-              </div>
-              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#475569' }}>
-                Total AI Queries
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-              <span style={{ fontSize: '1.875rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                {formatNumber(totalQueries)}
-              </span>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  color: '#10b981',
-                  background: '#ecfdf5',
-                  padding: '2px 8px',
-                  borderRadius: 6,
-                }}
-              >
-                ↑ {deltas.queries == null ? '—' : `${deltas.queries.toFixed(1)}%`}
-              </span>
-            </div>
-            <p style={{ margin: '4px 0 0 0', fontSize: '0.75rem', color: '#94a3b8' }}>
-              Hints, chat, and code assistance requests
-            </p>
-          </div>
-
-          {/* Flowing Purple Wave Sparkline */}
-          <div style={{ width: '100%', height: 50, marginTop: 'auto', position: 'relative' }}>
-            <svg
-              viewBox="0 0 280 50"
-              preserveAspectRatio="none"
-              style={{ width: '100%', height: '100%', display: 'block' }}
-            >
-              <defs>
-                <linearGradient id="aiQueriesGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#c084fc" stopOpacity="0.45" />
-                  <stop offset="100%" stopColor="#c084fc" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-              <path
-                d={generateSmoothWavePath(sparklines.queries, 280, 50, true)}
-                fill="url(#aiQueriesGrad)"
-              />
-              <path
-                d={generateSmoothWavePath(sparklines.queries, 280, 50, false)}
-                fill="none"
-                stroke="#a855f7"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
-        </div>
-
-        {/* KPI 2: Total Tokens Consumed */}
-        <div
-          style={{
-            background: '#ffffff',
-            borderRadius: 16,
-            border: '1px solid #e2e8f0',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.02), 0 4px 12px rgba(0,0,0,0.03)',
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            position: 'relative',
-            minHeight: 154,
-          }}
-        >
-          <div style={{ padding: '20px 22px 0 22px', position: 'relative', zIndex: 2 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#f0f9ff',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#0284c7',
-                }}
-              >
-                <Sparkles size={18} />
-              </div>
-              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#475569' }}>
-                Total Tokens Consumed
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-              <span style={{ fontSize: '1.875rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                {(totalTokens / 1000000).toFixed(1)}M
-              </span>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  color: '#10b981',
-                  background: '#ecfdf5',
-                  padding: '2px 8px',
-                  borderRadius: 6,
-                }}
-              >
-                ↑ {deltas.tokens == null ? '—' : `${deltas.tokens.toFixed(1)}%`}
-              </span>
-            </div>
-            <p style={{ margin: '4px 0 0 0', fontSize: '0.75rem', color: '#94a3b8' }}>
-              Across all AI-assisted sessions
-            </p>
-          </div>
-
-          {/* Flowing Cyan Wave Sparkline */}
-          <div style={{ width: '100%', height: 50, marginTop: 'auto', position: 'relative' }}>
-            <svg
-              viewBox="0 0 280 50"
-              preserveAspectRatio="none"
-              style={{ width: '100%', height: '100%', display: 'block' }}
-            >
-              <defs>
-                <linearGradient id="aiTokensGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.45" />
-                  <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-              <path
-                d={generateSmoothWavePath(sparklines.tokens, 280, 50, true)}
-                fill="url(#aiTokensGrad)"
-              />
-              <path
-                d={generateSmoothWavePath(sparklines.tokens, 280, 50, false)}
-                fill="none"
-                stroke="#0284c7"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
-        </div>
-
-        {/* KPI 3: Active Consumers */}
-        <div
-          style={{
-            background: '#ffffff',
-            borderRadius: 16,
-            border: '1px solid #e2e8f0',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.02), 0 4px 12px rgba(0,0,0,0.03)',
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            position: 'relative',
-            minHeight: 154,
-          }}
-        >
-          <div style={{ padding: '20px 22px 0 22px', position: 'relative', zIndex: 2 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#ecfdf5',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#10b981',
-                }}
-              >
-                <Users size={18} />
-              </div>
-              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#475569' }}>
-                Active Consumers
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-              <span style={{ fontSize: '1.875rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                {formatNumber(activeConsumers)}
-              </span>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  color: '#10b981',
-                  background: '#ecfdf5',
-                  padding: '2px 8px',
-                  borderRadius: 6,
-                }}
-              >
-                ↑ {deltas.consumers == null ? '—' : `${deltas.consumers.toFixed(1)}%`}
-              </span>
-            </div>
-            <p style={{ margin: '4px 0 0 0', fontSize: '0.75rem', color: '#94a3b8' }}>
-              Students using AI tools
-            </p>
-          </div>
-
-          {/* Flowing Green Wave Sparkline */}
-          <div style={{ width: '100%', height: 50, marginTop: 'auto', position: 'relative' }}>
-            <svg
-              viewBox="0 0 280 50"
-              preserveAspectRatio="none"
-              style={{ width: '100%', height: '100%', display: 'block' }}
-            >
-              <defs>
-                <linearGradient id="aiConsumersGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#4ade80" stopOpacity="0.45" />
-                  <stop offset="100%" stopColor="#4ade80" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-              <path
-                d={generateSmoothWavePath(sparklines.consumers, 280, 50, true)}
-                fill="url(#aiConsumersGrad)"
-              />
-              <path
-                d={generateSmoothWavePath(sparklines.consumers, 280, 50, false)}
-                fill="none"
-                stroke="#10b981"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
-        </div>
-
-        {/* KPI 4: High AI Reliance Students */}
-        <div
-          style={{
-            background: '#ffffff',
-            borderRadius: 16,
-            border: '1px solid #e2e8f0',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.02), 0 4px 12px rgba(0,0,0,0.03)',
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            position: 'relative',
-            minHeight: 154,
-          }}
-        >
-          <div style={{ padding: '20px 22px 0 22px', position: 'relative', zIndex: 2 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#fef2f2',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#ef4444',
-                }}
-              >
-                <AlertTriangle size={18} />
-              </div>
-              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#475569' }}>
-                High AI Reliance Students
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-              <span style={{ fontSize: '1.875rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                {highRelianceCount}
-              </span>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  color: '#ef4444',
-                  background: '#fef2f2',
-                  padding: '2px 8px',
-                  borderRadius: 6,
-                }}
-              >
-                ↑ {deltas.high_reliance == null ? '—' : `${deltas.high_reliance.toFixed(1)}%`}
-              </span>
-            </div>
-            <p style={{ margin: '4px 0 0 0', fontSize: '0.75rem', color: '#94a3b8' }}>
-              &gt; 70% of experiments used AI help
-            </p>
-          </div>
-
-          {/* Flowing Red Wave Sparkline */}
-          <div style={{ width: '100%', height: 50, marginTop: 'auto', position: 'relative' }}>
-            <svg
-              viewBox="0 0 280 50"
-              preserveAspectRatio="none"
-              style={{ width: '100%', height: '100%', display: 'block' }}
-            >
-              <defs>
-                <linearGradient id="aiRelianceGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#f87171" stopOpacity="0.45" />
-                  <stop offset="100%" stopColor="#f87171" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-              <path
-                d={generateSmoothWavePath(sparklines.high_reliance, 280, 50, true)}
-                fill="url(#aiRelianceGrad)"
-              />
-              <path
-                d={generateSmoothWavePath(sparklines.high_reliance, 280, 50, false)}
-                fill="none"
-                stroke="#ef4444"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
-        </div>
+      <div
+        className={styles.instructorKpiRow}
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(205px, 1fr))',
+          gap: 14,
+        }}
+      >
+        <KpiCard
+          label="Total AI Queries"
+          value={totalQueries.toLocaleString()}
+          note="Student hints & debug assistance"
+          tooltip="Total student AI assistant requests logged in the selected scope."
+          icon={<Cpu size={16} />}
+          accentColor="#7c3aed"
+        />
+        <KpiCard
+          label="Total Tokens Consumed"
+          value={totalTokens >= 1000000 ? `${(totalTokens / 1000000).toFixed(1)}M` : totalTokens >= 1000 ? `${(totalTokens / 1000).toFixed(1)}K` : totalTokens.toLocaleString()}
+          note={`${((totalTokens / ((data as any)?.monthly_token_quota || 500000)) * 100).toFixed(1)}% of ${(((data as any)?.monthly_token_quota || 500000) / 1000).toFixed(0)}K monthly quota`}
+          tooltip="Sum of prompt and completion tokens across matching AI usage logs vs institutional monthly token quota."
+          icon={<Sparkles size={16} />}
+          accentColor="#0284c7"
+        />
+        <KpiCard
+          label="Active Consumers"
+          value={activeConsumers.toLocaleString()}
+          note="Students using AI tools"
+          tooltip="Unique students who invoked at least one AI feature in this window."
+          icon={<Users size={16} />}
+          accentColor="#10b981"
+        />
+        <KpiCard
+          label="High AI Reliance"
+          value={highRelianceCount.toLocaleString()}
+          note=">70% of experiments used AI help"
+          tooltip="Students relying on AI assistance in more than 70% of their attempted experiments."
+          icon={<AlertTriangle size={16} />}
+          accentColor="#ef4444"
+        />
       </div>
 
       {/* ── MIDDLE ROW: 3-COLUMN GRID (Features Donut | Trend Mixed | Subjects Bars) ── */}
@@ -646,67 +352,21 @@ export default function AIUsageTelemetryTab({
           }}
         >
           {/* Header */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#f5f3ff',
-                  border: '1px solid #ddd6fe',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#7c3aed',
-                  flexShrink: 0,
-                }}
-              >
-                <Clock size={16} />
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <h3 style={{ margin: 0, fontSize: '0.875rem', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                  AI Usage by Feature
-                </h3>
-                <p style={{ margin: 0, fontSize: '0.7rem', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  Distribution across features
-                </p>
-              </div>
-            </div>
-
-            <div style={{ position: 'relative', flexShrink: 0 }}>
-              <select
-                value={featureRange}
-                onChange={e => setFeatureRange(Number(e.target.value))}
-                style={{
-                  height: 28,
-                  padding: '0 22px 0 8px',
-                  borderRadius: 8,
-                  border: '1px solid #e2e8f0',
-                  background: '#ffffff',
-                  fontSize: '0.725rem',
-                  fontWeight: 600,
-                  color: '#334155',
-                  outline: 'none',
-                  appearance: 'none',
-                  cursor: 'pointer',
-                }}
-              >
-                <option value={7}>Last 7 Days</option>
-                <option value={30}>Last 30 Days</option>
-                <option value={90}>Last 90 Days</option>
-              </select>
-              <ChevronDown
-                size={12}
-                style={{ position: 'absolute', right: 7, top: 8, color: '#94a3b8', pointerEvents: 'none' }}
-              />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+            <div style={{ minWidth: 0 }}>
+              <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
+                AI Usage by Feature
+              </h3>
+              <p style={{ margin: '2px 0 0', fontSize: '0.72rem', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                Distribution across features
+              </p>
             </div>
           </div>
 
           {/* Donut and Legend Layout */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 4 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 2 }}>
             {/* Donut Chart with Center Text */}
-            <div style={{ width: 140, height: 165, position: 'relative', flexShrink: 0 }}>
+            <div style={{ width: 136, height: 146, position: 'relative', flexShrink: 0 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
@@ -815,12 +475,14 @@ export default function AIUsageTelemetryTab({
                       style={{
                         fontSize: '0.65rem',
                         fontWeight: 700,
-                        padding: '1px 5px',
-                        borderRadius: 4,
+                        padding: '2px 7px',
+                        borderRadius: 5,
                         background: '#f1f5f9',
                         color: '#475569',
-                        minWidth: 36,
+                        minWidth: 46,
+                        whiteSpace: 'nowrap',
                         textAlign: 'right',
+                        fontVariantNumeric: 'tabular-nums',
                       }}
                     >
                       {feat.pct == null ? '—' : `${feat.pct.toFixed(1)}%`}
@@ -845,82 +507,33 @@ export default function AIUsageTelemetryTab({
           }}
         >
           {/* Header */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#f5f3ff',
-                  border: '1px solid #ddd6fe',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#7c3aed',
-                }}
-              >
-                <BarChart2 size={16} />
-              </div>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '0.925rem', fontWeight: 700, color: '#0f172a' }}>
-                  AI Usage Trend
-                </h3>
-                <p style={{ margin: 0, fontSize: '0.725rem', color: '#64748b' }}>
-                  Daily AI queries and active users
-                </p>
-              </div>
-            </div>
-
-            <div style={{ position: 'relative' }}>
-              <select
-                value={trendRange}
-                onChange={e => {
-                  const val = Number(e.target.value);
-                  setTrendRange(val);
-                  if (onDaysChange) onDaysChange(val);
-                }}
-                style={{
-                  height: 30,
-                  padding: '0 24px 0 8px',
-                  borderRadius: 8,
-                  border: '1px solid #e2e8f0',
-                  background: '#ffffff',
-                  fontSize: '0.725rem',
-                  fontWeight: 600,
-                  color: '#334155',
-                  outline: 'none',
-                  appearance: 'none',
-                  cursor: 'pointer',
-                }}
-              >
-                <option value={7}>Last 7 Days</option>
-                <option value={30}>Last 30 Days</option>
-                <option value={90}>Last 90 Days</option>
-              </select>
-              <ChevronDown
-                size={12}
-                style={{ position: 'absolute', right: 7, top: 9, color: '#94a3b8', pointerEvents: 'none' }}
-              />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>
+                AI Usage Trend
+              </h3>
+              <p style={{ margin: '2px 0 0', fontSize: '0.72rem', color: '#64748b' }}>
+                3-day bucket queries & unique active students
+              </p>
             </div>
           </div>
 
           {/* Legend */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 20, marginBottom: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 18, marginBottom: 6 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ width: 8, height: 8, borderRadius: 2, background: '#a78bfa' }} />
-              <span style={{ fontSize: '0.725rem', fontWeight: 600, color: '#475569' }}>AI Queries</span>
+              <span style={{ fontSize: '0.71rem', fontWeight: 600, color: '#475569' }}>AI Queries (Left)</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#06b6d4' }} />
-              <span style={{ fontSize: '0.725rem', fontWeight: 600, color: '#475569' }}>Active Users</span>
+              <span style={{ fontSize: '0.71rem', fontWeight: 600, color: '#475569' }}>Active Users (Right)</span>
             </div>
           </div>
 
           {/* Mixed ComposedChart */}
-          <div style={{ width: '100%', height: 180, position: 'relative' }}>
+          <div style={{ width: '100%', height: 152, position: 'relative' }}>
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={usageTrendData} margin={{ top: 8, right: 0, left: -18, bottom: 0 }}>
+              <ComposedChart data={usageTrendData} margin={{ top: 6, right: 4, left: -12, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
                 <XAxis
                   dataKey="date"
@@ -930,8 +543,10 @@ export default function AIUsageTelemetryTab({
                 />
                 <YAxis
                   yAxisId="left"
-                  domain={[0, 1000]}
-                  ticks={[0, 200, 400, 600, 800, 1000]}
+                  allowDecimals={false}
+                  domain={[0, qTop]}
+                  ticks={qTicks}
+                  width={34}
                   tickLine={false}
                   axisLine={{ stroke: '#e2e8f0' }}
                   tick={{ fontSize: 10, fill: '#64748b' }}
@@ -939,11 +554,13 @@ export default function AIUsageTelemetryTab({
                 <YAxis
                   yAxisId="right"
                   orientation="right"
-                  domain={[0, 200]}
-                  ticks={[0, 40, 80, 120, 160, 200]}
+                  allowDecimals={false}
+                  domain={[0, uTop]}
+                  ticks={uTicks}
+                  width={30}
                   tickLine={false}
                   axisLine={{ stroke: '#e2e8f0' }}
-                  tick={{ fontSize: 10, fill: '#64748b' }}
+                  tick={{ fontSize: 10, fill: '#0891b2' }}
                 />
                 <RechartsTooltip
                   content={({ active, payload, label }) => {
@@ -977,9 +594,9 @@ export default function AIUsageTelemetryTab({
                   yAxisId="left"
                   dataKey="queries"
                   fill="#8b5cf6"
-                  opacity={0.7}
+                  opacity={0.72}
                   radius={[3, 3, 0, 0]}
-                  maxBarSize={14}
+                  maxBarSize={16}
                 />
                 <Line
                   yAxisId="right"
@@ -1007,65 +624,14 @@ export default function AIUsageTelemetryTab({
           }}
         >
           {/* Header */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14, gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#f5f3ff',
-                  border: '1px solid #ddd6fe',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#7c3aed',
-                  flexShrink: 0,
-                }}
-              >
-                <BookOpen size={16} />
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <h3 style={{ margin: 0, fontSize: '0.875rem', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                  AI Usage by Subject
-                </h3>
-                <p style={{ margin: 0, fontSize: '0.7rem', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  Queries & reliance rate
-                </p>
-              </div>
-            </div>
-
-            <div style={{ position: 'relative', flexShrink: 0 }}>
-              <select
-                value={subjectFilter}
-                onChange={e => setSubjectFilter(e.target.value)}
-                style={{
-                  height: 28,
-                  padding: '0 22px 0 8px',
-                  maxWidth: 120,
-                  borderRadius: 8,
-                  border: '1px solid #e2e8f0',
-                  background: '#ffffff',
-                  fontSize: '0.725rem',
-                  fontWeight: 600,
-                  color: '#334155',
-                  outline: 'none',
-                  appearance: 'none',
-                  cursor: 'pointer',
-                  textOverflow: 'ellipsis',
-                }}
-              >
-                <option value="all">All Subjects</option>
-                {uniqueSubjectOptions.map(name => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                size={12}
-                style={{ position: 'absolute', right: 7, top: 8, color: '#94a3b8', pointerEvents: 'none' }}
-              />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', marginBottom: 10, gap: 8 }}>
+            <div style={{ minWidth: 0 }}>
+              <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
+                AI Usage by Subject
+              </h3>
+              <p style={{ margin: '2px 0 0', fontSize: '0.72rem', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                Queries & share of campus AI usage
+              </p>
             </div>
           </div>
 
@@ -1074,11 +640,10 @@ export default function AIUsageTelemetryTab({
             style={{
               display: 'flex',
               flexDirection: 'column',
-              gap: 8,
+              gap: 10,
               marginTop: 4,
-              maxHeight: 205,
-              overflowY: 'auto',
-              paddingRight: 4,
+              flex: 1,
+              justifyContent: 'center',
             }}
           >
             {subjectUsageList.length === 0 ? (
@@ -1087,77 +652,90 @@ export default function AIUsageTelemetryTab({
               </div>
             ) : (
               subjectUsageList.map((s, idx) => {
-                const badgeBg = s.reliance_pct >= 20 ? '#fee2e2' : s.reliance_pct >= 12 ? '#fef3c7' : '#dcfce7';
-                const badgeText = s.reliance_pct >= 20 ? '#b91c1c' : s.reliance_pct >= 12 ? '#b45309' : '#15803d';
+                const badgeBg = '#f5f3ff';
+                const badgeText = '#6d28d9';
                 const itemKey = `${s.subject_id || s.subject_name}-${idx}`;
 
                 return (
-                  <div key={itemKey} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    {/* Subject Name */}
-                    <span
-                      style={{
-                        width: 110,
-                        fontSize: '0.725rem',
-                        fontWeight: 500,
-                        color: '#334155',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        flexShrink: 0,
-                      }}
-                      title={s.subject_name}
-                    >
-                      {s.subject_name}
-                    </span>
-
-                    {/* Horizontal Bar */}
+                  <div key={itemKey} style={{ display: 'flex', flexDirection: 'column', gap: 5, paddingBottom: 4 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <span
+                        style={{
+                          fontSize: '0.76rem',
+                          fontWeight: 600,
+                          color: '#1e293b',
+                          minWidth: 0,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                        title={s.subject_name}
+                      >
+                        {s.subject_name}
+                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                        <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
+                          {formatNumber(s.queries)}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '0.68rem',
+                            fontWeight: 700,
+                            padding: '2px 7px',
+                            borderRadius: 5,
+                            background: badgeBg,
+                            color: badgeText,
+                            minWidth: 52,
+                            whiteSpace: 'nowrap',
+                            textAlign: 'right',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {s.reliance_pct == null ? '—' : `${s.reliance_pct.toFixed(1)}%`}
+                        </span>
+                      </div>
+                    </div>
                     <div
                       style={{
-                        flex: 1,
+                        width: '100%',
                         height: 7,
                         background: '#ede9fe',
                         borderRadius: 9999,
                         overflow: 'hidden',
-                        minWidth: 40,
                       }}
                     >
                       <div
                         style={{
                           height: '100%',
-                          width: `${Math.min(100, Math.max(4, (s.queries / Math.max(totalQueries * 0.25, 1)) * 100))}%`,
-                          background: '#8b5cf6',
+                          width: `${Math.min(100, Math.max(4, s.reliance_pct ?? (s.queries / Math.max(totalQueries, 1)) * 100))}%`,
+                          background: 'linear-gradient(90deg, #7c3aed, #8b5cf6)',
                           borderRadius: 9999,
                           transition: 'width 0.4s ease',
                         }}
                       />
                     </div>
-
-                    {/* Query Count */}
-                    <span style={{ fontSize: '0.725rem', fontWeight: 700, color: '#0f172a', minWidth: 32, textAlign: 'right', flexShrink: 0 }}>
-                      {formatNumber(s.queries)}
-                    </span>
-
-                    {/* Reliance Badge */}
-                    <span
-                      style={{
-                        fontSize: '0.65rem',
-                        fontWeight: 700,
-                        padding: '1px 5px',
-                        borderRadius: 4,
-                        background: badgeBg,
-                        color: badgeText,
-                        minWidth: 38,
-                        textAlign: 'center',
-                        flexShrink: 0,
-                      }}
-                    >
-                      {s.reliance_pct == null ? '—' : `${s.reliance_pct.toFixed(1)}%`}
-                    </span>
                   </div>
                 );
               })
             )}
           </div>
+
+          {subjectUsageList.length > 0 && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 12, paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
+              <div style={{ padding: '7px 10px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div style={{ fontSize: '0.64rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Top AI Subject</div>
+                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#0f172a', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {subjectUsageList[0].subject_name} ({subjectUsageList[0].queries})
+                </div>
+              </div>
+              <div style={{ padding: '7px 10px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div style={{ fontSize: '0.64rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Avg / Subject</div>
+                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#0f172a', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                  {(totalQueries / Math.max(1, subjectUsageList.length)).toFixed(1)} queries
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1190,7 +768,7 @@ export default function AIUsageTelemetryTab({
                 color: '#7c3aed',
               }}
             >
-              <Clock size={18} />
+              <BarChart2 size={18} />
             </div>
             <div>
               <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>
@@ -1214,8 +792,7 @@ export default function AIUsageTelemetryTab({
                   tick={{ fontSize: 11, fill: '#64748b' }}
                 />
                 <YAxis
-                  domain={[0, 250]}
-                  ticks={[0, 50, 100, 150, 200, 250]}
+                  allowDecimals={false}
                   tickLine={false}
                   axisLine={{ stroke: '#e2e8f0' }}
                   tick={{ fontSize: 11, fill: '#64748b' }}
@@ -1270,19 +847,19 @@ export default function AIUsageTelemetryTab({
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.775rem' }}>
               <span style={{ fontWeight: 600, color: '#64748b' }}>High Reliance (&gt; 70%):</span>
               <span style={{ fontWeight: 700, color: '#ef4444', background: '#fee2e2', padding: '2px 8px', borderRadius: 6 }}>
-                {highRelianceStudents.length} Students ({activeConsumers > 0 ? ((highRelianceStudents.length / activeConsumers) * 100).toFixed(1) : 0}%)
+                {highRelianceStudents.length} {highRelianceStudents.length === 1 ? 'Student' : 'Students'} ({activeConsumers > 0 ? ((highRelianceStudents.length / activeConsumers) * 100).toFixed(1) : 0}%)
               </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.775rem' }}>
               <span style={{ fontWeight: 600, color: '#64748b' }}>Moderate Reliance (30–70%):</span>
               <span style={{ fontWeight: 700, color: '#d97706', background: '#fef3c7', padding: '2px 8px', borderRadius: 6 }}>
-                {relianceDistributionData.filter(b => ['31-40%', '41-50%', '51-70%'].includes(b.bracket)).reduce((acc, b) => acc + b.count, 0)} Students
+                {(() => { const c = relianceDistributionData.filter(b => ['31-40%', '41-50%', '51-70%'].includes(b.bracket)).reduce((acc, b) => acc + b.count, 0); return `${c} ${c === 1 ? 'Student' : 'Students'}`; })()}
               </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.775rem' }}>
               <span style={{ fontWeight: 600, color: '#64748b' }}>Independent / Low Reliance (&le; 30%):</span>
               <span style={{ fontWeight: 700, color: '#15803d', background: '#dcfce7', padding: '2px 8px', borderRadius: 6 }}>
-                {relianceDistributionData.filter(b => ['0-10%', '11-20%', '21-30%'].includes(b.bracket)).reduce((acc, b) => acc + b.count, 0)} Students
+                {(() => { const c = relianceDistributionData.filter(b => ['0-10%', '11-20%', '21-30%'].includes(b.bracket)).reduce((acc, b) => acc + b.count, 0); return `${c} ${c === 1 ? 'Student' : 'Students'}`; })()}
               </span>
             </div>
             <div
@@ -1833,8 +1410,9 @@ export default function AIUsageTelemetryTab({
                       setCurrentPage(1);
                     }}
                     style={{
-                      padding: '2px 6px',
+                      padding: '2px 8px',
                       borderRadius: 6,
+                      whiteSpace: 'nowrap',
                       border: '1px solid #e2e8f0',
                       fontSize: '0.75rem',
                       color: '#334155',

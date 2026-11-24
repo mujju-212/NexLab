@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X, Sparkles, Cpu, Layers, AlertTriangle, CheckCircle2, BarChart2 } from 'lucide-react';
 
 interface AIUsageHowItWorksModalProps {
@@ -9,6 +9,13 @@ interface AIUsageHowItWorksModalProps {
 }
 
 export function AIUsageHowItWorksModal({ isOpen, onClose }: AIUsageHowItWorksModalProps) {
+  
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
   if (!isOpen) return null;
 
   return (
@@ -109,7 +116,7 @@ export function AIUsageHowItWorksModal({ isOpen, onClose }: AIUsageHowItWorksMod
               2. Feature & Subject Attribution
             </h4>
             <p style={{ margin: 0, fontSize: '0.8125rem' }}>
-              AI interactions are categorized by pedagogical intent (Code Explanation 32.8%, Debug Help 22.1%, Concept Explanation 16.0%, Lab Guidance 13.1%, Viva Prep 8.8%) and linked to the active lab subject (e.g., Data Structures, Operating Systems) to detect where learners face the greatest friction.
+              AI interactions are categorized by pedagogical intent (Code Explanation, Debug Help, Concept Explanation, Lab Guidance, Viva Prep) and linked to the active lab subject (e.g., Data Structures, Operating Systems) to detect where learners face the greatest friction.
             </p>
           </div>
 

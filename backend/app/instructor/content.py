@@ -521,10 +521,24 @@ Do NOT include any reasoning or explanation — output ONLY the JSON array.
         {'role': 'user', 'content': user_msg},
     ]
 
+    from app.ai.gate import guarded_ai_call, AIDisabled, AIQuotaExceeded
     try:
-        response, model, is_fallback, _ = groq_chat(messages, pool='quality', max_tokens=800, temperature=0.2)
+        response, model, is_fallback = guarded_ai_call(
+            feature='viva_generate',
+            institution_id=g.institution_id,
+            user_id=g.user_id,
+            role=g.role,
+            messages=messages,
+            pool='quality',
+            max_tokens=800,
+            temperature=0.2,
+        )
+    except AIDisabled as e:
+        return jsonify({'error': str(e)}), 403
+    except AIQuotaExceeded as e:
+        return jsonify({'error': str(e)}), 429
     except Exception as e:
-        return jsonify({'error': f'groq_chat failed: {str(e)[:200]}'}), 502
+        return jsonify({'error': f'AI service failed: {str(e)[:200]}'}), 502
 
     if not response:
         return jsonify({'error': 'AI failed to respond'}), 502
@@ -1013,8 +1027,22 @@ Rules:
         {'role': 'user', 'content': user_msg},
     ]
 
+    from app.ai.gate import guarded_ai_call, AIDisabled, AIQuotaExceeded
     try:
-        response, model, is_fallback, _ = groq_chat(messages, pool='quality', max_tokens=3500, temperature=0.3)
+        response, model, is_fallback = guarded_ai_call(
+            feature='code_assist',
+            institution_id=g.institution_id,
+            user_id=g.user_id,
+            role=g.role,
+            messages=messages,
+            pool='quality',
+            max_tokens=3500,
+            temperature=0.3,
+        )
+    except AIDisabled as e:
+        return jsonify({'error': str(e)}), 403
+    except AIQuotaExceeded as e:
+        return jsonify({'error': str(e)}), 429
     except Exception as e:
         return jsonify({'error': f'AI service error: {str(e)[:200]}'}), 502
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ShieldAlert,
   AlertTriangle,
@@ -58,6 +58,19 @@ export function RiskEarlyWarningTab({
   const [pageSize] = useState(10);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showHowItWorks, setShowHowItWorks] = useState(false);
+
+  useEffect(() => {
+    const isOpen = isHowItWorksOpen !== undefined ? isHowItWorksOpen : showHowItWorks;
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (onCloseHowItWorks) onCloseHowItWorks();
+        else setShowHowItWorks(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isHowItWorksOpen, showHowItWorks, onCloseHowItWorks]);
   const [trendDays, setTrendDays] = useState(days);
   const [selectedCohortView, setSelectedCohortView] = useState('All Students');
   const [deptSortMode, setDeptSortMode] = useState<'risk' | 'name'>('risk');
@@ -209,22 +222,30 @@ export function RiskEarlyWarningTab({
               <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#374151' }}>
                 Average Risk Score
               </span>
-              <span
-                className={styles.kpiDeltaPill}
-                style={{ background: '#fee2e2', color: '#ef4444' }}
-              >
-                <ArrowUpRight size={11} strokeWidth={2.5} />
-                <span>{riskDelta > 0 ? `+${riskDelta}` : riskDelta}%</span>
-              </span>
+              {summary.risk_delta != null && (
+                <span
+                  className={styles.kpiDeltaPill}
+                  style={riskDelta === 0
+                    ? { background: '#f3f4f6', color: '#6b7280' }
+                    : riskDelta > 0
+                      ? { background: '#fee2e2', color: '#ef4444' }
+                      : { background: '#f0fdf4', color: '#16a34a' }}
+                >
+                  {riskDelta > 0 ? <ArrowUpRight size={11} strokeWidth={2.5} /> : riskDelta < 0 ? <ArrowDownRight size={11} strokeWidth={2.5} /> : null}
+                  <span>{riskDelta === 0 ? '— 0%' : `${riskDelta > 0 ? '+' : ''}${riskDelta}%`}</span>
+                </span>
+              )}
             </div>
 
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 4 }}>
-              <span className={styles.kpiValueBig} style={{ color: '#ef4444' }}>
-                {summary.avg_risk_score}
+              <span className={styles.kpiValueBig} style={{ color: summary.avg_risk_score != null ? '#ef4444' : '#64748b' }}>
+                {summary.avg_risk_score != null ? summary.avg_risk_score : '—'}
               </span>
-              <span style={{ fontSize: '1.05rem', fontWeight: 700, color: '#6b7280' }}>
-                / 100
-              </span>
+              {summary.avg_risk_score != null && (
+                <span style={{ fontSize: '1.05rem', fontWeight: 700, color: '#6b7280' }}>
+                  / 100
+                </span>
+              )}
             </div>
 
             <div className={styles.kpiSubNote}>
@@ -267,10 +288,14 @@ export function RiskEarlyWarningTab({
               </span>
               <span
                 className={styles.kpiDeltaPill}
-                style={{ background: '#fee2e2', color: '#ef4444' }}
+                style={bandDeltas.critical === 0
+                  ? { background: '#f3f4f6', color: '#6b7280' }
+                  : bandDeltas.critical > 0
+                    ? { background: '#fee2e2', color: '#ef4444' }
+                    : { background: '#f0fdf4', color: '#16a34a' }}
               >
-                <ArrowUpRight size={11} strokeWidth={2.5} />
-                <span>+{Math.abs(bandDeltas.critical)}%</span>
+                {bandDeltas.critical > 0 ? <ArrowUpRight size={11} strokeWidth={2.5} /> : bandDeltas.critical < 0 ? <ArrowDownRight size={11} strokeWidth={2.5} /> : null}
+                <span>{bandDeltas.critical === 0 ? '— 0%' : `${bandDeltas.critical > 0 ? '+' : ''}${bandDeltas.critical}%`}</span>
               </span>
             </div>
 
@@ -310,10 +335,14 @@ export function RiskEarlyWarningTab({
               </span>
               <span
                 className={styles.kpiDeltaPill}
-                style={{ background: '#fee2e2', color: '#ef4444' }}
+                style={bandDeltas.high === 0
+                  ? { background: '#f3f4f6', color: '#6b7280' }
+                  : bandDeltas.high > 0
+                    ? { background: '#fee2e2', color: '#ef4444' }
+                    : { background: '#f0fdf4', color: '#16a34a' }}
               >
-                <ArrowUpRight size={11} strokeWidth={2.5} />
-                <span>+{Math.abs(bandDeltas.high)}%</span>
+                {bandDeltas.high > 0 ? <ArrowUpRight size={11} strokeWidth={2.5} /> : bandDeltas.high < 0 ? <ArrowDownRight size={11} strokeWidth={2.5} /> : null}
+                <span>{bandDeltas.high === 0 ? '— 0%' : `${bandDeltas.high > 0 ? '+' : ''}${bandDeltas.high}%`}</span>
               </span>
             </div>
 
@@ -353,10 +382,14 @@ export function RiskEarlyWarningTab({
               </span>
               <span
                 className={styles.kpiDeltaPill}
-                style={{ background: '#f0fdf4', color: '#16a34a' }}
+                style={bandDeltas.watch === 0
+                  ? { background: '#f3f4f6', color: '#6b7280' }
+                  : bandDeltas.watch > 0
+                    ? { background: '#fee2e2', color: '#ef4444' }
+                    : { background: '#f0fdf4', color: '#16a34a' }}
               >
-                <ArrowDownRight size={11} strokeWidth={2.5} />
-                <span>-{Math.abs(bandDeltas.watch)}%</span>
+                {bandDeltas.watch > 0 ? <ArrowUpRight size={11} strokeWidth={2.5} /> : bandDeltas.watch < 0 ? <ArrowDownRight size={11} strokeWidth={2.5} /> : null}
+                <span>{bandDeltas.watch === 0 ? '— 0%' : `${bandDeltas.watch > 0 ? '+' : ''}${bandDeltas.watch}%`}</span>
               </span>
             </div>
 
@@ -403,9 +436,9 @@ export function RiskEarlyWarningTab({
             </select>
           </div>
 
-          <div className={styles.donutWrapper}>
+          <div className={styles.donutWrapper} style={{ flexDirection: 'column', alignItems: 'center', gap: 14 }}>
             {/* Donut Chart with Centered Total */}
-            <div style={{ width: 170, height: 170, position: 'relative', flexShrink: 0 }}>
+            <div style={{ width: 144, height: 144, position: 'relative', flexShrink: 0 }}>
               <div
                 style={{
                   position: 'absolute',
@@ -419,7 +452,7 @@ export function RiskEarlyWarningTab({
                 <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#111827', lineHeight: 1.1 }}>
                   {summary.total_students.toLocaleString()}
                 </div>
-                <div style={{ fontSize: '0.675rem', fontWeight: 600, color: '#6b7280', textTransform: 'capitalize' }}>
+                <div style={{ fontSize: '0.6875rem', fontWeight: 600, color: '#6b7280', textTransform: 'capitalize' }}>
                   Total Students
                 </div>
               </div>
@@ -429,8 +462,8 @@ export function RiskEarlyWarningTab({
                     data={donutData}
                     cx="50%"
                     cy="50%"
-                    innerRadius={48}
-                    outerRadius={70}
+                    innerRadius={42}
+                    outerRadius={62}
                     paddingAngle={3}
                     dataKey="value"
                   >
@@ -780,7 +813,7 @@ export function RiskEarlyWarningTab({
                             {s.full_name}
                           </span>
                           <span style={{ fontSize: '0.72rem', color: '#6b7280', marginTop: 1 }}>
-                            {s.roll_number || s.email} • {s.section_name || 'Section A'}
+                            {s.roll_number || s.email} • {s.section_name || 'Unassigned'}
                           </span>
                         </div>
                       </td>
@@ -991,6 +1024,9 @@ export function RiskEarlyWarningTab({
           }}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Unified Risk Score Model"
             style={{
               background: '#ffffff',
               borderRadius: 16,
@@ -1029,18 +1065,17 @@ export function RiskEarlyWarningTab({
             </div>
 
             <p style={{ fontSize: '0.85rem', color: '#4b5563', lineHeight: 1.5, margin: '0 0 16px 0' }}>
-              The Unified Risk Score evaluates six continuous signals computed from live student telemetry.
+              The Unified Risk Score evaluates five continuous signals computed from live student telemetry (weights configurable in Analytics Settings).
               The overall risk index is scaled <strong>0–100</strong>, where higher values indicate immediate intervention need.
             </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {[
-                { factor: 'Concept Mastery', weight: '25%', desc: 'Time-decayed exponential half-life on evaluated concepts' },
-                { factor: 'Grades & Marks', weight: '25%', desc: 'Mean final grades from unified experiments and lab assessments' },
-                { factor: 'Session Attendance', weight: '20%', desc: 'Presence equivalent across scheduled lab sessions' },
-                { factor: 'Lab Focus & Engagement', weight: '10%', desc: 'Random Forest active session telemetry and focus signals' },
-                { factor: 'Assessment Consistency', weight: '10%', desc: '100 − stdev(grades) to detect sudden volatility or drops' },
-                { factor: 'Submission Freshness', weight: '10%', desc: 'Recency decay penalty on prolonged activity dormancy' },
+                { factor: 'Academic Grades', weight: '30%', desc: 'Mean final grades across experiments, lab evaluations, and assessments' },
+                { factor: 'Session Attendance', weight: '25%', desc: 'Canonical presence credit (Present 1.0, Late 0.8, Partial 0.6, Excused 0.5) across scheduled sessions' },
+                { factor: 'Concept Mastery', weight: '20%', desc: 'Normalized mastery proficiency across evaluated curriculum concepts' },
+                { factor: 'Focus Telemetry', weight: '15%', desc: 'In-lab behavioral focus and active engagement telemetry signals' },
+                { factor: 'Submission Recency', weight: '10%', desc: 'Recency decay penalty on prolonged submission or activity dormancy' },
               ].map(item => (
                 <div
                   key={item.factor}

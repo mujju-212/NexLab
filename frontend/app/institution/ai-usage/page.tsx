@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -14,6 +14,8 @@ import {
 import InstitutionShell from '@/components/layout/InstitutionShell';
 import { confirmDialog } from '@/components/ui/confirm';
 import { toast } from '@/components/ui/toast';
+import { SkeletonBlock, SkeletonKpiRow, SkeletonTable, ErrorRetryBanner } from '@/components/ui/Skeleton';
+import { TablePagination, usePagination } from '@/components/ui/TablePagination';
 import styles from './ai-usage.module.css';
 import {
   institutionService,
@@ -108,9 +110,40 @@ export default function AIUsagePage() {
 
   const logEventBreakdown = logsData?.event_type_breakdown && logsData.event_type_breakdown.length > 0 ? logsData.event_type_breakdown : [];
 
-  const logList = logsData?.logs || [];
+  const logList = useMemo(() => logsData?.logs || [], [logsData]);
   const currentActiveLog = selectedLog || logList[0];
   const totalLogsCount = logsData?.total || 0;
+
+  const [fetchError, setFetchError] = useState<string | null>(null);
+
+  const recentSecurityEvents = useMemo(() => securityData?.recent_events || [], [securityData]);
+  const recentEventsPagination = usePagination(recentSecurityEvents, 10);
+
+  const memoFilteredTopUsers = useMemo(
+    () => (overview?.top_users || []).filter(u => userRoleFilter === 'all' || u.role?.toLowerCase() === userRoleFilter),
+    [overview, userRoleFilter]
+  );
+
+  const memoFilteredQuotas = useMemo(() => {
+    const qLower = quotaSearchQuery.toLowerCase();
+    return (quotasData?.user_quotas || [])
+      .filter(q => quotaRoleFilter === 'all' || q.role?.toLowerCase() === quotaRoleFilter)
+      .filter(q => !qLower || q.name.toLowerCase().includes(qLower) || q.email.toLowerCase().includes(qLower));
+  }, [quotasData, quotaRoleFilter, quotaSearchQuery]);
+
+  const memoFilteredFeatures = useMemo(() => {
+    const fLower = featureSearch.toLowerCase();
+    return (featuresData?.features || [])
+      .filter(f => !fLower || f.name.toLowerCase().includes(fLower) || f.description.toLowerCase().includes(fLower))
+      .filter(f => featureCategoryFilter === 'all' || f.category.toLowerCase() === featureCategoryFilter.toLowerCase())
+      .filter(f => featureRoleFilter === 'all' || f.available_roles.some(r => r.toLowerCase().includes(featureRoleFilter)))
+      .filter(f => featureStatusFilter === 'all' || (featureStatusFilter === 'enabled' ? f.enabled : !f.enabled));
+  }, [featuresData, featureSearch, featureCategoryFilter, featureRoleFilter, featureStatusFilter]);
+
+  const memoFilteredLogs = useMemo(
+    () => logList.filter(l => logEventTypeFilter === 'all' || l.event_type.toLowerCase() === logEventTypeFilter.toLowerCase()),
+    [logList, logEventTypeFilter]
+  );
 
   const showToast = (msg: string) => toast.info(msg);
 
@@ -139,10 +172,13 @@ export default function AIUsagePage() {
   const fetchOverview = useCallback(async () => {
     try {
       setLoading(true);
+      setFetchError(null);
       const res = await cachedFetch(['overview', days], () => institutionService.getAIOverview(days));
       setOverview(res);
     } catch (err: any) {
-      showToast(err?.response?.data?.error || 'Failed to load AI overview');
+      const msg = err?.response?.data?.error || 'Failed to load AI overview';
+      setFetchError(msg);
+      showToast(msg);
     } finally {
       setLoading(false);
     }
@@ -151,6 +187,7 @@ export default function AIUsagePage() {
   const fetchUsers = useCallback(async () => {
     try {
       setLoading(true);
+      setFetchError(null);
       const res = await cachedFetch(
         ['users', userRoleFilter, userSearchQuery, userPage, userRowsPerPage],
         () => institutionService.getAIUsers({
@@ -161,7 +198,9 @@ export default function AIUsagePage() {
         }));
       setUsersData(res);
     } catch (err: any) {
-      showToast(err?.response?.data?.error || 'Failed to load user usage');
+      const msg = err?.response?.data?.error || 'Failed to load user usage';
+      setFetchError(msg);
+      showToast(msg);
     } finally {
       setLoading(false);
     }
@@ -170,10 +209,13 @@ export default function AIUsagePage() {
   const fetchQuotas = useCallback(async () => {
     try {
       setLoading(true);
+      setFetchError(null);
       const res = await cachedFetch(['quotas'], () => institutionService.getAIQuotas());
       setQuotasData(res);
     } catch (err: any) {
-      showToast(err?.response?.data?.error || 'Failed to load quota data');
+      const msg = err?.response?.data?.error || 'Failed to load quota data';
+      setFetchError(msg);
+      showToast(msg);
     } finally {
       setLoading(false);
     }
@@ -182,13 +224,16 @@ export default function AIUsagePage() {
   const fetchFeatures = useCallback(async () => {
     try {
       setLoading(true);
+      setFetchError(null);
       const res = await cachedFetch(['features'], () => institutionService.getAIFeatures(), 5 * 60 * 1000);
       setFeaturesData(res);
       if (!selectedFeature && res.features.length > 0) {
         setSelectedFeature(res.features[0]);
       }
     } catch (err: any) {
-      showToast(err?.response?.data?.error || 'Failed to load AI features');
+      const msg = err?.response?.data?.error || 'Failed to load AI features';
+      setFetchError(msg);
+      showToast(msg);
     } finally {
       setLoading(false);
     }
@@ -197,6 +242,7 @@ export default function AIUsagePage() {
   const fetchSecurity = useCallback(async () => {
     try {
       setLoading(true);
+      setFetchError(null);
       // Same key the Security & Compliance page uses — the two pages share one
       // cached copy instead of each fetching their own.
       const res = await queryClient.fetchQuery({
@@ -206,7 +252,9 @@ export default function AIUsagePage() {
       });
       setSecurityData(res);
     } catch (err: any) {
-      showToast(err?.response?.data?.error || 'Failed to load security overview');
+      const msg = err?.response?.data?.error || 'Failed to load security overview';
+      setFetchError(msg);
+      showToast(msg);
     } finally {
       setLoading(false);
     }
@@ -215,11 +263,13 @@ export default function AIUsagePage() {
   const fetchLogs = useCallback(async () => {
     try {
       setLoading(true);
+      setFetchError(null);
       const res = await cachedFetch(
-        ['logs', logFeatureFilter, logStatusFilter, logSearch, logPage, logRowsPerPage],
+        ['logs', logFeatureFilter, logStatusFilter, logUserFilter, logSearch, logPage, logRowsPerPage],
         () => institutionService.getAILogs({
           feature: logFeatureFilter,
           status: logStatusFilter,
+          user_id: logUserFilter !== 'all' ? logUserFilter : undefined,
           q: logSearch,
           page: logPage,
           per_page: logRowsPerPage
@@ -227,13 +277,17 @@ export default function AIUsagePage() {
       setLogsData(res);
       if (res.logs && res.logs.length > 0) {
         setSelectedLog(prev => prev ? (res.logs.find(l => l.id === prev.id) || res.logs[0]) : res.logs[0]);
+      } else {
+        setSelectedLog(null);
       }
     } catch (err: any) {
-      showToast(err?.response?.data?.error || 'Failed to load logs');
+      const msg = err?.response?.data?.error || 'Failed to load logs';
+      setFetchError(msg);
+      showToast(msg);
     } finally {
       setLoading(false);
     }
-  }, [logFeatureFilter, logStatusFilter, logSearch, logPage, logRowsPerPage, cachedFetch]);
+  }, [logFeatureFilter, logStatusFilter, logUserFilter, logSearch, logPage, logRowsPerPage, cachedFetch]);
 
   // Mutation helpers: drop this page's cached entries so the next fetcher call
   // sees fresh server state (fetchQuery refetches when there's no cache).
@@ -400,7 +454,7 @@ export default function AIUsagePage() {
   const formatNum = (n: number) => n?.toLocaleString() ?? '0';
 
   return (
-    <InstitutionShell activePage="AI & Usage" title="AI & Usage" subtitle="Control, monitor, and optimize AI features across your institution.">
+    <InstitutionShell activePage="AI & Usage">
       {/* Floating Toast Notification */}
       <div className={styles.container}>
         {/* ══ TOP HEADER ══ */}
@@ -475,6 +529,42 @@ export default function AIUsagePage() {
           </button>
         </div>
 
+        {/* ══ ERROR STATE ══ */}
+        {fetchError && (
+          <div style={{ marginBottom: 18 }}>
+            <ErrorRetryBanner
+              message={fetchError}
+              onRetry={() => {
+                if (activeTab === 'overview') void fetchOverview();
+                else if (activeTab === 'users') void fetchUsers();
+                else if (activeTab === 'quotas') void fetchQuotas();
+                else if (activeTab === 'features') void fetchFeatures();
+                else if (activeTab === 'safety') void fetchSecurity();
+                else if (activeTab === 'logs') void fetchLogs();
+              }}
+            />
+          </div>
+        )}
+
+        {/* ══ LOADING SKELETON ══ */}
+        {loading && (
+          (activeTab === 'overview' && !overview) ||
+          (activeTab === 'users' && !usersData) ||
+          (activeTab === 'quotas' && !quotasData) ||
+          (activeTab === 'features' && !featuresData) ||
+          (activeTab === 'safety' && !securityData) ||
+          (activeTab === 'logs' && !logsData)
+        ) && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+            <SkeletonKpiRow count={4} />
+            <div className={styles.card} style={{ minHeight: 220, display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <SkeletonBlock width="36%" height="15px" />
+              <SkeletonBlock width="100%" height="150px" borderRadius="12px" />
+            </div>
+            <SkeletonTable rows={6} cols={5} />
+          </div>
+        )}
+
         {/* ══════════════════════════════════════════════════════════════════════════
             TAB 1: OVERVIEW (Matching Image 1)
            ══════════════════════════════════════════════════════════════════════════ */}
@@ -505,8 +595,7 @@ export default function AIUsagePage() {
                 </div>
                 <div className={styles.kpiValue}>{overview.kpis.active_users.value}</div>
                 <div className={`${styles.kpiBadge} ${styles.kpiBadgeUp}`}>
-                  <TrendingUp size={12} />
-                  <span>{overview.kpis.active_users.change}</span>
+                  <span>In selected period</span>
                 </div>
               </div>
 
@@ -541,15 +630,28 @@ export default function AIUsagePage() {
               <div className={styles.kpiCard}>
                 <div className={styles.kpiHeader}>
                   <span className={styles.kpiLabel}>Blocked Requests</span>
-                  <div className={styles.kpiIconBadge} style={{ background: '#fee2e2', color: '#dc2626' }}>
-                    <Shield size={18} />
-                  </div>
+                  {Number(String(overview.kpis.blocked_requests.value).replace(/,/g, '')) > 0 ? (
+                    <div className={styles.kpiIconBadge} style={{ background: '#fee2e2', color: '#dc2626' }}>
+                      <Shield size={18} />
+                    </div>
+                  ) : (
+                    <div className={styles.kpiIconBadge} style={{ background: '#ecfdf5', color: '#059669' }}>
+                      <ShieldCheck size={18} />
+                    </div>
+                  )}
                 </div>
                 <div className={styles.kpiValue}>{overview.kpis.blocked_requests.value}</div>
-                <div className={`${styles.kpiBadge} ${styles.kpiBadgeDanger}`}>
-                  <AlertTriangle size={12} />
-                  <span>{overview.kpis.blocked_requests.change}</span>
-                </div>
+                {Number(String(overview.kpis.blocked_requests.value).replace(/,/g, '')) > 0 ? (
+                  <div className={`${styles.kpiBadge} ${styles.kpiBadgeDanger}`}>
+                    <AlertTriangle size={12} />
+                    <span>{overview.kpis.blocked_requests.change}</span>
+                  </div>
+                ) : (
+                  <div className={`${styles.kpiBadge} ${styles.kpiBadgeUp}`} style={{ color: '#059669' }}>
+                    <CheckCircle2 size={12} />
+                    <span>{overview.kpis.blocked_requests.change || 'All clear'}</span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -755,7 +857,7 @@ export default function AIUsagePage() {
                     </thead>
                     <tbody>
                       {(() => {
-                        const filtered = (overview.top_users || []).filter(u => userRoleFilter === 'all' || u.role?.toLowerCase() === userRoleFilter);
+                        const filtered = memoFilteredTopUsers;
                         const pageSize = 10;
                         const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
                         const start = (overviewTopUsersPage - 1) * pageSize;
@@ -811,7 +913,7 @@ export default function AIUsagePage() {
 
                 {/* Pagination Controls */}
                 {(() => {
-                  const filtered = (overview.top_users || []).filter(u => userRoleFilter === 'all' || u.role?.toLowerCase() === userRoleFilter);
+                  const filtered = memoFilteredTopUsers;
                   const pageSize = 10;
                   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
                   const start = (overviewTopUsersPage - 1) * pageSize;
@@ -1045,7 +1147,7 @@ export default function AIUsagePage() {
                 </div>
 
                 <div className={styles.activityList}>
-                  {overview.recent_activity.map((act, i) => (
+                  {overview.recent_activity.length === 0 ? (<p style={{ margin: "12px 0", fontSize: 13, color: "#64748b", textAlign: "center" }}>No recent AI activity recorded yet.</p>) : overview.recent_activity.map((act, i) => (
                     <div key={i} className={styles.activityItem}>
                       <div
                         className={styles.activityIcon}
@@ -1083,8 +1185,8 @@ export default function AIUsagePage() {
                   </div>
                 </div>
                 <div className={styles.kpiValue}>{usersData.kpis.total_users}</div>
-                <div className={`${styles.kpiBadge} ${styles.kpiBadgeUp}`}>
-                  <TrendingUp size={12} /> +12% <span className={styles.kpiBadgeSubtitle}>vs. last 30 days</span>
+                <div className={styles.kpiBadgeSubtitle} style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+                  Registered accounts
                 </div>
               </div>
 
@@ -1096,8 +1198,8 @@ export default function AIUsagePage() {
                   </div>
                 </div>
                 <div className={styles.kpiValue}>{usersData.kpis.active_users}</div>
-                <div className={`${styles.kpiBadge} ${styles.kpiBadgeUp}`}>
-                  <TrendingUp size={12} /> +18% <span className={styles.kpiBadgeSubtitle}>active this month</span>
+                <div className={styles.kpiBadgeSubtitle} style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+                  Used AI tools
                 </div>
               </div>
 
@@ -1109,8 +1211,8 @@ export default function AIUsagePage() {
                   </div>
                 </div>
                 <div className={styles.kpiValue}>{usersData.kpis.total_api_calls}</div>
-                <div className={`${styles.kpiBadge} ${styles.kpiBadgeUp}`}>
-                  <TrendingUp size={12} /> +25%
+                <div className={styles.kpiBadgeSubtitle} style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+                  Recorded requests
                 </div>
               </div>
 
@@ -1122,8 +1224,8 @@ export default function AIUsagePage() {
                   </div>
                 </div>
                 <div className={styles.kpiValue}>{usersData.kpis.total_tokens_used}</div>
-                <div className={`${styles.kpiBadge} ${styles.kpiBadgeUp}`}>
-                  <TrendingUp size={12} /> +28%
+                <div className={styles.kpiBadgeSubtitle} style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+                  Cumulative usage
                 </div>
               </div>
 
@@ -1135,8 +1237,8 @@ export default function AIUsagePage() {
                   </div>
                 </div>
                 <div className={styles.kpiValue}>{usersData.kpis.estimated_cost}</div>
-                <div className={`${styles.kpiBadge} ${styles.kpiBadgeWarn}`}>
-                  <TrendingUp size={12} /> +12%
+                <div className={styles.kpiBadgeSubtitle} style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+                  Based on token logs
                 </div>
               </div>
             </div>
@@ -1179,12 +1281,12 @@ export default function AIUsagePage() {
                 <div className={styles.donutWrapper}>
                   <div className={styles.donutSvgBox}>
                     <DonutChart
-                      data={[
-                        { feature: 'Students', count: 64, percent: 64, color: '#7c3aed' },
-                        { feature: 'Instructors', count: 24, percent: 24, color: '#3b82f6' },
-                        { feature: 'TAs', count: 8, percent: 8, color: '#10b981' },
-                        { feature: 'Admins', count: 4, percent: 4, color: '#f59e0b' }
-                      ]}
+                      data={((usersData as any).role_breakdown || []).map((r: any) => ({
+                        feature: r.role,
+                        count: r.calls,
+                        percent: r.percent,
+                        color: r.color,
+                      }))}
                     />
                     <div className={styles.donutCenterText}>
                       <div className={styles.donutCenterValue}>{usersData.kpis.total_api_calls}</div>
@@ -1193,34 +1295,19 @@ export default function AIUsagePage() {
                   </div>
 
                   <div className={styles.donutLegend}>
-                    <div className={styles.donutLegendItem}>
-                      <div className={styles.donutLegendLeft}>
-                        <span className={styles.legendDot} style={{ background: '#7c3aed' }} />
-                        <span>Students</span>
+                    {((usersData as any).role_breakdown || []).length === 0 ? (
+                      <div style={{ fontSize: 12.5, color: '#64748b', textAlign: 'center', padding: '10px 0' }}>
+                        No AI calls recorded yet.
                       </div>
-                      <span className={styles.donutLegendPct}>64%</span>
-                    </div>
-                    <div className={styles.donutLegendItem}>
-                      <div className={styles.donutLegendLeft}>
-                        <span className={styles.legendDot} style={{ background: '#3b82f6' }} />
-                        <span>Instructors</span>
+                    ) : ((usersData as any).role_breakdown || []).map((r: any, idx: number) => (
+                      <div key={idx} className={styles.donutLegendItem}>
+                        <div className={styles.donutLegendLeft}>
+                          <span className={styles.legendDot} style={{ background: r.color }} />
+                          <span>{r.role}</span>
+                        </div>
+                        <span className={styles.donutLegendPct}>{r.percent}%</span>
                       </div>
-                      <span className={styles.donutLegendPct}>24%</span>
-                    </div>
-                    <div className={styles.donutLegendItem}>
-                      <div className={styles.donutLegendLeft}>
-                        <span className={styles.legendDot} style={{ background: '#10b981' }} />
-                        <span>TAs</span>
-                      </div>
-                      <span className={styles.donutLegendPct}>8%</span>
-                    </div>
-                    <div className={styles.donutLegendItem}>
-                      <div className={styles.donutLegendLeft}>
-                        <span className={styles.legendDot} style={{ background: '#f59e0b' }} />
-                        <span>Admins</span>
-                      </div>
-                      <span className={styles.donutLegendPct}>4%</span>
-                    </div>
+                    ))}
                   </div>
                 </div>
               </div>
@@ -1357,8 +1444,9 @@ export default function AIUsagePage() {
                                 <button
                                   className={styles.actionBtn}
                                   onClick={() => {
-                                    setQuotaModalUser({ id: u.id, name: u.name, current_quota: u.tokens_used_raw });
-                                    setEditQuotaVal(50000);
+                                    const currentLim = (u as any).monthly_quota || 50000;
+                                    setQuotaModalUser({ id: u.id, name: u.name, current_quota: currentLim });
+                                    setEditQuotaVal(currentLim);
                                   }}
                                 >
                                   Quota
@@ -1621,7 +1709,7 @@ export default function AIUsagePage() {
                       <div key={i} className={styles.donutLegendItem}>
                         <div className={styles.donutLegendLeft}>
                           <span className={styles.legendDot} style={{ background: d.color }} />
-                          <span style={{ textTransform: 'capitalize' }}>{d.role}s</span>
+                          <span style={{ textTransform: 'capitalize' }}>{d.role}</span>
                         </div>
                         <span className={styles.donutLegendPct}>{d.percent}% ({d.amount})</span>
                       </div>
@@ -1681,7 +1769,7 @@ export default function AIUsagePage() {
                     <button
                       key={r}
                       className={`${styles.filterPill} ${quotaRoleFilter === r ? styles.filterPillActive : ''}`}
-                      onClick={() => setQuotaRoleFilter(r)}
+                      onClick={() => { setQuotaRoleFilter(r); setQuotaPage(1); }}
                     >
                       {r === 'all' ? 'All Users' : r.charAt(0).toUpperCase() + r.slice(1) + 's'}
                     </button>
@@ -1722,9 +1810,7 @@ export default function AIUsagePage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {quotasData.user_quotas
-                      .filter(q => quotaRoleFilter === 'all' || q.role?.toLowerCase() === quotaRoleFilter)
-                      .filter(q => !quotaSearchQuery || q.name.toLowerCase().includes(quotaSearchQuery.toLowerCase()) || q.email.toLowerCase().includes(quotaSearchQuery.toLowerCase()))
+                    {memoFilteredQuotas
                       .slice((quotaPage - 1) * 8, quotaPage * 8)
                       .map((q, i) => {
                         const usagePct = q.usage_percent || 0;
@@ -1807,34 +1893,43 @@ export default function AIUsagePage() {
               </div>
 
               {/* Pagination */}
-              <div className={styles.paginationRow}>
-                <span>Showing {(quotaPage - 1) * 8 + 1}-{Math.min(quotaPage * 8, quotasData.user_quotas.length)} of {quotasData.user_quotas.length} users</span>
-                <div className={styles.paginationControls}>
-                  <button
-                    className={`${styles.pageBtn} ${quotaPage === 1 ? styles.pageBtnDisabled : ''}`}
-                    disabled={quotaPage === 1}
-                    onClick={() => setQuotaPage(p => p - 1)}
-                  >
-                    &lt;
-                  </button>
-                  {Array.from({ length: Math.ceil(quotasData.user_quotas.length / 8) }).map((_, idx) => (
-                    <button
-                      key={idx}
-                      className={`${styles.pageBtn} ${quotaPage === idx + 1 ? styles.pageBtnActive : ''}`}
-                      onClick={() => setQuotaPage(idx + 1)}
-                    >
-                      {idx + 1}
-                    </button>
-                  ))}
-                  <button
-                    className={`${styles.pageBtn} ${quotaPage >= Math.ceil(quotasData.user_quotas.length / 8) ? styles.pageBtnDisabled : ''}`}
-                    disabled={quotaPage >= Math.ceil(quotasData.user_quotas.length / 8)}
-                    onClick={() => setQuotaPage(p => p + 1)}
-                  >
-                    &gt;
-                  </button>
-                </div>
-              </div>
+              {(() => {
+                const filteredCount = memoFilteredQuotas
+                  .length;
+                const totalPages = Math.max(1, Math.ceil(filteredCount / 8));
+                const safeStart = filteredCount === 0 ? 0 : (quotaPage - 1) * 8 + 1;
+                const safeEnd = Math.min(quotaPage * 8, filteredCount);
+                return (
+                  <div className={styles.paginationRow}>
+                    <span>Showing {safeStart}-{safeEnd} of {filteredCount} users</span>
+                    <div className={styles.paginationControls}>
+                      <button
+                        className={`${styles.pageBtn} ${quotaPage <= 1 ? styles.pageBtnDisabled : ''}`}
+                        disabled={quotaPage <= 1}
+                        onClick={() => setQuotaPage(p => Math.max(1, p - 1))}
+                      >
+                        &lt;
+                      </button>
+                      {Array.from({ length: totalPages }).map((_, idx) => (
+                        <button
+                          key={idx}
+                          className={`${styles.pageBtn} ${quotaPage === idx + 1 ? styles.pageBtnActive : ''}`}
+                          onClick={() => setQuotaPage(idx + 1)}
+                        >
+                          {idx + 1}
+                        </button>
+                      ))}
+                      <button
+                        className={`${styles.pageBtn} ${quotaPage >= totalPages ? styles.pageBtnDisabled : ''}`}
+                        disabled={quotaPage >= totalPages}
+                        onClick={() => setQuotaPage(p => Math.min(totalPages, p + 1))}
+                      >
+                        &gt;
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </>
         )}
@@ -1918,7 +2013,7 @@ export default function AIUsagePage() {
                   onChange={e => setFeatureCategoryFilter(e.target.value)}
                 >
                   <option value="all">All Categories</option>
-                  <option value="Learning">Learning</option>
+                  <option value="Learning Support">Learning Support</option>
                   <option value="Development">Development</option>
                   <option value="Assessment">Assessment</option>
                   <option value="Content">Content</option>
@@ -1957,11 +2052,7 @@ export default function AIUsagePage() {
             <div className={styles.featureControlsLayout}>
               {/* Left Column: 12 Feature List */}
               <div className={styles.card} style={{ padding: 0 }}>
-                {featuresData.features
-                  .filter(f => !featureSearch || f.name.toLowerCase().includes(featureSearch.toLowerCase()) || f.description.toLowerCase().includes(featureSearch.toLowerCase()))
-                  .filter(f => featureCategoryFilter === 'all' || f.category.toLowerCase() === featureCategoryFilter.toLowerCase())
-                  .filter(f => featureRoleFilter === 'all' || f.available_roles.some(r => r.toLowerCase().includes(featureRoleFilter)))
-                  .filter(f => featureStatusFilter === 'all' || (featureStatusFilter === 'enabled' ? f.enabled : !f.enabled))
+                {memoFilteredFeatures
                   .map(feat => {
                     const isSelected = selectedFeature?.id === feat.id;
                     return (
@@ -2177,15 +2268,21 @@ export default function AIUsagePage() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                       <div className={styles.inspectorMetaRow}>
                         <span className={styles.inspectorMetaLabel}>30-Day Invocations</span>
-                        <span className={styles.inspectorMetaVal}>4,812 calls</span>
+                        <span className={styles.inspectorMetaVal}>
+                          {((selectedFeature as any).usage_stats?.calls_30d ?? 0).toLocaleString()} calls
+                        </span>
                       </div>
                       <div className={styles.inspectorMetaRow}>
                         <span className={styles.inspectorMetaLabel}>Avg. Latency</span>
-                        <span className={styles.inspectorMetaVal}>340 ms</span>
+                        <span className={styles.inspectorMetaVal}>
+                          {(selectedFeature as any).usage_stats?.avg_latency_ms ?? 0} ms
+                        </span>
                       </div>
                       <div className={styles.inspectorMetaRow}>
                         <span className={styles.inspectorMetaLabel}>Error / Flag Rate</span>
-                        <span className={styles.inspectorMetaVal}>0.2%</span>
+                        <span className={styles.inspectorMetaVal}>
+                          {((selectedFeature as any).usage_stats?.error_rate_pct ?? 0).toFixed(1)}%
+                        </span>
                       </div>
                     </div>
                   )}
@@ -2235,7 +2332,7 @@ export default function AIUsagePage() {
                 </div>
                 <div className={styles.kpiValue}>{securityData.kpis.security_alerts.value}</div>
                 <div className={`${styles.kpiBadge} ${styles.kpiBadgeDanger}`}>
-                  {securityData.kpis.security_alerts.sub || '1 critical, 2 medium'}
+                  {securityData.kpis.security_alerts.sub || 'No active alerts'}
                 </div>
               </div>
 
@@ -2311,12 +2408,12 @@ export default function AIUsagePage() {
                 </div>
 
                 <div className={styles.quickActionsList}>
-                  <div className={styles.quickActionItem} onClick={() => showToast('2FA policy broadcasted to all users!')}>
+                  <div className={styles.quickActionItem} onClick={() => router.push('/institution/profile')}>
                     <div className={styles.quickActionLeft}>
                       <div className={styles.quickActionIcon}><Lock size={16} /></div>
                       <div>
-                        <div className={styles.quickActionTitle}>Enforce 2FA for All Users</div>
-                        <div className={styles.quickActionSubtitle}>Require multi-factor auth</div>
+                        <div className={styles.quickActionTitle}>Two-Factor Authentication</div>
+                        <div className={styles.quickActionSubtitle}>Manage MFA in Profile & Security</div>
                       </div>
                     </div>
                     <ChevronRight size={14} color="#94a3b8" />
@@ -2375,9 +2472,15 @@ export default function AIUsagePage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {securityData.recent_events.map((ev, i) => (
+                      {recentEventsPagination.totalItems === 0 ? (
+                        <tr>
+                          <td colSpan={7} style={{ textAlign: 'center', padding: '32px 16px', color: '#64748b' }}>
+                            No security incidents or policy violations recorded in this period.
+                          </td>
+                        </tr>
+                      ) : recentEventsPagination.pageItems.map((ev, i) => (
                         <tr key={ev.id}>
-                          <td>{i + 1}</td>
+                          <td>{(recentEventsPagination.page - 1) * recentEventsPagination.pageSize + i + 1}</td>
                           <td style={{ fontWeight: 600 }}>{ev.title}</td>
                           <td>{ev.user_name}</td>
                           <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{ev.ip_address}</td>
@@ -2397,6 +2500,14 @@ export default function AIUsagePage() {
                     </tbody>
                   </table>
                 </div>
+                <TablePagination
+                  page={recentEventsPagination.page}
+                  totalItems={recentEventsPagination.totalItems}
+                  pageSize={recentEventsPagination.pageSize}
+                  onPageChange={recentEventsPagination.setPage}
+                  onPageSizeChange={recentEventsPagination.setPageSize}
+                  itemLabel="events"
+                />
               </div>
 
               {/* Compliance Frameworks & Data Retention */}
@@ -2404,33 +2515,36 @@ export default function AIUsagePage() {
                 <div className={styles.card}>
                   <div className={styles.cardHeader}>
                     <h3 className={styles.cardTitle}>Compliance Frameworks</h3>
-                    <button className={styles.cardAction} onClick={() => showToast('All compliance frameworks are active.')}>
+                    <button className={styles.cardAction} onClick={() => router.push('/institution/security')}>
                       Manage
                     </button>
                   </div>
 
                   <div className={styles.frameworkList}>
-                    {securityData.compliance_frameworks.map((cf, i) => (
-                      <div key={i} className={styles.frameworkItem}>
-                        <div className={styles.frameworkLeft}>
-                          <CheckCircle2 size={18} color="#16a34a" />
-                          <div>
-                            <div className={styles.frameworkName}>{cf.name}</div>
-                            <div className={styles.frameworkDesc}>{cf.title}</div>
+                    {securityData.compliance_frameworks.map((cf, i) => {
+                      const isCompliant = /compliant|active|verified/i.test(cf.status || '');
+                      return (
+                        <div key={i} className={styles.frameworkItem}>
+                          <div className={styles.frameworkLeft}>
+                            {isCompliant ? <CheckCircle2 size={18} color="#16a34a" /> : <AlertTriangle size={18} color="#d97706" />}
+                            <div>
+                              <div className={styles.frameworkName}>{cf.name}</div>
+                              <div className={styles.frameworkDesc}>{cf.title}</div>
+                            </div>
                           </div>
+                          <span className={`${styles.statusBadge} ${isCompliant ? styles.statusActive : styles.statusWarning}`}>
+                            {cf.status}
+                          </span>
                         </div>
-                        <span className={`${styles.statusBadge} ${styles.statusActive}`}>
-                          {cf.status}
-                        </span>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
                 <div className={styles.card}>
                   <div className={styles.cardHeader}>
                     <h3 className={styles.cardTitle}>Data Retention</h3>
-                    <button className={styles.cardAction} onClick={() => showToast('Data retention policies loaded.')}>
+                    <button className={styles.cardAction} onClick={() => router.push('/institution/security')}>
                       Configure
                     </button>
                   </div>
@@ -2614,7 +2728,7 @@ export default function AIUsagePage() {
                     <select
                       className={styles.chartSelect}
                       value={logUserFilter}
-                      onChange={e => setLogUserFilter(e.target.value)}
+                      onChange={e => { setLogUserFilter(e.target.value); setLogPage(1); }}
                     >
                       <option value="all">All Users</option>
                       <option value="students">Students</option>
@@ -2626,7 +2740,7 @@ export default function AIUsagePage() {
                     <select
                       className={styles.chartSelect}
                       value={logFeatureFilter}
-                      onChange={e => setLogFeatureFilter(e.target.value)}
+                      onChange={e => { setLogFeatureFilter(e.target.value); setLogPage(1); }}
                     >
                       <option value="all">All Features</option>
                       <option value="Chat Assistant">Chat Assistant</option>
@@ -2642,7 +2756,7 @@ export default function AIUsagePage() {
                     <select
                       className={styles.chartSelect}
                       value={logStatusFilter}
-                      onChange={e => setLogStatusFilter(e.target.value)}
+                      onChange={e => { setLogStatusFilter(e.target.value); setLogPage(1); }}
                     >
                       <option value="all">All Status</option>
                       <option value="success">Success</option>
@@ -2670,10 +2784,9 @@ export default function AIUsagePage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {logList
-                        .filter(l => logEventTypeFilter === 'all' || l.event_type.toLowerCase() === logEventTypeFilter.toLowerCase())
+                      {memoFilteredLogs
                         .map((log, idx) => {
-                          const isSelected = (selectedLog?.id || currentActiveLog.id) === log.id;
+                          const isSelected = (selectedLog?.id || currentActiveLog?.id) === log.id;
                           return (
                             <tr
                               key={log.id}
@@ -2691,7 +2804,7 @@ export default function AIUsagePage() {
                               <td>
                                 <div className={styles.userCell}>
                                   <div className={styles.avatar}>
-                                    {log.user_name.slice(0, 2).toUpperCase()}
+                                    {(log.user_name || 'US').slice(0, 2).toUpperCase()}
                                   </div>
                                   <div>
                                     <div className={styles.userName}>{log.user_name}</div>
@@ -2758,29 +2871,43 @@ export default function AIUsagePage() {
                     >
                       &lt;
                     </button>
-                    {[1, 2, 3, 4, 5].map(p => (
-                      <button
-                        key={p}
-                        className={`${styles.pageBtn} ${logPage === p ? styles.pageBtnActive : ''}`}
-                        onClick={() => setLogPage(p)}
-                      >
-                        {p}
-                      </button>
-                    ))}
-                    <span style={{ margin: '0 4px' }}>...</span>
-                    <button
-                      className={`${styles.pageBtn} ${logPage === 12484 ? styles.pageBtnActive : ''}`}
-                      onClick={() => setLogPage(12484)}
-                    >
-                      12,484
-                    </button>
-                    <button
-                      className={`${styles.pageBtn} ${logPage >= 12484 ? styles.pageBtnDisabled : ''}`}
-                      disabled={logPage >= 12484}
-                      onClick={() => setLogPage(p => p + 1)}
-                    >
-                      &gt;
-                    </button>
+                    {(() => {
+                      const totalPages = Math.max(1, (logsData as any)?.pages || (logsData as any)?.pagination?.total_pages || Math.ceil((logsData?.total || 0) / Math.max(1, logRowsPerPage)));
+                      const maxBtns = Math.min(totalPages, 5);
+                      const startP = Math.max(1, Math.min(logPage - 2, totalPages - maxBtns + 1));
+                      const pages = Array.from({ length: maxBtns }, (_, i) => startP + i);
+                      return (
+                        <>
+                          {pages.map(pNum => (
+                            <button
+                              key={pNum}
+                              className={`${styles.pageBtn} ${logPage === pNum ? styles.pageBtnActive : ''}`}
+                              onClick={() => setLogPage(pNum)}
+                            >
+                              {pNum}
+                            </button>
+                          ))}
+                          {startP + maxBtns - 1 < totalPages && (
+                            <>
+                              <span style={{ margin: '0 4px' }}>...</span>
+                              <button
+                                className={`${styles.pageBtn} ${logPage === totalPages ? styles.pageBtnActive : ''}`}
+                                onClick={() => setLogPage(totalPages)}
+                              >
+                                {totalPages.toLocaleString()}
+                              </button>
+                            </>
+                          )}
+                          <button
+                            className={`${styles.pageBtn} ${logPage >= totalPages ? styles.pageBtnDisabled : ''}`}
+                            disabled={logPage >= totalPages}
+                            onClick={() => setLogPage(p => Math.min(totalPages, p + 1))}
+                          >
+                            &gt;
+                          </button>
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -2829,7 +2956,7 @@ export default function AIUsagePage() {
                       <span className={styles.inspectorMetaLabel}>User</span>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <div className={styles.avatar} style={{ width: 24, height: 24, fontSize: 10 }}>
-                          {currentActiveLog.user_name.slice(0, 2).toUpperCase()}
+                          {(currentActiveLog.user_name || 'US').slice(0, 2).toUpperCase()}
                         </div>
                         <span className={styles.inspectorMetaVal}>{currentActiveLog.user_name}</span>
                       </div>
@@ -2837,7 +2964,7 @@ export default function AIUsagePage() {
 
                     <div className={styles.inspectorMetaRow}>
                       <span className={styles.inspectorMetaLabel}>Role</span>
-                      <span className={`${styles.roleBadge} ${currentActiveLog.role.toLowerCase() === 'instructor' ? styles.roleInstructor : styles.roleStudent}`}>
+                      <span className={`${styles.roleBadge} ${(currentActiveLog.role || 'student').toLowerCase() === 'instructor' ? styles.roleInstructor : styles.roleStudent}`}>
                         {currentActiveLog.role}
                       </span>
                     </div>
@@ -2999,7 +3126,6 @@ export default function AIUsagePage() {
                 >
                   <option value="student">All Students</option>
                   <option value="instructor">All Instructors</option>
-                  <option value="ta">All TAs</option>
                   <option value="admin">All Admins</option>
                 </select>
               </div>
@@ -3113,7 +3239,7 @@ export default function AIUsagePage() {
                 </div>
                 <div>
                   <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>Tokens & Latency</span>
-                  <strong style={{ fontSize: 12.5, color: '#1e293b' }}>{currentActiveLog.tokens.toLocaleString()} tokens</strong>
+                  <strong style={{ fontSize: 12.5, color: '#1e293b' }}>{(currentActiveLog.tokens ?? 0).toLocaleString()} tokens</strong>
                   <span style={{ fontSize: 11, color: '#64748b', display: 'block' }}>{currentActiveLog.response_time} ({currentActiveLog.location})</span>
                 </div>
               </div>
@@ -3177,21 +3303,28 @@ function TrendLineChart({
 
   const width = 600;
   const height = 210;
-  const padding = { top: 20, right: 20, bottom: 30, left: 40 };
+  const padding = { top: 20, right: 40, bottom: 30, left: 40 };
 
-  const maxVal = Math.max(...data.map(d => Math.max(d.calls, d.unique_users)), 1000);
+  const rawMaxCalls = Math.max(...data.map(d => d.calls), 0);
+  const callsStep = Math.max(1, Math.ceil(rawMaxCalls / 4));
+  const maxCalls = Math.max(4, callsStep * 4);
+
+  const rawMaxUsers = Math.max(...data.map(d => d.unique_users), 0);
+  const usersStep = Math.max(1, Math.ceil(rawMaxUsers / 4));
+  const maxUsers = Math.max(4, usersStep * 4);
+
   const chartW = width - padding.left - padding.right;
   const chartH = height - padding.top - padding.bottom;
 
   const pointsCalls = data.map((d, i) => ({
-    x: padding.left + (i / (data.length - 1)) * chartW,
-    y: padding.top + chartH - (d.calls / maxVal) * chartH,
+    x: padding.left + (i / Math.max(data.length - 1, 1)) * chartW,
+    y: padding.top + chartH - (d.calls / maxCalls) * chartH,
     ...d
   }));
 
   const pointsUsers = data.map((d, i) => ({
-    x: padding.left + (i / (data.length - 1)) * chartW,
-    y: padding.top + chartH - (d.unique_users / maxVal) * chartH,
+    x: padding.left + (i / Math.max(data.length - 1, 1)) * chartW,
+    y: padding.top + chartH - (d.unique_users / maxUsers) * chartH,
     ...d
   }));
 
@@ -3224,7 +3357,7 @@ function TrendLineChart({
           </linearGradient>
         </defs>
 
-        {/* Horizontal grid lines */}
+        {/* Horizontal grid lines with Left (Total Calls) and Right (Unique Users) Y-axes */}
         {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
           const y = padding.top + chartH * (1 - frac);
           return (
@@ -3240,11 +3373,20 @@ function TrendLineChart({
               <text
                 x={padding.left - 8}
                 y={y + 4}
-                fill="#94a3b8"
-                fontSize="10"
+                fill="#4f46e5"
+                fontSize="11"
                 textAnchor="end"
               >
-                {Math.round(frac * maxVal)}
+                {Math.round(frac * maxCalls)}
+              </text>
+              <text
+                x={width - padding.right + 8}
+                y={y + 4}
+                fill="#0284c7"
+                fontSize="11"
+                textAnchor="start"
+              >
+                {Math.round(frac * maxUsers)}
               </text>
             </g>
           );
@@ -3254,17 +3396,25 @@ function TrendLineChart({
         <path d={areaCalls} fill="url(#callsGrad)" />
 
         {/* Lines */}
-        <path d={pathUsers} fill="none" stroke="#06b6d4" strokeWidth="2.5" strokeLinecap="round" />
-        <path d={pathCalls} fill="none" stroke="#7c3aed" strokeWidth="2.5" strokeLinecap="round" />
+        <path d={pathUsers} fill="none" stroke="#0284c7" strokeWidth="2.5" strokeLinecap="round" strokeDasharray="5 3" />
+        <path d={pathCalls} fill="none" stroke="#4f46e5" strokeWidth="2.5" strokeLinecap="round" />
 
         {/* Points & Hover targets */}
         {pointsCalls.map((p, idx) => (
           <g key={idx}>
             <circle
+              cx={pointsUsers[idx].x}
+              cy={pointsUsers[idx].y}
+              r={hoveredIdx === idx ? 4.5 : 1.75}
+              fill="#0284c7"
+              stroke="#ffffff"
+              strokeWidth="1.5"
+            />
+            <circle
               cx={p.x}
               cy={p.y}
               r={hoveredIdx === idx ? 5 : 2}
-              fill="#7c3aed"
+              fill="#4f46e5"
               stroke="#ffffff"
               strokeWidth="2"
             />
@@ -3283,14 +3433,14 @@ function TrendLineChart({
         {/* Date Labels */}
         {data.map((d, i) => {
           if (i % 6 !== 0 && i !== data.length - 1) return null;
-          const x = padding.left + (i / (data.length - 1)) * chartW;
+          const x = padding.left + (i / Math.max(data.length - 1, 1)) * chartW;
           return (
             <text
               key={i}
               x={x}
               y={height - 8}
-              fill="#94a3b8"
-              fontSize="10"
+              fill="#475569"
+              fontSize="11"
               textAnchor="middle"
             >
               {d.label || d.date.slice(5)}
@@ -3330,18 +3480,33 @@ function TrendLineChart({
 
 // ── SVG Donut Chart Component ────────────────────────────────────────────────
 function DonutChart({ data }: { data: { feature: string; count?: number; percent: number; color: string }[] }) {
-  if (!data || data.length === 0) return null;
-
   const size = 150;
   const strokeWidth = 20;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
+  const nonZero = (data || []).filter((d) => Number(d.percent) > 0);
+
+  if (nonZero.length === 0) {
+    return (
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="transparent"
+          stroke="#e2e8f0"
+          strokeWidth={strokeWidth}
+        />
+      </svg>
+    );
+  }
 
   let accumulatedPercent = 0;
 
   return (
     <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ transform: 'rotate(-90deg)' }}>
-      {data.map((item, idx) => {
+      <circle cx={size / 2} cy={size / 2} r={radius} fill="transparent" stroke="#f1f5f9" strokeWidth={strokeWidth} />
+      {nonZero.map((item, idx) => {
         const strokeDasharray = `${(item.percent / 100) * circumference} ${circumference}`;
         const strokeDashoffset = -((accumulatedPercent / 100) * circumference);
         accumulatedPercent += item.percent;
@@ -3357,7 +3522,7 @@ function DonutChart({ data }: { data: { feature: string; count?: number; percent
             strokeWidth={strokeWidth}
             strokeDasharray={strokeDasharray}
             strokeDashoffset={strokeDashoffset}
-            strokeLinecap="round"
+            strokeLinecap="butt"
             style={{ transition: 'stroke-dasharray 0.5s ease' }}
           />
         );
@@ -3404,7 +3569,7 @@ function QuotaTimelineChart({ data }: { data: { label: string; used_tokens: numb
         return (
           <g key={idx}>
             <line x1={padding.left} y1={y} x2={width - padding.right} y2={y} stroke="#f1f5f9" strokeDasharray="4 4" />
-            <text x={padding.left - 6} y={y + 4} fill="#94a3b8" fontSize="10" textAnchor="end">
+            <text x={padding.left - 6} y={y + 4} fill="#94a3b8" fontSize="12" textAnchor="end">
               {Math.round((frac * maxVal) / 1000)}K
             </text>
           </g>
@@ -3412,6 +3577,16 @@ function QuotaTimelineChart({ data }: { data: { label: string; used_tokens: numb
       })}
       <path d={makePath(pointsAlloc)} fill="none" stroke="#3b82f6" strokeWidth="2" strokeDasharray="4 4" />
       <path d={makePath(pointsUsed)} fill="none" stroke="#7c3aed" strokeWidth="2.5" />
+      {data.length > 0 && [0, Math.floor((data.length - 1) / 2), data.length - 1]
+        .filter((v, i, arr) => arr.indexOf(v) === i)
+        .map((idx) => {
+          const x = padding.left + (idx / Math.max(data.length - 1, 1)) * chartW;
+          return (
+            <text key={idx} x={x} y={height - 6} fill="#94a3b8" fontSize="11" textAnchor={idx === 0 ? 'start' : idx === data.length - 1 ? 'end' : 'middle'}>
+              {data[idx].label}
+            </text>
+          );
+        })}
     </svg>
   );
 }

@@ -82,6 +82,8 @@ export default function StudentDashboardPage() {
   }, []);
 
   const fetchData = useCallback(async () => {
+    if (!user || user.must_change_password) return;
+    setError('');
     try {
       const [d, sess, subjects] = await Promise.all([
         studentService.getDashboard(),
@@ -110,16 +112,17 @@ export default function StudentDashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
+    if (!user || user.must_change_password) return;
     fetchData();
     const t = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       fetchData();
     }, 25_000);
     return () => clearInterval(t);
-  }, [fetchData]);
+  }, [fetchData, user]);
 
   // Real-time socket listener
   useEffect(() => {
@@ -429,7 +432,7 @@ export default function StudentDashboardPage() {
             </div>
             <div className={styles.metricBody}>
               <span className={styles.metricLabel}>Daily Streak</span>
-              <div className={styles.metricValue}>{dash.daily_streak != null ? `${dash.daily_streak} Days` : '—'}</div>
+              <div className={styles.metricValue}>{dash.daily_streak != null ? `${dash.daily_streak} ${dash.daily_streak === 1 ? "Day" : "Days"}` : '—'}</div>
               <span className={styles.metricSub}>{dash.daily_streak == null ? 'Streak unavailable' : dash.daily_streak > 0 ? 'Recorded platform streak' : 'No active streak recorded'}</span>
             </div>
           </div>

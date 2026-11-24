@@ -44,8 +44,8 @@
 }
 
 .cardSubtitle {
-  font-size: 0.8125rem;
-  color: var(--an-muted, #9ca3af);
+  font-size: 0.78rem;
+  color: #475569;
   margin-top: 2px;
 }
 
@@ -654,6 +654,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
   font-size: 0.775rem;
   color: #4b5563;
   font-weight: 600;
@@ -1260,7 +1262,16 @@
   .collapseCompareRow { grid-template-columns: minmax(0, 1fr) !important; }
 }
 @media (max-width: 640px) {
-  .instructorKpiRow { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .instructorKpiRow {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+    overflow: visible !important;
+  }
+  .instructorKpiRow > div {
+    min-width: 0 !important;
+    width: auto !important;
+  }
 }
 
 /* ══ MOBILE (≤768px): the analytics filter bar becomes a swipeable strip ══ */
@@ -1289,19 +1300,143 @@
   .mobileFullStack { grid-template-columns: minmax(0, 1fr) !important; }
 }
 @media (max-width: 640px) {
-  /* KPI tiles: compact two-up cards instead of fat full-width blocks */
+  /* KPI tiles: compact two-up cards so the first chart bars sit cleanly above the fold on 390px mobile */
   .instructorKpiRow > div {
-    padding: 12px 13px !important;
-    border-radius: 14px !important;
+    padding: 7px 10px !important;
+    border-radius: 11px !important;
+    min-height: 66px !important;
   }
-}
-@media (max-width: 640px) {
-  /* Odd-count KPI rows: last card spans full width instead of leaving a hole */
-  .instructorKpiRow > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .instructorKpiRow .kpiCardTop {
+    margin-bottom: 4px !important;
+  }
+  .instructorKpiRow .kpiCardMid > div:first-child {
+    font-size: 1.32rem !important;
+  }
+  .instructorKpiRow .kpiCardNote {
+    margin-top: 3px !important;
+    font-size: 0.66rem !important;
+  }
+  /* Odd-count KPI rows: 5th card renders as a crisp 2-col summary bar keeping its subtitle */
+  .instructorKpiRow > div:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    min-height: 54px !important;
+    display: grid !important;
+    grid-template-columns: 1fr auto !important;
+    grid-template-rows: auto auto !important;
+    align-items: center !important;
+    column-gap: 12px !important;
+    row-gap: 2px !important;
+    padding: 9px 12px !important;
+  }
+  .instructorKpiRow > div:last-child:nth-child(odd) .kpiCardTop {
+    grid-column: 1 !important;
+    grid-row: 1 !important;
+    margin-bottom: 0 !important;
+    justify-content: flex-start !important;
+    gap: 6px !important;
+  }
+  .instructorKpiRow > div:last-child:nth-child(odd) .kpiCardMid {
+    grid-column: 2 !important;
+    grid-row: 1 / 3 !important;
+    justify-content: flex-end !important;
+  }
+  .instructorKpiRow > div:last-child:nth-child(odd) .kpiCardNote {
+    grid-column: 1 !important;
+    grid-row: 2 !important;
+    margin-top: 0 !important;
+    display: block !important;
+  }
 }
 
 /* ══ Touch targets (≤768px): finger-sized controls — desktop untouched ══ */
 @media (max-width: 768px) {
   .primaryBtn, .outlineBtn, .actionBtn, .exportReportBtn, .filterSelect, .funnelViewBtn, .funnelMoreBtn, .btnMore, .btnView { min-height: 44px; }
   .rosterSearchInput, .rosterTable { font-size: 13px; }
+}
+
+@media (max-width: 480px) {
+  .riskKpiGrid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+/* Tabular numbers for aligned KPIs, deltas, and tables */
+.kpiCard, .kpiCard *, .table, .table td, .table th { font-variant-numeric: tabular-nums; }
+
+
+/* Hide duplicate horizontal tab bar on desktop where left sidebar already provides full Analytics navigation;
+   show a sleek single-row scrollable pill strip on tablet/mobile (< 1024px). */
+.analyticsMobileTabStripWrap {
+  display: none;
+}
+.analyticsMobileTabStrip {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .analyticsMobileTabStripWrap {
+    display: block;
+    position: relative;
+    margin-bottom: 10px;
+  }
+  .analyticsMobileTabStripWrap::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 1px;
+    width: 44px;
+    background: linear-gradient(90deg, rgba(248, 250, 252, 0) 0%, #f8fafc 82%);
+    pointer-events: none;
+    z-index: 2;
+  }
+  .analyticsMobileTabStrip {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding: 2px 44px 4px 0;
+    border-bottom: 1px solid #e2e8f0;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .analyticsMobileTabStrip::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Enterprise neutral canvas & FAB bottom clearance */
+.analyticsContainer { padding-bottom: 72px; }
+
+@media (max-width: 768px) {
+  .mobileHidePageTitle {
+    display: none !important;
+  }
+  .mobileCompactActions {
+    width: 100%;
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 6px !important;
+  }
+  .mobileCompactActions::-webkit-scrollbar {
+    display: none;
+  }
+  .mobileCompactActions button {
+    padding: 7px 10px !important;
+    font-size: 0.74rem !important;
+  }
+}
+
+.mobileShortLabel { display: none; }
+.desktopFullLabel { display: inline; }
+@media (max-width: 768px) {
+  .mobileShortLabel { display: inline; }
+  .desktopFullLabel { display: none; }
+  .analyticsContainer { padding-bottom: 108px !important; }
+}
+
+/* ── Docked Copilot Sidebar Reflow (prevents Risk Distribution count column overflow) ── */
+:global(html[data-copilot-docked="true"]) .collapseCompareRow {
+  grid-template-columns: 1fr !important;
 }

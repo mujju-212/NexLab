@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useId } from 'react';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -35,6 +35,7 @@ interface TrendChartProps {
   height?: number;
   icon?: React.ReactNode;
   rightAction?: React.ReactNode;
+  yDomain?: [number | 'auto', number | 'auto'];
 }
 
 export function TrendChart({
@@ -46,7 +47,9 @@ export function TrendChart({
   height = 320,
   icon,
   rightAction,
+  yDomain,
 }: TrendChartProps) {
+  const uid = useId().replace(/:/g, '');
   if (!data || data.length === 0) {
     return (
       <div className={styles.card}>
@@ -90,7 +93,7 @@ export function TrendChart({
               {series.map((s, idx) => {
                 const color = s.color || CHART_PALETTE[idx % CHART_PALETTE.length];
                 return (
-                  <linearGradient key={`grad-${s.key}`} id={`grad-${s.key}`} x1="0" y1="0" x2="0" y2="1">
+                  <linearGradient key={`grad-${s.key}`} id={`grad-${uid}-${s.key}`} x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor={color} stopOpacity={0.25} />
                     <stop offset="95%" stopColor={color} stopOpacity={0.0} />
                   </linearGradient>
@@ -105,6 +108,7 @@ export function TrendChart({
               tick={{ fill: '#6b7280', fontSize: 11 }}
             />
             <YAxis
+              domain={yDomain}
               tickLine={false}
               axisLine={false}
               tick={{ fill: '#9ca3af', fontSize: 11 }}
@@ -135,7 +139,7 @@ export function TrendChart({
                   name={s.name}
                   stroke={color}
                   strokeWidth={2.5}
-                  fill={`url(#grad-${s.key})`}
+                  fill={`url(#grad-${uid}-${s.key})`}
                   dot={{ r: 3, fill: color }}
                   activeDot={{ r: 5 }}
                 />

@@ -1,260 +1,293 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Cpu, Gauge, Loader2, Save, Shield, Wrench, Zap } from 'lucide-react';
 import AdminShell from '@/components/layout/AdminShell';
-import {
-  Zap, Shield, Save, ToggleLeft, ToggleRight, Loader2, Gauge, Wrench
-} from 'lucide-react';
+import RouteSkeleton from '@/components/layout/RouteSkeleton';
+import { toast } from '@/components/ui/toast';
 import { adminService } from '@/services/admin.service';
-import styles from './page.module.css';
+import AIProvidersPanel from '@/components/admin/AIProvidersPanel';
 
-interface FeatureFlag {
-  key: string;
-  label: string;
-  desc: string;
-}
+type SettingsTab = 'flags' | 'quotas' | 'llm';
 
-const FLAG_META: FeatureFlag[] = [
-  { key: 'ai_hints_enabled',        label: 'AI Hint System',          desc: 'Allow Groq-powered hints and feedback during lab sessions.' },
-  { key: 'code_execution_enabled',  label: 'Code Execution (Docker)', desc: 'Allow students to run code against test cases in the sandbox.' },
-  { key: 'allow_self_registration', label: 'Self Registration',       desc: 'Allow new institutions/users to register without approval.' },
+const FLAG_META = [
+  { key: 'ai_hints_enabled', label: 'AI Hint System', desc: 'Allow AI-powered hints and feedback during lab sessions.' },
+  { key: 'code_execution_enabled', label: 'Code Execution (Docker)', desc: 'Allow students to run code against test cases in the sandbox.' },
+  { key: 'allow_self_registration', label: 'Self Registration', desc: 'Allow new institutions and direct learners to self-register.' },
+  { key: 'live_video_enabled', label: 'Live Video Classrooms', desc: 'Enable WebRTC audio/video sessions via LiveKit.' },
+  { key: 'plagiarism_checks_enabled', label: 'Plagiarism & Integrity Scans', desc: 'Run automated similarity and behavioral integrity checks.' },
+  { key: 'public_playgrounds_enabled', label: 'Public Playgrounds', desc: 'Allow learners to share read-only playground links.' },
+  { key: 'certificates_enabled', label: 'Credential Certificates', desc: 'Enable course and study-plan certificate issuance & public verify.' },
+  { key: 'ai_copilot_enabled', label: 'AI Harness Copilot', desc: 'Enable role-scoped AI Copilot panel across portals.' },
 ];
 
-interface QuotaField {
-  key: string;
-  label: string;
-  desc: string;
-}
-
-const QUOTA_FIELDS: QuotaField[] = [
-  { key: 'groq_daily_limit',          label: 'Groq Daily AI Call Limit',      desc: 'Platform-wide daily cap on AI calls.' },
-  { key: 'platform_user_daily_ai_calls',  label: 'Free User Daily AI Calls',      desc: 'Daily AI calls per platform-direct (non-institution) user.' },
-  { key: 'max_students_free',         label: 'Max Students — Free Plan',      desc: 'Student seat cap for free-tier institutions.' },
-  { key: 'max_students_pro',          label: 'Max Students — Pro Plan',       desc: 'Student seat cap for pro-tier institutions.' },
-  { key: 'max_students_enterprise',  label: 'Max Students — Enterprise',     desc: 'Student seat cap for enterprise institutions.' },
+const QUOTA_FIELDS = [
+  { key: 'groq_daily_limit', label: 'Platform Daily AI Call Limit', desc: 'Platform-wide daily cap across LLM providers.' },
+  { key: 'platform_user_daily_ai_calls', label: 'Direct User Daily AI Calls', desc: 'Daily AI calls per platform-direct learner.' },
+  { key: 'max_students_free', label: 'Max Students — Free Plan', desc: 'Student seat cap for free-tier institutions.' },
+  { key: 'max_students_pro', label: 'Max Students — Pro Plan', desc: 'Student seat cap for pro-tier institutions.' },
+  { key: 'max_students_enterprise', label: 'Max Students — Enterprise', desc: 'Student seat cap for enterprise institutions.' },
 ];
 
 export default function SettingsPage() {
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const [tab, setTab] = useState<SettingsTab>('flags');
 
-  // Feature flags
-  const [flags, setFlags] = useState<Record<string, boolean>>({});
-  const [flagBusy, setFlagBusy] = useState<string | null>(null);
-
-  // Quota config (string values from backend)
   const [quotas, setQuotas] = useState<Record<string, string>>({});
-  const [savingQuotas, setSavingQuotas] = useState(false);
-
-  // Maintenance mode
   const [maintenanceOn, setMaintenanceOn] = useState(false);
   const [maintenanceMessage, setMaintenanceMessage] = useState('');
-  const [savingMaintenance, setSavingMaintenance] = useState(false);
 
-  const flash = (msg: string) => {
-    setNotice(msg);
-    setError(null);
-    setTimeout(() => setNotice(null), 4000);
-  };
+  const configQuery = useQuery({
+    queryKey: ['admin-platform-config'],
+    queryFn: () => adminService.getPlatformConfig(),
+  });
+
+  const flagsQuery = useQuery({
+    queryKey: ['admin-platform-feature-flags'],
+    queryFn: () => adminService.getFeatureFlags(),
+  });
 
   useEffect(() => {
-    (async () => {
-      try {
-        const [configRes, flagsRes] = await Promise.all([
-          adminService.getPlatformConfig(),
-          adminService.getFeatureFlags(),
-        ]);
-        const cfg = configRes.config || {};
-        setQuotas({
-          groq_daily_limit: cfg.groq_daily_limit ?? '200',
-          platform_user_daily_ai_calls: cfg.platform_user_daily_ai_calls ?? '10',
-          max_students_free: cfg.max_students_free ?? '100',
-          max_students_pro: cfg.max_students_pro ?? '500',
-          max_students_enterprise: cfg.max_students_enterprise ?? '99999',
-        });
-        setMaintenanceOn((cfg.maintenance_mode ?? 'false') === 'true');
-        setMaintenanceMessage(cfg.maintenance_message ?? '');
-        setFlags(flagsRes.features || {});
-      } catch {
-        setError('Could not load platform configuration.');
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, []);
+    const cfg = configQuery.data?.config;
+    if (!cfg) return;
+    setQuotas({
+      groq_daily_limit: cfg.groq_daily_limit ?? '200',
+      platform_user_daily_ai_calls: cfg.platform_user_daily_ai_calls ?? '10',
+      max_students_free: cfg.max_students_free ?? '100',
+      max_students_pro: cfg.max_students_pro ?? '500',
+      max_students_enterprise: cfg.max_students_enterprise ?? '99999',
+    });
+    setMaintenanceOn((cfg.maintenance_mode ?? 'false') === 'true');
+    setMaintenanceMessage(cfg.maintenance_message ?? '');
+  }, [configQuery.data]);
 
-  const handleToggleFlag = async (key: string) => {
-    const next = !flags[key];
-    setFlagBusy(key);
-    // optimistic update
-    setFlags((prev) => ({ ...prev, [key]: next }));
-    try {
-      await adminService.toggleFeatureFlag(key, next);
-      flash(`${key.replace(/_/g, ' ')} ${next ? 'enabled' : 'disabled'}.`);
-    } catch {
-      setFlags((prev) => ({ ...prev, [key]: !next })); // rollback
-      setError(`Failed to update ${key}.`);
-    } finally {
-      setFlagBusy(null);
-    }
-  };
+  const toggleFlagMutation = useMutation({
+    mutationFn: async ({ key, enabled }: { key: string; enabled: boolean }) =>
+      adminService.toggleFeatureFlag(key, enabled),
+    onSuccess: (_res, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['admin-platform-feature-flags'] });
+      toast.success(`${vars.key.replace(/_/g, ' ')} ${vars.enabled ? 'enabled' : 'disabled'}.`);
+    },
+    onError: () => toast.error('Failed to update feature flag.'),
+  });
 
-  const handleSaveQuotas = async () => {
-    setSavingQuotas(true);
-    try {
-      await adminService.updatePlatformConfig(quotas);
-      flash('Quota configuration saved.');
-    } catch {
-      setError('Failed to save quota configuration.');
-    } finally {
-      setSavingQuotas(false);
-    }
-  };
+  const saveQuotasMutation = useMutation({
+    mutationFn: async () => adminService.updatePlatformConfig(quotas),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-platform-config'] });
+      toast.success('Quota configuration saved.');
+    },
+    onError: () => toast.error('Failed to save quota configuration.'),
+  });
 
-  const handleSaveMaintenance = async () => {
-    setSavingMaintenance(true);
-    try {
-      await adminService.setMaintenance(maintenanceOn, maintenanceMessage);
-      flash(`Maintenance mode ${maintenanceOn ? 'enabled' : 'disabled'}.`);
-    } catch {
-      setError('Failed to update maintenance mode.');
-    } finally {
-      setSavingMaintenance(false);
-    }
-  };
+  const saveMaintenanceMutation = useMutation({
+    mutationFn: async () => adminService.setMaintenance(maintenanceOn, maintenanceMessage),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-platform-config'] });
+      toast.success(`Maintenance mode ${maintenanceOn ? 'enabled' : 'disabled'}.`);
+    },
+    onError: () => toast.error('Failed to update maintenance mode.'),
+  });
+
+  const flags = flagsQuery.data?.features ?? {};
+  const isLoading = configQuery.isLoading || flagsQuery.isLoading;
+
+  const tabs: { id: SettingsTab; label: string; Icon: typeof Zap }[] = [
+    { id: 'flags', label: 'Feature Flags & Maintenance', Icon: Zap },
+    { id: 'quotas', label: 'Quotas & AI Limits', Icon: Gauge },
+    { id: 'llm', label: 'LLM Providers & API Keys', Icon: Cpu },
+  ];
 
   return (
-    <AdminShell
-      activePage="Settings"
-      title="Platform Settings"
-      subtitle="Live platform configuration — feature flags, plan quotas, AI limits and maintenance mode"
-    >
-      {notice && (
-        <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '12px 16px', borderRadius: '12px', marginBottom: '20px', color: '#166534', fontSize: '13.5px', fontWeight: 600 }}>
-          ✅ {notice}
+    <AdminShell activePage="Platform Settings">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 48 }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
+            Platform Settings
+          </h1>
+          <p style={{ margin: '4px 0 0', fontSize: 13.5, color: '#475569' }}>
+            Live platform configuration — feature flags, plan quotas, encrypted LLM provider keys, and maintenance mode.
+          </p>
         </div>
-      )}
 
-      {error && (
-        <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '12px 16px', borderRadius: '12px', marginBottom: '20px', color: '#b91c1c', fontSize: '13.5px', fontWeight: 600 }}>
-          {error}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {tabs.map(({ id, label, Icon }) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 7,
+                  padding: '8px 14px',
+                  borderRadius: 9,
+                  border: `1px solid ${active ? '#4f46e5' : '#e2e8f0'}`,
+                  background: active ? '#4f46e5' : '#ffffff',
+                  color: active ? '#ffffff' : '#334155',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <Icon size={14} />
+                {label}
+              </button>
+            );
+          })}
         </div>
-      )}
 
-      {loading ? (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#6b7280', fontSize: '13.5px', padding: '24px 4px' }}>
-          <Loader2 size={18} className="spin" /> Loading platform configuration…
-        </div>
-      ) : (
-        <div className={styles.grid}>
+        {isLoading ? (
+          <RouteSkeleton label="Loading platform settings…" variant="form" />
+        ) : (
+          <>
+            {tab === 'flags' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <Zap size={17} color="#4f46e5" />
+                      <h2 style={{ margin: 0, fontSize: 15.5, fontWeight: 700, color: '#0f172a' }}>Platform Feature Flags</h2>
+                    </div>
+                    <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>{FLAG_META.length} governance controls</span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 10 }}>
+                    {FLAG_META.map((f) => {
+                      const enabled = !!flags[f.key];
+                      return (
+                        <div
+                          key={f.key}
+                          style={{
+                            padding: '12px 14px',
+                            borderRadius: 10,
+                            border: '1px solid #e2e8f0',
+                            background: '#f8fafc',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 10,
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>{f.label}</div>
+                            <div style={{ fontSize: 11.5, color: '#475569', marginTop: 2 }}>{f.desc}</div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={enabled}
+                            disabled={toggleFlagMutation.isPending}
+                            onClick={() => toggleFlagMutation.mutate({ key: f.key, enabled: !enabled })}
+                            style={{
+                              padding: '4px 11px',
+                              borderRadius: 999,
+                              border: `1px solid ${enabled ? '#a7f3d0' : '#cbd5e1'}`,
+                              background: enabled ? '#ecfdf5' : '#ffffff',
+                              color: enabled ? '#047857' : '#475569',
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {enabled ? 'Enabled' : 'Disabled'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
 
-          {/* ── Feature Flags ─────────────────────────────────────────── */}
-          <div className={`${styles.settingsCard} ${styles.fullWidth}`}>
-            <div className={styles.cardHeader}>
-              <Zap size={18} strokeWidth={1.9} color="#f59e0b" />
-              <h2 className={styles.cardTitle}>Feature Flags</h2>
-            </div>
-            <div className={styles.toggleGrid}>
-              {FLAG_META.map((f) => {
-                const value = !!flags[f.key];
-                const busy = flagBusy === f.key;
-                return (
-                  <div key={f.key} className={styles.toggleRow} onClick={() => !busy && handleToggleFlag(f.key)}>
-                    <div>
-                      <p className={styles.toggleLabel}>{f.label}</p>
-                      <p className={styles.toggleDesc}>{f.desc}</p>
+                <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <Wrench size={17} color="#4f46e5" />
+                      <h2 style={{ margin: 0, fontSize: 15.5, fontWeight: 700, color: '#0f172a' }}>Maintenance Mode</h2>
                     </div>
                     <button
-                      className={`${styles.toggleBtn} ${value ? styles.toggleOn : styles.toggleOff}`}
-                      onClick={(e) => { e.stopPropagation(); if (!busy) handleToggleFlag(f.key); }}
-                      disabled={busy}
+                      type="button"
+                      role="switch"
+                      aria-checked={maintenanceOn}
+                      onClick={() => setMaintenanceOn((v) => !v)}
+                      style={{
+                        padding: '5px 12px',
+                        borderRadius: 999,
+                        border: `1px solid ${maintenanceOn ? '#fcd34d' : '#cbd5e1'}`,
+                        background: maintenanceOn ? '#fef3c7' : '#ffffff',
+                        color: maintenanceOn ? '#92400e' : '#475569',
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
                     >
-                      {busy
-                        ? <Loader2 size={24} className="spin" />
-                        : value
-                          ? <ToggleRight size={28} strokeWidth={1.8} />
-                          : <ToggleLeft size={28} strokeWidth={1.8} />
-                      }
+                      {maintenanceOn ? 'Maintenance Active' : 'Disabled'}
                     </button>
                   </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* ── Plan Quotas & AI Limits ──────────────────────────────── */}
-          <div className={styles.settingsCard}>
-            <div className={styles.cardHeader}>
-              <Gauge size={18} strokeWidth={1.9} color="#7c3aed" />
-              <h2 className={styles.cardTitle}>Quotas & AI Limits</h2>
-            </div>
-            {QUOTA_FIELDS.map((q) => (
-              <div key={q.key} className={styles.fieldGroup}>
-                <label className={styles.fieldLabel}>{q.label}</label>
-                <input
-                  className={styles.input}
-                  type="number"
-                  min="0"
-                  value={quotas[q.key] ?? ''}
-                  onChange={(e) => setQuotas((prev) => ({ ...prev, [q.key]: e.target.value }))}
-                />
-                <p style={{ margin: 0, fontSize: '11.5px', color: '#9891a6' }}>{q.desc}</p>
+                  <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                    <label style={{ flex: 1, minWidth: 260, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <span style={{ fontSize: 12, fontWeight: 600, color: '#0f172a' }}>Maintenance Banner Message</span>
+                      <input
+                        type="text"
+                        value={maintenanceMessage}
+                        onChange={(e) => setMaintenanceMessage(e.target.value)}
+                        placeholder="e.g. Scheduled maintenance in progress. We will be back shortly."
+                        style={{ padding: '8px 11px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, color: '#0f172a' }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={saveMaintenanceMutation.isPending}
+                      onClick={() => saveMaintenanceMutation.mutate()}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 15px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#ffffff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                    >
+                      {saveMaintenanceMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Shield size={14} />}
+                      Save Maintenance
+                    </button>
+                  </div>
+                </section>
               </div>
-            ))}
-            <button className={styles.saveBtn} onClick={handleSaveQuotas} disabled={savingQuotas}>
-              {savingQuotas
-                ? <><Loader2 size={15} className="spin" /> Saving…</>
-                : <><Save size={15} strokeWidth={2} /> Save Quotas</>
-              }
-            </button>
-          </div>
+            )}
 
-          {/* ── Maintenance Mode ─────────────────────────────────────── */}
-          <div className={styles.settingsCard}>
-            <div className={styles.cardHeader}>
-              <Wrench size={18} strokeWidth={1.9} color="#ec4899" />
-              <h2 className={styles.cardTitle}>Maintenance Mode</h2>
-            </div>
-            <div
-              className={styles.toggleRow}
-              onClick={() => setMaintenanceOn((v) => !v)}
-              style={{ marginBottom: '14px' }}
-            >
-              <div>
-                <p className={styles.toggleLabel}>Enable Maintenance Mode</p>
-                <p className={styles.toggleDesc}>Shows a maintenance banner to all connected users.</p>
-              </div>
-              <button
-                className={`${styles.toggleBtn} ${maintenanceOn ? styles.toggleOn : styles.toggleOff}`}
-                onClick={(e) => { e.stopPropagation(); setMaintenanceOn((v) => !v); }}
-              >
-                {maintenanceOn
-                  ? <ToggleRight size={28} strokeWidth={1.8} />
-                  : <ToggleLeft size={28} strokeWidth={1.8} />
-                }
-              </button>
-            </div>
-            <div className={styles.fieldGroup}>
-              <label className={styles.fieldLabel}>Maintenance Message</label>
-              <textarea
-                className={styles.input}
-                rows={3}
-                placeholder="e.g. We are performing scheduled maintenance. Back by 6 PM IST."
-                value={maintenanceMessage}
-                onChange={(e) => setMaintenanceMessage(e.target.value)}
-              />
-            </div>
-            <button className={styles.saveBtn} onClick={handleSaveMaintenance} disabled={savingMaintenance}>
-              {savingMaintenance
-                ? <><Loader2 size={15} className="spin" /> Saving…</>
-                : <><Shield size={15} strokeWidth={2} /> Save Maintenance Settings</>
-              }
-            </button>
-          </div>
+            {tab === 'quotas' && (
+              <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 20, display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 760 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Gauge size={18} color="#4f46e5" />
+                  <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>Quotas & AI Limits</h2>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
+                  {QUOTA_FIELDS.map((q) => (
+                    <label key={q.key} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <span style={{ fontSize: 12.5, fontWeight: 600, color: '#0f172a' }}>{q.label}</span>
+                      <input
+                        type="number"
+                        min="0"
+                        value={quotas[q.key] ?? ''}
+                        onChange={(e) => setQuotas((prev) => ({ ...prev, [q.key]: e.target.value }))}
+                        style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}
+                      />
+                      <span style={{ fontSize: 11.5, color: '#64748b' }}>{q.desc}</span>
+                    </label>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={saveQuotasMutation.isPending}
+                  onClick={() => saveQuotasMutation.mutate()}
+                  style={{ alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 15px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#ffffff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  {saveQuotasMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+                  Save Quotas
+                </button>
+              </section>
+            )}
 
-        </div>
-      )}
+            {tab === 'llm' && <AIProvidersPanel />}
+          </>
+        )}
+      </div>
     </AdminShell>
   );
 }

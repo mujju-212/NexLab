@@ -53,7 +53,9 @@ export default function CertificatesPage() {
   const [recordSubject, setRecordSubject] = useState('');
   const [recordBusy, setRecordBusy] = useState(false);
   const [recordMsg, setRecordMsg] = useState('');
+  const [recordUrl, setRecordUrl] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [downloadingSlug, setDownloadingSlug] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.allSettled([
@@ -63,20 +65,31 @@ export default function CertificatesPage() {
       practiceExtraService.getPlans(),
     ])
       .then(([hRes, sRes, cRes, pRes]) => {
+        const failed: string[] = [];
         if (hRes.status === 'fulfilled') {
           setHistoryRows((hRes.value as HistoryRow[]).filter(r => r.grade != null));
+        } else {
+          failed.push('lab history');
         }
         if (sRes.status === 'fulfilled') {
           setSubjects(sRes.value);
+        } else {
+          failed.push('subjects');
         }
         if (cRes.status === 'fulfilled') {
           setCoursesAnalytics(cRes.value);
+        } else {
+          failed.push('course certificates');
         }
         if (pRes.status === 'fulfilled') {
           setStudyPlans(((pRes.value as any)?.plans || []) as any[]);
+        } else {
+          failed.push('study plans');
+        }
+        if (failed.length > 0) {
+          setError(`Some records could not be loaded (${failed.join(', ')}). Refresh to retry.`);
         }
       })
-      .catch(e => setError(e instanceof Error ? e.message : 'Failed to load records'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -84,12 +97,22 @@ export default function CertificatesPage() {
     if (!recordSubject) return;
     setRecordBusy(true);
     setRecordMsg('');
+    setRecordUrl(null);
     try {
       const url = safeUrl(await studentService.getLabRecordUrl(recordSubject));
-      if (url) window.open(url, '_blank', 'noopener,noreferrer');
-      setRecordMsg('✅ Lab record PDF generated — opened in a new tab.');
+      if (!url) {
+        setRecordMsg('Could not generate a valid lab record URL. Please try again.');
+        return;
+      }
+      setRecordUrl(url);
+      const popup = window.open(url, '_blank', 'noopener,noreferrer');
+      if (!popup || popup.closed || typeof popup.closed === 'undefined') {
+        setRecordMsg('Popup blocked by browser — use the direct link below to open or download your lab record PDF.');
+      } else {
+        setRecordMsg('Lab record PDF generated — opened in a new tab.');
+      }
     } catch (e) {
-      setRecordMsg(`⚠️ ${e instanceof Error ? e.message : 'Failed to generate lab record'}`);
+      setRecordMsg(e instanceof Error ? e.message : 'Failed to generate lab record');
     } finally {
       setRecordBusy(false);
     }
@@ -116,7 +139,7 @@ export default function CertificatesPage() {
 
   return (
     <StudentShell activePage="Certificates & Records" title="Certificates & Records" subtitle="Accredited academic records and verified platform credentials">
-      {error && <div className={styles.errorBox}>⚠️ {error}</div>}
+      {error && <div role="alert" className={styles.errorBox}>{error}</div>}
 
       {/* Dual Tab Switcher */}
       <div className={styles.tabs}>
@@ -158,7 +181,7 @@ export default function CertificatesPage() {
 
           {/* Consolidated Lab Record PDF Generation */}
           <div className={styles.recordCard}>
-            <h3 className={styles.recordTitle}>📕 Consolidated Subject Lab Record</h3>
+            <h3 className={styles.recordTitle}>Consolidated Subject Lab Record</h3>
             <p className={styles.recordSub}>
               Generate and download the official, faculty-attested PDF record book containing all completed experiments, test outputs, and final grades for your enrolled laboratory courses.
             </p>
@@ -186,13 +209,26 @@ export default function CertificatesPage() {
               </button>
             </div>
             {recordMsg && <p className={styles.recordMsg}>{recordMsg}</p>}
+            {recordUrl && (
+              <p style={{ marginTop: 8, fontSize: 13 }}>
+                <a
+                  href={recordUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  download
+                  style={{ color: 'var(--primary)', fontWeight: 600, textDecoration: 'underline' }}
+                >
+                  Open / Download Lab Record PDF
+                </a>
+              </p>
+            )}
           </div>
 
           {/* Verified Receipts Ledger */}
           <div className={styles.ledgerCard}>
             <div className={styles.ledgerHeader}>
               <h4 className={styles.ledgerTitle}>Verified Experiment Receipts ({historyRows.length})</h4>
-              <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>Tamper-evident grading log</span>
+              <span style={{ fontSize: 12, color: 'var(--ink-500)', fontWeight: 600 }}>Tamper-evident grading log</span>
             </div>
             {historyRows.length === 0 ? (
               <div className={styles.emptyState}>
@@ -220,7 +256,7 @@ export default function CertificatesPage() {
                         <td>
                           <strong>{row.experiment_title}</strong>
                           {row.concept_tags && row.concept_tags.length > 0 && (
-                            <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                            <div style={{ fontSize: 11, color: 'var(--ink-400)', marginTop: 2 }}>
                               {row.concept_tags.slice(0, 3).join(' • ')}
                             </div>
                           )}
@@ -310,7 +346,7 @@ export default function CertificatesPage() {
           </div>
 
           {/* Earned Certificates Grid */}
-          <h4 style={{ fontSize: 16, fontWeight: 700, color: '#1e293b', marginBottom: 14 }}>
+          <h4 style={{ fontSize: 16, fontWeight: 700, color: 'var(--ink-800)', marginBottom: 14 }}>
             Earned Competency Certificates ({totalPlatformCerts})
           </h4>
 
@@ -340,7 +376,11 @@ export default function CertificatesPage() {
                     <div className={styles.certActions}>
                       <button
                         className={styles.downloadBtn}
-                        onClick={() => window.open(`/student/courses/${encodeURIComponent(cert.course_slug)}`, '_blank', 'noopener,noreferrer')}
+                        onClick={() => {
+                          const target = `/student/courses/${encodeURIComponent(cert.course_slug)}`;
+                          const w = window.open(target, '_blank', 'noopener,noreferrer');
+                          if (!w || w.closed) window.location.assign(target);
+                        }}
                       >
                         <ExternalLink size={13} style={{ display: 'inline', marginRight: 4 }} /> View Track
                       </button>
@@ -375,10 +415,24 @@ export default function CertificatesPage() {
                     <div className={styles.certActions}>
                       <button
                         className={styles.downloadBtn}
-                        onClick={() => practiceExtraService.downloadCertificate(plan.slug)}
+                        disabled={downloadingSlug === plan.slug}
+                        onClick={async () => {
+                          setDownloadingSlug(plan.slug);
+                          setError('');
+                          try {
+                            await practiceExtraService.downloadCertificate(plan.slug);
+                          } catch (e) {
+                            setError(e instanceof Error ? e.message : 'Failed to download certificate PDF.');
+                          } finally {
+                            setDownloadingSlug(null);
+                          }
+                        }}
                         title="Download official Certificate PDF"
                       >
-                        <Download size={13} style={{ display: 'inline', marginRight: 4 }} /> Download PDF
+                        {downloadingSlug === plan.slug
+                          ? <Loader2 size={13} className={styles.spinner} style={{ display: 'inline', marginRight: 4 }} />
+                          : <Download size={13} style={{ display: 'inline', marginRight: 4 }} />}
+                        {downloadingSlug === plan.slug ? 'Downloading…' : 'Download PDF'}
                       </button>
                       <button
                         className={styles.shareBtn}
@@ -408,20 +462,20 @@ export default function CertificatesPage() {
                     key={c.id}
                     style={{
                       background: 'rgba(255,255,255,.9)',
-                      border: '1px solid #e2e8f0',
+                      border: '1px solid var(--border-default)',
                       borderRadius: 14,
                       padding: '16px 18px',
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 }}>
                       <strong style={{ fontSize: 14, color: '#1e293b' }}>{c.title}</strong>
-                      <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: '#f1f5f9', color: '#475569' }}>
+                      <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: 'var(--surface-muted)', color: 'var(--ink-600)' }}>
                         {c.difficulty}
                       </span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#64748b', marginTop: 10 }}>
                       <span>{c.solved_count} of {c.exercise_count} solved</span>
-                      <strong style={{ color: '#7c3aed' }}>{c.completion_pct}%</strong>
+                      <strong style={{ color: 'var(--primary)' }}>{c.completion_pct}%</strong>
                     </div>
                     <div className={styles.progressBar}>
                       <div className={styles.progressFill} style={{ width: `${c.completion_pct}%` }} />
@@ -431,7 +485,11 @@ export default function CertificatesPage() {
                       <button
                         className={styles.shareBtn}
                         style={{ padding: '6px 12px', fontSize: 12 }}
-                        onClick={() => window.open(`/student/courses/${encodeURIComponent(c.slug)}`, '_blank', 'noopener,noreferrer')}
+                        onClick={() => {
+                          const target = `/student/courses/${encodeURIComponent(c.slug)}`;
+                          const w = window.open(target, '_blank', 'noopener,noreferrer');
+                          if (!w || w.closed) window.location.assign(target);
+                        }}
                       >
                         Continue →
                       </button>

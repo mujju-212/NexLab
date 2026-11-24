@@ -3,11 +3,15 @@
 import styles from './analytics.module.css';
 import React, { useState, useMemo } from 'react';
 import {
+  ComposedChart,
+  Bar,
+  Line,
   AreaChart,
   Area,
   XAxis,
   YAxis,
   CartesianGrid,
+  ReferenceLine,
   Tooltip as RechartsTooltip,
   ResponsiveContainer,
 } from 'recharts';
@@ -37,6 +41,7 @@ import type { AttendanceReport, LowAttendanceStudent } from '@/services/institut
 import { exportCSV } from '@/lib/analytics-utils';
 import { experienceService } from '@/services/experience.service';
 import { toast } from '@/components/ui/toast';
+import { KpiCard } from './KpiCard';
 
 interface AttendanceMatrixTabProps {
   data: AttendanceReport;
@@ -348,369 +353,53 @@ export default function AttendanceMatrixTab({
       {/* ── TOP 4 KPI CARDS ─────────────────────────────────────────────────── */}
       <div
         className={styles.instructorKpiRow}
-          style={{
-
+        style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-          gap: 16,
+          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+          gap: 14,
           width: '100%',
         }}
       >
-        {/* KPI 1: Average Attendance */}
-        <div
-          style={{
-            background: '#ffffff',
-            borderRadius: 16,
-            border: '1px solid #e2e8f0',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.02), 0 4px 12px rgba(0,0,0,0.03)',
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            position: 'relative',
-            minHeight: 154,
-          }}
-        >
-          <div style={{ padding: '20px 22px 0 22px', position: 'relative', zIndex: 2 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#ecfdf5',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#10b981',
-                }}
-              >
-                <UserCheck size={18} />
-              </div>
-              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#475569' }}>
-                Average Attendance
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-              <span style={{ fontSize: '1.875rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                {avgRate == null ? '—' : `${avgRate.toFixed(1)}%`}
-              </span>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  color: '#10b981',
-                  background: '#ecfdf5',
-                  padding: '2px 8px',
-                  borderRadius: 6,
-                }}
-              >
-                ↑ {deltas.attendance == null ? '—' : `${deltas.attendance.toFixed(1)}%`}
-              </span>
-            </div>
-            <p style={{ margin: '4px 0 0 0', fontSize: '0.75rem', color: '#94a3b8' }}>
-              Across all scheduled sessions
-            </p>
-          </div>
-
-          {/* Flowing Purple Wave Sparkline */}
-          <div style={{ width: '100%', height: 50, marginTop: 'auto', position: 'relative' }}>
-            <svg
-              viewBox="0 0 280 50"
-              preserveAspectRatio="none"
-              style={{ width: '100%', height: '100%', display: 'block' }}
-            >
-              <defs>
-                <linearGradient id="purpleWaveGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#c084fc" stopOpacity="0.45" />
-                  <stop offset="100%" stopColor="#c084fc" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-              <path
-                d={generateSmoothWavePath(sparklines.attendance, 280, 50, true)}
-                fill="url(#purpleWaveGrad)"
-              />
-              <path
-                d={generateSmoothWavePath(sparklines.attendance, 280, 50, false)}
-                fill="none"
-                stroke="#a855f7"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
-        </div>
-
-        {/* KPI 2: Present Records */}
-        <div
-          style={{
-            background: '#ffffff',
-            borderRadius: 16,
-            border: '1px solid #e2e8f0',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.02), 0 4px 12px rgba(0,0,0,0.03)',
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            position: 'relative',
-            minHeight: 154,
-          }}
-        >
-          <div style={{ padding: '20px 22px 0 22px', position: 'relative', zIndex: 2 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#f0fdf4',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#10b981',
-                }}
-              >
-                <CheckCircle size={18} />
-              </div>
-              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#475569' }}>
-                Present Records
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-              <span style={{ fontSize: '1.875rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                {formatNumber(presentCount)}
-              </span>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  color: '#10b981',
-                  background: '#ecfdf5',
-                  padding: '2px 8px',
-                  borderRadius: 6,
-                }}
-              >
-                ↑ {deltas.present == null ? '—' : `${deltas.present.toFixed(1)}%`}
-              </span>
-            </div>
-            <p style={{ margin: '4px 0 0 0', fontSize: '0.75rem', color: '#94a3b8' }}>
-              Student-session attendances
-            </p>
-          </div>
-
-          {/* Flowing Green Wave Sparkline */}
-          <div style={{ width: '100%', height: 50, marginTop: 'auto', position: 'relative' }}>
-            <svg
-              viewBox="0 0 280 50"
-              preserveAspectRatio="none"
-              style={{ width: '100%', height: '100%', display: 'block' }}
-            >
-              <defs>
-                <linearGradient id="greenWaveGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#4ade80" stopOpacity="0.45" />
-                  <stop offset="100%" stopColor="#4ade80" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-              <path
-                d={generateSmoothWavePath(sparklines.present, 280, 50, true)}
-                fill="url(#greenWaveGrad)"
-              />
-              <path
-                d={generateSmoothWavePath(sparklines.present, 280, 50, false)}
-                fill="none"
-                stroke="#10b981"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
-        </div>
-
-        {/* KPI 3: Absent Records */}
-        <div
-          style={{
-            background: '#ffffff',
-            borderRadius: 16,
-            border: '1px solid #e2e8f0',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.02), 0 4px 12px rgba(0,0,0,0.03)',
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            position: 'relative',
-            minHeight: 154,
-          }}
-        >
-          <div style={{ padding: '20px 22px 0 22px', position: 'relative', zIndex: 2 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#fef2f2',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#ef4444',
-                }}
-              >
-                <AlertTriangle size={18} />
-              </div>
-              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#475569' }}>
-                Absent Records
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-              <span style={{ fontSize: '1.875rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                {formatNumber(absentCount)}
-              </span>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  color: '#ef4444',
-                  background: '#fef2f2',
-                  padding: '2px 8px',
-                  borderRadius: 6,
-                }}
-              >
-                ↑ {deltas.absent == null ? '—' : `${deltas.absent.toFixed(1)}%`}
-              </span>
-            </div>
-            <p style={{ margin: '4px 0 0 0', fontSize: '0.75rem', color: '#94a3b8' }}>
-              Missed scheduled sessions
-            </p>
-          </div>
-
-          {/* Flowing Red Wave Sparkline */}
-          <div style={{ width: '100%', height: 50, marginTop: 'auto', position: 'relative' }}>
-            <svg
-              viewBox="0 0 280 50"
-              preserveAspectRatio="none"
-              style={{ width: '100%', height: '100%', display: 'block' }}
-            >
-              <defs>
-                <linearGradient id="redWaveGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#f87171" stopOpacity="0.45" />
-                  <stop offset="100%" stopColor="#f87171" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-              <path
-                d={generateSmoothWavePath(sparklines.absent, 280, 50, true)}
-                fill="url(#redWaveGrad)"
-              />
-              <path
-                d={generateSmoothWavePath(sparklines.absent, 280, 50, false)}
-                fill="none"
-                stroke="#ef4444"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
-        </div>
-
-        {/* KPI 4: Scheduled Sessions */}
-        <div
-          style={{
-            background: '#ffffff',
-            borderRadius: 16,
-            border: '1px solid #e2e8f0',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.02), 0 4px 12px rgba(0,0,0,0.03)',
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            position: 'relative',
-            minHeight: 154,
-          }}
-        >
-          <div style={{ padding: '20px 22px 0 22px', position: 'relative', zIndex: 2 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#f0f9ff',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#0284c7',
-                }}
-              >
-                <Calendar size={18} />
-              </div>
-              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#475569' }}>
-                Scheduled Sessions
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-              <span style={{ fontSize: '1.875rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                {formatNumber(sessionsCount)}
-              </span>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                  color: '#64748b',
-                  background: '#f1f5f9',
-                  padding: '2px 8px',
-                  borderRadius: 6,
-                }}
-              >
-                {deltas.sessions >= 0 ? `0.0%` : `${deltas.sessions == null ? '—' : `${deltas.sessions.toFixed(1)}%`}`}
-              </span>
-            </div>
-            <p style={{ margin: '4px 0 0 0', fontSize: '0.75rem', color: '#94a3b8' }}>
-              Conducted in selected period
-            </p>
-          </div>
-
-          {/* Flowing Blue Wave Sparkline */}
-          <div style={{ width: '100%', height: 50, marginTop: 'auto', position: 'relative' }}>
-            <svg
-              viewBox="0 0 280 50"
-              preserveAspectRatio="none"
-              style={{ width: '100%', height: '100%', display: 'block' }}
-            >
-              <defs>
-                <linearGradient id="blueWaveGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.45" />
-                  <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-              <path
-                d={generateSmoothWavePath(sparklines.sessions, 280, 50, true)}
-                fill="url(#blueWaveGrad)"
-              />
-              <path
-                d={generateSmoothWavePath(sparklines.sessions, 280, 50, false)}
-                fill="none"
-                stroke="#0284c7"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
-        </div>
+        <KpiCard
+          label="Overall Attendance"
+          value={avgRate == null ? '—' : `${avgRate.toFixed(1)}%`}
+          note="Across scheduled lab sessions"
+          tooltip="Percentage of present attendance records across all conducted lab sessions in the selected period."
+          icon={<UserCheck size={15} />}
+          accentColor={avgRate == null ? '#64748b' : avgRate >= 75 ? '#10b981' : avgRate >= 50 ? '#f59e0b' : '#ef4444'}
+          delta={deltas.attendance != null && deltas.attendance !== 0 ? { value: Number(deltas.attendance.toFixed(1)), unit: '%', label: 'vs prior', isPositiveGood: true } : undefined}
+        />
+        <KpiCard
+          label="Present Records"
+          value={formatNumber(presentCount)}
+          note={`Student check-ins · ${(data as any)?.total_late_records ?? 0} late (0.8× weight)`}
+          tooltip="Total verified student-session attendance check-ins recorded in the selected period (Present = 1.0, Late = 0.8 credit)."
+          icon={<CheckCircle size={15} />}
+          accentColor="#10b981"
+          delta={deltas.present != null && deltas.present !== 0 ? { value: Number(deltas.present.toFixed(1)), unit: '%', label: 'vs prior', isPositiveGood: true } : undefined}
+        />
+        <KpiCard
+          label="Absent Records"
+          value={formatNumber(absentCount)}
+          note="Missed scheduled sessions"
+          tooltip="Total unexcused or missed student-session attendance records in the selected period."
+          icon={<AlertTriangle size={15} />}
+          accentColor={absentCount > 0 ? '#ef4444' : '#10b981'}
+          delta={deltas.absent != null && deltas.absent !== 0 ? { value: Number(deltas.absent.toFixed(1)), unit: '%', label: 'vs prior', isPositiveGood: false } : undefined}
+        />
+        <KpiCard
+          label="Scheduled Sessions"
+          value={formatNumber(sessionsCount)}
+          note={
+            (data as any)?.recorded_sessions != null && (data as any).recorded_sessions < sessionsCount
+              ? `${(data as any).recorded_sessions} recorded · ${sessionsCount - (data as any).recorded_sessions} upcoming/unmarked`
+              : 'Conducted in selected period'
+          }
+          tooltip="Total lab sessions scheduled in the selected window, with recorded vs upcoming/unmarked breakdown."
+          icon={<Calendar size={15} />}
+          accentColor="#6366f1"
+          delta={deltas.sessions != null && deltas.sessions !== 0 ? { value: Number(deltas.sessions.toFixed(1)), unit: '%', label: 'vs prior', isPositiveGood: true } : undefined}
+        />
       </div>
 
       {/* ── MIDDLE ROW: TREND & DEPARTMENT BARS (50% / 50%) ─────────────────── */}
@@ -741,105 +430,39 @@ export default function AttendanceMatrixTab({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              marginBottom: 16,
+              marginBottom: 10,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div
-                style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  background: '#f5f3ff',
-                  border: '1px solid #ddd6fe',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#7c3aed',
-                }}
-              >
-                <BarChart2 size={18} />
-              </div>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>
-                  Attendance Trend
-                </h3>
-                <p style={{ margin: 0, fontSize: '0.75rem', color: '#64748b' }}>
-                  Daily attendance rate across the selected period
-                </p>
-              </div>
-            </div>
-
-            {/* Date range dropdown */}
-            <div style={{ position: 'relative' }}>
-              <select
-                value={trendRange}
-                onChange={e => {
-                  const val = Number(e.target.value);
-                  setTrendRange(val);
-                  if (onDaysChange) onDaysChange(val);
-                }}
-                style={{
-                  height: 32,
-                  padding: '0 26px 0 10px',
-                  borderRadius: 8,
-                  border: '1px solid #e2e8f0',
-                  background: '#ffffff',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  color: '#334155',
-                  outline: 'none',
-                  appearance: 'none',
-                  cursor: 'pointer',
-                }}
-              >
-                <option value={7}>Last 7 Days</option>
-                <option value={14}>Last 14 Days</option>
-                <option value={30}>Last 30 Days</option>
-                <option value={60}>Last 60 Days</option>
-                <option value={90}>Last 90 Days</option>
-              </select>
-              <ChevronDown
-                size={13}
-                style={{ position: 'absolute', right: 8, top: 10, color: '#94a3b8', pointerEvents: 'none' }}
-              />
+            <div>
+              <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>
+                Attendance Trend
+              </h3>
+              <p style={{ margin: '2px 0 0', fontSize: '0.74rem', color: '#64748b' }}>
+                Session-day attendance rate across the selected period
+              </p>
             </div>
           </div>
 
           {/* Legend */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 24, marginBottom: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 20, marginBottom: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#7c3aed' }} />
-              <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#475569' }}>Overall</span>
+              <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#475569' }}>Attendance Rate (%)</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981' }} />
-              <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#475569' }}>Present</span>
+              <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#475569' }}>Present (count)</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#ef4444' }} />
-              <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#475569' }}>Absent</span>
+              <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#475569' }}>Absent (count)</span>
             </div>
           </div>
 
-          {/* Area Chart */}
-          <div style={{ width: '100%', height: 260, position: 'relative' }}>
+          {/* Composed Chart: Stacked Present/Absent Bars (Right) + Attendance Rate Line (Left) */}
+          <div style={{ width: '100%', height: 195, position: 'relative' }}>
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={trendData} margin={{ top: 10, right: 10, left: -16, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="trendOverallGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#7c3aed" stopOpacity="0.12" />
-                    <stop offset="100%" stopColor="#7c3aed" stopOpacity="0.0" />
-                  </linearGradient>
-                  <linearGradient id="trendPresentGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#10b981" stopOpacity="0.10" />
-                    <stop offset="100%" stopColor="#10b981" stopOpacity="0.0" />
-                  </linearGradient>
-                  <linearGradient id="trendAbsentGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#ef4444" stopOpacity="0.08" />
-                    <stop offset="100%" stopColor="#ef4444" stopOpacity="0.0" />
-                  </linearGradient>
-                </defs>
+              <ComposedChart data={trendData} margin={{ top: 12, right: 16, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
                 <XAxis
                   dataKey="date"
@@ -848,12 +471,24 @@ export default function AttendanceMatrixTab({
                   tick={{ fontSize: 11, fill: '#64748b' }}
                 />
                 <YAxis
+                  yAxisId="rate"
                   domain={[0, 100]}
                   ticks={[0, 25, 50, 75, 100]}
                   tickFormatter={v => `${v}%`}
                   tickLine={false}
                   axisLine={{ stroke: '#e2e8f0' }}
                   tick={{ fontSize: 11, fill: '#64748b' }}
+                  label={{ value: 'Rate (%)', angle: -90, position: 'insideLeft', offset: 10, style: { fontSize: 10, fill: '#64748b', fontWeight: 600 } }}
+                />
+                <YAxis
+                  yAxisId="count"
+                  orientation="right"
+                  allowDecimals={false}
+                  tickLine={false}
+                  axisLine={false}
+                  tick={{ fontSize: 11, fill: '#94a3b8' }}
+                  width={42}
+                  label={{ value: 'Records', angle: 90, position: 'insideRight', offset: 8, style: { fontSize: 10, fill: '#94a3b8', fontWeight: 600 } }}
                 />
                 <RechartsTooltip
                   content={({ active, payload, label }) => {
@@ -878,11 +513,11 @@ export default function AttendanceMatrixTab({
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16 }}>
                               <span style={{ color: '#10b981', fontWeight: 600 }}>Present:</span>
-                              <span style={{ fontWeight: 700, color: '#0f172a' }}>{dataPoint.present}%</span>
+                              <span style={{ fontWeight: 700, color: '#0f172a' }}>{dataPoint.present} present</span>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16 }}>
                               <span style={{ color: '#ef4444', fontWeight: 600 }}>Absent:</span>
-                              <span style={{ fontWeight: 700, color: '#0f172a' }}>{dataPoint.absent}%</span>
+                              <span style={{ fontWeight: 700, color: '#0f172a' }}>{dataPoint.absent} absent</span>
                             </div>
                             {dataPoint.sessions_count && (
                               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, borderTop: '1px dashed #e2e8f0', paddingTop: 4, marginTop: 2 }}>
@@ -897,34 +532,43 @@ export default function AttendanceMatrixTab({
                     return null;
                   }}
                 />
-                <Area
-                  type="monotone"
+                <Bar
+                  yAxisId="count"
+                  dataKey="present"
+                  stackId="att"
+                  fill="#10b981"
+                  fillOpacity={0.34}
+                  maxBarSize={16}
+                  radius={[0, 0, 0, 0]}
+                />
+                <Bar
+                  yAxisId="count"
+                  dataKey="absent"
+                  stackId="att"
+                  fill="#ef4444"
+                  fillOpacity={0.34}
+                  maxBarSize={16}
+                  radius={[3, 3, 0, 0]}
+                />
+                <ReferenceLine
+                  yAxisId="rate"
+                  y={75}
+                  stroke="#94a3b8"
+                  strokeDasharray="4 4"
+                  strokeWidth={1.25}
+                  label={{ value: '75% target', position: 'insideTopRight', fill: '#64748b', fontSize: 10, fontWeight: 600 }}
+                />
+                <Line
+                  yAxisId="rate"
+                  type="linear"
                   dataKey="overall"
+                  connectNulls={false}
                   stroke="#7c3aed"
                   strokeWidth={2.5}
-                  fill="url(#trendOverallGrad)"
-                  dot={{ r: 3.5, fill: '#7c3aed', strokeWidth: 1, stroke: '#ffffff' }}
-                  activeDot={{ r: 5, stroke: '#7c3aed', strokeWidth: 2 }}
+                  dot={{ r: 4.5, fill: '#7c3aed', strokeWidth: 2.5, stroke: '#ffffff' }}
+                  activeDot={{ r: 6, stroke: '#7c3aed', strokeWidth: 2 }}
                 />
-                <Area
-                  type="monotone"
-                  dataKey="present"
-                  stroke="#10b981"
-                  strokeWidth={2.5}
-                  fill="url(#trendPresentGrad)"
-                  dot={{ r: 3.5, fill: '#10b981', strokeWidth: 1, stroke: '#ffffff' }}
-                  activeDot={{ r: 5, stroke: '#10b981', strokeWidth: 2 }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="absent"
-                  stroke="#ef4444"
-                  strokeWidth={2.5}
-                  fill="url(#trendAbsentGrad)"
-                  dot={{ r: 3.5, fill: '#ef4444', strokeWidth: 1, stroke: '#ffffff' }}
-                  activeDot={{ r: 5, stroke: '#ef4444', strokeWidth: 2 }}
-                />
-              </AreaChart>
+              </ComposedChart>
             </ResponsiveContainer>
           </div>
         </div>
@@ -947,133 +591,165 @@ export default function AttendanceMatrixTab({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              marginBottom: 20,
+              marginBottom: 12,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div
-                style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  background: '#f5f3ff',
-                  border: '1px solid #ddd6fe',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#7c3aed',
-                }}
-              >
-                <BarChart2 size={18} />
-              </div>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>
-                  Attendance by Department
-                </h3>
-                <p style={{ margin: 0, fontSize: '0.75rem', color: '#64748b' }}>
-                  Average attendance percentage by department
-                </p>
-              </div>
-            </div>
-
-            {/* Department Filter dropdown */}
-            <div style={{ position: 'relative' }}>
-              <select
-                value={deptFilter}
-                onChange={e => setDeptFilter(e.target.value)}
-                style={{
-                  height: 32,
-                  padding: '0 26px 0 10px',
-                  borderRadius: 8,
-                  border: '1px solid #e2e8f0',
-                  background: '#ffffff',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  color: '#334155',
-                  outline: 'none',
-                  appearance: 'none',
-                  cursor: 'pointer',
-                }}
-              >
-                <option value="all">All Departments</option>
-                {deptList.map((d, idx) => (
-                  <option key={(d as any).id || `${d.code || d.name}-${idx}`} value={d.name}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown
-                size={13}
-                style={{ position: 'absolute', right: 8, top: 10, color: '#94a3b8', pointerEvents: 'none' }}
-              />
+            <div>
+              <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>
+                Attendance by Department
+              </h3>
+              <p style={{ margin: '2px 0 0', fontSize: '0.74rem', color: '#64748b' }}>
+                Average attendance percentage by department (with record counts)
+              </p>
             </div>
           </div>
 
           {/* Department Progress Bars List */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 4 }}>
-            {deptList.map((dept, idx) => (
-              <div
-                key={(dept as any).id || `${dept.name}-${idx}`}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 16,
-                  padding: '2px 0',
-                }}
-              >
-                {/* Department Name */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, flex: 1, justifyContent: 'center', padding: '4px 0 8px 0' }}>
+            {deptList.map((dept, idx) => {
+              const rateVal = dept.rate ?? 0;
+              const onTrack = rateVal >= 75;
+              return (
                 <div
+                  key={(dept as any).id || `${dept.name}-${idx}`}
                   style={{
-                    width: 200,
-                    fontSize: '0.8125rem',
-                    fontWeight: 500,
-                    color: '#334155',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
                   }}
-                  title={dept.name}
                 >
-                  {dept.name}
-                </div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                    <span
+                      style={{
+                        fontSize: '0.8125rem',
+                        fontWeight: 600,
+                        color: '#1e293b',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                      title={dept.name}
+                    >
+                      {dept.name}
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                      <span
+                        style={{
+                          fontSize: '0.66rem',
+                          fontWeight: 700,
+                          padding: '1px 7px',
+                          borderRadius: 9999,
+                          background: onTrack ? '#ecfdf5' : '#fffbeb',
+                          color: onTrack ? '#047857' : '#b45309',
+                          border: `1px solid ${onTrack ? '#a7f3d0' : '#fde68a'}`,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {onTrack ? 'On Track' : 'Below 75%'}
+                      </span>
+                      {(dept as any).total_records != null && (
+                        <span
+                          style={{
+                            fontSize: '0.72rem',
+                            fontWeight: 500,
+                            color: '#64748b',
+                            fontVariantNumeric: 'tabular-nums',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {(dept as any).present_count ?? 0}/{(dept as any).total_records}
+                        </span>
+                      )}
+                      <span
+                        style={{
+                          width: 46,
+                          textAlign: 'right',
+                          fontSize: '0.8125rem',
+                          fontWeight: 700,
+                          color: '#0f172a',
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {dept.rate == null ? '—' : `${dept.rate.toFixed(1)}%`}
+                      </span>
+                    </div>
+                  </div>
 
-                {/* Progress Track */}
-                <div
-                  style={{
-                    flex: 1,
-                    height: 10,
-                    background: '#ede9fe',
-                    borderRadius: 9999,
-                    overflow: 'hidden',
-                    position: 'relative',
-                  }}
-                >
+                  {/* Progress Track with 75% Institutional Target */}
                   <div
                     style={{
-                      height: '100%',
-                      width: `${Math.min(100, Math.max(0, dept.rate))}%`,
-                      background: '#8b5cf6',
+                      width: '100%',
+                      height: 10,
+                      background: '#f1f5f9',
                       borderRadius: 9999,
-                      transition: 'width 0.5s ease',
+                      position: 'relative',
                     }}
-                  />
+                  >
+                    <div
+                      title="75% Institutional Attendance Target"
+                      style={{
+                        position: 'absolute',
+                        left: '75%',
+                        top: -3,
+                        bottom: -3,
+                        width: 0,
+                        borderLeft: '1.5px dashed #64748b',
+                        zIndex: 3,
+                        pointerEvents: 'none',
+                      }}
+                    />
+                    <div
+                      style={{
+                        height: '100%',
+                        width: `${Math.min(100, Math.max(0, rateVal))}%`,
+                        background: onTrack ? 'linear-gradient(90deg, #059669, #10b981)' : 'linear-gradient(90deg, #f59e0b, #fbbf24)',
+                        borderRadius: 9999,
+                        transition: 'width 0.5s ease',
+                      }}
+                    />
+                  </div>
                 </div>
+              );
+            })}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.66rem', fontWeight: 600, color: '#94a3b8', paddingTop: 4, fontVariantNumeric: 'tabular-nums' }}>
+              <span>0%</span>
+              <span style={{ color: '#475569', fontWeight: 700, marginLeft: '48%' }}>75% target</span>
+              <span>100%</span>
+            </div>
+          </div>
 
-                {/* Percentage */}
-                <div
-                  style={{
-                    width: 48,
-                    textAlign: 'right',
-                    fontSize: '0.8125rem',
-                    fontWeight: 700,
-                    color: '#0f172a',
-                  }}
-                >
-                  {dept.rate == null ? '—' : `${dept.rate.toFixed(1)}%`}
+          {/* Department Attendance Summary Strip */}
+          {deptList.length > 0 && (
+            <div
+              style={{
+                marginTop: 'auto',
+                paddingTop: 16,
+                borderTop: '1px solid #f1f5f9',
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, 1fr)',
+                gap: 10,
+              }}
+            >
+              <div style={{ background: '#f8fafc', borderRadius: 10, padding: '10px 12px', border: '1px solid #e2e8f0' }}>
+                <div style={{ fontSize: '0.68rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Highest Dept</div>
+                <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#059669', marginTop: 2 }}>
+                  {deptList[0]?.code || deptList[0]?.name} · {deptList[0]?.rate?.toFixed(1)}%
                 </div>
               </div>
-            ))}
-          </div>
+              <div style={{ background: '#f8fafc', borderRadius: 10, padding: '10px 12px', border: '1px solid #e2e8f0' }}>
+                <div style={{ fontSize: '0.68rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Needs Focus</div>
+                <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#d97706', marginTop: 2 }}>
+                  {deptList[deptList.length - 1]?.code || deptList[deptList.length - 1]?.name} · {deptList[deptList.length - 1]?.rate?.toFixed(1)}%
+                </div>
+              </div>
+              <div style={{ background: '#f8fafc', borderRadius: 10, padding: '10px 12px', border: '1px solid #e2e8f0' }}>
+                <div style={{ fontSize: '0.68rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Total Records</div>
+                <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0f172a', marginTop: 2 }}>
+                  {presentCount}/{presentCount + absentCount} ({avgRate.toFixed(1)}%)
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

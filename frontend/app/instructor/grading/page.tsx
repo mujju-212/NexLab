@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import RouteSkeleton from '@/components/layout/RouteSkeleton';
 import { useQuery } from '@tanstack/react-query';
 import {
   ClipboardCheck, CheckCircle2, History, Save, X,
@@ -262,8 +263,12 @@ function Sparkline({ values, color = '#7c3aed', width = 120, height = 28 }: { va
   );
 }
 
-export default function GradingPage() {
+function GradingPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const targetSubmissionId = searchParams.get('submissionId');
+  const targetStudentId = searchParams.get('studentId');
+  const [appliedDeepLink, setAppliedDeepLink] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // ── 5-Level Cascading Filter States ──────────────────────────────────────────
@@ -591,12 +596,30 @@ export default function GradingPage() {
     });
   }, [gradeSummaryData, rawSubmissions, flaggedStudentIds, selectedAssessment, experimentMeta]);
 
-  // Auto-select first student in Inspector if none selected
+  // Auto-select deep-linked submission/student (or first student) in Inspector
   useEffect(() => {
-    if (unifiedStudents.length > 0 && (!selectedStudentId || !unifiedStudents.some(s => s.student_id === selectedStudentId))) {
+    if (unifiedStudents.length === 0) return;
+
+    if (!appliedDeepLink && (targetSubmissionId || targetStudentId)) {
+      const match = unifiedStudents.find(
+        s =>
+          (targetSubmissionId && s.submission?.id === targetSubmissionId) ||
+          (targetStudentId && s.student_id === targetStudentId)
+      );
+      if (match) {
+        setSelectedStudentId(match.student_id);
+        setIsInspectorDrawerOpen(true);
+        setAppliedDeepLink(true);
+        return;
+      }
+      if (targetSubmissionId && submissionsLoading) return;
+      setAppliedDeepLink(true);
+    }
+
+    if (!selectedStudentId || !unifiedStudents.some(s => s.student_id === selectedStudentId)) {
       setSelectedStudentId(unifiedStudents[0].student_id);
     }
-  }, [unifiedStudents, selectedStudentId]);
+  }, [unifiedStudents, selectedStudentId, targetSubmissionId, targetStudentId, appliedDeepLink, submissionsLoading]);
 
   // Selected student in Inspector
   const activeStudent = useMemo(() => {
@@ -748,8 +771,13 @@ export default function GradingPage() {
     setDrafting(true);
     try {
       const res = await experienceService.aiFeedbackDraft(activeStudent.student_id, effectiveExpId);
-      setManualFeedback(res.draft);
-      toast3(`AI feedback draft generated (${res.model}).`);
+      const draft = typeof res?.draft === 'string' ? res.draft.trim() : '';
+      if (!draft) {
+        toast3('AI feedback generator is unavailable right now — your existing notes were kept.');
+        return;
+      }
+      setManualFeedback(draft);
+      toast3(res.model ? `AI feedback draft generated (${res.model}).` : 'AI feedback draft generated.');
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string }; status?: number } };
       toast3(e?.response?.data?.error ?? (e?.response?.status === 429 ? 'AI quota exceeded.' : 'Draft generation failed.'));
@@ -1305,5 +1333,13 @@ export default function GradingPage() {
         )}
       </div>
     </InstructorShell>
+  );
+}
+
+export default function GradingPage() {
+  return (
+    <Suspense fallback={<RouteSkeleton label="Loading grading studio…" />}>
+      <GradingPageContent />
+    </Suspense>
   );
 }

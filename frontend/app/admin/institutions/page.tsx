@@ -1,4 +1,6 @@
+import { Suspense } from 'react';
 import InstitutionsClient from './InstitutionsClient';
+import RouteSkeleton from '@/components/layout/RouteSkeleton';
 
 export const metadata = {
   title: 'Institutions — NexLab Platform Admin',
@@ -6,5 +8,9 @@ export const metadata = {
 };
 
 export default function InstitutionsPage() {
-  return <InstitutionsClient />;
+  return (
+    <Suspense fallback={<RouteSkeleton label="Loading institutions…" variant="table" />}>
+      <InstitutionsClient />
+    </Suspense>
+  );
 }

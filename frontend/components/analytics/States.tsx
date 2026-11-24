@@ -4,18 +4,35 @@ import React from 'react';
 import { AlertCircle, FileQuestion, RefreshCw } from 'lucide-react';
 import styles from './analytics.module.css';
 
-export function LoadingSkeleton({ cards = 4, height = 300 }: { cards?: number; height?: number }) {
+export function LoadingSkeleton({
+  cards = 4,
+  height = 300,
+  message = 'Loading analytics...',
+}: {
+  cards?: number;
+  height?: number;
+  message?: string;
+}) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }} aria-busy="true" aria-label={message}>
       <div className={styles.kpiGrid}>
         {Array.from({ length: cards }).map((_, i) => (
           <div
             key={`skel-kpi-${i}`}
             className={styles.kpiCard}
-            style={{ minHeight: 104, opacity: 0.6, background: '#f9fafb' }}
+            style={{
+              minHeight: 104,
+              background: '#ffffff',
+              border: '1px solid #e2e8f0',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              justifyContent: 'center',
+            }}
           >
-            <div style={{ height: 14, width: '40%', background: '#e5e7eb', borderRadius: 4 }} />
-            <div style={{ height: 28, width: '60%', background: '#e5e7eb', borderRadius: 6, marginTop: 12 }} />
+            <div className="analytics-skel" style={{ height: 12, width: '44%', borderRadius: 6 }} />
+            <div className="analytics-skel" style={{ height: 26, width: '58%', borderRadius: 8 }} />
+            <div className="analytics-skel" style={{ height: 11, width: '68%', borderRadius: 6 }} />
           </div>
         ))}
       </div>
@@ -25,17 +42,31 @@ export function LoadingSkeleton({ cards = 4, height = 300 }: { cards?: number; h
           height,
           display: 'flex',
           flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 12,
-          opacity: 0.7,
+          gap: 14,
+          padding: 20,
+          background: '#ffffff',
+          border: '1px solid #e2e8f0',
         }}
       >
-        <RefreshCw size={24} className="animate-spin" style={{ color: '#7c3aed' }} />
-        <span style={{ fontSize: '0.875rem', color: '#6b7280', fontWeight: 600 }}>
-          Calculating real-time analytics...
-        </span>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <div className="analytics-skel" style={{ height: 16, width: 180, borderRadius: 6 }} />
+          <span style={{ fontSize: '0.8125rem', color: '#64748b', fontWeight: 500 }}>
+            {message}
+          </span>
+        </div>
+        <div className="analytics-skel" style={{ flex: 1, width: '100%', borderRadius: 12 }} />
       </div>
+      <style jsx global>{`
+        .analytics-skel {
+          background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+          background-size: 200% 100%;
+          animation: analytics-shimmer 1.4s ease-in-out infinite;
+        }
+        @keyframes analytics-shimmer {
+          0% { background-position: 200% 0; }
+          100% { background-position: -200% 0; }
+        }
+      `}</style>
     </div>
   );
 }

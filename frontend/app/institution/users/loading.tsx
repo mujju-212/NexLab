@@ -1,5 +1,5 @@
 import RouteSkeleton from '@/components/layout/RouteSkeleton';
 
 export default function Loading() {
-  return <RouteSkeleton label="Loading user directory…" />;
+  return <RouteSkeleton variant="table" label="Loading user directory…" />;
 }

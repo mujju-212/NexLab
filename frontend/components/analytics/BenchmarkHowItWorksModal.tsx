@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X, HelpCircle, Sigma, Award, TrendingUp } from 'lucide-react';
 
 interface BenchmarkHowItWorksModalProps {
@@ -9,6 +9,13 @@ interface BenchmarkHowItWorksModalProps {
 }
 
 export function BenchmarkHowItWorksModal({ isOpen, onClose }: BenchmarkHowItWorksModalProps) {
+  
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
   if (!isOpen) return null;
 
   return (

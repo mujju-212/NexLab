@@ -1203,6 +1203,7 @@ def handle_screenshot_frame(data):
         from app.models.proctor_event import ProctorEvent
         from datetime import timedelta
         all_high_events = ProctorEvent.query.filter(
+            ProctorEvent.institution_id == sess.institution_id,
             ProctorEvent.session_id == session_id,
             ProctorEvent.student_id == user['user_id'],
             ProctorEvent.severity.in_(['high', 'critical']),

@@ -66,7 +66,7 @@
   position: relative;
   width: 100%;
   max-width: 1140px;
-  height: min(720px, calc(100vh - 40px));
+  height: min(780px, calc(100vh - 32px));
   min-height: 640px;
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1050,5 +1050,45 @@
   }
   .formScroll {
     padding: 10px 16px 20px 16px;
+  }
+}
+
+/* Required field asterisk */
+.reqStar {
+  color: #dc2626;
+  font-weight: 700;
+  margin-left: 2px;
+}
+
+/* Mobile compact brand header (visible when left pane is hidden <= 1080px) */
+.mobileBrandHeader {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.mobileBrandBadge {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #7c3aed, #a855f7);
+  color: #fff;
+  font-weight: 800;
+  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(124, 58, 237, 0.3);
+}
+.mobileBrandName {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 18px;
+  font-weight: 700;
+  color: #201b2e;
+  letter-spacing: -0.02em;
+}
+@media (max-width: 1080px) {
+  .mobileBrandHeader {
+    display: flex;
   }
 }

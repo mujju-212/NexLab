@@ -1,7 +1,10 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import Link from 'next/link';
+import DeltaPill from './DeltaPill';
 import styles from './analytics.module.css';
+import { KpiCard } from './KpiCard';
 import {
   Users,
   Target,
@@ -24,6 +27,7 @@ import {
 } from 'lucide-react';
 import {
   ResponsiveContainer,
+  ComposedChart,
   AreaChart,
   Area,
   Line,
@@ -119,9 +123,9 @@ export default function EngagementSignalsTab({
   // Time & department filter dropdown states inside middle cards
   const [trendRange, setTrendRange] = useState('Last 30 Days');
   const [trendMenuOpen, setTrendMenuOpen] = useState(false);
-  const [selectedDeptFilter, setSelectedDeptFilter] = useState('All Departments');
+  const [selectedDeptFilter, setSelectedDeptFilter] = useState('All Depts');
   const [deptMenuOpen, setDeptMenuOpen] = useState(false);
-  const [selectedSectionFilter, setSelectedSectionFilter] = useState('All Sections');
+  const [selectedSectionFilter, setSelectedSectionFilter] = useState('All Sec.');
   const [secMenuOpen, setSecMenuOpen] = useState(false);
 
   // Hover state for heatmap tooltip
@@ -147,7 +151,7 @@ export default function EngagementSignalsTab({
       dormant_students: data.kpis?.dormant_students ?? data.dormant_students ?? 0,
       dormant_students_delta: data.kpis?.dormant_students_delta_pct ?? 0.0,
       dormant_sparkline: data.kpis?.dormant_students_sparkline ?? [],
-      avg_focus_score: data.kpis?.avg_focus_score ?? 0.0,
+      avg_focus_score: data.kpis?.avg_focus_score ?? null,
       avg_focus_score_delta: data.kpis?.avg_focus_score_delta_pct ?? 0.0,
       focus_sparkline: data.kpis?.avg_focus_score_sparkline ?? [],
     };
@@ -170,13 +174,14 @@ export default function EngagementSignalsTab({
 
   // Filtered department list if specific dept is chosen from dropdown
   const filteredDeptList = useMemo(() => {
-    if (selectedDeptFilter === 'All Departments') return deptList;
+    if (selectedDeptFilter === 'All Depts') return deptList;
     return deptList.filter(d => d.department_name === selectedDeptFilter);
   }, [deptList, selectedDeptFilter]);
 
   // Activity heatmap cells organized by Day -> Hour
   const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const HOUR_LABELS = ['8AM', '9AM', '10AM', '11AM', '12PM', '1PM', '2PM', '3PM', '4PM', '5PM'];
+  const SHORT_HOUR_LABELS: Record<string, string> = { '8AM': '8a', '9AM': '9a', '10AM': '10a', '11AM': '11a', '12PM': '12p', '1PM': '1p', '2PM': '2p', '3PM': '3p', '4PM': '4p', '5PM': '5p' };
 
   const heatmapMap = useMemo(() => {
     const map = new Map<string, ActivityHeatmapCell>();
@@ -313,374 +318,47 @@ export default function EngagementSignalsTab({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      {/* ── 1. TOP STAT KPI CARDS (Grid of 4) ── */}
+      {/* ── 1. TOP STAT KPI CARDS ── */}
       <div
         className={styles.instructorKpiRow}
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-          gap: 16,
+          gridTemplateColumns: 'repeat(auto-fit, minmax(205px, 1fr))',
+          gap: 14,
         }}
       >
-        {/* Card 1: Engagement Rate */}
-        <div
-          style={{
-            background: '#ffffff',
-            borderRadius: 16,
-            border: '1px solid #f1f5f9',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.03), 0 1px 2px rgba(0,0,0,0.02)',
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            position: 'relative',
-          }}
-        >
-          <div style={{ padding: '20px 20px 0 20px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#ecfdf5',
-                  border: '1px solid #d1fae5',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#059669',
-                }}
-              >
-                <Users size={16} />
-              </div>
-              <span style={{ fontSize: '0.875rem', fontWeight: 600, color: '#334155' }}>
-                Engagement Rate
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 4 }}>
-              <span style={{ fontSize: '1.875rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                {kpis.engagement_rate}%
-              </span>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  color: '#059669',
-                  background: '#ecfdf5',
-                  border: '1px solid #a7f3d0',
-                  padding: '2px 7px',
-                  borderRadius: 9999,
-                }}
-              >
-                ↑ {kpis.engagement_rate_delta}%
-              </span>
-            </div>
-            <p style={{ margin: 0, fontSize: '0.775rem', color: '#64748b' }}>
-              Active learner participation
-            </p>
-          </div>
-
-          {/* SVG Wave Sparkline with gradient area fill */}
-          <div style={{ marginTop: 12, height: 48, width: '100%', position: 'relative' }}>
-            <svg
-              viewBox="0 0 280 48"
-              preserveAspectRatio="none"
-              style={{ width: '100%', height: '100%', display: 'block' }}
-            >
-              <defs>
-                <linearGradient id="grad-eng-rate" x1="0%" y1="0%" x2="0%" y2="100%">
-                  <stop offset="0%" stopColor="#8b5cf6" stopOpacity="0.28" />
-                  <stop offset="100%" stopColor="#8b5cf6" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-              <path
-                d={generateSmoothWavePath(kpis.engagement_sparkline, 280, 48, true)}
-                fill="url(#grad-eng-rate)"
-              />
-              <path
-                d={generateSmoothWavePath(kpis.engagement_sparkline, 280, 48, false)}
-                fill="none"
-                stroke="#8b5cf6"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
-        </div>
-
-        {/* Card 2: Active Learners */}
-        <div
-          style={{
-            background: '#ffffff',
-            borderRadius: 16,
-            border: '1px solid #f1f5f9',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.03), 0 1px 2px rgba(0,0,0,0.02)',
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            position: 'relative',
-          }}
-        >
-          <div style={{ padding: '20px 20px 0 20px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#eff6ff',
-                  border: '1px solid #dbeafe',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#2563eb',
-                }}
-              >
-                <Target size={16} />
-              </div>
-              <span style={{ fontSize: '0.875rem', fontWeight: 600, color: '#334155' }}>
-                Active Learners
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 4 }}>
-              <span style={{ fontSize: '1.875rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                {kpis.active_students.toLocaleString()}
-              </span>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  color: '#059669',
-                  background: '#ecfdf5',
-                  border: '1px solid #a7f3d0',
-                  padding: '2px 7px',
-                  borderRadius: 9999,
-                }}
-              >
-                ↑ {kpis.active_students_delta}%
-              </span>
-            </div>
-            <p style={{ margin: 0, fontSize: '0.775rem', color: '#64748b' }}>
-              Students with consistent lab activity
-            </p>
-          </div>
-
-          {/* SVG Wave Sparkline */}
-          <div style={{ marginTop: 12, height: 48, width: '100%', position: 'relative' }}>
-            <svg
-              viewBox="0 0 280 48"
-              preserveAspectRatio="none"
-              style={{ width: '100%', height: '100%', display: 'block' }}
-            >
-              <defs>
-                <linearGradient id="grad-act-learners" x1="0%" y1="0%" x2="0%" y2="100%">
-                  <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.25" />
-                  <stop offset="100%" stopColor="#3b82f6" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-              <path
-                d={generateSmoothWavePath(kpis.active_sparkline, 280, 48, true)}
-                fill="url(#grad-act-learners)"
-              />
-              <path
-                d={generateSmoothWavePath(kpis.active_sparkline, 280, 48, false)}
-                fill="none"
-                stroke="#3b82f6"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
-        </div>
-
-        {/* Card 3: Dormant Students */}
-        <div
-          style={{
-            background: '#ffffff',
-            borderRadius: 16,
-            border: '1px solid #f1f5f9',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.03), 0 1px 2px rgba(0,0,0,0.02)',
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            position: 'relative',
-          }}
-        >
-          <div style={{ padding: '20px 20px 0 20px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#fef2f2',
-                  border: '1px solid #fee2e2',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#dc2626',
-                }}
-              >
-                <AlertTriangle size={16} />
-              </div>
-              <span style={{ fontSize: '0.875rem', fontWeight: 600, color: '#334155' }}>
-                Dormant Students
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 4 }}>
-              <span style={{ fontSize: '1.875rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                {kpis.dormant_students.toLocaleString()}
-              </span>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  color: '#dc2626',
-                  background: '#fef2f2',
-                  border: '1px solid #fecaca',
-                  padding: '2px 7px',
-                  borderRadius: 9999,
-                }}
-              >
-                ↑ {kpis.dormant_students_delta}%
-              </span>
-            </div>
-            <p style={{ margin: 0, fontSize: '0.775rem', color: '#64748b' }}>
-              No recent lab activity (≥ 7 days)
-            </p>
-          </div>
-
-          {/* SVG Wave Sparkline */}
-          <div style={{ marginTop: 12, height: 48, width: '100%', position: 'relative' }}>
-            <svg
-              viewBox="0 0 280 48"
-              preserveAspectRatio="none"
-              style={{ width: '100%', height: '100%', display: 'block' }}
-            >
-              <defs>
-                <linearGradient id="grad-dorm-students" x1="0%" y1="0%" x2="0%" y2="100%">
-                  <stop offset="0%" stopColor="#ef4444" stopOpacity="0.25" />
-                  <stop offset="100%" stopColor="#ef4444" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-              <path
-                d={generateSmoothWavePath(kpis.dormant_sparkline, 280, 48, true)}
-                fill="url(#grad-dorm-students)"
-              />
-              <path
-                d={generateSmoothWavePath(kpis.dormant_sparkline, 280, 48, false)}
-                fill="none"
-                stroke="#ef4444"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
-        </div>
-
-        {/* Card 4: Avg. Focus Score */}
-        <div
-          style={{
-            background: '#ffffff',
-            borderRadius: 16,
-            border: '1px solid #f1f5f9',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.03), 0 1px 2px rgba(0,0,0,0.02)',
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            position: 'relative',
-          }}
-        >
-          <div style={{ padding: '20px 20px 0 20px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#ecfdf5',
-                  border: '1px solid #d1fae5',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#059669',
-                }}
-              >
-                <Activity size={16} />
-              </div>
-              <span style={{ fontSize: '0.875rem', fontWeight: 600, color: '#334155' }}>
-                Avg. Focus Score
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 4 }}>
-              <span style={{ fontSize: '1.875rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-                {kpis.avg_focus_score}
-              </span>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  color: '#059669',
-                  background: '#ecfdf5',
-                  border: '1px solid #a7f3d0',
-                  padding: '2px 7px',
-                  borderRadius: 9999,
-                }}
-              >
-                ↑ {kpis.avg_focus_score_delta}%
-              </span>
-            </div>
-            <p style={{ margin: 0, fontSize: '0.775rem', color: '#64748b' }}>
-              Based on in-lab behavioral signals
-            </p>
-          </div>
-
-          {/* SVG Wave Sparkline */}
-          <div style={{ marginTop: 12, height: 48, width: '100%', position: 'relative' }}>
-            <svg
-              viewBox="0 0 280 48"
-              preserveAspectRatio="none"
-              style={{ width: '100%', height: '100%', display: 'block' }}
-            >
-              <defs>
-                <linearGradient id="grad-focus-score" x1="0%" y1="0%" x2="0%" y2="100%">
-                  <stop offset="0%" stopColor="#10b981" stopOpacity="0.25" />
-                  <stop offset="100%" stopColor="#10b981" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
-              <path
-                d={generateSmoothWavePath(kpis.focus_sparkline, 280, 48, true)}
-                fill="url(#grad-focus-score)"
-              />
-              <path
-                d={generateSmoothWavePath(kpis.focus_sparkline, 280, 48, false)}
-                fill="none"
-                stroke="#10b981"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-              />
-            </svg>
-          </div>
-        </div>
+        <KpiCard
+          label="Engagement Rate"
+          value={`${Number(kpis.engagement_rate).toFixed(1)}%`}
+          note="Active learner participation"
+          tooltip="Percentage of enrolled students with recent lab attendance, code, or AI activity."
+          icon={<Users size={16} />}
+          accentColor="#7c3aed"
+        />
+        <KpiCard
+          label="Active Learners"
+          value={kpis.active_students.toLocaleString()}
+          note="Active in selected window"
+          tooltip="Students with recorded lab attendance, submissions, grades, or AI sessions."
+          icon={<Target size={16} />}
+          accentColor="#0284c7"
+        />
+        <KpiCard
+          label="Dormant Students"
+          value={kpis.dormant_students.toLocaleString()}
+          note="No recent lab activity (≥7 days)"
+          tooltip="Enrolled students with zero recorded activity signals in the active window."
+          icon={<AlertTriangle size={16} />}
+          accentColor="#ef4444"
+        />
+        <KpiCard
+          label="Avg. Focus Score"
+          value={kpis.avg_focus_score == null ? '—' : `${Number(kpis.avg_focus_score).toFixed(1)}`}
+          note={kpis.avg_focus_score == null ? (<>Telemetry offline · <Link href="/institution/settings" style={{ color: '#6d28d9', fontWeight: 600, textDecoration: 'underline' }}>Enable in Settings</Link></>) : 'Based on in-lab behavioral signals'}
+          tooltip="Mean IDE focus score across proctored lab sessions (shown as — when unmeasured)."
+          icon={<Activity size={16} />}
+          accentColor="#10b981"
+        />
       </div>
 
       {/* ── 2. MIDDLE ROW (3 Visualizations) ── */}
@@ -707,103 +385,21 @@ export default function EngagementSignalsTab({
           }}
         >
           {/* Header */}
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#f5f3ff',
-                  border: '1px solid #ede9fe',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#7c3aed',
-                }}
-              >
-                <TrendingUp size={16} />
-              </div>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>
-                  Engagement Trend
-                </h3>
-                <p style={{ margin: 0, fontSize: '0.75rem', color: '#64748b' }}>
-                  Daily active learners vs dormant learners
-                </p>
-              </div>
-            </div>
-
-            {/* Dropdown filter */}
-            <div style={{ position: 'relative' }}>
-              <button
-                type="button"
-                onClick={() => setTrendMenuOpen(prev => !prev)}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '4px 10px',
-                  borderRadius: 8,
-                  border: '1px solid #e2e8f0',
-                  background: '#ffffff',
-                  fontSize: '0.75rem',
-                  fontWeight: 500,
-                  color: '#334155',
-                  cursor: 'pointer',
-                }}
-              >
-                <span>{trendRange}</span>
-                <ChevronDown size={13} color="#64748b" />
-              </button>
-              {trendMenuOpen && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: '100%',
-                    right: 0,
-                    marginTop: 4,
-                    background: '#ffffff',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: 8,
-                    boxShadow: '0 10px 25px -5px rgba(0,0,0,0.1)',
-                    zIndex: 50,
-                    width: 130,
-                    overflow: 'hidden',
-                  }}
-                >
-                  {['Last 7 Days', 'Last 14 Days', 'Last 30 Days', 'Last 90 Days'].map(r => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => {
-                        setTrendRange(r);
-                        setTrendMenuOpen(false);
-                      }}
-                      style={{
-                        width: '100%',
-                        padding: '6px 12px',
-                        textAlign: 'left',
-                        background: trendRange === r ? '#f5f3ff' : '#ffffff',
-                        color: trendRange === r ? '#7c3aed' : '#334155',
-                        border: 'none',
-                        fontSize: '0.75rem',
-                        fontWeight: trendRange === r ? 600 : 400,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {r}
-                    </button>
-                  ))}
-                </div>
-              )}
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 8 }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 700, color: '#0f172a' }}>
+                Engagement Trend
+              </h3>
+              <p style={{ margin: '2px 0 0', fontSize: '0.73rem', color: '#64748b' }}>
+                Rolling 7-day active vs dormant learners
+              </p>
             </div>
           </div>
 
           {/* Area Chart */}
-          <div style={{ height: 180, width: '100%', marginTop: 6 }}>
+          <div style={{ height: 146, width: '100%', marginTop: 2 }}>
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={trendData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+              <ComposedChart data={trendData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                 <defs>
                   <linearGradient id="activeLearnersGradient" x1="0" y1="0" x2="0" y2="100%">
                     <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.28} />
@@ -818,8 +414,8 @@ export default function EngagementSignalsTab({
                   tick={{ fontSize: 10, fill: '#64748b' }}
                 />
                 <YAxis
-                  domain={[0, 2000]}
-                  ticks={[0, 500, 1000, 1500, 2000]}
+                  allowDecimals={false}
+                  domain={[0, 'auto']}
                   tickLine={false}
                   axisLine={false}
                   tick={{ fontSize: 10, fill: '#64748b' }}
@@ -859,7 +455,7 @@ export default function EngagementSignalsTab({
                   }}
                 />
                 <Area
-                  type="monotone"
+                  type="linear"
                   dataKey="active_learners"
                   stroke="#7c3aed"
                   strokeWidth={2}
@@ -868,20 +464,20 @@ export default function EngagementSignalsTab({
                   dot={{ r: 2.5, fill: '#7c3aed' }}
                 />
                 <Line
-                  type="monotone"
+                  type="linear"
                   dataKey="dormant_learners"
                   stroke="#ef4444"
                   strokeWidth={1.8}
                   dot={{ r: 2.5, fill: '#ef4444' }}
                 />
                 <Line
-                  type="monotone"
+                  type="linear"
                   dataKey="total_students"
                   stroke="#94a3b8"
                   strokeWidth={1.5}
                   dot={{ r: 2, fill: '#94a3b8' }}
                 />
-              </AreaChart>
+              </ComposedChart>
             </ResponsiveContainer>
           </div>
 
@@ -926,116 +522,14 @@ export default function EngagementSignalsTab({
           }}
         >
           {/* Header */}
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#f5f3ff',
-                  border: '1px solid #ede9fe',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#7c3aed',
-                }}
-              >
-                <BarChart2 size={16} />
-              </div>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>
-                  Engagement by Department
-                </h3>
-                <p style={{ margin: 0, fontSize: '0.75rem', color: '#64748b' }}>
-                  Active learner percentage by department
-                </p>
-              </div>
-            </div>
-
-            {/* Dropdown filter */}
-            <div style={{ position: 'relative' }}>
-              <button
-                type="button"
-                onClick={() => setDeptMenuOpen(prev => !prev)}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '4px 10px',
-                  borderRadius: 8,
-                  border: '1px solid #e2e8f0',
-                  background: '#ffffff',
-                  fontSize: '0.75rem',
-                  fontWeight: 500,
-                  color: '#334155',
-                  cursor: 'pointer',
-                }}
-              >
-                <span>{selectedDeptFilter}</span>
-                <ChevronDown size={13} color="#64748b" />
-              </button>
-              {deptMenuOpen && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: '100%',
-                    right: 0,
-                    marginTop: 4,
-                    background: '#ffffff',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: 8,
-                    boxShadow: '0 10px 25px -5px rgba(0,0,0,0.1)',
-                    zIndex: 50,
-                    width: 170,
-                    overflow: 'hidden',
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedDeptFilter('All Departments');
-                      setDeptMenuOpen(false);
-                    }}
-                    style={{
-                      width: '100%',
-                      padding: '6px 12px',
-                      textAlign: 'left',
-                      background: selectedDeptFilter === 'All Departments' ? '#f5f3ff' : '#ffffff',
-                      color: selectedDeptFilter === 'All Departments' ? '#7c3aed' : '#334155',
-                      border: 'none',
-                      fontSize: '0.75rem',
-                      fontWeight: selectedDeptFilter === 'All Departments' ? 600 : 400,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    All Departments
-                  </button>
-                  {deptList.map(d => (
-                    <button
-                      key={d.department_id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedDeptFilter(d.department_name);
-                        setDeptMenuOpen(false);
-                      }}
-                      style={{
-                        width: '100%',
-                        padding: '6px 12px',
-                        textAlign: 'left',
-                        background: selectedDeptFilter === d.department_name ? '#f5f3ff' : '#ffffff',
-                        color: selectedDeptFilter === d.department_name ? '#7c3aed' : '#334155',
-                        border: 'none',
-                        fontSize: '0.75rem',
-                        fontWeight: selectedDeptFilter === d.department_name ? 600 : 400,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {d.department_name}
-                    </button>
-                  ))}
-                </div>
-              )}
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 8 }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 700, color: '#0f172a' }}>
+                Engagement by Department
+              </h3>
+              <p style={{ margin: '2px 0 0', fontSize: '0.73rem', color: '#64748b' }}>
+                Active learner percentage by department
+              </p>
             </div>
           </div>
 
@@ -1095,13 +589,28 @@ export default function EngagementSignalsTab({
                     color: '#1e293b',
                   }}
                 >
-                  {d.engagement_rate}%
+                  {Number(d.engagement_rate ?? 0).toFixed(1)}%
                 </span>
               </div>
             ))}
           </div>
 
-          <div style={{ height: 10 }} />
+          {filteredDeptList.length > 0 && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 12, paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
+              <div style={{ padding: '7px 10px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div style={{ fontSize: '0.64rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Highest Active</div>
+                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#059669', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                  {filteredDeptList[0].code} · {Number(filteredDeptList[0].engagement_rate ?? 0).toFixed(1)}% ({filteredDeptList[0].active_count}/{filteredDeptList[0].total_count})
+                </div>
+              </div>
+              <div style={{ padding: '7px 10px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <div style={{ fontSize: '0.64rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Needs Follow-Up</div>
+                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#d97706', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                  {filteredDeptList[filteredDeptList.length - 1].code} · {Number(filteredDeptList[filteredDeptList.length - 1].engagement_rate ?? 0).toFixed(1)}% ({filteredDeptList[filteredDeptList.length - 1].active_count}/{filteredDeptList[filteredDeptList.length - 1].total_count})
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Card C: Activity Distribution Heatmap */}
@@ -1118,96 +627,14 @@ export default function EngagementSignalsTab({
           }}
         >
           {/* Header */}
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: '#f5f3ff',
-                  border: '1px solid #ede9fe',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#7c3aed',
-                }}
-              >
-                <Activity size={16} />
-              </div>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>
-                  Activity Distribution
-                </h3>
-                <p style={{ margin: 0, fontSize: '0.75rem', color: '#64748b' }}>
-                  Time spent in labs per day
-                </p>
-              </div>
-            </div>
-
-            {/* Dropdown filter */}
-            <div style={{ position: 'relative' }}>
-              <button
-                type="button"
-                onClick={() => setSecMenuOpen(prev => !prev)}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '4px 10px',
-                  borderRadius: 8,
-                  border: '1px solid #e2e8f0',
-                  background: '#ffffff',
-                  fontSize: '0.75rem',
-                  fontWeight: 500,
-                  color: '#334155',
-                  cursor: 'pointer',
-                }}
-              >
-                <span>{selectedSectionFilter}</span>
-                <ChevronDown size={13} color="#64748b" />
-              </button>
-              {secMenuOpen && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: '100%',
-                    right: 0,
-                    marginTop: 4,
-                    background: '#ffffff',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: 8,
-                    boxShadow: '0 10px 25px -5px rgba(0,0,0,0.1)',
-                    zIndex: 50,
-                    width: 140,
-                    overflow: 'hidden',
-                  }}
-                >
-                  {['All Sections', 'Section A', 'Section B', 'Section C'].map(sec => (
-                    <button
-                      key={sec}
-                      type="button"
-                      onClick={() => {
-                        setSelectedSectionFilter(sec);
-                        setSecMenuOpen(false);
-                      }}
-                      style={{
-                        width: '100%',
-                        padding: '6px 12px',
-                        textAlign: 'left',
-                        background: selectedSectionFilter === sec ? '#f5f3ff' : '#ffffff',
-                        color: selectedSectionFilter === sec ? '#7c3aed' : '#334155',
-                        border: 'none',
-                        fontSize: '0.75rem',
-                        fontWeight: selectedSectionFilter === sec ? 600 : 400,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {sec}
-                    </button>
-                  ))}
-                </div>
-              )}
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 8 }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 700, color: '#0f172a' }}>
+                Activity Distribution
+              </h3>
+              <p style={{ margin: '2px 0 0', fontSize: '0.73rem', color: '#64748b' }}>
+                Scheduled lab sessions by day and hour (8a–5p active hours)
+              </p>
             </div>
           </div>
 
@@ -1230,7 +657,7 @@ export default function EngagementSignalsTab({
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      {h}
+                      {SHORT_HOUR_LABELS[h] || h}
                     </th>
                   ))}
                 </tr>
@@ -1319,22 +746,32 @@ export default function EngagementSignalsTab({
               borderTop: '1px solid #f8fafc',
             }}
           >
-            <span style={{ fontSize: '0.6875rem', color: '#64748b' }}>Lower Activity</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              {[0, 1, 2, 3, 4].map(lvl => (
-                <span
-                  key={lvl}
-                  style={{
-                    width: 8,
-                    height: 8,
-                    borderRadius: '50%',
-                    background: getHeatmapColor(lvl),
-                    border: lvl === 0 ? '1px solid #e2e8f0' : 'none',
-                  }}
-                />
-              ))}
-            </div>
-            <span style={{ fontSize: '0.6875rem', color: '#64748b' }}>Higher Activity</span>
+            {(() => {
+              const maxSess = Math.max(1, ...Array.from(heatmapMap.values()).map(c => c.sessions || 0));
+              const levels = maxSess <= 3 ? [0, 1, 2, 4] : [0, 1, 2, 3, 4];
+              return (
+                <>
+                  <span style={{ fontSize: '0.6875rem', color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>0</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    {levels.map(lvl => (
+                      <span
+                        key={lvl}
+                        style={{
+                          width: 10,
+                          height: 10,
+                          borderRadius: 3,
+                          background: getHeatmapColor(lvl),
+                          border: lvl === 0 ? '1px solid #e2e8f0' : 'none',
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <span style={{ fontSize: '0.6875rem', color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>
+                    {maxSess} sessions / slot
+                  </span>
+                </>
+              );
+            })()}
           </div>
         </div>
       </div>
@@ -1405,7 +842,7 @@ export default function EngagementSignalsTab({
               <Search size={14} color="#94a3b8" />
               <input
                 type="text"
-                placeholder="Search students by name, ID or email..."
+                placeholder="Search student, ID, or email..."
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
                 style={{

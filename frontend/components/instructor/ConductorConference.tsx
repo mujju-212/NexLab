@@ -94,7 +94,7 @@ interface Props {
 const initials = (name: string) =>
   name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
-const PAGE_SIZE = 1; // Keep only one student's screen visible to the instructor at a time
+const PAGE_SIZE = 6; // Show up to 6 student tiles per page in a responsive grid
 
 type Tile = {
   key: string; name: string; roll?: string | null; online: boolean; studentId?: string;
@@ -132,6 +132,18 @@ export default function ConductorConference({
     return () => {
       document.removeEventListener('fullscreenchange', handleFs);
       document.removeEventListener('webkitfullscreenchange', handleFs);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      const rec = recorderRef.current;
+      if (rec && rec.state !== 'inactive') {
+        rec.onstop = null;
+        try { rec.stop(); } catch { /* ignore unmount stop errors */ }
+      }
+      recorderRef.current = null;
+      chunksRef.current = [];
     };
   }, []);
 
