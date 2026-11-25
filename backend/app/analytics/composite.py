@@ -102,8 +102,11 @@ def delta_vs_previous(
     if current is None or previous is None:
         return {'delta': None, 'direction': 'flat', 'is_available': False}
 
+    if not absolute and previous == 0:
+        return {'delta': None, 'direction': 'flat', 'is_available': False, 'previous': 0.0}
+
     diff = float(current) - float(previous)
-    if not absolute and previous not in (0, None):
+    if not absolute:
         diff = (float(current) - float(previous)) / abs(float(previous)) * 100.0
 
     direction = 'up' if diff > 0.05 else ('down' if diff < -0.05 else 'flat')

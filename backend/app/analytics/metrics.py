@@ -17,8 +17,23 @@ from app.models.submission import CodeAttempt
 from app.models.session import LabSession, SessionAttendance
 from app.models.academic import SectionSubject, SectionStudent
 from app.models.experiment import Experiment
+from app.models.exam import Exam
 from app.models.proctor_event import ProctorEvent
 
+
+
+def normalize_mastery_pct(val, is_fraction: bool = False) -> float:
+    """Normalize mastery_score to 0..100 scale.
+
+    Only scales fractional (0.0, 1.0) values when strictly < 1.0 (or when
+    is_fraction=True), so a genuine 1.0% score is never inflated to 100.0%.
+    """
+    v = float(val or 0.0)
+    if is_fraction and 0.0 <= v <= 1.0:
+        v *= 100.0
+    elif 0.0 < v < 1.0:
+        v *= 100.0
+    return max(0.0, min(100.0, v))
 
 def resolve_window(from_date: Optional[str] = None,
                    to_date: Optional[str] = None,
@@ -124,7 +139,7 @@ def batch_student_atomic_metrics(
 
     mastery_map = defaultdict(list)
     for row in mastery_rows:
-        score = float(row.mastery_score or 0.0)
+        score = normalize_mastery_pct(row.mastery_score)
         dt = row.last_updated or curr_time
         age_days = max(0.0, (curr_time - dt).total_seconds() / 86400.0)
         decay_weight = math.exp(-ln2 * age_days / hl)
@@ -143,26 +158,48 @@ def batch_student_atomic_metrics(
     ]
     if experiment_ids is not None:
         grade_filters.append(Grade.experiment_id.in_(experiment_ids) if experiment_ids else db.literal(False))
+    if session_ids is not None:
+        grade_filters.append(
+            db.or_(Grade.session_id.in_(session_ids), Grade.session_id.is_(None))
+            if session_ids else Grade.session_id.is_(None)
+        )
 
     grade_rows = Grade.query.filter(*grade_filters).order_by(Grade.created_at.asc()).all()
 
     grade_map = defaultdict(list)
-    experiment_cache = {}
+    exp_ids_needed = list({g.experiment_id for g in grade_rows if g.experiment_id})
+    experiment_cache = {eid: None for eid in exp_ids_needed}
+    if exp_ids_needed:
+        for exp_obj in Experiment.query.filter(Experiment.id.in_(exp_ids_needed)).all():
+            experiment_cache[exp_obj.id] = exp_obj
+
+    exam_ids_needed = list({g.exam_id for g in grade_rows if getattr(g, 'exam_id', None)}) if experiment_ids is None else []
+    exam_cache = {eid: None for eid in exam_ids_needed}
+    if exam_ids_needed:
+        for ex_obj in Exam.query.filter(Exam.id.in_(exam_ids_needed)).all():
+            exam_cache[ex_obj.id] = ex_obj
+
     for g in grade_rows:
-        if not g.experiment_id:
-            continue
-        exp = experiment_cache.get(g.experiment_id)
-        if exp is None:
-            exp = db.session.get(Experiment, g.experiment_id)
-            if exp is not None:
-                experiment_cache[g.experiment_id] = exp
-        if not exp or not exp.grade_scale or exp.grade_scale <= 0 or not exp.weightage or exp.weightage <= 0:
-            continue
-        normalized = max(0.0, min(100.0, float(g.final_grade)))
-        grade_map[g.student_id].append({
-            'grade': normalized, 'weight': float(exp.weightage),
-            'timestamp': g.created_at or window_start,
-        })
+        if g.experiment_id:
+            exp = experiment_cache.get(g.experiment_id)
+            if not exp or exp.institution_id != institution_id:
+                continue
+            weight = float(exp.weightage) if (exp.weightage and exp.weightage > 0) else 1.0
+            normalized = max(0.0, min(100.0, float(g.final_grade)))
+            grade_map[g.student_id].append({
+                'grade': normalized, 'weight': weight,
+                'timestamp': g.created_at or window_start,
+            })
+        elif getattr(g, 'exam_id', None) and experiment_ids is None:
+            ex = exam_cache.get(g.exam_id)
+            if not ex or ex.institution_id != institution_id:
+                continue
+            weight = float(ex.grade_weight) * 100.0 if (ex.grade_weight and ex.grade_weight > 0) else 1.0
+            normalized = max(0.0, min(100.0, float(g.final_grade)))
+            grade_map[g.student_id].append({
+                'grade': normalized, 'weight': weight,
+                'timestamp': g.created_at or window_start,
+            })
 
     # ── 3. Attendance & Effort ─────────────────────────────────────────────
     # Expected sessions for students in window
@@ -197,7 +234,10 @@ def batch_student_atomic_metrics(
     focus_rows = db.session.query(
         FocusScore.student_id,
         FocusScore.focus_score,
+    ).join(
+        LabSession, FocusScore.session_id == LabSession.id
     ).filter(
+        LabSession.institution_id == institution_id,
         FocusScore.student_id.in_(student_ids),
         FocusScore.recorded_at >= window_start,
         FocusScore.recorded_at <= window_end,
@@ -315,6 +355,7 @@ def batch_student_atomic_metrics(
             'present': 1.0,
             'late': 0.8,
             'partial': 0.6,
+            'excused': 0.5,
             'inactive_present': 0.5,
             'absent': 0.0,
         }
@@ -348,17 +389,25 @@ def batch_student_atomic_metrics(
         # F. Submission Recency
         recency_days_val = last_submit_map.get(sid)
 
-        # G. Integrity & Proctoring
+        # G. Integrity & Proctoring (unified with integrity_score.score_events)
         p_items = proctor_map.get(sid, [])
         p_sample = len(p_items)
-        sev_weights = {'high': 3.0, 'medium': 2.0, 'low': 1.0}
-        weighted_violations = sum(sev_weights.get(x['severity'], 1.0) for x in p_items)
-        integrity_score_val = max(0.0, 100.0 - min(100.0, weighted_violations * 10.0))
+        if p_sample > 0:
+            from app.analytics.integrity_score import score_events as _score_proctor_events
+            scored = _score_proctor_events(p_items)
+            integrity_score_val = scored['integrity_score']
+            weighted_violations = float(scored['penalty'])
+        else:
+            integrity_score_val = None
+            weighted_violations = 0.0
 
         # H. AI Reliance
         hint_count = hint_map.get(sid, 0)
-        exps_attempted = eff_sample or 1
-        ai_reliance_val = min(100.0, (hint_count / exps_attempted) * 25.0)
+        if eff_sample == 0 and hint_count == 0:
+            ai_reliance_val = None
+        else:
+            exps_attempted = eff_sample or 1
+            ai_reliance_val = min(100.0, (hint_count / exps_attempted) * 25.0)
 
         results[sid] = {
             'student_id': sid,
