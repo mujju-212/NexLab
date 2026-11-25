@@ -1500,12 +1500,45 @@ def my_sessions():
         SessionFeedbackReceipt.session_id.in_(session_ids),
     ).all()} if session_ids else set()
 
+    att_map = {
+        a.session_id: a for a in SessionAttendance.query.filter(
+            SessionAttendance.student_id == g.user_id,
+            SessionAttendance.session_id.in_(session_ids),
+        ).all()
+    } if session_ids else {}
+
+    ss_map = {row.id: row for row in ss}
+    subj_ids = {row.subject_id for row in ss if row.subject_id}
+    sec_ids_used = {row.section_id for row in ss if row.section_id}
+    instr_ids = {row.instructor_id for row in ss if row.instructor_id}
+    exp_ids = {s.experiment_id for s in sessions if s.experiment_id}
+
+    from app.models.academic import Section
+    from app.models.user import User
+    subj_map = {s.id: s for s in Subject.query.filter(Subject.id.in_(subj_ids)).all()} if subj_ids else {}
+    sec_map = {s.id: s for s in Section.query.filter(Section.id.in_(sec_ids_used)).all()} if sec_ids_used else {}
+    instr_map = {u.id: u for u in User.query.filter(User.id.in_(instr_ids)).all()} if instr_ids else {}
+    exp_map = {e.id: e for e in Experiment.query.filter(Experiment.id.in_(exp_ids)).all()} if exp_ids else {}
+
     result = []
     for session in sessions:
-        att = SessionAttendance.query.filter_by(
-            session_id=session.id, student_id=g.user_id
-        ).first()
+        att = att_map.get(session.id)
         d = session.to_dict()
+        ss_row = ss_map.get(session.section_subject_id)
+        subj = subj_map.get(ss_row.subject_id) if ss_row else None
+        sec = sec_map.get(ss_row.section_id) if ss_row else None
+        instr = instr_map.get(ss_row.instructor_id) if ss_row else None
+        exp = exp_map.get(session.experiment_id) if session.experiment_id else None
+
+        d['subject_id'] = subj.id if subj else None
+        d['subject_name'] = subj.name if subj else None
+        d['subject_code'] = subj.code if subj else None
+        d['section_id'] = sec.id if sec else None
+        d['section_name'] = sec.name if sec else None
+        d['instructor_name'] = instr.full_name if instr else None
+        d['experiment_title'] = exp.title if exp else (session.title or (subj.name if subj else 'Lab Session'))
+        d['room'] = session.jitsi_room_name or 'Virtual Lab'
+
         d['my_attendance'] = att.to_dict() if att else {'status': 'not_recorded'}
         d['my_attendance']['feedback_submitted'] = (
             session.id in feedback_done or bool(att and att.feedback_submitted)
@@ -1549,7 +1582,7 @@ def start_catchup(session_id):
     att = SessionAttendance.query.filter_by(
         session_id=session_id, student_id=g.user_id
     ).first()
-    if att and att.status in ('present', 'late', 'partial'):
+    if att and att.status in ('present', 'late', 'partial', 'inactive_present'):
         return jsonify({'error': 'You already attended this session'}), 400
 
     # Create or update attendance as catch-up
@@ -2216,24 +2249,12 @@ def student_search():
 
 # ── Student Announcements & Engagement ──────────────────────────────────────
 
-@student_bp.route('/announcements', methods=['GET'])
-@require_role('student')
-def student_announcements():
-    """
-    List all announcements targeted to the current student.
-    Includes read status, like status, priority badges, and attachments.
-    """
-    from app.models.announcement import Announcement, AnnouncementInteraction
-    from app.models.academic import SectionStudent, Section, Batch
-    from app.models.user import User
-
-    user = User.query.get(g.user_id)
-    iid = g.institution_id
-
-    # Find student's sections and batches
-    enrolled_sections = SectionStudent.query.filter_by(student_id=g.user_id).all()
+def _get_student_academic_context(user_id, iid):
+    """Resolve a student's enrolled section_ids, section_subject_ids, batch_ids, and 4-digit academic years."""
+    from app.models.academic import SectionStudent, Section, Batch, AcademicYear
+    enrolled_sections = SectionStudent.query.filter_by(student_id=user_id).all()
     section_ids = [e.section_id for e in enrolled_sections]
-    enrolled_section_subject_ids = [row.id for row in SectionSubject.query.filter(
+    enrolled_ss_ids = [row.id for row in SectionSubject.query.filter(
         SectionSubject.institution_id == iid,
         SectionSubject.section_id.in_(section_ids),
     ).all()] if section_ids else []
@@ -2242,29 +2263,38 @@ def student_announcements():
     acad_years = []
     if section_ids:
         secs = Section.query.filter(Section.id.in_(section_ids)).all()
-        for s in secs:
-            if s.batch_id:
-                batch_ids.append(s.batch_id)
+        batch_ids = list({s.batch_id for s in secs if s.batch_id})
         if batch_ids:
             batches = Batch.query.filter(Batch.id.in_(batch_ids)).all()
-            for b in batches:
-                if b.academic_year:
-                    try:
-                        acad_years.append(int(str(b.academic_year)[:4]))
-                    except ValueError:
-                        pass
+            year_ids = list({b.year_id for b in batches if getattr(b, 'year_id', None)})
+            if year_ids:
+                for yr in AcademicYear.query.filter(AcademicYear.id.in_(year_ids)).all():
+                    if yr.year_label:
+                        try:
+                            acad_years.append(int(str(yr.year_label).strip()[:4]))
+                        except (TypeError, ValueError):
+                            pass
+    return section_ids, enrolled_ss_ids, batch_ids, acad_years
 
-    # Build audience match condition:
-    # 1. Matches institution
-    # 2. Status is sent
-    # 3. Target is 'all' or 'students' or 'custom'
-    # 4. If department_id specified, matches user's department
-    # 5. If section_id specified, matches student's sections
-    # 6. If batch_id specified, matches student's batches
-    # 7. If academic_year specified, matches student's years
+
+@student_bp.route('/announcements', methods=['GET'])
+@require_role('student')
+def student_announcements():
+    """
+    List all announcements targeted to the current student.
+    Includes read status, like status, priority badges, pinned order, and attachments.
+    """
+    from app.models.announcement import Announcement, AnnouncementInteraction
+    from app.models.user import User
+
+    user = User.query.get(g.user_id)
+    iid = g.institution_id
+
+    section_ids, enrolled_section_subject_ids, batch_ids, acad_years = _get_student_academic_context(g.user_id, iid)
+
     announcements = (
         Announcement.query.filter_by(institution_id=iid, status='sent')
-        .order_by(Announcement.sent_at.desc(), Announcement.created_at.desc())
+        .order_by(Announcement.is_pinned.desc(), Announcement.sent_at.desc(), Announcement.created_at.desc())
         .all()
     )
 
@@ -2272,30 +2302,31 @@ def student_announcements():
     for a in announcements:
         if a.target == 'instructors':
             continue
-
-        # Department filter check
         if a.department_id and a.department_id != user.department_id:
             continue
-
-        # Section / section-subject restrictions are both enforced; a custom
-        # class notice must not leak to other students in the institution.
         if a.section_id and a.section_id not in section_ids:
             continue
         if a.section_subject_id and a.section_subject_id not in enrolled_section_subject_ids:
             continue
-
         if a.batch_id and a.batch_id not in batch_ids:
             continue
         if a.academic_year and a.academic_year not in acad_years:
             continue
-
         eligible.append(a)
 
-    # Attach interaction metadata
+    # Batch-fetch interactions (no N+1)
+    my_interactions = {}
+    if eligible:
+        for it in AnnouncementInteraction.query.filter(
+            AnnouncementInteraction.announcement_id.in_([a.id for a in eligible]),
+            AnnouncementInteraction.user_id == g.user_id,
+        ).all():
+            my_interactions[it.announcement_id] = it
+
     results = []
     unread_count = 0
     for a in eligible:
-        item = a.to_dict(current_user_id=g.user_id)
+        item = a.to_dict(current_user_id=g.user_id, interaction=my_interactions.get(a.id))
         if not item.get('is_read'):
             unread_count += 1
         results.append(item)
@@ -2307,39 +2338,75 @@ def student_announcements():
     }), 200
 
 
+@student_bp.route('/announcements/read-all', methods=['POST'])
+@require_role('student')
+def mark_all_student_announcements_read():
+    """Mark all visible announcements as read for the current student in one request."""
+    from app.models.announcement import Announcement, AnnouncementInteraction
+    from app.models.feedback import Notification
+    from app.models.user import User
+
+    user = User.query.get(g.user_id)
+    iid = g.institution_id
+    section_ids, enrolled_ss_ids, batch_ids, acad_years = _get_student_academic_context(g.user_id, iid)
+
+    announcements = Announcement.query.filter_by(institution_id=iid, status='sent').all()
+    eligible = [
+        a for a in announcements
+        if a.target != 'instructors'
+        and (not a.department_id or a.department_id == user.department_id)
+        and (not a.section_id or a.section_id in section_ids)
+        and (not a.section_subject_id or a.section_subject_id in enrolled_ss_ids)
+        and (not a.batch_id or a.batch_id in batch_ids)
+        and (not a.academic_year or a.academic_year in acad_years)
+    ]
+
+    existing = {
+        it.announcement_id: it
+        for it in AnnouncementInteraction.query.filter(
+            AnnouncementInteraction.announcement_id.in_([a.id for a in eligible]),
+            AnnouncementInteraction.user_id == g.user_id,
+        ).all()
+    } if eligible else {}
+
+    now = datetime.utcnow()
+    marked = 0
+    for a in eligible:
+        inter = existing.get(a.id)
+        if not inter:
+            db.session.add(AnnouncementInteraction(
+                announcement_id=a.id, user_id=g.user_id, read_at=now, liked=False
+            ))
+            a.views_count = (a.views_count or 0) + 1
+            marked += 1
+        elif not inter.read_at:
+            inter.read_at = now
+            a.views_count = (a.views_count or 0) + 1
+            marked += 1
+
+    if eligible:
+        Notification.query.filter(
+            Notification.user_id == g.user_id,
+            Notification.type == 'announcement',
+            Notification.is_read == False,
+        ).update({'is_read': True}, synchronize_session=False)
+    db.session.commit()
+    return jsonify({'marked_count': marked}), 200
+
+
 def _student_can_access_announcement(announcement):
-    """Re-check audience scope for reads/likes, not just the initial feed query."""
-    from app.models.academic import Section, SectionStudent, Batch
+    """Re-check audience scope for reads/likes/attachments, not just the initial feed query."""
     user = User.query.get(g.user_id)
     if not user or announcement.target == 'instructors':
         return False
     if announcement.department_id and announcement.department_id != user.department_id:
         return False
 
-    section_ids = [row.section_id for row in SectionStudent.query.filter_by(student_id=g.user_id).all()]
+    section_ids, enrolled_ss_ids, batch_ids, acad_years = _get_student_academic_context(g.user_id, g.institution_id)
     if announcement.section_id and announcement.section_id not in section_ids:
         return False
-    if announcement.section_subject_id:
-        match = SectionSubject.query.filter_by(
-            id=announcement.section_subject_id,
-            institution_id=g.institution_id,
-        ).filter(SectionSubject.section_id.in_(section_ids or ['__none__'])).first()
-        if not match:
-            return False
-
-    batch_ids = []
-    acad_years = []
-    if section_ids:
-        for section in Section.query.filter(Section.id.in_(section_ids)).all():
-            if section.batch_id:
-                batch_ids.append(section.batch_id)
-        if batch_ids:
-            for batch in Batch.query.filter(Batch.id.in_(batch_ids)).all():
-                if batch.academic_year:
-                    try:
-                        acad_years.append(int(str(batch.academic_year)[:4]))
-                    except (TypeError, ValueError):
-                        pass
+    if announcement.section_subject_id and announcement.section_subject_id not in enrolled_ss_ids:
+        return False
     if announcement.batch_id and announcement.batch_id not in batch_ids:
         return False
     if announcement.academic_year and announcement.academic_year not in acad_years:
