@@ -137,6 +137,24 @@ def recommended_problems():
 
 
 
+    pick_ids = [p.id for p in picks]
+    solve_counts = {}
+    if pick_ids:
+        rows = db.session.query(
+            PracticeSubmission.problem_id,
+            func.count(func.distinct(PracticeSubmission.student_id))
+        ).filter(
+            PracticeSubmission.problem_id.in_(pick_ids),
+            PracticeSubmission.status == 'Accepted',
+            PracticeSubmission.is_run == False,  # noqa: E712
+        ).group_by(PracticeSubmission.problem_id).all()
+        solve_counts = {pid: int(cnt or 0) for pid, cnt in rows}
+
+    def _fmt_solves(cnt):
+        if not cnt:
+            return None
+        return f"{cnt} solve{'s' if cnt != 1 else ''}"
+
     return jsonify({'recommendations': [{
         'id':             p.id,
         'slug':           p.slug,
@@ -147,7 +165,7 @@ def recommended_problems():
         'description':    _clean_desc(p.description),
         'acceptance':     p.acceptance if p.acceptance is not None and p.acceptance > 0 else None,
         'acceptance_pct': int(round(float(p.acceptance) * 100)) if p.acceptance is not None and 0 < p.acceptance <= 1.0 else (int(round(float(p.acceptance))) if p.acceptance is not None and p.acceptance > 1.0 else None),
-        'solves_display': None,
+        'solves_display': _fmt_solves(solve_counts.get(p.id, 0)),
         'reason':         'weak topic practice' if topic_score.get(p.nexlab_topic, 0) > 0
                           else ('warm-up' if p.difficulty == 'Easy' else 'level up'),
     } for p in picks]}), 200
@@ -350,7 +368,7 @@ def remove_collection_item(coll_id, item_id):
 # ══════════════════════════════════════════════════════════════════════════════
 
 @extra_bp.route('/playground/sessions', methods=['GET'])
-@require_role('student', 'platform_user')
+@require_role('student', 'platform_user', 'instructor', 'institution_admin')
 def list_playground_sessions():
     rows = PlaygroundSession.query.filter_by(user_id=g.user_id).order_by(
         PlaygroundSession.updated_at.desc()).limit(50).all()
@@ -358,7 +376,7 @@ def list_playground_sessions():
 
 
 @extra_bp.route('/playground/sessions', methods=['POST'])
-@require_role('student', 'platform_user')
+@require_role('student', 'platform_user', 'instructor', 'institution_admin')
 def save_playground_session():
     """Save (or update) a playground session. Body: {id?, title, language, code, stdin_data?}"""
     data = request.get_json(silent=True)
@@ -404,7 +422,7 @@ def save_playground_session():
 
 
 @extra_bp.route('/playground/sessions/<row_id>', methods=['GET'])
-@require_role('student', 'platform_user')
+@require_role('student', 'platform_user', 'instructor', 'institution_admin')
 def get_playground_session(row_id):
     row = PlaygroundSession.query.filter_by(id=row_id, user_id=g.user_id).first()
     if not row:
@@ -413,7 +431,7 @@ def get_playground_session(row_id):
 
 
 @extra_bp.route('/playground/sessions/<row_id>', methods=['DELETE'])
-@require_role('student', 'platform_user')
+@require_role('student', 'platform_user', 'instructor', 'institution_admin')
 def delete_playground_session(row_id):
     row = PlaygroundSession.query.filter_by(id=row_id, user_id=g.user_id).first()
     if not row:
@@ -424,7 +442,7 @@ def delete_playground_session(row_id):
 
 
 @extra_bp.route('/playground/sessions/<row_id>/share', methods=['POST'])
-@require_role('student', 'platform_user')
+@require_role('student', 'platform_user', 'instructor', 'institution_admin')
 def share_playground_session(row_id):
     """Publish a session — generates a public read-only share slug."""
     row = PlaygroundSession.query.filter_by(id=row_id, user_id=g.user_id).first()
@@ -439,7 +457,7 @@ def share_playground_session(row_id):
 
 
 @extra_bp.route('/playground/sessions/<row_id>/share', methods=['DELETE'])
-@require_role('student', 'platform_user')
+@require_role('student', 'platform_user', 'instructor', 'institution_admin')
 def unshare_playground_session(row_id):
     row = PlaygroundSession.query.filter_by(id=row_id, user_id=g.user_id).first()
     if not row:
@@ -473,7 +491,7 @@ def get_shared_playground(share_slug):
 # ══════════════════════════════════════════════════════════════════════════════
 
 @extra_bp.route('/showcase', methods=['PATCH'])
-@require_role('student', 'platform_user')
+@require_role('student', 'platform_user', 'instructor', 'institution_admin')
 def toggle_showcase():
     """
     Opt in/out of the public profile. Body: {profile_public: bool}
@@ -496,7 +514,7 @@ def toggle_showcase():
 
 
 @extra_bp.route('/showcase/me', methods=['GET'])
-@require_role('student', 'platform_user')
+@require_role('student', 'platform_user', 'instructor', 'institution_admin')
 def my_showcase():
     xp = _ensure_xp()
     return jsonify({
@@ -553,7 +571,7 @@ def public_showcase(slug):
 # ══════════════════════════════════════════════════════════════════════════════
 
 @extra_bp.route('/meter', methods=['GET'])
-@require_role('student', 'platform_user')
+@require_role('student', 'platform_user', 'instructor', 'institution_admin')
 def ai_meter():
     """Today's AI usage vs the free-tier limit (PlatformConfig)."""
     from sqlalchemy import func
@@ -576,7 +594,7 @@ def ai_meter():
 # ══════════════════════════════════════════════════════════════════════════════
 
 @extra_bp.route('/contests', methods=['GET'])
-@require_role('student', 'platform_user')
+@require_role('student', 'platform_user', 'instructor', 'institution_admin')
 def list_contests():
     rows = CodingContest.query.order_by(CodingContest.starts_at.desc()).limit(50).all()
     now = datetime.utcnow()
@@ -594,7 +612,7 @@ def list_contests():
 
 
 @extra_bp.route('/contests/<contest_id>', methods=['GET'])
-@require_role('student', 'platform_user')
+@require_role('student', 'platform_user', 'instructor', 'institution_admin')
 def contest_detail(contest_id):
     c = CodingContest.query.get(contest_id)
     if not c:
@@ -625,7 +643,7 @@ def contest_detail(contest_id):
 
 
 @extra_bp.route('/contests/<contest_id>/join', methods=['POST'])
-@require_role('student', 'platform_user')
+@require_role('student', 'platform_user', 'instructor', 'institution_admin')
 def join_contest(contest_id):
     c = CodingContest.query.get(contest_id)
     if not c:
@@ -645,7 +663,7 @@ def join_contest(contest_id):
 
 
 @extra_bp.route('/contests/<contest_id>/leaderboard', methods=['GET'])
-@require_role('student', 'platform_user')
+@require_role('student', 'platform_user', 'instructor', 'institution_admin')
 def contest_leaderboard(contest_id):
     """
     Computed live from accepted submissions of the contest's problems inside
