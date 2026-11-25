@@ -170,7 +170,7 @@ export default function OverviewView({
             </span>
           </div>
           <span className={hub.kpiCardSubtext}>
-            students with missing work
+            missing submissions
           </span>
         </div>
       </div>

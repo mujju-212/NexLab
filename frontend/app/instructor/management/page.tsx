@@ -253,15 +253,15 @@ function ManagementContent() {
     }));
   }, [cohortData]);
 
-  // Experiment options for modals
+  // Experiment options derived from live analytics/trends data (no hardcoded fallback)
   const experimentOptions = useMemo(() => {
-    return [
-      { id: 'exp-1', title: 'Data Structures & Algorithms - Lab 1', expNumber: 1 },
-      { id: 'exp-2', title: 'Trees & Balanced Search Trees - Lab 2', expNumber: 2 },
-      { id: 'exp-3', title: 'Graph Traversal & BFS/DFS - Lab 3', expNumber: 3 },
-      { id: 'exp-4', title: 'Dynamic Programming Foundations - Lab 4', expNumber: 4 },
-    ];
-  }, []);
+    const expList = (trendsData as any)?.experiment_trends || (overviewData as any)?.experiments || [];
+    return expList.map((e: any, idx: number) => ({
+      id: e.experiment_id || e.id,
+      title: e.full_title || e.title || `Experiment ${idx + 1}`,
+      expNumber: e.exp_number ?? idx + 1,
+    })).filter((e: any) => Boolean(e.id));
+  }, [trendsData, overviewData]);
 
   // Title and subtitle mapping per tab
   const getHeaderInfo = () => {
@@ -353,7 +353,7 @@ function ManagementContent() {
 
           <div className={styles.termBadge}>
             <Calendar size={13} color="#7c3aed" />
-            <span>2025 - 2026 (Even)</span>
+            <span>{years[0]?.name || `${new Date().getFullYear()} Academic Term`}</span>
           </div>
         </div>
 

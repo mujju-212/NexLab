@@ -55,19 +55,16 @@ export default function InstructorProfilePage() {
   const [editorFontSize, setEditorFontSize] = useState('14px');
   const [emailAlerts, setEmailAlerts] = useState(true);
 
-  // Hydrate user profile
+  // Hydrate user profile from live user record (no hardcoded placeholders)
   useEffect(() => {
     if (user) {
-      setFullName(user.full_name || 'Dr. Instructor');
-      setEmail(user.email || 'instructor@nexlab.edu');
-      setPhone(user.phone || '98765 43210');
-      setLocation(user.location || 'Bangalore, Karnataka');
+      setFullName(user.full_name || '');
+      setEmail(user.email || '');
+      setPhone((user.phone || '').replace(/^\+91\s*/, ''));
+      setLocation(user.location || '');
       setTimezone(user.timezone || 'Asia/Kolkata (GMT+05:30)');
       setLanguage(user.language || 'English');
-      setBio(
-        user.bio ||
-          'Assistant Professor in Computer Science and Engineering. Interested in Data Structures, Algorithms, and hands-on experimentation with modern technologies. Passionate about student learning and practical education.'
-      );
+      setBio(user.bio || '');
       if (user.profile_pic_url) {
         setProfilePic(user.profile_pic_url);
       }
@@ -75,17 +72,20 @@ export default function InstructorProfilePage() {
   }, [user]);
 
   // Derived user details
-  const initials = (fullName || 'Dr. Instructor')
+  const initials = (fullName || user?.email || 'IN')
     .split(' ')
+    .filter(Boolean)
     .map((w) => w[0])
     .join('')
     .slice(0, 2)
-    .toUpperCase() || 'DI';
+    .toUpperCase() || 'IN';
 
-  const departmentName = user?.department_name || 'Computer Science & Engineering';
+  const departmentName = user?.department_name || 'Not assigned';
   const employeeId = user?.staff_id || 'Not assigned';
-  const designation = user?.designation || 'Assistant Professor';
-  const joinedDate = '15 Aug 2023';
+  const designation = user?.designation || 'Faculty';
+  const joinedDate = user?.created_at
+    ? new Date(user.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+    : '—';
 
   // Save Personal Profile
   const handleSaveProfile = async () => {
@@ -162,8 +162,8 @@ export default function InstructorProfilePage() {
     }
   };
 
-  // Profile photo upload
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Profile photo upload via real multipart avatar endpoint
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -173,18 +173,19 @@ export default function InstructorProfilePage() {
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result as string;
-      setProfilePic(result);
-      // Auto-save photo
-      authService.updateProfile({ profile_pic_url: result } as any).then((u) => {
-        if (u) setUser({ ...user, ...u, profile_pic_url: result });
-      });
+    try {
+      const res = await authService.uploadAvatar(file);
+      const uploadedUrl = (res as any)?.profile_pic_url || (res as any)?.user?.profile_pic_url;
+      if (uploadedUrl) {
+        setProfilePic(uploadedUrl);
+        if (user) setUser({ ...user, profile_pic_url: uploadedUrl });
+      }
       setToastMessage({ text: 'Profile picture updated!' });
+    } catch (err: any) {
+      setToastMessage({ text: err?.response?.data?.error || 'Failed to upload profile picture.', isError: true });
+    } finally {
       setTimeout(() => setToastMessage(null), 3500);
-    };
-    reader.readAsDataURL(file);
+    }
   };
 
   return (

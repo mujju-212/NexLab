@@ -60,67 +60,20 @@ export const EarlyWarningsTab: React.FC<EarlyWarningsTabProps> = ({
   onSelectStudent,
 }) => {
   const bands = cohortData?.risk_distribution?.bands || [];
-  const critCount = bands.find((b: any) => b.name?.toLowerCase() === 'critical')?.count || 8;
-  const highCount = bands.find((b: any) => b.name?.toLowerCase() === 'high')?.count || 12;
-  const watchCount = bands.find((b: any) => b.name?.toLowerCase() === 'watch')?.count || 8;
+  const critCount = bands.find((b: any) => b.name?.toLowerCase() === 'critical')?.count ?? 0;
+  const highCount = bands.find((b: any) => b.name?.toLowerCase() === 'high')?.count ?? 0;
+  const watchCount = bands.find((b: any) => b.name?.toLowerCase() === 'watch')?.count ?? 0;
   const atRiskTotal = critCount + highCount + watchCount;
-  const needsAttention = watchCount + Math.round(highCount * 0.7);
+  const needsAttention = critCount + highCount;
 
-  // Student rows
+  // Student rows (real cohort data only — no sample fallback)
   const students = cohortData?.students || [];
   const atRiskStudents = students.filter((s: any) => {
     const b = (s.risk_band || s.status_band || 'ok').toLowerCase();
     return b === 'critical' || b === 'high' || b === 'watch';
   });
 
-  // Display rows (fallback to realistic sample if empty)
-  const displayList = atRiskStudents.length > 0 ? atRiskStudents : [
-    {
-      student_id: '1',
-      student_name: 'Aadhya Pillai',
-      roll_number: '0W26-CS1402',
-      risk_band: 'Critical',
-      signals: ['Downward grade trend', 'Attendance < 75%', 'High hint usage'],
-      details: 'Grade dropped in last 3 labs. Attendance: 62%. Used 5 hints.',
-      trend: [85, 78, 62, 54, 48],
-    },
-    {
-      student_id: '2',
-      student_name: 'Aarav Gupta',
-      roll_number: '0W26-CS1415',
-      risk_band: 'High',
-      signals: ['Missed submissions', 'Low quiz scores'],
-      details: '2 recent submissions missed. Quiz avg: 40%.',
-      trend: [72, 70, 58, 55, 52],
-    },
-    {
-      student_id: '3',
-      student_name: 'Aarav Iyer',
-      roll_number: '0W26-CS1473',
-      risk_band: 'High',
-      signals: ['Attendance < 75%', 'High hint usage'],
-      details: 'Attendance: 66%. Used 4 hints in last 2 labs.',
-      trend: [68, 65, 62, 58, 54],
-    },
-    {
-      student_id: '4',
-      student_name: 'Aarav Mehta',
-      roll_number: '0W26-CS1491',
-      risk_band: 'Watch',
-      signals: ['Low lab scores'],
-      details: 'Lab avg: 56% (last 3 labs).',
-      trend: [65, 62, 60, 58, 56],
-    },
-    {
-      student_id: '5',
-      student_name: 'Vihaan Rao',
-      roll_number: '0W26-CS1512',
-      risk_band: 'Watch',
-      signals: ['Irregular sessions'],
-      details: 'Missed 2 live sessions.',
-      trend: [70, 72, 68, 64, 62],
-    },
-  ];
+  const displayList = atRiskStudents;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>

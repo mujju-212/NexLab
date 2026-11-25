@@ -10,7 +10,7 @@ import { experienceService } from '@/services/experience.service';
 import {
   Plus, Search, Calendar, Radio, Clock, CheckCircle2, AlertTriangle,
   Code, Database, FileText, ChevronLeft, ChevronRight, X, Play, ArrowRight,
-  ShieldCheck, Lock, RotateCcw, BrainCircuit, Users, Eye, Edit3, Filter as FilterIcon,
+  ShieldCheck, Lock, RotateCcw, BrainCircuit, Users, Eye, Edit3, Ban, Filter as FilterIcon,
   Sparkles, Check, Save, Sliders, Shield, Award, Activity, Trash2, Layers, BookOpen, AlertCircle
 } from 'lucide-react';
 import styles from './sessions.module.css';
@@ -29,12 +29,19 @@ interface EnrichedSession {
   catchup_deadline: string | null;
   focus_ml_enabled: boolean;
   lockdown_enabled: boolean;
-  status: 'scheduled' | 'active' | 'ended';
+  status: 'scheduled' | 'active' | 'ended' | 'cancelled';
   jitsi_room_name: string | null;
+  room?: string | null;
+  title?: string | null;
   experiment_title: string;
   subject_name: string | null;
+  subject_code?: string | null;
   section_name: string | null;
   student_count: number;
+  attended_count?: number;
+  students_online_count?: number;
+  submissions_count?: number;
+  avg_score?: number | null;
 }
 
 interface InstructorExperiment {
@@ -46,6 +53,14 @@ interface InstructorExperiment {
 
 type FilterTab = 'All Sessions' | 'Live' | 'Upcoming' | 'Completed' | 'Attention';
 type EditModalTab = 'basic' | 'assessment' | 'monitoring' | 'attendance';
+
+const toLocalDateTimeInput = (iso: string | null) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
 
 const fullDateTime = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString('en-IN', {
@@ -120,36 +135,7 @@ export default function SessionsPage() {
 
   const toast3 = (msg: string) => { setToast(msg); setTimeout(() => setToast(null), 3000); };
 
-  // ── Loaders — routed through react-query cache (fetchQuery) ──────────────────
-  const loadLive = async () => {
-    try {
-      const data = await cachedFetch(['live'], () => sessionService.list());
-      setSessions(data.sessions ?? []);
-    } catch {
-      setSessions([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const loadUpcoming = async () => {
-    try {
-      const data = await cachedFetch(['upcoming'], () => sessionService.list());
-      setSessions(data.sessions ?? []);
-    } catch {
-      setSessions([]);
-    }
-  };
-
-  const loadCompleted = async () => {
-    try {
-      const data = await cachedFetch(['completed'], () => sessionService.list());
-      setSessions(data.sessions ?? []);
-    } catch {
-      setSessions([]);
-    }
-  };
-
+  // ── Loader — single deduplicated react-query cache ──────────────────────────
   const load = async () => {
     try {
       const data = await cachedFetch(['all'], () => sessionService.list());
@@ -168,9 +154,9 @@ export default function SessionsPage() {
   const openEditModal = (s: EnrichedSession) => {
     setEditSession(s);
     setActiveEditTab('basic');
-    setEditTitle(s.experiment_title || 'Session');
+    setEditTitle(s.title || s.experiment_title || '');
     setEditExpId(s.experiment_id || '');
-    setEditScheduledAt(s.scheduled_at ? new Date(s.scheduled_at).toISOString().slice(0, 16) : '');
+    setEditScheduledAt(toLocalDateTimeInput(s.scheduled_at));
     setEditDuration(s.duration_minutes || 60);
     setEditGate(s.gate_score_threshold || 70);
     setEditLateJoin(s.late_join_window_min || 10);
@@ -180,7 +166,41 @@ export default function SessionsPage() {
 
     experimentService.listMine()
       .then(res => setExperiments((res as InstructorExperiment[]) ?? []))
-      .catch(() => {});
+      .catch(() => toast3('Could not load experiments list.'));
+  };
+
+  const handleCancelSession = async (s: EnrichedSession) => {
+    if (!confirm(`Cancel "${s.title || s.experiment_title}"? Enrolled students will be notified.`)) return;
+    setBusyId(s.id);
+    try {
+      await sessionService.cancel(s.id, 'Cancelled by instructor');
+      toast3('Session cancelled.');
+      setSelectedDrawerSession(null);
+      invalidateSessions();
+      await load();
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { error?: string } } };
+      toast3(e?.response?.data?.error ?? 'Failed to cancel session.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteSession = async (s: EnrichedSession) => {
+    if (!confirm(`Permanently delete "${s.title || s.experiment_title}"?`)) return;
+    setBusyId(s.id);
+    try {
+      await sessionService.delete(s.id);
+      toast3('Session deleted.');
+      setSelectedDrawerSession(null);
+      invalidateSessions();
+      await load();
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { error?: string } } };
+      toast3(e?.response?.data?.error ?? 'Failed to delete session.');
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const saveEditSession = async () => {
@@ -188,11 +208,11 @@ export default function SessionsPage() {
     setSavingEdit(true);
     try {
       const selectedExp = experiments.find(e => e.id === editExpId);
-      const updatedTitle = selectedExp ? selectedExp.title : editTitle;
+      const updatedTitle = editTitle.trim() || selectedExp?.title || editSession.experiment_title;
 
       const payload = {
         title: updatedTitle,
-        experiment_id: editExpId || undefined,
+        experiment_id: editExpId || null,
         scheduled_at: editScheduledAt ? new Date(editScheduledAt).toISOString() : undefined,
         duration_minutes: Number(editDuration),
         gate_score_threshold: Number(editGate),
@@ -202,26 +222,11 @@ export default function SessionsPage() {
         focus_ml_enabled: editFocus,
       };
 
-      if (editSession.id && !editSession.id.startsWith('mock-')) {
-        await experienceService.patchSession(editSession.id, payload);
-      } else {
-        setSessions(prev => prev.map(item => item.id === editSession.id ? {
-          ...item,
-          experiment_title: updatedTitle,
-          experiment_id: editExpId,
-          duration_minutes: Number(editDuration),
-          gate_score_threshold: Number(editGate),
-          late_join_window_min: Number(editLateJoin),
-          catchup_enabled: editCatchup,
-          lockdown_enabled: editLockdown,
-          focus_ml_enabled: editFocus,
-        } : item));
-      }
-
+      await experienceService.patchSession(editSession.id, payload);
       toast3('Session configuration saved!');
       setEditSession(null);
       invalidateSessions();
-      load();
+      await load();
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string } } };
       toast3(e?.response?.data?.error ?? 'Failed to save session updates.');
@@ -609,7 +614,7 @@ export default function SessionsPage() {
                               </div>
                               <div className={styles.calItemTitle}>{s.experiment_title}</div>
                               <div className={styles.calItemMeta}>
-                                Section {s.section_name || 'A'} · {s.duration_minutes} min
+                                Section {s.section_name || '—'} · {s.duration_minutes} min
                               </div>
                             </div>
                           );
@@ -653,7 +658,7 @@ export default function SessionsPage() {
                             </span>
                           </div>
                           <p className={styles.subMeta}>
-                            {s.subject_name || 'Python Programming'} · Section {s.section_name || 'A'}
+                            {s.subject_name || 'General Lab'} · Section {s.section_name || '—'}
                           </p>
                           <div className={styles.detailsRow}>
                             <span className={styles.detailItem}><Clock size={13} /> {fullDateTime(s.started_at || s.scheduled_at)}</span>
@@ -673,17 +678,24 @@ export default function SessionsPage() {
 
                       <div className={styles.middleStatsPanel}>
                         <div className={styles.statCol}>
-                          <span className={styles.statVal}>{s.student_count || 0} / {s.student_count || 0}</span>
+                          <span className={styles.statVal}>{(s.students_online_count ?? s.attended_count ?? 0)} / {s.student_count || 0}</span>
                           <span className={styles.metricSub}>Students Active</span>
                           <div className={styles.progressBarTrack}>
-                            <div className={styles.progressBarFill} style={{ width: '100%' }} />
+                            <div
+                              className={styles.progressBarFill}
+                              style={{
+                                width: `${s.student_count ? Math.min(100, Math.round(((s.students_online_count ?? s.attended_count ?? 0) / s.student_count) * 100)) : 0}%`,
+                              }}
+                            />
                           </div>
                         </div>
                         <div className={styles.statCol}>
-                          <span className={styles.statPillOrange}>● Normal Focus</span>
+                          <span className={styles.statPillOrange}>
+                            ● {s.focus_ml_enabled ? 'Focus Tracking On' : 'Standard Session'}
+                          </span>
                         </div>
                         <div className={styles.statCol}>
-                          <span className={styles.statVal}>0</span>
+                          <span className={styles.statVal}>{s.submissions_count ?? 0}</span>
                           <span className={styles.metricSub}>Submissions</span>
                         </div>
                       </div>
@@ -738,7 +750,7 @@ export default function SessionsPage() {
                           </span>
                         </div>
                         <p className={styles.subMeta}>
-                          {s.subject_name || 'Python Programming'} · Section {s.section_name || 'A'}
+                          {s.subject_name || 'General Lab'} · Section {s.section_name || '—'}
                         </p>
                         <div className={styles.detailsRow}>
                           <span className={styles.detailItem}><Clock size={13} /> {fullDateTime(s.started_at || s.scheduled_at)}</span>
@@ -811,7 +823,7 @@ export default function SessionsPage() {
                         <div className={styles.cardMainInfo}>
                           <h3 className={styles.cardTitle}>{s.experiment_title}</h3>
                           <p className={styles.subMeta}>
-                            {s.subject_name || 'Data Structures'} · Section {s.section_name || 'A'}
+                            {s.subject_name || 'General Lab'} · Section {s.section_name || '—'}
                           </p>
                           <div className={styles.detailsRow}>
                             <span className={styles.detailItem}><Clock size={13} /> {fullDateTime(s.scheduled_at)}</span>
@@ -881,7 +893,7 @@ export default function SessionsPage() {
                       <div className={styles.cardMainInfo}>
                         <h3 className={styles.cardTitle}>{s.experiment_title}</h3>
                         <p className={styles.subMeta}>
-                          {s.subject_name || 'Data Structures'} · Section {s.section_name || 'A'}
+                          {s.subject_name || 'General Lab'} · Section {s.section_name || '—'}
                         </p>
                         <div className={styles.detailsRow}>
                           <span className={styles.detailItem}><Clock size={13} /> {fullDateTime(s.scheduled_at)}</span>
@@ -944,7 +956,7 @@ export default function SessionsPage() {
                         <div className={styles.cardMainInfo}>
                           <h3 className={styles.cardTitle}>{s.experiment_title}</h3>
                           <p className={styles.subMeta}>
-                            {s.subject_name || 'Data Structures'} · Section {s.section_name || 'A'}
+                            {s.subject_name || 'General Lab'} · Section {s.section_name || '—'}
                           </p>
                           <div className={styles.detailsRow}>
                             <span className={styles.detailItem}><Clock size={13} /> {fullDateTime(s.ended_at || s.scheduled_at)}</span>
@@ -958,23 +970,23 @@ export default function SessionsPage() {
 
                       <div className={styles.middleStatsPanel}>
                         <div className={styles.statCol}>
-                          <span className={styles.statVal}>{s.student_count || 0} / {s.student_count || 0}</span>
+                          <span className={styles.statVal}>{s.attended_count ?? 0} / {s.student_count || 0}</span>
                           <span className={styles.metricSub}>Attended</span>
                           <div className={styles.progressBarTrack}>
-                            <div className={styles.progressBarFill} style={{ width: '100%' }} />
+                            <div className={styles.progressBarFill} style={{ width: `${s.student_count ? Math.min(100, Math.round(((s.attended_count ?? 0) / s.student_count) * 100)) : 0}%` }} />
                           </div>
                         </div>
                         <div className={styles.statCol}>
-                          <span className={styles.statVal}>{s.student_count || 0}</span>
+                          <span className={styles.statVal}>{s.submissions_count ?? 0}</span>
                           <span className={styles.metricSub}>Submitted</span>
                         </div>
                         <div className={styles.statCol}>
-                          <span className={styles.statVal}>82%</span>
+                          <span className={styles.statVal}>{s.avg_score != null ? `${Math.round(s.avg_score)}%` : '—'}</span>
                           <span className={styles.metricSub}>Avg. Score</span>
                         </div>
                         <div className={styles.statCol}>
-                          <span className={styles.statVal}>88%</span>
-                          <span className={styles.metricSub}>Avg. Focus</span>
+                          <span className={styles.statVal}>{s.room || 'Virtual Lab'}</span>
+                          <span className={styles.metricSub}>Venue</span>
                         </div>
                       </div>
 
@@ -1019,7 +1031,7 @@ export default function SessionsPage() {
                       <div className={styles.cardMainInfo}>
                         <h3 className={styles.cardTitle}>{s.experiment_title}</h3>
                         <p className={styles.subMeta}>
-                          {s.subject_name || 'Data Structures'} · Section {s.section_name || 'A'}
+                          {s.subject_name || 'General Lab'} · Section {s.section_name || '—'}
                         </p>
                         <div className={styles.detailsRow}>
                           <span className={styles.detailItem}><Clock size={13} /> {fullDateTime(s.ended_at || s.scheduled_at)}</span>
@@ -1033,23 +1045,23 @@ export default function SessionsPage() {
 
                     <div className={styles.middleStatsPanel}>
                       <div className={styles.statCol}>
-                        <span className={styles.statVal}>{s.student_count || 0} / {s.student_count || 0}</span>
+                        <span className={styles.statVal}>{s.attended_count ?? 0} / {s.student_count || 0}</span>
                         <span className={styles.metricSub}>Attended</span>
                         <div className={styles.progressBarTrack}>
-                          <div className={styles.progressBarFill} style={{ width: '100%' }} />
+                          <div className={styles.progressBarFill} style={{ width: `${s.student_count ? Math.min(100, Math.round(((s.attended_count ?? 0) / s.student_count) * 100)) : 0}%` }} />
                         </div>
                       </div>
                       <div className={styles.statCol}>
-                        <span className={styles.statVal}>{s.student_count || 0}</span>
+                        <span className={styles.statVal}>{s.submissions_count ?? 0}</span>
                         <span className={styles.metricSub}>Submitted</span>
                       </div>
                       <div className={styles.statCol}>
-                        <span className={styles.statVal}>82%</span>
+                        <span className={styles.statVal}>{s.avg_score != null ? `${Math.round(s.avg_score)}%` : '—'}</span>
                         <span className={styles.metricSub}>Avg. Score</span>
                       </div>
                       <div className={styles.statCol}>
-                        <span className={styles.statVal}>88%</span>
-                        <span className={styles.metricSub}>Avg. Focus</span>
+                        <span className={styles.statVal}>{s.room || 'Virtual Lab'}</span>
+                        <span className={styles.metricSub}>Venue</span>
                       </div>
                     </div>
 
@@ -1116,7 +1128,7 @@ export default function SessionsPage() {
                     {selectedDrawerSession.status === 'ended' && <span className={styles.featPill} style={{ background: '#dcfce7', color: '#16a34a' }}>COMPLETED</span>}
                   </div>
                   <p className={styles.drawerSub}>
-                    {selectedDrawerSession.subject_name || 'Computer Science'} · Section {selectedDrawerSession.section_name || 'A'}
+                    {selectedDrawerSession.subject_name || 'General Lab'} · Section {selectedDrawerSession.section_name || '—'}
                   </p>
                 </div>
                 <button className={styles.closeBtn} onClick={() => setSelectedDrawerSession(null)}>
@@ -1179,16 +1191,21 @@ export default function SessionsPage() {
                       <span className={styles.tileValue}>{selectedDrawerSession.student_count || 0} Students</span>
                     </div>
                     <div className={styles.detailTile}>
-                      <span className={styles.tileLabel}>Attendance Rate</span>
-                      <span className={styles.tileValue}>11 / 12 Attended (91%)</span>
+                      <span className={styles.tileLabel}>Attendance</span>
+                      <span className={styles.tileValue}>
+                        {selectedDrawerSession.attended_count ?? 0} / {selectedDrawerSession.student_count || 0} Attended
+                        {selectedDrawerSession.student_count ? ` (${Math.round(((selectedDrawerSession.attended_count ?? 0) / selectedDrawerSession.student_count) * 100)}%)` : ''}
+                      </span>
                     </div>
                     <div className={styles.detailTile}>
                       <span className={styles.tileLabel}>Code Submissions</span>
-                      <span className={styles.tileValue}>10 Final Submissions</span>
+                      <span className={styles.tileValue}>{selectedDrawerSession.submissions_count ?? 0} Final Submissions</span>
                     </div>
                     <div className={styles.detailTile}>
                       <span className={styles.tileLabel}>Class Average Score</span>
-                      <span className={styles.tileValue}>78% Pass Rate</span>
+                      <span className={styles.tileValue}>
+                        {selectedDrawerSession.avg_score != null ? `${Math.round(selectedDrawerSession.avg_score)}%` : '—'}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -1205,16 +1222,36 @@ export default function SessionsPage() {
                     </button>
                   )}
                   {selectedDrawerSession.status === 'scheduled' && (
-                    <button
-                      className={styles.conductorBtn}
-                      style={{ width: '100%', justifyContent: 'center' }}
-                      onClick={() => {
-                        setSelectedDrawerSession(null);
-                        openEditModal(selectedDrawerSession);
-                      }}
-                    >
-                      <Edit3 size={16} /> Edit Full Session Configuration
-                    </button>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}>
+                      <button
+                        className={styles.conductorBtn}
+                        style={{ width: '100%', justifyContent: 'center' }}
+                        onClick={() => {
+                          setSelectedDrawerSession(null);
+                          openEditModal(selectedDrawerSession);
+                        }}
+                      >
+                        <Edit3 size={16} /> Edit Full Session Configuration
+                      </button>
+                      <div style={{ display: 'flex', gap: 8, width: '100%' }}>
+                        <button
+                          type="button"
+                          className={styles.purpleOutlineBtn}
+                          style={{ flex: 1, justifyContent: 'center', borderColor: '#f59e0b', color: '#b45309' }}
+                          onClick={() => handleCancelSession(selectedDrawerSession)}
+                        >
+                          <Ban size={15} /> Cancel Session
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.purpleOutlineBtn}
+                          style={{ flex: 1, justifyContent: 'center', borderColor: '#ef4444', color: '#dc2626' }}
+                          onClick={() => handleDeleteSession(selectedDrawerSession)}
+                        >
+                          <Trash2 size={15} /> Delete
+                        </button>
+                      </div>
+                    </div>
                   )}
                   {selectedDrawerSession.status === 'ended' && (
                     <button

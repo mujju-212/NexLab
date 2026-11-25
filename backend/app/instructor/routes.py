@@ -139,6 +139,12 @@ def my_section_subjects():
         year = years.get(batch.year_id) if batch else None
         dept_id = (getattr(subject, "department_id", None) if subject else None) or (getattr(batch, "department_id", None) if batch else None)
         dept = departments.get(dept_id) if dept_id else None
+        subj_active = bool(getattr(subject, 'is_active', True)) if subject else True
+        sec_active = bool(getattr(section, 'is_active', True)) if section else True
+        year_active = bool(getattr(year, 'is_active', True)) if year else True
+        is_archived = not (subj_active and sec_active and year_active)
+        if request.args.get('include_archived', 'true').lower() == 'false' and is_archived:
+            continue
         result.append({
             'section_subject_id': ss.id,
             'subject_id': ss.subject_id,
@@ -159,18 +165,42 @@ def my_section_subjects():
             'section_name': section.name if section else '',
             'student_count': student_counts.get(ss.section_id, 0),
             'experiment_count': exp_counts.get(ss.subject_id, 0),
+            'is_active': subj_active,
+            'subject_is_active': subj_active,
+            'section_is_active': sec_active,
+            'academic_year_is_active': year_active,
+            'is_archived': is_archived,
         })
     return jsonify({'section_subjects': result}), 200
+
+
+@instructor_bp.route('/subjects/upload-icon', methods=['POST'])
+@require_role('instructor', 'institution_admin')
+def upload_instructor_subject_icon():
+    """Upload a custom subject icon image for an instructor or admin."""
+    file = request.files.get('icon_file') or request.files.get('file')
+    if not file or not file.filename:
+        return jsonify({'error': 'No image file provided'}), 400
+    try:
+        from app.services.storage_helper import upload_icon_file
+        url = upload_icon_file(file, f'institutions/{g.institution_id}/subjects')
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    return jsonify({'url': url}), 201
 
 
 @instructor_bp.route('/subjects/<subject_id>', methods=['PATCH'])
 @require_role('instructor', 'institution_admin')
 def update_instructor_subject(subject_id):
-    """Allows an instructor to update subject details/icon for their assigned subject."""
+    """Allows an assigned instructor (or co-instructor) / institution admin to update subject details & icon."""
     if g.role == 'instructor':
-        assignment = SectionSubject.query.filter_by(
-            subject_id=subject_id,
-            instructor_id=g.user_id
+        assignment = SectionSubject.query.filter(
+            SectionSubject.institution_id == g.institution_id,
+            SectionSubject.subject_id == subject_id,
+            db.or_(
+                SectionSubject.instructor_id == g.user_id,
+                SectionSubject.co_instructor_id == g.user_id,
+            ),
         ).first()
         if not assignment:
             return jsonify({'error': 'Access denied: you are not assigned to this subject'}), 403
@@ -178,9 +208,78 @@ def update_instructor_subject(subject_id):
     else:
         subject = Subject.query.filter_by(id=subject_id, institution_id=g.institution_id).first_or_404()
 
-    data = request.get_json() or {}
+    if request.content_type and 'multipart/form-data' in request.content_type:
+        data = request.form.to_dict()
+    else:
+        data = request.get_json(silent=True)
+        if data is None:
+            data = {}
+        elif not isinstance(data, dict):
+            return jsonify({'error': 'Request body must be a JSON object.'}), 400
+
+    icon_upload = request.files.get('icon_file') if request.files else None
+    if icon_upload and icon_upload.filename:
+        try:
+            from app.services.storage_helper import upload_icon_file
+            data['icon'] = upload_icon_file(icon_upload, f'institutions/{g.institution_id}/subjects')
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
+
+    if 'name' in data:
+        if not isinstance(data['name'], str) or not data['name'].strip():
+            return jsonify({'error': 'Subject name must be a non-empty string'}), 400
+        norm_name = data['name'].strip()
+        if Subject.query.filter(
+            Subject.institution_id == g.institution_id,
+            Subject.id != subject.id,
+            func.lower(Subject.name) == norm_name.lower(),
+        ).first():
+            return jsonify({'error': 'A subject with this name already exists'}), 409
+        data['name'] = norm_name
+
+    if 'code' in data:
+        if data['code'] is not None and not isinstance(data['code'], str):
+            return jsonify({'error': 'Subject code must be a string'}), 400
+        norm_code = (data['code'] or '').strip().upper() or None
+        if norm_code and len(norm_code) > 20:
+            return jsonify({'error': 'Subject code must be 20 characters or fewer'}), 400
+        if norm_code and Subject.query.filter(
+            Subject.institution_id == g.institution_id,
+            Subject.id != subject.id,
+            func.upper(Subject.code) == norm_code,
+        ).first():
+            return jsonify({'error': 'A subject with this code already exists'}), 409
+        data['code'] = norm_code
+
+    if 'description' in data and data['description'] is not None and not isinstance(data['description'], str):
+        return jsonify({'error': 'Description must be a string'}), 400
+
+    if 'icon' in data:
+        from app.services.storage_helper import validate_subject_icon
+        try:
+            data['icon'] = validate_subject_icon(data['icon'])
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
+
+    if 'total_marks' in data and data['total_marks'] is not None:
+        if isinstance(data['total_marks'], bool):
+            return jsonify({'error': 'total_marks must be a non-negative integer'}), 400
+        try:
+            tm_val = int(data['total_marks'])
+            if tm_val < 0 or tm_val > 10000:
+                raise ValueError
+            data['total_marks'] = tm_val
+        except (TypeError, ValueError):
+            return jsonify({'error': 'total_marks must be an integer between 0 and 10000'}), 400
+
+    if 'is_active' in data and data['is_active'] is not None:
+        if isinstance(data['is_active'], str):
+            data['is_active'] = data['is_active'].lower() in ('true', '1', 'yes')
+        else:
+            data['is_active'] = bool(data['is_active'])
+
     changed = []
-    for field in ('name', 'code', 'description', 'icon', 'total_marks'):
+    for field in ('name', 'code', 'description', 'icon', 'total_marks', 'is_active'):
         if field in data:
             setattr(subject, field, data[field])
             changed.append(field)
@@ -195,54 +294,95 @@ def update_instructor_subject(subject_id):
 def instructor_dashboard():
     """Aggregate stats for the instructor dashboard.
 
-    Perf-pass notes (2026-09-16): SectionSubject is fetched ONCE (was three
-    separate scans), Grade rows for my experiments load ONCE and are shared
-    with _dashboard_stats (was twice — a full grade-table round per view),
-    the finals list is capped, and the performance donut is a SQL aggregate
-    instead of loading every StudentRanking row into Python.
+    Perf & security pass (2026-12-23):
+    - Single union enrichment for active, upcoming, and calendar sessions.
+    - Strictly scoped submissions (no cross-instructor `or_` leak).
+    - Exact SQL anti-join for pending_grading_count & 24h delta (no 200 cap).
+    - Column-only CodeAttempt projection (no code/stdout blob reads) shared
+      across pending, recent_submissions, and recent_activity.
+    - Single batched User/Experiment/TestCase lookup (zero N+1).
+    - Subject-accurate StudentPerformance & ConceptMastery (zero institution leak).
+    - PostgreSQL DISTINCT ON for latest FocusScore per student in _session_health.
     """
     now = datetime.utcnow()
+    yesterday = now - timedelta(days=1)
+    week_ago = now - timedelta(days=7)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
-    # Only sessions whose section-subject this instructor teaches — one fetch
-    # feeds both the id list and the section list below.
-    my_ss_rows = SectionSubject.query.filter_by(
+    all_my_ss_rows = SectionSubject.query.filter_by(
         institution_id=g.institution_id, instructor_id=g.user_id
     ).all()
-    if not my_ss_rows or g.role == 'institution_admin':
-        my_ss_rows = SectionSubject.query.filter_by(
+    if g.role == 'institution_admin' and not all_my_ss_rows:
+        all_my_ss_rows = SectionSubject.query.filter_by(
             institution_id=g.institution_id).all()
+
+    all_subject_ids = list({ss.subject_id for ss in all_my_ss_rows if ss.subject_id})
+    available_subjects = db.session.query(
+        Subject.id, Subject.name, Subject.code
+    ).filter(
+        Subject.id.in_(all_subject_ids)
+    ).order_by(Subject.name.asc()).all() if all_subject_ids else []
+
+    filter_subject_id = (request.args.get('subject_id') or '').strip() or None
+    if filter_subject_id and filter_subject_id not in all_subject_ids:
+        filter_subject_id = None
+
+    my_ss_rows = [
+        ss for ss in all_my_ss_rows
+        if (not filter_subject_id or ss.subject_id == filter_subject_id)
+    ]
     my_ss_ids = [ss.id for ss in my_ss_rows]
     my_section_ids = list({ss.section_id for ss in my_ss_rows if ss.section_id})
     my_subject_ids = list({ss.subject_id for ss in my_ss_rows if ss.subject_id})
 
-    active_sessions = LabSession.query.filter(
+    # Single query for active + upcoming + 7-day calendar window sessions
+    window_sessions = LabSession.query.filter(
         LabSession.section_subject_id.in_(my_ss_ids),
-        LabSession.status == 'active',
-    ).all() if my_ss_ids else []
-    upcoming_sessions = LabSession.query.filter(
-        LabSession.section_subject_id.in_(my_ss_ids),
-        LabSession.status.in_(['scheduled', 'active']),
         or_(
             LabSession.status == 'active',
-            LabSession.scheduled_at >= now - timedelta(hours=4)
-        )
-    ).order_by(LabSession.scheduled_at.asc()).limit(15).all() if my_ss_ids else []
+            and_(
+                LabSession.scheduled_at >= week_ago,
+                LabSession.scheduled_at <= now + timedelta(days=30),
+            ),
+        ),
+    ).order_by(LabSession.scheduled_at.asc()).limit(60).all() if my_ss_ids else []
 
-    # Collect all experiments relevant to this instructor:
-    # 1. Authored by this instructor
-    # 2. Associated with subjects this instructor teaches
-    exp_filter = [Experiment.instructor_id == g.user_id]
-    if my_subject_ids:
-        exp_filter.append(Experiment.subject_id.in_(my_subject_ids))
-    if g.role == 'institution_admin' and not my_subject_ids:
-        exp_filter = [Experiment.institution_id == g.institution_id]
+    active_sessions = [s for s in window_sessions if s.status == 'active']
+    upcoming_raw = [
+        s for s in window_sessions
+        if s.status == 'active' or (s.status == 'scheduled' and s.scheduled_at and s.scheduled_at >= now - timedelta(hours=4))
+    ][:15]
 
-    my_exp_ids = [
-        row[0] for row in db.session.query(Experiment.id).filter(
-            Experiment.institution_id == g.institution_id,
-            or_(*exp_filter)
-        ).all()
-    ]
+    # Enrich the unique union ONCE instead of twice
+    unique_sessions_map = {}
+    for s in active_sessions + upcoming_raw + window_sessions:
+        unique_sessions_map[s.id] = s
+    enriched_map = {
+        item['id']: item for item in _enriched_sessions(list(unique_sessions_map.values()))
+    }
+    enriched_active = [enriched_map[s.id] for s in active_sessions if s.id in enriched_map]
+    enriched_upcoming = [enriched_map[s.id] for s in upcoming_raw if s.id in enriched_map]
+    enriched_calendar = [enriched_map[s.id] for s in window_sessions if s.id in enriched_map]
+
+    # Experiments scoped to this instructor (and selected subject if filtered)
+    if filter_subject_id:
+        exp_filter = [Experiment.subject_id == filter_subject_id]
+    else:
+        exp_filter = [Experiment.instructor_id == g.user_id]
+        if my_subject_ids:
+            exp_filter.append(Experiment.subject_id.in_(my_subject_ids))
+        if g.role == 'institution_admin' and not my_subject_ids:
+            exp_filter = [Experiment.institution_id == g.institution_id]
+
+    my_exp_rows = db.session.query(Experiment.id, Experiment.title, Experiment.created_at).filter(
+        Experiment.institution_id == g.institution_id,
+        or_(*exp_filter)
+    ).all()
+    my_exp_ids = [r.id for r in my_exp_rows]
+    exp_title_map = {r.id: r.title for r in my_exp_rows}
+    new_experiments_this_month = sum(
+        1 for r in my_exp_rows if r.created_at and r.created_at >= month_start
+    )
 
     # Students across the instructor's assigned sections
     enrolled_sids = [
@@ -250,115 +390,153 @@ def instructor_dashboard():
             SectionStudent.section_id.in_(my_section_ids)).distinct().all()
     ] if my_section_ids else []
 
-    # Graded (student, experiment) pairs — loaded ONCE here, passed down.
+    # Graded (student, experiment) pairs — column-only, loaded ONCE
     graded_pairs = set()
     grades_map = {}
     if my_exp_ids:
-        for gr in Grade.query.with_entities(
-                Grade.student_id, Grade.experiment_id, Grade.final_grade
-        ).filter(Grade.experiment_id.in_(my_exp_ids)).all():
+        gr_q = db.session.query(
+            Grade.student_id, Grade.experiment_id, Grade.final_grade
+        ).filter(Grade.experiment_id.in_(my_exp_ids))
+        if enrolled_sids and g.role != 'institution_admin':
+            gr_q = gr_q.filter(Grade.student_id.in_(enrolled_sids))
+        for gr in gr_q.all():
             graded_pairs.add((gr.student_id, gr.experiment_id))
             grades_map[(gr.student_id, gr.experiment_id)] = gr.final_grade
 
-    # Pending grading: final submissions with no Grade row yet.
-    pending = []
-    sub_conditions = []
+    # Strictly scoped submission filters (never `or_` across unrelated instructors' experiments)
+    attempt_scope = []
     if my_exp_ids:
-        sub_conditions.append(CodeAttempt.experiment_id.in_(my_exp_ids))
-    if enrolled_sids:
-        sub_conditions.append(CodeAttempt.student_id.in_(enrolled_sids))
+        attempt_scope.append(CodeAttempt.experiment_id.in_(my_exp_ids))
+        if enrolled_sids and g.role != 'institution_admin':
+            attempt_scope.append(CodeAttempt.student_id.in_(enrolled_sids))
 
-    if sub_conditions:
-        finals = CodeAttempt.query.filter(
-            or_(*sub_conditions),
+    # Exact pending grading count + 24h delta via SQL anti-join (no 200-row cap)
+    pending_grading_count = 0
+    new_pending_since_yesterday = 0
+    recent_final_rows = []
+    if attempt_scope:
+        ungraded_q = db.session.query(
+            CodeAttempt.student_id,
+            CodeAttempt.experiment_id,
+            func.max(CodeAttempt.submitted_at).label('last_sub'),
+        ).outerjoin(
+            Grade,
+            and_(
+                Grade.student_id == CodeAttempt.student_id,
+                Grade.experiment_id == CodeAttempt.experiment_id,
+            ),
+        ).filter(
+            *attempt_scope,
             CodeAttempt.is_final_submission == True,  # noqa: E712
-        ).order_by(CodeAttempt.submitted_at.desc()).limit(200).all()
-        # Batch user + experiment lookups
-        pending_student_ids = {a.student_id for a in finals}
-        pending_exp_ids = {a.experiment_id for a in finals}
-        pending_users = {u.id: u for u in User.query.filter(User.id.in_(pending_student_ids)).all()} if pending_student_ids else {}
-        pending_exps = {e.id: e for e in Experiment.query.filter(Experiment.id.in_(pending_exp_ids)).all()} if pending_exp_ids else {}
-        seen = set()
-        for att in finals:
-            pair = (att.student_id, att.experiment_id)
-            if pair in graded_pairs or pair in seen:
-                continue
-            seen.add(pair)
-            u = pending_users.get(att.student_id)
-            exp = pending_exps.get(att.experiment_id)
-            pending.append({
-                'student_id': att.student_id,
-                'experiment_id': att.experiment_id,
-                'session_id': att.session_id,
-                'student_name': u.full_name if u else 'Unknown',
-                'roll_number': u.roll_number if u else '',
-                'experiment_title': exp.title if exp else 'Unknown',
-                'submitted_at': att.submitted_at.isoformat() if att.submitted_at else None,
-                'test_cases_passed': att.test_cases_passed,
-                'test_cases_total': att.test_cases_total,
-            })
+            Grade.id.is_(None),
+        ).group_by(CodeAttempt.student_id, CodeAttempt.experiment_id).all()
 
-    # Recent Submissions for the dashboard card
+        pending_grading_count = len(ungraded_q)
+        new_pending_since_yesterday = sum(
+            1 for r in ungraded_q if r.last_sub and r.last_sub >= yesterday
+        )
+
+        # Single column-only query feeding pending[:10], recent_submissions[:6], and activity
+        recent_final_rows = db.session.query(
+            CodeAttempt.id,
+            CodeAttempt.student_id,
+            CodeAttempt.experiment_id,
+            CodeAttempt.session_id,
+            CodeAttempt.submitted_at,
+            CodeAttempt.test_cases_passed,
+            CodeAttempt.test_cases_total,
+        ).filter(
+            *attempt_scope,
+            CodeAttempt.is_final_submission == True,  # noqa: E712
+        ).order_by(CodeAttempt.submitted_at.desc()).limit(60).all()
+
+    # Batch User + TestCase count lookups ONCE
+    needed_student_ids = {r.student_id for r in recent_final_rows if r.student_id}
+    needed_exp_ids = {r.experiment_id for r in recent_final_rows if r.experiment_id}
+    tc_count_map = dict(
+        db.session.query(TestCase.experiment_id, func.count(TestCase.id))
+        .filter(TestCase.experiment_id.in_(needed_exp_ids))
+        .group_by(TestCase.experiment_id).all()
+    ) if needed_exp_ids else {}
+
+    user_info_map = {
+        u.id: (u.full_name, u.roll_number)
+        for u in db.session.query(User.id, User.full_name, User.roll_number)
+        .filter(User.id.in_(needed_student_ids)).all()
+    } if needed_student_ids else {}
+
+    pending = []
+    seen_pending = set()
+    for att in recent_final_rows:
+        pair = (att.student_id, att.experiment_id)
+        if pair in graded_pairs or pair in seen_pending:
+            continue
+        seen_pending.add(pair)
+        u_name, u_roll = user_info_map.get(att.student_id, ('Unknown', ''))
+        pending.append({
+            'student_id': att.student_id,
+            'experiment_id': att.experiment_id,
+            'session_id': att.session_id,
+            'student_name': u_name or 'Unknown',
+            'roll_number': u_roll or '',
+            'experiment_title': exp_title_map.get(att.experiment_id, 'Unknown'),
+            'submitted_at': att.submitted_at.isoformat() if att.submitted_at else None,
+            'test_cases_passed': att.test_cases_passed,
+            'test_cases_total': att.test_cases_total,
+        })
+        if len(pending) >= 10:
+            break
+
     recent_submissions = []
-    if sub_conditions:
-        all_finals = CodeAttempt.query.filter(
-            or_(*sub_conditions),
-            CodeAttempt.is_final_submission == True,  # noqa: E712
-        ).order_by(CodeAttempt.submitted_at.desc()).limit(10).all()
+    for att in recent_final_rows[:6]:
+        u_name, _ = user_info_map.get(att.student_id, ('Student', ''))
+        final_grade = grades_map.get((att.student_id, att.experiment_id))
+        is_graded = (att.student_id, att.experiment_id) in graded_pairs
+        total_tc = att.test_cases_total if att.test_cases_total is not None else tc_count_map.get(att.experiment_id, 0)
+        passed_tc = att.test_cases_passed if att.test_cases_passed is not None else 0
+        recent_submissions.append({
+            'id': att.id,
+            'student_id': att.student_id,
+            'student_name': u_name or 'Student',
+            'experiment_id': att.experiment_id,
+            'experiment_title': exp_title_map.get(att.experiment_id, 'Lab Assignment'),
+            'test_cases_passed': passed_tc,
+            'test_cases_total': total_tc,
+            'submitted_at': att.submitted_at.isoformat() if att.submitted_at else None,
+            'is_graded': is_graded,
+            'grade': round(final_grade, 1) if final_grade is not None else None,
+        })
 
-        sub_student_ids = {a.student_id for a in all_finals}
-        sub_exp_ids = {a.experiment_id for a in all_finals}
-        sub_users = {u.id: u for u in User.query.filter(User.id.in_(sub_student_ids)).all()} if sub_student_ids else {}
-        sub_exps = {e.id: e for e in Experiment.query.filter(Experiment.id.in_(sub_exp_ids)).all()} if sub_exp_ids else {}
-
-        for att in all_finals[:6]:
-            u = sub_users.get(att.student_id)
-            e = sub_exps.get(att.experiment_id)
-            final_grade = grades_map.get((att.student_id, att.experiment_id))
-            is_graded = (att.student_id, att.experiment_id) in graded_pairs
-
-            total_tc = att.test_cases_total if att.test_cases_total is not None else (TestCase.query.filter_by(experiment_id=att.experiment_id).count() or 0)
-            passed_tc = att.test_cases_passed if att.test_cases_passed is not None else (total_tc if is_graded else 0)
-
-            recent_submissions.append({
-                'id': att.id,
-                'student_id': att.student_id,
-                'student_name': u.full_name if u else 'Student',
-                'experiment_id': att.experiment_id,
-                'experiment_title': e.title if e else 'Lab Assignment',
-                'test_cases_passed': passed_tc,
-                'test_cases_total': total_tc,
-                'submitted_at': att.submitted_at.isoformat() if att.submitted_at else None,
-                'is_graded': is_graded,
-                'grade': round(final_grade, 1) if final_grade is not None else None,
-            })
-
-    # Dynamic Concept Mastery Snapshot from real ConceptMastery rows
-    cm_q = db.session.query(
-        ConceptMastery.concept,
-        func.avg(ConceptMastery.mastery_score).label('avg_score'),
-        func.count(ConceptMastery.student_id).label('student_count')
-    )
-    if enrolled_sids:
-        cm_q = cm_q.filter(ConceptMastery.student_id.in_(enrolled_sids))
-    else:
-        cm_q = cm_q.filter(ConceptMastery.institution_id == g.institution_id)
-
-    top_cm_rows = cm_q.group_by(ConceptMastery.concept).order_by(
-        func.count(ConceptMastery.student_id).desc(),
-        func.avg(ConceptMastery.mastery_score).desc()
-    ).limit(5).all()
-
-    color_gradients = [
-        'linear-gradient(90deg, #8b5cf6, #7c3aed)',
-        'linear-gradient(90deg, #3b82f6, #06b6d4)',
-        'linear-gradient(90deg, #10b981, #059669)',
-        'linear-gradient(90deg, #ec4899, #f43f5e)',
-        'linear-gradient(90deg, #f59e0b, #d97706)',
-    ]
-
+    # Concept Mastery Snapshot — strictly scoped to enrolled students (never institution-wide leak)
     concept_mastery = []
-    if top_cm_rows:
+    if enrolled_sids:
+        cm_q = db.session.query(
+            ConceptMastery.concept,
+            func.avg(ConceptMastery.mastery_score).label('avg_score'),
+            func.count(ConceptMastery.student_id).label('student_count')
+        ).filter(ConceptMastery.student_id.in_(enrolled_sids))
+
+        if filter_subject_id and my_exp_ids:
+            from app.models.knowledge import ExperimentConcept
+            subj_concepts = [
+                r[0] for r in db.session.query(ExperimentConcept.concept)
+                .filter(ExperimentConcept.experiment_id.in_(my_exp_ids)).distinct().all()
+            ]
+            if subj_concepts:
+                cm_q = cm_q.filter(ConceptMastery.concept.in_(subj_concepts))
+
+        top_cm_rows = cm_q.group_by(ConceptMastery.concept).order_by(
+            func.count(ConceptMastery.student_id).desc(),
+            func.avg(ConceptMastery.mastery_score).desc()
+        ).limit(5).all()
+
+        color_gradients = [
+            'linear-gradient(90deg, #8b5cf6, #7c3aed)',
+            'linear-gradient(90deg, #3b82f6, #06b6d4)',
+            'linear-gradient(90deg, #10b981, #059669)',
+            'linear-gradient(90deg, #ec4899, #f43f5e)',
+            'linear-gradient(90deg, #f59e0b, #d97706)',
+        ]
         for idx, row in enumerate(top_cm_rows):
             concept_mastery.append({
                 'concept': row[0].strip(),
@@ -366,46 +544,18 @@ def instructor_dashboard():
                 'student_count': int(row[2] or 0),
                 'color': color_gradients[idx % len(color_gradients)],
             })
-    else:
-        inst_cm_rows = db.session.query(
-            ConceptMastery.concept,
-            func.avg(ConceptMastery.mastery_score).label('avg_score'),
-            func.count(ConceptMastery.student_id).label('student_count')
-        ).filter(
-            ConceptMastery.institution_id == g.institution_id
-        ).group_by(ConceptMastery.concept).order_by(
-            func.count(ConceptMastery.student_id).desc()
-        ).limit(5).all()
 
-        for idx, row in enumerate(inst_cm_rows):
-            concept_mastery.append({
-                'concept': row[0].strip(),
-                'score': round(float(row[1] or 0), 1),
-                'student_count': int(row[2] or 0),
-                'color': color_gradients[idx % len(color_gradients)],
-            })
-
-    # Student Performance Distribution (Donut metrics) from actual cohort data
-    rank_score = func.coalesce(StudentRanking.rank_score, 0)
-    agg = db.session.query(
-        func.sum(case((rank_score >= 75, 1), else_=0)),
-        func.sum(case((and_(rank_score >= 60, rank_score < 75), 1), else_=0)),
-        func.sum(case((and_(rank_score >= 40, rank_score < 60), 1), else_=0)),
-        func.sum(case((rank_score < 40, 1), else_=0)),
-    )
-    if enrolled_sids:
-        agg = agg.filter(StudentRanking.student_id.in_(enrolled_sids))
-    first_res = agg.first()
-    exc, good, needs, risk = [(int(v or 0)) for v in first_res] if first_res else (0, 0, 0, 0)
-    total_ranks = exc + good + needs + risk
-
-    # If no StudentRanking entries exist, calculate distribution from student Grade averages
-    if total_ranks == 0 and enrolled_sids:
+    # Student Performance Distribution — subject-accurate from Grade averages first
+    exc = good = needs = risk = 0
+    if enrolled_sids and my_exp_ids:
         student_grades = db.session.query(
             Grade.student_id,
             func.avg(Grade.final_grade).label('avg_grade')
-        ).filter(Grade.student_id.in_(enrolled_sids)).group_by(Grade.student_id).all()
-
+        ).filter(
+            Grade.student_id.in_(enrolled_sids),
+            Grade.experiment_id.in_(my_exp_ids),
+            Grade.final_grade.isnot(None),
+        ).group_by(Grade.student_id).all()
         for sg in student_grades:
             avg_val = float(sg[1] or 0)
             if avg_val >= 75:
@@ -416,18 +566,28 @@ def instructor_dashboard():
                 needs += 1
             else:
                 risk += 1
-        total_ranks = exc + good + needs + risk
 
-    if total_ranks == 0:
-        total_ranks = len(enrolled_sids)
-        exc = 0
-        good = 0
-        needs = 0
-        risk = 0
+    total_ranks = exc + good + needs + risk
+    # Only fall back to institution-level StudentRanking when no subject filter is active
+    if total_ranks == 0 and enrolled_sids and not filter_subject_id:
+        rank_score = func.coalesce(StudentRanking.rank_score, 0)
+        first_res = db.session.query(
+            func.sum(case((rank_score >= 75, 1), else_=0)),
+            func.sum(case((and_(rank_score >= 60, rank_score < 75), 1), else_=0)),
+            func.sum(case((and_(rank_score >= 40, rank_score < 60), 1), else_=0)),
+            func.sum(case((rank_score < 40, 1), else_=0)),
+        ).filter(
+            StudentRanking.institution_id == g.institution_id,
+            StudentRanking.student_id.in_(enrolled_sids),
+        ).first()
+        exc, good, needs, risk = [(int(v or 0)) for v in first_res] if first_res else (0, 0, 0, 0)
+        total_ranks = exc + good + needs + risk
 
     well_pct = round(((exc + good) / max(total_ranks, 1)) * 100) if total_ranks > 0 else 0
     student_performance = {
         'total': total_ranks,
+        'graded_count': total_ranks,
+        'enrolled_count': len(enrolled_sids),
         'excellent': exc,
         'good': good,
         'needs_support': needs,
@@ -435,151 +595,144 @@ def instructor_dashboard():
         'performing_well_pct': well_pct,
     }
 
-    return jsonify({
-        'active_sessions': _enriched_sessions(active_sessions),
-        'upcoming_sessions': _enriched_sessions(upcoming_sessions),
-        'pending_submissions': pending[:10],
-        'recent_submissions': recent_submissions,
-        'concept_mastery': concept_mastery,
-        'student_performance': student_performance,
-        'stats': _dashboard_stats(my_exp_ids, pending, my_section_ids, active_sessions,
-                                  graded_pairs=graded_pairs, enrolled_sids=enrolled_sids),
-        'recent_activity': _dashboard_activity(my_ss_ids, my_exp_ids, enrolled_sids=enrolled_sids),
-        'session_health': _session_health(active_sessions, my_ss_rows),
-    }), 200
-
-
-def _dashboard_stats(my_exp_ids, pending, my_section_ids, active_sessions,
-                     graded_pairs=None, enrolled_sids=None):
-    """KPI strip with deltas (DB6) — computed from existing timestamps.
-
-    graded_pairs is passed in from the dashboard (the Grade table no longer
-    gets scanned a second time per request)."""
-    now = datetime.utcnow()
-    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    yesterday = now - timedelta(days=1)
-
-    new_experiments = 0
-    if my_exp_ids:
-        new_experiments = Experiment.query.filter(
-            Experiment.id.in_(my_exp_ids),
-            Experiment.created_at >= month_start,
-        ).count()
-
-    # Pending-grading delta: finals submitted in the last 24h that are ungraded
-    if graded_pairs is None:
-        graded_pairs = set()
-        if my_exp_ids:
-            graded_pairs = {
-                (gr.student_id, gr.experiment_id)
-                for gr in Grade.query.filter(Grade.experiment_id.in_(my_exp_ids)).all()
-            }
-    recent_finals = []
-    if my_exp_ids:
-        recent_finals = CodeAttempt.query.filter(
-            CodeAttempt.experiment_id.in_(my_exp_ids),
-            CodeAttempt.is_final_submission == True,  # noqa: E712
-            CodeAttempt.submitted_at >= yesterday,
-        ).all()
-    new_pending = sum(
-        1 for a in recent_finals if (a.student_id, a.experiment_id) not in graded_pairs
-    )
-
-    active_running = None   # "started N min ago" for the live one
+    active_running = None
+    active_session_id = None
     for s in active_sessions:
+        active_session_id = s.id
         if s.started_at:
-            active_running = int((now - s.started_at).total_seconds() / 60)
-            break
+            active_running = max(0, int((now - s.started_at).total_seconds() / 60))
+        break
 
-    return {
+    stats = {
         'experiment_count': len(my_exp_ids),
-        'student_count': len(enrolled_sids) if enrolled_sids is not None else (
-            SectionStudent.query.filter(
-                SectionStudent.section_id.in_(my_section_ids)
-            ).count() if my_section_ids else 0
-        ),
+        'student_count': len(enrolled_sids),
         'active_session_count': len(active_sessions),
-        'pending_grading_count': len(pending),
-        # Deltas (DB6)
-        'new_experiments_this_month': new_experiments,
-        'new_pending_since_yesterday': new_pending,
+        'active_session_id': active_session_id,
+        'pending_grading_count': pending_grading_count,
+        'new_experiments_this_month': new_experiments_this_month,
+        'new_pending_since_yesterday': new_pending_since_yesterday,
         'active_session_started_min_ago': active_running,
         'sections_taught': len(my_section_ids),
     }
 
+    return jsonify({
+        'subjects': [{'id': s.id, 'name': s.name, 'code': s.code} for s in available_subjects],
+        'selected_subject_id': filter_subject_id,
+        'active_sessions': enriched_active,
+        'upcoming_sessions': enriched_upcoming,
+        'calendar_sessions': enriched_calendar,
+        'pending_submissions': pending,
+        'recent_submissions': recent_submissions,
+        'concept_mastery': concept_mastery,
+        'student_performance': student_performance,
+        'stats': stats,
+        'recent_activity': _dashboard_activity(
+            my_ss_ids, my_exp_ids,
+            enrolled_sids=enrolled_sids,
+            recent_final_rows=recent_final_rows,
+            user_info_map=user_info_map,
+            exp_title_map=exp_title_map,
+        ),
+        'session_health': _session_health(active_sessions, my_ss_rows),
+    }), 200
 
-def _dashboard_activity(my_ss_ids, my_exp_ids, enrolled_sids=None):
-    """
-    Recent activity feed (DB3): final submissions, plagiarism raised, sessions
-    ended, all-checkpoints-passed, grades saved — last 7 days, 20 rows,
-    newest first, each with a deep link. Scoped to the instructor's sections
-    and experiments.
-    """
+
+def _dashboard_activity(my_ss_ids, my_exp_ids, enrolled_sids=None,
+                        recent_final_rows=None, user_info_map=None, exp_title_map=None):
+    """Recent activity feed (DB3): last 7 days, 20 rows, newest first, deep-linked."""
     week_ago = datetime.utcnow() - timedelta(days=7)
     events = []
+    u_map = dict(user_info_map or {})
+    e_map = dict(exp_title_map or {})
 
-    # Final submissions (CodeAttempt.is_final_submission)
+    # 1. Final submissions — reuse pre-fetched column-only rows when available
     if my_exp_ids:
-        attempt_filter = [
-            CodeAttempt.experiment_id.in_(my_exp_ids),
-            CodeAttempt.is_final_submission == True,  # noqa: E712
-            CodeAttempt.submitted_at >= week_ago,
-        ]
-        if enrolled_sids is not None:
-            attempt_filter.append(CodeAttempt.student_id.in_(enrolled_sids))
-        subs = CodeAttempt.query.filter(*attempt_filter).order_by(CodeAttempt.submitted_at.desc()).limit(30).all()
-        # Batch lookups once (was 2 queries per submission row)
-        act_students = {u.id: u for u in User.query.filter(User.id.in_({a.student_id for a in subs})).all()} if subs else {}
-        act_exps = {e.id: e for e in Experiment.query.filter(Experiment.id.in_({a.experiment_id for a in subs})).all()} if subs else {}
+        if recent_final_rows is not None:
+            subs = [r for r in recent_final_rows if r.submitted_at and r.submitted_at >= week_ago][:20]
+        else:
+            attempt_filter = [
+                CodeAttempt.experiment_id.in_(my_exp_ids),
+                CodeAttempt.is_final_submission == True,  # noqa: E712
+                CodeAttempt.submitted_at >= week_ago,
+            ]
+            if enrolled_sids:
+                attempt_filter.append(CodeAttempt.student_id.in_(enrolled_sids))
+            subs = db.session.query(
+                CodeAttempt.student_id, CodeAttempt.experiment_id,
+                CodeAttempt.test_cases_passed, CodeAttempt.test_cases_total,
+                CodeAttempt.submitted_at
+            ).filter(*attempt_filter).order_by(CodeAttempt.submitted_at.desc()).limit(20).all()
+
+        # 2. Plagiarism raised (column-only)
+        pf_rows = db.session.query(
+            PlagiarismFlag.experiment_id, PlagiarismFlag.similarity_pct, PlagiarismFlag.detected_at
+        ).filter(
+            PlagiarismFlag.experiment_id.in_(my_exp_ids),
+            PlagiarismFlag.detected_at >= week_ago,
+        ).order_by(PlagiarismFlag.detected_at.desc()).limit(10).all()
+
+        # 3. Grades saved (column-only, scoped to enrolled_sids when present)
+        gr_q = db.session.query(
+            Grade.student_id, Grade.experiment_id, Grade.final_grade, Grade.graded_at
+        ).filter(
+            Grade.experiment_id.in_(my_exp_ids),
+            Grade.graded_at >= week_ago,
+        )
+        if enrolled_sids:
+            gr_q = gr_q.filter(Grade.student_id.in_(enrolled_sids))
+        grs = gr_q.order_by(Grade.graded_at.desc()).limit(10).all()
+
+        # Fill any missing user/exp titles in 1 batch
+        missing_uids = ({a.student_id for a in subs} | {g_r.student_id for g_r in grs}) - set(u_map.keys())
+        if missing_uids:
+            for u in db.session.query(User.id, User.full_name, User.roll_number).filter(User.id.in_(missing_uids)).all():
+                u_map[u.id] = (u.full_name, u.roll_number)
+        missing_eids = ({a.experiment_id for a in subs} | {g_r.experiment_id for g_r in grs}) - set(e_map.keys())
+        if missing_eids:
+            for e in db.session.query(Experiment.id, Experiment.title).filter(Experiment.id.in_(missing_eids)).all():
+                e_map[e.id] = e.title
+
         for a in subs:
-            u = act_students.get(a.student_id)
-            e = act_exps.get(a.experiment_id)
+            u_name = u_map.get(a.student_id, ('Student', ''))[0] or 'Student'
+            e_title = e_map.get(a.experiment_id, 'an experiment')
             events.append({
                 'type': 'final_submission',
-                'title': f'{u.full_name if u else "Student"} submitted {e.title if e else "an experiment"}',
+                'title': f'{u_name} submitted {e_title}',
                 'detail': f'{a.test_cases_passed or 0}/{a.test_cases_total or 0} test cases passed',
-                'link': '/instructor/grading',
+                'link': f'/instructor/grading?experiment={a.experiment_id}&student={a.student_id}',
                 'at': a.submitted_at.isoformat() if a.submitted_at else None,
             })
 
-        # Plagiarism raised
-        for pf in (PlagiarismFlag.query.filter(
-                PlagiarismFlag.experiment_id.in_(my_exp_ids),
-                PlagiarismFlag.detected_at >= week_ago,
-        ).order_by(PlagiarismFlag.detected_at.desc()).limit(15).all()):
+        for pf in pf_rows:
             events.append({
                 'type': 'plagiarism',
                 'title': f'Plagiarism flagged — {pf.similarity_pct or 0:.0f}% similarity',
                 'detail': 'Review the pairwise match in grading.',
-                'link': '/instructor/grading',
+                'link': f'/instructor/grading?experiment={pf.experiment_id}&tab=integrity',
                 'at': pf.detected_at.isoformat() if pf.detected_at else None,
             })
 
-        # Grades saved (auto-grade or manual) — covers "bulk auto-grade completed"
-        grs = Grade.query.filter(
-            Grade.experiment_id.in_(my_exp_ids),
-            Grade.graded_at >= week_ago,
-        ).order_by(Grade.graded_at.desc()).limit(15).all()
-        gr_students = {u.id: u for u in User.query.filter(User.id.in_({g.student_id for g in grs})).all()} if grs else {}
-        gr_exps = {e.id: e for e in Experiment.query.filter(Experiment.id.in_({g.experiment_id for g in grs})).all()} if grs else {}
         for gr in grs:
-            u = gr_students.get(gr.student_id)
-            e = gr_exps.get(gr.experiment_id)
+            u_name = u_map.get(gr.student_id, ('Student', ''))[0] or 'Student'
+            e_title = e_map.get(gr.experiment_id, '')
             events.append({
                 'type': 'graded',
-                'title': f'Grade saved for {u.full_name if u else "student"} — {e.title if e else ""}',
+                'title': f'Grade saved for {u_name} — {e_title}',
                 'detail': f'Final: {gr.final_grade if gr.final_grade is not None else "—"}',
-                'link': '/instructor/grading',
+                'link': f'/instructor/grading?experiment={gr.experiment_id}&student={gr.student_id}',
                 'at': gr.graded_at.isoformat() if gr.graded_at else None,
             })
 
-    # Sessions ended
+    # 4. Sessions ended + All-checkpoints-passed
     if my_ss_ids:
-        for s in (LabSession.query.filter(
-                LabSession.section_subject_id.in_(my_ss_ids),
-                LabSession.status == 'ended',
-                LabSession.ended_at >= week_ago,
-        ).order_by(LabSession.ended_at.desc()).limit(15).all()):
+        ended_rows = db.session.query(
+            LabSession.id, LabSession.title, LabSession.ended_at
+        ).filter(
+            LabSession.section_subject_id.in_(my_ss_ids),
+            LabSession.status == 'ended',
+            LabSession.ended_at >= week_ago,
+        ).order_by(LabSession.ended_at.desc()).limit(10).all()
+        for s in ended_rows:
             events.append({
                 'type': 'session_ended',
                 'title': f'Session ended — {s.title or "Lab"}',
@@ -588,75 +741,69 @@ def _dashboard_activity(my_ss_ids, my_exp_ids, enrolled_sids=None):
                 'at': s.ended_at.isoformat() if s.ended_at else None,
             })
 
-        # All-checkpoints-passed (positive signal): a (session, student) pair
-        # whose verified count equals the experiment's checkpoint total.
-        # Batched (perf pass): one capped session load, one checkpoint-count
-        # GROUP BY, one column-only progress IN-load — instead of 2 full-row
-        # queries per week-active session.
         from app.models.conductor import Checkpoint, CheckpointProgress
         week_sessions = (
-            db.session.query(LabSession.id, LabSession.experiment_id,
-                             LabSession.started_at)
+            db.session.query(LabSession.id, LabSession.experiment_id, LabSession.started_at, LabSession.status)
             .filter(
                 LabSession.section_subject_id.in_(my_ss_ids),
                 LabSession.started_at >= week_ago,
             )
             .order_by(LabSession.started_at.desc())
-            .limit(50).all()
+            .limit(30).all()
         )
         sess_exp_ids = {ws.experiment_id for ws in week_sessions if ws.experiment_id}
-        cp_total_map = {}
-        if sess_exp_ids:
-            cp_total_map = dict(
-                db.session.query(Checkpoint.experiment_id,
-                                 func.count(Checkpoint.id))
-                .filter(Checkpoint.experiment_id.in_(sess_exp_ids))
-                .group_by(Checkpoint.experiment_id).all()
-            )
+        cp_total_map = dict(
+            db.session.query(Checkpoint.experiment_id, func.count(Checkpoint.id))
+            .filter(Checkpoint.experiment_id.in_(sess_exp_ids))
+            .group_by(Checkpoint.experiment_id).all()
+        ) if sess_exp_ids else {}
+
         sess_ids = [ws.id for ws in week_sessions if cp_total_map.get(ws.experiment_id)]
-        progress_rows = []
         if sess_ids:
             progress_rows = db.session.query(
                 CheckpointProgress.session_id, CheckpointProgress.student_id,
-                CheckpointProgress.checkpoint_id, CheckpointProgress.status,
-                CheckpointProgress.last_signal_at
+                CheckpointProgress.checkpoint_id, CheckpointProgress.last_signal_at
             ).filter(
                 CheckpointProgress.session_id.in_(sess_ids),
                 CheckpointProgress.status.in_(('verified', 'manual_pass')),
             ).all()
-        by_session = {}
-        for p in progress_rows:
-            by_session.setdefault(p.session_id, []).append(p)
+            by_session = {}
+            for p in progress_rows:
+                by_session.setdefault(p.session_id, []).append(p)
 
-        exp_title_cache = {}
-        for ws in week_sessions:
-            exp_id = ws.experiment_id
-            if not exp_id:
-                continue
-            total_cp = cp_total_map.get(exp_id, 0)
-            if not total_cp:
-                continue
-            verified_by = {}
-            latest_signal = {}
-            for p in by_session.get(ws.id, []):
-                verified_by.setdefault(p.student_id, set()).add(p.checkpoint_id)
-                prev = latest_signal.get(p.student_id)
-                if p.last_signal_at and (prev is None or p.last_signal_at > prev):
-                    latest_signal[p.student_id] = p.last_signal_at
-            # Batch user/experiment lookups (was N+1 per checkpoint completion)
-            comp_sids = {sid for sid, cps in verified_by.items() if len(cps) >= total_cp}
-            if comp_sids:
-                comp_users = {uu.id: uu for uu in User.query.filter(User.id.in_(comp_sids)).all()}
-                if exp_id not in exp_title_cache:
-                    exp_title_cache[exp_id] = Experiment.query.get(exp_id)
-                comp_exp = exp_title_cache[exp_id]
-                for sid in comp_sids:
-                    when = latest_signal.get(sid) or ws.started_at
+            comp_pairs = []
+            for ws in week_sessions:
+                total_cp = cp_total_map.get(ws.experiment_id, 0)
+                if not total_cp:
+                    continue
+                verified_by = {}
+                latest_signal = {}
+                for p in by_session.get(ws.id, []):
+                    verified_by.setdefault(p.student_id, set()).add(p.checkpoint_id)
+                    prev = latest_signal.get(p.student_id)
+                    if p.last_signal_at and (prev is None or p.last_signal_at > prev):
+                        latest_signal[p.student_id] = p.last_signal_at
+                for sid, cps in verified_by.items():
+                    if len(cps) >= total_cp:
+                        comp_pairs.append((ws, sid, latest_signal.get(sid) or ws.started_at))
+
+            if comp_pairs:
+                miss_u = {sid for _, sid, _ in comp_pairs} - set(u_map.keys())
+                if miss_u:
+                    for u in db.session.query(User.id, User.full_name, User.roll_number).filter(User.id.in_(miss_u)).all():
+                        u_map[u.id] = (u.full_name, u.roll_number)
+                miss_e = {ws.experiment_id for ws, _, _ in comp_pairs if ws.experiment_id} - set(e_map.keys())
+                if miss_e:
+                    for e in db.session.query(Experiment.id, Experiment.title).filter(Experiment.id.in_(miss_e)).all():
+                        e_map[e.id] = e.title
+                for ws, sid, when in comp_pairs:
+                    u_name = u_map.get(sid, ('A student', ''))[0] or 'A student'
+                    e_title = e_map.get(ws.experiment_id, 'lab')
                     events.append({
                         'type': 'all_checkpoints_passed',
-                        'title': f'{comp_users.get(sid).full_name if comp_users.get(sid) else "A student"} completed all checkpoints — {comp_exp.title if comp_exp else "lab"}',
-                        'detail': 'All milestones verified. 🎉',
-                        'link': '/instructor/students',
+                        'title': f'{u_name} completed all checkpoints — {e_title}',
+                        'detail': 'All milestones verified.',
+                        'link': f'/instructor/sessions/{ws.id}/live' if ws.status == 'active' else '/instructor/management',
                         'at': when.isoformat() if when else None,
                     })
 
@@ -665,16 +812,7 @@ def _dashboard_activity(my_ss_ids, my_exp_ids, enrolled_sids=None):
 
 
 def _session_health(active_sessions, my_ss_rows):
-    """
-    Live health peek for each active session (DB7): class avg focus (latest
-    FocusScore per student), checkpoint pass %, proctor alert count,
-    not-yet-joined count. Peeks into the Conductor without replacing it.
-
-    Batched (perf pass): the section/enrollment/focus/checkpoint/attendance
-    lookups run once across ALL active sessions (IN-clauses + GROUP BYs),
-    not 7 queries per session. Active sessions are few, but this keeps the
-    dashboard's statement count flat in class size.
-    """
+    """Live health peek for each active session (DB7) using PostgreSQL DISTINCT ON."""
     from app.models.conductor import Checkpoint, CheckpointProgress
     out = []
     if not active_sessions:
@@ -682,11 +820,11 @@ def _session_health(active_sessions, my_ss_rows):
 
     session_ids = [s.id for s in active_sessions]
     ss_map = {ss.id: ss for ss in my_ss_rows}
-    sec_ids = {ss.section_id for ss in my_ss_rows
-               if ss.id in {s.section_subject_id for s in active_sessions}
-               and ss.section_id}
+    sec_ids = {
+        ss.section_id for ss in my_ss_rows
+        if ss.id in {s.section_subject_id for s in active_sessions} and ss.section_id
+    }
 
-    # enrolled students per section — one query
     enrolled_by_section = {}
     if sec_ids:
         for sec_id, sid in db.session.query(
@@ -694,36 +832,43 @@ def _session_health(active_sessions, my_ss_rows):
         ).filter(SectionStudent.section_id.in_(sec_ids)).all():
             enrolled_by_section.setdefault(sec_id, set()).add(sid)
 
-    # focus rows for all active sessions at once; latest-per-student dedup in
-    # Python (ordered by recorded_at desc). Column-only — FocusScore has
-    # multiple JSON signal columns we never read here.
-    focus_rows = db.session.query(
-        FocusScore.session_id, FocusScore.student_id,
-        FocusScore.focus_score, FocusScore.recorded_at
-    ).filter(FocusScore.session_id.in_(session_ids)
-     ).order_by(FocusScore.recorded_at.desc()).all()
-    seen_pairs = set()
+    # Latest FocusScore per (session_id, student_id) — PostgreSQL DISTINCT ON
     latest_focus = {}
-    for fr in focus_rows:
-        key = (fr.session_id, fr.student_id)
-        if key in seen_pairs:
-            continue
-        seen_pairs.add(key)
-        if fr.focus_score is not None:
+    dialect = db.engine.dialect.name if db.engine is not None else ''
+    if dialect == 'postgresql':
+        focus_rows = db.session.query(
+            FocusScore.session_id, FocusScore.student_id, FocusScore.focus_score
+        ).filter(
+            FocusScore.session_id.in_(session_ids),
+            FocusScore.focus_score.isnot(None),
+        ).distinct(
+            FocusScore.session_id, FocusScore.student_id
+        ).order_by(
+            FocusScore.session_id, FocusScore.student_id, FocusScore.recorded_at.desc()
+        ).all()
+        for fr in focus_rows:
             latest_focus.setdefault(fr.session_id, []).append(fr.focus_score)
+    else:
+        focus_rows = db.session.query(
+            FocusScore.session_id, FocusScore.student_id, FocusScore.focus_score
+        ).filter(
+            FocusScore.session_id.in_(session_ids),
+            FocusScore.focus_score.isnot(None),
+        ).order_by(FocusScore.recorded_at.desc()).all()
+        seen_pairs = set()
+        for fr in focus_rows:
+            key = (fr.session_id, fr.student_id)
+            if key not in seen_pairs:
+                seen_pairs.add(key)
+                latest_focus.setdefault(fr.session_id, []).append(fr.focus_score)
 
-    # checkpoint totals per experiment — one GROUP BY
     exp_ids = {s.experiment_id for s in active_sessions if s.experiment_id}
-    cp_total_map = {}
-    if exp_ids:
-        cp_total_map = dict(
-            db.session.query(Checkpoint.experiment_id, func.count(Checkpoint.id))
-            .filter(Checkpoint.experiment_id.in_(exp_ids))
-            .group_by(Checkpoint.experiment_id).all()
-        )
+    cp_total_map = dict(
+        db.session.query(Checkpoint.experiment_id, func.count(Checkpoint.id))
+        .filter(Checkpoint.experiment_id.in_(exp_ids))
+        .group_by(Checkpoint.experiment_id).all()
+    ) if exp_ids else {}
 
-    # verified checkpoint progress per session — one GROUP BY (joined students
-    # filtered in Python against the enrolled set; cheap)
     verified_map = {}
     verified_rows = db.session.query(
         CheckpointProgress.session_id, CheckpointProgress.student_id,
@@ -731,20 +876,16 @@ def _session_health(active_sessions, my_ss_rows):
     ).filter(
         CheckpointProgress.session_id.in_(session_ids),
         CheckpointProgress.status.in_(('verified', 'manual_pass')),
-    ).group_by(CheckpointProgress.session_id,
-               CheckpointProgress.student_id).all()
+    ).group_by(CheckpointProgress.session_id, CheckpointProgress.student_id).all()
     for v_sid, v_stud, v_count in verified_rows:
         verified_map.setdefault(v_sid, {})[v_stud] = v_count
 
-    # proctor alert counts — one GROUP BY
-    proctor_map = {}
     proctor_map = dict(
         db.session.query(ProctorEvent.session_id, func.count(ProctorEvent.id))
         .filter(ProctorEvent.session_id.in_(session_ids))
         .group_by(ProctorEvent.session_id).all()
     )
 
-    # attendance (who joined) per session — one query, column-only
     joined_by_session = {}
     for a_sid, a_stud in db.session.query(
             SessionAttendance.session_id, SessionAttendance.student_id
@@ -754,24 +895,17 @@ def _session_health(active_sessions, my_ss_rows):
     for s in active_sessions:
         ss = ss_map.get(s.section_subject_id)
         enrolled_ids = enrolled_by_section.get(ss.section_id, set()) if ss else set()
-
         scores = latest_focus.get(s.id, [])
         avg_focus = round(sum(scores) / len(scores), 1) if scores else None
-
         total_cp = cp_total_map.get(s.experiment_id, 0) if s.experiment_id else 0
         verified = 0
         if total_cp and enrolled_ids:
             s_verified = verified_map.get(s.id, {})
-            verified = sum(c for stud, c in s_verified.items()
-                           if stud in enrolled_ids)
-        cp_pass_pct = round(verified / (total_cp * len(enrolled_ids)) * 100, 1) \
-            if total_cp and enrolled_ids else None
-
+            verified = sum(c for stud, c in s_verified.items() if stud in enrolled_ids)
+        cp_pass_pct = round(verified / (total_cp * len(enrolled_ids)) * 100, 1)             if total_cp and enrolled_ids else None
         proctor_count = proctor_map.get(s.id, 0)
-
         joined_ids = joined_by_session.get(s.id, set())
         not_joined = sum(1 for sid in enrolled_ids if sid not in joined_ids)
-
         out.append({
             'session_id': s.id,
             'title': s.title,
@@ -780,6 +914,7 @@ def _session_health(active_sessions, my_ss_rows):
             'proctor_alerts': proctor_count,
             'not_joined_count': not_joined,
             'enrolled_count': len(enrolled_ids),
+            'joined_count': len(joined_ids & enrolled_ids) if enrolled_ids else len(joined_ids),
         })
     return out
 
@@ -833,29 +968,77 @@ def _enriched_sessions(sessions):
             .all()
         )
 
+    # Batch attendance & submission summaries so Instructor cards render real metrics (zero hardcoded stats)
+    sess_ids = [s.id for s in sessions]
+    attended_map = {}
+    online_map = {}
+    submissions_map = {}
+    avg_score_map = {}
+    if sess_ids:
+        attended_map = dict(
+            db.session.query(SessionAttendance.session_id, func.count(SessionAttendance.student_id))
+            .filter(
+                SessionAttendance.session_id.in_(sess_ids),
+                SessionAttendance.joined_at.isnot(None),
+            )
+            .group_by(SessionAttendance.session_id)
+            .all()
+        )
+        online_map = dict(
+            db.session.query(SessionAttendance.session_id, func.count(SessionAttendance.student_id))
+            .filter(
+                SessionAttendance.session_id.in_(sess_ids),
+                SessionAttendance.joined_at.isnot(None),
+                SessionAttendance.left_at.is_(None),
+            )
+            .group_by(SessionAttendance.session_id)
+            .all()
+        )
+        submissions_map = dict(
+            db.session.query(CodeAttempt.session_id, func.count(func.distinct(CodeAttempt.student_id)))
+            .filter(
+                CodeAttempt.session_id.in_(sess_ids),
+                CodeAttempt.is_final_submission.is_(True),
+            )
+            .group_by(CodeAttempt.session_id)
+            .all()
+        )
+        avg_rows = (
+            db.session.query(Grade.experiment_id, func.avg(Grade.final_grade))
+            .filter(Grade.experiment_id.in_(exp_ids), Grade.final_grade.isnot(None))
+            .group_by(Grade.experiment_id)
+            .all()
+        ) if exp_ids else []
+        avg_score_map = {eid: round(float(avg), 1) for eid, avg in avg_rows if avg is not None}
+
     out = []
     for s in sessions:
         d = s.to_dict()
-        d['started_at'] = s.started_at.isoformat() if s.started_at else None
-        d['ended_at'] = s.ended_at.isoformat() if s.ended_at else None
         d['section_subject_id'] = s.section_subject_id
         d['late_join_window_min'] = s.late_join_window_min
+        d['room'] = s.jitsi_room_name or 'Virtual Lab'
 
         exp = exp_map.get(s.experiment_id)
         d['experiment_title'] = exp.title if exp else (s.title or 'Scheduled lab session')
 
         ss = ss_map.get(s.section_subject_id)
-        section_name = subject_name = None
+        section_name = subject_name = subject_code = None
         student_count = 0
         if ss:
             sec = sec_map.get(ss.section_id)
             subj = subj_map.get(ss.subject_id)
             section_name = sec.name if sec else None
             subject_name = subj.name if subj else None
+            subject_code = subj.code if subj else None
             student_count = student_count_map.get(ss.section_id, 0)
         d['section_name'] = section_name
         d['subject_name'] = subject_name
+        d['subject_code'] = subject_code
         d['student_count'] = student_count
+        d['attended_count'] = attended_map.get(s.id, 0)
+        d['students_online_count'] = online_map.get(s.id, 0)
+        d['submissions_count'] = submissions_map.get(s.id, 0)
+        d['avg_score'] = avg_score_map.get(s.experiment_id) if s.experiment_id else None
         out.append(d)
     return out
 
@@ -886,26 +1069,56 @@ def list_experiments():
         base = Experiment.query.filter_by(institution_id=g.institution_id)
     else:
         my_ss_subject_ids = [
-            row[0] for row in db.session.query(SectionSubject.subject_id).filter_by(
-                institution_id=g.institution_id, instructor_id=g.user_id
-            ).distinct().all()
+            row[0] for row in db.session.query(SectionSubject.subject_id).filter(
+                SectionSubject.institution_id == g.institution_id,
+                or_(
+                    SectionSubject.instructor_id == g.user_id,
+                    SectionSubject.co_instructor_id == g.user_id,
+                ),
+            ).distinct().all() if row[0]
         ]
-        owned = Experiment.query.filter_by(institution_id=g.institution_id)
+        base = Experiment.query.filter_by(institution_id=g.institution_id)
         if my_ss_subject_ids:
-            owned = owned.filter(or_(
+            base = base.filter(or_(
                 Experiment.instructor_id == g.user_id,
                 Experiment.subject_id.in_(my_ss_subject_ids)))
         else:
-            owned = owned.filter(Experiment.instructor_id == g.user_id)
-        if owned.limit(1).first() is not None:
-            base = owned
-        else:
-            # Scoped fallback — never leave the institution boundary.
-            base = Experiment.query.filter_by(institution_id=g.institution_id)
+            base = base.filter(Experiment.instructor_id == g.user_id)
 
     if subject_id:
         base = base.filter_by(subject_id=subject_id)
     base = base.order_by(Experiment.exp_number)
+
+    def _enrich_exp_list(items):
+        if not items:
+            return []
+        exp_ids = [e.id for e in items]
+        subj_ids = {e.subject_id for e in items if e.subject_id}
+        sess_counts = dict(
+            db.session.query(LabSession.experiment_id, func.count(LabSession.id))
+            .filter(LabSession.experiment_id.in_(exp_ids))
+            .group_by(LabSession.experiment_id).all()
+        )
+        tc_counts = dict(
+            db.session.query(TestCase.experiment_id, func.count(TestCase.id))
+            .filter(TestCase.experiment_id.in_(exp_ids))
+            .group_by(TestCase.experiment_id).all()
+        )
+        subj_map = {
+            s.id: s for s in Subject.query.filter(Subject.id.in_(subj_ids)).all()
+        } if subj_ids else {}
+        out = []
+        for e in items:
+            d = e.to_dict()
+            d['used_in_sessions'] = sess_counts.get(e.id, 0)
+            d['test_case_count'] = tc_counts.get(e.id, 0)
+            s = subj_map.get(e.subject_id)
+            if s:
+                d['subject_name'] = s.name
+                d['subject_code'] = s.code
+                d['subject_is_active'] = bool(getattr(s, 'is_active', True))
+            out.append(d)
+        return out
 
     if request.args.get('page'):
         try:
@@ -918,14 +1131,14 @@ def list_experiments():
             per_page = 50
         paged = base.paginate(page=page, per_page=per_page, error_out=False)
         return jsonify({
-            'experiments': [e.to_dict() for e in paged.items],
+            'experiments': _enrich_exp_list(paged.items),
             'total': paged.total, 'page': page,
             'pages': paged.pages, 'per_page': per_page,
         }), 200
 
     # Legacy flat shape, hard-capped (was unbounded .all())
     return jsonify({
-        'experiments': [e.to_dict() for e in base.limit(500).all()],
+        'experiments': _enrich_exp_list(base.limit(500).all()),
     }), 200
 
 
@@ -1118,13 +1331,51 @@ def manage_experiment_by_id(exp_id):
             if data['experiment_type'] not in ('coding', 'quiz_only', 'mixed', 'reading'):
                 return jsonify({'error': 'experiment_type must be coding, quiz_only, mixed or reading'}), 400
 
+        if 'subject_id' in data and data['subject_id'] and data['subject_id'] != exp.subject_id:
+            target_subj = Subject.query.filter_by(id=data['subject_id'], institution_id=g.institution_id).first()
+            if not target_subj:
+                return jsonify({'error': 'Target subject not found in your institution.'}), 404
+            if g.role != 'institution_admin':
+                if not _instructor_ss_query().filter_by(subject_id=data['subject_id']).first():
+                    return jsonify({'error': 'You are not assigned to teach the target subject.'}), 403
+            check_num = data.get('exp_number', exp.exp_number)
+            dupe = Experiment.query.filter(
+                Experiment.subject_id == data['subject_id'],
+                Experiment.institution_id == g.institution_id,
+                Experiment.exp_number == check_num,
+                Experiment.id != exp.id,
+            ).first()
+            if dupe:
+                return jsonify({
+                    'error': f'Experiment #{check_num} already exists in the target subject. Change experiment number first.'
+                }), 409
+            exp.subject_id = data['subject_id']
+
+        if 'exp_number' in data and data['exp_number'] is not None:
+            try:
+                new_num = int(data['exp_number'])
+                if new_num < 1:
+                    raise ValueError
+            except (TypeError, ValueError):
+                return jsonify({'error': 'exp_number must be a positive integer.'}), 400
+            if new_num != exp.exp_number:
+                dupe = Experiment.query.filter(
+                    Experiment.subject_id == exp.subject_id,
+                    Experiment.institution_id == g.institution_id,
+                    Experiment.exp_number == new_num,
+                    Experiment.id != exp.id,
+                ).first()
+                if dupe:
+                    return jsonify({'error': f'Experiment #{new_num} already exists in this subject.'}), 409
+                exp.exp_number = new_num
+
         allowed_fields = ['title', 'aim', 'theory', 'problem_statement', 'input_format',
                           'output_format', 'difficulty_level', 'concept_tags', 'allowed_languages',
                           'is_multi_file', 'file_structure', 'rubric_test_cases', 'rubric_lab_report',
                           'rubric_code_quality', 'rubric_viva', 'rubric_quiz', 'experiment_type',
                           'enable_viva', 'enable_lockdown',
                           'allow_ai_hints', 'time_limit_sec', 'is_published',
-                          'weightage', 'grade_scale',
+                          'weightage', 'grade_scale', 'proctor_defaults', 'ranking_visible',
                           'delivery_mode', 'max_attempts', 'pass_threshold', 'shuffle_questions']
         was_published = bool(exp.is_published)
         for field in allowed_fields:
@@ -1151,11 +1402,28 @@ def manage_experiment_by_id(exp_id):
         if not exp:
             return jsonify({'error': 'Experiment not found'}), 404
 
-        # Remove owned children: test cases + content modules (+ quiz questions)
-        TestCase.query.filter_by(experiment_id=exp_id).delete()
-        for module in ContentModule.query.filter_by(experiment_id=exp_id).all():
-            QuizQuestion.query.filter_by(module_id=module.id).delete()
-            db.session.delete(module)
+        has_sessions = LabSession.query.filter_by(experiment_id=exp_id).first() is not None
+        has_grades = Grade.query.filter_by(experiment_id=exp_id).first() is not None
+        if has_sessions or has_grades:
+            return jsonify({
+                'error': 'Cannot delete an experiment that has scheduled sessions or student grades. Unpublish it instead to preserve records.',
+                'code': 'experiment_in_use',
+            }), 409
+
+        from app.models.experiment import ContentPage, ContentProgress
+        from app.models.conductor import Checkpoint, CheckpointProgress
+        mod_ids = [m.id for m in ContentModule.query.filter_by(experiment_id=exp_id).all()]
+        if mod_ids:
+            ContentProgress.query.filter(ContentProgress.module_id.in_(mod_ids)).delete(synchronize_session=False)
+            QuizQuestion.query.filter(QuizQuestion.module_id.in_(mod_ids)).delete(synchronize_session=False)
+            ContentModule.query.filter(ContentModule.id.in_(mod_ids)).delete(synchronize_session=False)
+        ContentPage.query.filter_by(experiment_id=exp_id).delete(synchronize_session=False)
+        cp_ids = [c.id for c in Checkpoint.query.filter_by(experiment_id=exp_id).all()]
+        if cp_ids:
+            CheckpointProgress.query.filter(CheckpointProgress.checkpoint_id.in_(cp_ids)).delete(synchronize_session=False)
+            Checkpoint.query.filter(Checkpoint.id.in_(cp_ids)).delete(synchronize_session=False)
+        CodeAttempt.query.filter_by(experiment_id=exp_id).delete(synchronize_session=False)
+        TestCase.query.filter_by(experiment_id=exp_id).delete(synchronize_session=False)
 
         db.session.delete(exp)
         db.session.commit()
@@ -1237,7 +1505,7 @@ Input format: {exp.input_format}
 Output format: {exp.output_format}"""
 
     try:
-        content, model_used, is_fallback = guarded_ai_call(
+        content, model_used, is_fallback, _usage = guarded_ai_call(
             feature='code_assist',
             institution_id=g.institution_id,
             user_id=g.user_id,
@@ -1305,7 +1573,7 @@ Input format: {data.get('input_format') or ''}
 Output format: {data.get('output_format') or ''}"""
 
     try:
-        content, model_used, is_fallback = guarded_ai_call(
+        content, model_used, is_fallback, _usage = guarded_ai_call(
             feature='code_assist',
             institution_id=g.institution_id,
             user_id=g.user_id,
@@ -1352,6 +1620,41 @@ def list_sessions():
                             'pages': 1, 'per_page': 25}), 200
         query = LabSession.query.filter(
             LabSession.section_subject_id.in_(my_ss_ids))
+
+    status_f = (request.args.get('status') or '').strip().lower()
+    if status_f and status_f != 'all':
+        query = query.filter(LabSession.status == status_f)
+
+    subject_id_f = request.args.get('subject_id')
+    section_id_f = request.args.get('section_id')
+    if subject_id_f or section_id_f:
+        ss_sub = SectionSubject.query.filter_by(institution_id=g.institution_id)
+        if subject_id_f:
+            ss_sub = ss_sub.filter_by(subject_id=subject_id_f)
+        if section_id_f:
+            ss_sub = ss_sub.filter_by(section_id=section_id_f)
+        filtered_ss_ids = [r.id for r in ss_sub.all()]
+        if not filtered_ss_ids:
+            return jsonify({'sessions': [], 'total': 0, 'page': 1, 'pages': 1, 'per_page': 25}), 200
+        query = query.filter(LabSession.section_subject_id.in_(filtered_ss_ids))
+
+    from app.services.session_utils import parse_iso_to_utc
+    from_str = request.args.get('from')
+    to_str = request.args.get('to')
+    if from_str:
+        try:
+            query = query.filter(LabSession.scheduled_at >= parse_iso_to_utc(from_str))
+        except ValueError:
+            return jsonify({'error': 'Invalid `from` datetime'}), 400
+    if to_str:
+        try:
+            query = query.filter(LabSession.scheduled_at <= parse_iso_to_utc(to_str))
+        except ValueError:
+            return jsonify({'error': 'Invalid `to` datetime'}), 400
+
+    search_f = (request.args.get('search') or '').strip()
+    if search_f:
+        query = query.filter(LabSession.title.ilike(f'%{search_f}%'))
 
     query = query.order_by(LabSession.scheduled_at.desc())
 
@@ -1405,8 +1708,9 @@ def schedule_session():
 
     if not data.get('scheduled_at'):
         return jsonify({'error': 'scheduled_at is required (ISO datetime)'}), 400
+    from app.services.session_utils import parse_iso_to_utc, find_session_conflicts
     try:
-        scheduled_at = datetime.fromisoformat(str(data['scheduled_at']).replace('Z', ''))
+        scheduled_at = parse_iso_to_utc(data['scheduled_at'])
     except ValueError:
         return jsonify({'error': 'Invalid scheduled_at; use an ISO datetime'}), 400
 
@@ -1431,7 +1735,13 @@ def schedule_session():
         except (TypeError, ValueError):
             return jsonify({'error': 'Invalid catchup_deadline; use an ISO datetime'}), 400
 
-    room_name = f"vlab-{g.institution_id[:8]}-{uuid.uuid4().hex[:8]}"
+    if not bool(data.get('force_overlap')):
+        clashes = find_session_conflicts(g.institution_id, ss, scheduled_at, duration)
+        if clashes:
+            return jsonify({'error': clashes[0]['reason'], 'conflicts': clashes}), 409
+
+    room_raw = (data.get('room') or '').strip()
+    room_name = room_raw[:100] if room_raw else f"vlab-{g.institution_id[:8]}-{uuid.uuid4().hex[:8]}"
     session = LabSession(
         institution_id=g.institution_id,
         section_subject_id=section_subject_id,
@@ -1494,9 +1804,10 @@ def patch_session(session_id):
             session.experiment_id = exp.id
         else:
             session.experiment_id = None
+    from app.services.session_utils import parse_iso_to_utc, find_session_conflicts
     if 'scheduled_at' in data and data['scheduled_at']:
         try:
-            session.scheduled_at = datetime.fromisoformat(str(data['scheduled_at']).replace('Z', ''))
+            session.scheduled_at = parse_iso_to_utc(data['scheduled_at'])
         except (TypeError, ValueError):
             return jsonify({'error': 'Invalid scheduled_at; use an ISO datetime'}), 400
     for field_name, lo, hi in (
@@ -1526,9 +1837,116 @@ def patch_session(session_id):
         session.focus_ml_enabled = bool(data['focus_ml_enabled'])
     if 'lockdown_enabled' in data:
         session.lockdown_enabled = bool(data['lockdown_enabled'])
+    if 'room' in data and isinstance(data['room'], str) and data['room'].strip():
+        session.jitsi_room_name = data['room'].strip()[:100]
+
+    if ('scheduled_at' in data or 'duration_minutes' in data) and not bool(data.get('force_overlap')):
+        _ss = SectionSubject.query.get(session.section_subject_id)
+        clashes = find_session_conflicts(
+            g.institution_id, _ss, session.scheduled_at, session.duration_minutes or 60,
+            exclude_session_id=session.id,
+        )
+        if clashes:
+            db.session.rollback()
+            return jsonify({'error': clashes[0]['reason'], 'conflicts': clashes}), 409
 
     db.session.commit()
     return jsonify({'session': _enriched_session(session)}), 200
+
+
+@instructor_bp.route('/sessions/<session_id>/cancel', methods=['POST'])
+@require_role('instructor', 'institution_admin')
+def cancel_instructor_session(session_id):
+    """Cancel a scheduled session owned by this instructor (or co-instructor) and notify students."""
+    session = LabSession.query.filter_by(
+        id=session_id, institution_id=g.institution_id
+    ).first_or_404()
+
+    if g.role != 'institution_admin':
+        ss_check = SectionSubject.query.filter(
+            SectionSubject.id == session.section_subject_id,
+            SectionSubject.institution_id == g.institution_id,
+            or_(
+                SectionSubject.instructor_id == g.user_id,
+                SectionSubject.co_instructor_id == g.user_id,
+            ),
+        ).first()
+        if not ss_check:
+            return jsonify({'error': 'That session is not assigned to you.'}), 403
+
+    if session.status in ('ended', 'cancelled'):
+        return jsonify({'error': f'Session is already {session.status}.'}), 409
+    if session.status == 'active':
+        return jsonify({'error': 'Cannot cancel a live session. End the session instead.'}), 409
+
+    data = request.get_json(silent=True) or {}
+    reason = (data.get('reason') or 'Cancelled by instructor').strip() if isinstance(data.get('reason'), str) else 'Cancelled by instructor'
+    if not reason:
+        reason = 'Cancelled by instructor'
+
+    session.status = 'cancelled'
+    session.ended_at = datetime.utcnow()
+    if session.title and not session.title.startswith('[CANCELLED] '):
+        session.title = f'[CANCELLED] {session.title}'
+
+    ss = SectionSubject.query.get(session.section_subject_id)
+    if ss:
+        enrolled = [link.student_id for link in SectionStudent.query.filter_by(section_id=ss.section_id).all()]
+        for student_id in enrolled:
+            db.session.add(Notification(
+                user_id=student_id,
+                type='session_cancelled',
+                title='Lab Session Cancelled',
+                message=f'"{session.title or "Lab Session"}" was cancelled. Reason: {reason}',
+            ))
+
+    db.session.commit()
+    write_audit(g.user_id, g.institution_id, 'instructor_cancel_session', 'session',
+                session_id, f'Instructor cancelled session: {reason}')
+    return jsonify({'message': 'Session cancelled', 'session': _enriched_session(session)}), 200
+
+
+@instructor_bp.route('/sessions/<session_id>', methods=['DELETE'])
+@require_role('instructor', 'institution_admin')
+def delete_instructor_session(session_id):
+    """Delete a scheduled/cancelled session owned by this instructor if it has no student activity."""
+    from app.models.conductor import LivePageState
+    session = LabSession.query.filter_by(
+        id=session_id, institution_id=g.institution_id
+    ).first_or_404()
+
+    if g.role != 'institution_admin':
+        ss_check = SectionSubject.query.filter(
+            SectionSubject.id == session.section_subject_id,
+            SectionSubject.institution_id == g.institution_id,
+            or_(
+                SectionSubject.instructor_id == g.user_id,
+                SectionSubject.co_instructor_id == g.user_id,
+            ),
+        ).first()
+        if not ss_check:
+            return jsonify({'error': 'That session is not assigned to you.'}), 403
+
+    if session.status == 'active':
+        return jsonify({'error': 'Cannot delete an active live session. End it first.'}), 409
+
+    has_activity = bool(
+        CodeAttempt.query.filter_by(session_id=session.id).first()
+        or SessionAttendance.query.filter(
+            SessionAttendance.session_id == session.id,
+            SessionAttendance.joined_at.isnot(None),
+        ).first()
+    )
+    if has_activity:
+        return jsonify({'error': 'This session has recorded student attendance or submissions and cannot be deleted.'}), 409
+
+    LivePageState.query.filter_by(session_id=session.id).delete()
+    SessionAttendance.query.filter_by(session_id=session.id).delete()
+    db.session.delete(session)
+    db.session.commit()
+    write_audit(g.user_id, g.institution_id, 'instructor_delete_session', 'session',
+                session_id, f'Instructor deleted session "{session.title or "Lab Session"}"')
+    return jsonify({'message': 'Session deleted', 'id': session_id}), 200
 
 
 @instructor_bp.route('/sessions/<session_id>/video-token', methods=['GET'])
@@ -2531,12 +2949,19 @@ def list_submissions(experiment_id):
     exp_meta = None
     if exp:
         tcs = TestCase.query.filter_by(experiment_id=exp.id).all()
-        # Default rubric distribution if none defined
-        r_tc = exp.rubric_test_cases if (exp.rubric_test_cases or 0) > 0 else 40
-        r_lr = exp.rubric_lab_report if (exp.rubric_lab_report or 0) > 0 else 20
-        r_cq = exp.rubric_code_quality if (exp.rubric_code_quality or 0) > 0 else 15
-        r_vi = exp.rubric_viva if (exp.rubric_viva or 0) > 0 else 15
-        r_qz = exp.rubric_quiz if (exp.rubric_quiz or 0) > 0 else 10
+        # Preserve intentional 0% rubric components; only use defaults when entire rubric is unset
+        raw_sum = sum(int(v or 0) for v in (
+            exp.rubric_test_cases, exp.rubric_lab_report,
+            exp.rubric_code_quality, exp.rubric_viva, exp.rubric_quiz
+        ))
+        if raw_sum == 0:
+            r_tc, r_lr, r_cq, r_vi, r_qz = 60, 20, 10, 10, 0
+        else:
+            r_tc = int(exp.rubric_test_cases or 0)
+            r_lr = int(exp.rubric_lab_report or 0)
+            r_cq = int(exp.rubric_code_quality or 0)
+            r_vi = int(exp.rubric_viva or 0)
+            r_qz = int(exp.rubric_quiz or 0)
 
         exp_meta = {
             'id': exp.id,
@@ -2797,7 +3222,17 @@ def plagiarism_flags():
         query = query.filter(or_(*conds))
     if exp_id:
         query = query.filter_by(experiment_id=exp_id)
-    flags = query.filter_by(status='pending').all()
+    status_param = (request.args.get('status') or '').strip().lower()
+    if status_param == 'all':
+        flags = query.all()
+    elif status_param in ('pending', 'cleared', 'actioned'):
+        flags = query.filter_by(status=status_param).all()
+    elif status_param == 'under_review':
+        flags = query.filter_by(status='pending').all()
+    elif status_param == 'reviewed':
+        flags = query.filter(PlagiarismFlag.status.in_(['cleared', 'actioned'])).all()
+    else:
+        flags = query.all()
 
     # Enrich with names + experiment title so the Integrity view can render
     # real rows instead of placeholders.
@@ -3460,7 +3895,7 @@ def feedback_overview():
         if ss_meta.get(s.section_subject_id, {}).get('section_id')
     })
     enrolled_by_sec = dict(
-        db.session.query(SectionStudent.section_id, func.count(SectionStudent.id))
+        db.session.query(SectionStudent.section_id, func.count(SectionStudent.student_id))
         .filter(SectionStudent.section_id.in_(sec_ids_for_summary))
         .group_by(SectionStudent.section_id)
         .all()
@@ -3473,9 +3908,7 @@ def feedback_overview():
         exp = exps.get(s.experiment_id)
         meta = ss_meta.get(s.section_subject_id, {})
         sec_id = meta.get('section_id')
-        enrolled_in_sec = enrolled_by_sec.get(sec_id, 0) if sec_id else 48
-        if enrolled_in_sec == 0:
-            enrolled_in_sec = 48
+        enrolled_in_sec = enrolled_by_sec.get(sec_id, 0) if sec_id else 0
 
         fb_cnt = len(s_fbs)
         fb_pct = round((fb_cnt / enrolled_in_sec * 100)) if enrolled_in_sec > 0 else 0
@@ -3906,34 +4339,73 @@ def check_session_conflict():
 
 # ── Instructor Announcements & Engagement ───────────────────────────────────
 
+def _instructor_can_access_announcement(ann, user):
+    """Check whether an instructor can view/interact with an announcement."""
+    if ann.author_id == user.id:
+        return True
+    if ann.status != 'sent':
+        return False
+    if ann.target in ('all', 'instructors', 'everyone'):
+        if ann.department_id and ann.department_id != user.department_id:
+            return False
+        return True
+    if ann.target == 'custom':
+        # Department-level custom notices without student-only academic filters reach dept instructors
+        if ann.department_id and ann.department_id == user.department_id and not any((
+            ann.section_id, ann.section_subject_id, ann.batch_id, ann.academic_year
+        )):
+            return True
+    return False
+
+
 @instructor_bp.route('/announcements', methods=['GET'])
 @require_role('instructor', 'institution_admin')
 def instructor_announcements():
     """
     List announcements for this instructor:
-    1. Institutional announcements sent to 'all' or 'instructors'
-    2. Announcements authored by this instructor
-
-    Perf pass: hard-capped at 100 newest (was unbounded .all()), and the
-    per-announcement read/liked interaction is resolved in ONE query for the
-    whole page instead of one .first() per row via to_dict().
+    1. Institutional announcements sent to 'all', 'instructors', or this instructor's department
+    2. All announcements authored by this instructor (sent, scheduled, and drafts)
     """
     from app.models.announcement import Announcement, AnnouncementInteraction
+    from app.models.academic import Department, Section
     iid = g.institution_id
+    user = User.query.get(g.user_id)
 
-    announcements = (
-        Announcement.query.filter_by(institution_id=iid, status='sent')
-        .filter(
-            or_(
-                Announcement.target.in_(('all', 'instructors', 'everyone')),
-                Announcement.author_id == g.user_id,
-            )
+    dept_filter = (
+        and_(
+            Announcement.status == 'sent',
+            Announcement.target == 'custom',
+            Announcement.department_id == user.department_id,
+            Announcement.section_id.is_(None),
+            Announcement.section_subject_id.is_(None),
+            Announcement.batch_id.is_(None),
+            Announcement.academic_year.is_(None),
         )
-        .order_by(Announcement.sent_at.desc(), Announcement.created_at.desc())
-        .limit(100).all()
+        if user and user.department_id
+        else False
     )
 
-    # One interaction lookup for the page (was N+1 via to_dict)
+    announcements = (
+        Announcement.query.filter_by(institution_id=iid)
+        .filter(
+            or_(
+                Announcement.author_id == g.user_id,
+                and_(
+                    Announcement.status == 'sent',
+                    Announcement.target.in_(('all', 'instructors', 'everyone')),
+                    or_(
+                        Announcement.department_id.is_(None),
+                        Announcement.department_id == (user.department_id if user else None),
+                    ),
+                ),
+                dept_filter,
+            )
+        )
+        .order_by(Announcement.is_pinned.desc(), Announcement.sent_at.desc(), Announcement.created_at.desc())
+        .limit(100)
+        .all()
+    )
+
     my_interactions = {}
     if announcements:
         for it in AnnouncementInteraction.query.filter(
@@ -3942,15 +4414,34 @@ def instructor_announcements():
         ).all():
             my_interactions[it.announcement_id] = it
 
+    depts = {d.id: d.name for d in Department.query.filter_by(institution_id=iid).all()}
+    sections = {s.id: s.name for s in Section.query.filter_by(institution_id=iid).all()}
+    ss_ids = [a.section_subject_id for a in announcements if a.section_subject_id]
+    ss_map = {}
+    if ss_ids:
+        ss_rows = SectionSubject.query.filter(SectionSubject.id.in_(ss_ids)).all()
+        subj_ids = list({ss.subject_id for ss in ss_rows if ss.subject_id})
+        subjs = {s.id: s.name for s in Subject.query.filter(Subject.id.in_(subj_ids)).all()} if subj_ids else {}
+        for ss in ss_rows:
+            sec_name = sections.get(ss.section_id, '')
+            subj_name = subjs.get(ss.subject_id, '')
+            ss_map[ss.id] = f"{subj_name} ({sec_name})" if subj_name and sec_name else (subj_name or sec_name)
+
     results = []
     unread_count = 0
     for a in announcements:
-        item = a.to_dict(current_user_id=None)   # don't re-query per row
-        it = my_interactions.get(a.id)
-        item['is_read'] = bool(it and it.read_at is not None)
-        item['is_liked'] = bool(it and it.liked)
-        item['read_at'] = it.read_at.isoformat() + 'Z' if (it and it.read_at) else None
-        if not item['is_read']:
+        item = a.to_dict(current_user_id=g.user_id, interaction=my_interactions.get(a.id))
+        if a.section_subject_id and a.section_subject_id in ss_map:
+            item['audience_label'] = ss_map[a.section_subject_id]
+        elif a.department_id and a.department_id in depts:
+            item['audience_label'] = depts[a.department_id]
+        elif a.section_id and a.section_id in sections:
+            item['audience_label'] = f"Section {sections[a.section_id]}"
+        else:
+            item['audience_label'] = 'Everyone' if a.target in ('all', 'everyone') else (a.target or 'all').capitalize()
+
+        item['is_mine'] = (a.author_id == g.user_id)
+        if a.status == 'sent' and not item['is_read'] and a.author_id != g.user_id:
             unread_count += 1
         results.append(item)
 
@@ -3965,12 +4456,15 @@ def instructor_announcements():
 @require_role('instructor', 'institution_admin')
 def mark_instructor_announcement_read(announcement_id):
     """
-    Mark an announcement as read by the instructor.
+    Mark a visible sent announcement as read by the instructor.
     """
     from app.models.announcement import Announcement, AnnouncementInteraction
     from app.models.feedback import Notification
 
-    ann = Announcement.query.filter_by(id=announcement_id, institution_id=g.institution_id).first_or_404()
+    ann = Announcement.query.filter_by(id=announcement_id, institution_id=g.institution_id, status='sent').first_or_404()
+    user = User.query.get(g.user_id)
+    if not user or not _instructor_can_access_announcement(ann, user):
+        return jsonify({'error': 'Announcement not found.'}), 404
 
     interaction = AnnouncementInteraction.query.filter_by(
         announcement_id=ann.id, user_id=g.user_id
@@ -4008,11 +4502,14 @@ def mark_instructor_announcement_read(announcement_id):
 @require_role('instructor', 'institution_admin')
 def toggle_instructor_announcement_like(announcement_id):
     """
-    Toggle like for an announcement.
+    Toggle like for a visible sent announcement.
     """
     from app.models.announcement import Announcement, AnnouncementInteraction
 
-    ann = Announcement.query.filter_by(id=announcement_id, institution_id=g.institution_id).first_or_404()
+    ann = Announcement.query.filter_by(id=announcement_id, institution_id=g.institution_id, status='sent').first_or_404()
+    user = User.query.get(g.user_id)
+    if not user or not _instructor_can_access_announcement(ann, user):
+        return jsonify({'error': 'Announcement not found.'}), 404
 
     interaction = AnnouncementInteraction.query.filter_by(
         announcement_id=ann.id, user_id=g.user_id
@@ -4069,6 +4566,10 @@ def duplicate_instructor_subject(subject_id):
         code=copy_code,
         description=orig.description,
         env_profile_id=orig.env_profile_id,
+        icon=getattr(orig, 'icon', None),
+        color=getattr(orig, 'color', None),
+        total_marks=getattr(orig, 'total_marks', 100),
+        is_active=True,
     )
     db.session.add(cloned)
     db.session.flush()
@@ -4093,8 +4594,15 @@ def duplicate_instructor_subject(subject_id):
     exps_q = Experiment.query.filter_by(institution_id=g.institution_id, subject_id=orig.id)
     if g.role == 'instructor':
         exps_q = exps_q.filter_by(instructor_id=g.user_id)
+    src_exps = exps_q.order_by(Experiment.exp_number.asc()).all()
+    src_exp_ids = [e.id for e in src_exps]
+    tc_by_exp = {}
+    if src_exp_ids:
+        for tc in TestCase.query.filter(TestCase.experiment_id.in_(src_exp_ids)).all():
+            tc_by_exp.setdefault(tc.experiment_id, []).append(tc)
+
     cloned_exp_count = 0
-    for exp in exps_q.order_by(Experiment.exp_number.asc()).all():
+    for exp in src_exps:
         new_exp = Experiment(
             institution_id=g.institution_id,
             subject_id=cloned.id,
@@ -4108,6 +4616,12 @@ def duplicate_instructor_subject(subject_id):
             output_format=exp.output_format,
             is_multi_file=exp.is_multi_file,
             file_structure=exp.file_structure,
+            experiment_type=exp.experiment_type,
+            delivery_mode=exp.delivery_mode,
+            weightage=exp.weightage,
+            grade_scale=exp.grade_scale,
+            proctor_defaults=exp.proctor_defaults,
+            ranking_visible=exp.ranking_visible,
             enable_viva=exp.enable_viva,
             enable_lockdown=exp.enable_lockdown,
             allow_ai_hints=exp.allow_ai_hints,
@@ -4125,7 +4639,7 @@ def duplicate_instructor_subject(subject_id):
         )
         db.session.add(new_exp)
         db.session.flush()
-        for tc in TestCase.query.filter_by(experiment_id=exp.id).all():
+        for tc in tc_by_exp.get(exp.id, []):
             db.session.add(TestCase(
                 experiment_id=new_exp.id,
                 input_data=tc.input_data,
@@ -4185,3 +4699,152 @@ def delete_instructor_subject(subject_id):
     db.session.delete(subj)
     db.session.commit()
     return jsonify({'message': 'Subject deleted.'}), 200
+
+
+# ── Per-Component Student Responses for an Experiment ─────────────────────────
+
+@instructor_bp.route('/experiments/<exp_id>/component-responses', methods=['GET'])
+@require_role('instructor', 'institution_admin')
+def experiment_component_responses(exp_id):
+    """Aggregated + per-student responses for every component (modules, checkpoints, code/rubric) of an experiment."""
+    exp = _require_instructor_experiment(exp_id)
+    if not exp:
+        return jsonify({'error': 'Experiment not found'}), 404
+
+    from app.models.experiment import ContentProgress
+    from app.models.conductor import Checkpoint, CheckpointProgress
+
+    # Enrolled students in sections teaching this experiment's subject
+    ss_q = SectionSubject.query.filter_by(institution_id=g.institution_id, subject_id=exp.subject_id)
+    if g.role == 'instructor':
+        ss_q = ss_q.filter(or_(SectionSubject.instructor_id == g.user_id, SectionSubject.co_instructor_id == g.user_id))
+    section_ids = [s.section_id for s in ss_q.all() if s.section_id]
+    enrolled_sids = list({
+        r[0] for r in db.session.query(SectionStudent.student_id)
+        .filter(SectionStudent.section_id.in_(section_ids)).all()
+    }) if section_ids else []
+
+    # 1. Content modules + ContentProgress
+    modules = ContentModule.query.filter_by(experiment_id=exp.id).order_by(ContentModule.display_order).all()
+    mod_ids = [m.id for m in modules]
+    prog_rows = ContentProgress.query.filter(ContentProgress.module_id.in_(mod_ids)).all() if mod_ids else []
+
+    # 2. Checkpoints + CheckpointProgress
+    checkpoints = Checkpoint.query.filter_by(experiment_id=exp.id).order_by(Checkpoint.order).all()
+    cp_ids = [c.id for c in checkpoints]
+    cp_prog_rows = CheckpointProgress.query.filter(CheckpointProgress.checkpoint_id.in_(cp_ids)).all() if cp_ids else []
+
+    # 3. CodeAttempts (latest per student) + Grades
+    att_rows = db.session.query(
+        CodeAttempt.id, CodeAttempt.student_id, CodeAttempt.language,
+        CodeAttempt.test_cases_passed, CodeAttempt.test_cases_total,
+        CodeAttempt.is_final_submission, CodeAttempt.submitted_at
+    ).filter(CodeAttempt.experiment_id == exp.id).order_by(CodeAttempt.submitted_at.desc()).all()
+
+    grade_rows = Grade.query.filter_by(experiment_id=exp.id).all()
+    grade_by_student = {gr.student_id: gr for gr in grade_rows}
+
+    all_sids = set(enrolled_sids)
+    for r in prog_rows:
+        all_sids.add(r.student_id)
+    for r in cp_prog_rows:
+        all_sids.add(r.student_id)
+    for r in att_rows:
+        all_sids.add(r.student_id)
+    for gr in grade_rows:
+        all_sids.add(gr.student_id)
+
+    users_map = {u.id: u for u in User.query.filter(User.id.in_(all_sids)).all()} if all_sids else {}
+
+    prog_by_mod = {}
+    for p in prog_rows:
+        prog_by_mod.setdefault(p.module_id, []).append(p)
+
+    modules_out = []
+    for m in modules:
+        m_progs = prog_by_mod.get(m.id, [])
+        completed_cnt = sum(1 for p in m_progs if p.completed)
+        scores = [float(p.score) for p in m_progs if p.score is not None]
+        modules_out.append({
+            'id': m.id,
+            'title': m.title,
+            'module_type': m.module_type,
+            'display_order': m.display_order,
+            'completed_count': completed_cnt,
+            'total_enrolled': len(enrolled_sids) or len(all_sids),
+            'avg_score': round(sum(scores) / len(scores), 1) if scores else None,
+            'responses': [{
+                'student_id': p.student_id,
+                'student_name': users_map[p.student_id].full_name if p.student_id in users_map else 'Student',
+                'student_email': users_map[p.student_id].email if p.student_id in users_map else '',
+                'completed': bool(p.completed),
+                'score': p.score,
+                'attempts': getattr(p, 'attempts', None),
+                'watch_pct': getattr(p, 'watch_pct', None),
+                'answers': getattr(p, 'answers', None),
+                'updated_at': p.completed_at.isoformat() if getattr(p, 'completed_at', None) else None,
+            } for p in m_progs],
+        })
+
+    cp_prog_by_cp = {}
+    for cp_p in cp_prog_rows:
+        cp_prog_by_cp.setdefault(cp_p.checkpoint_id, []).append(cp_p)
+
+    checkpoints_out = []
+    for c in checkpoints:
+        c_progs = cp_prog_by_cp.get(c.id, [])
+        passed_statuses = {'verified', 'manual_pass', 'passed'}
+        passed_cnt = sum(1 for p in c_progs if getattr(p, 'status', '') in passed_statuses)
+        checkpoints_out.append({
+            'id': c.id,
+            'title': c.title,
+            'display_order': c.order,
+            'is_required': bool(c.is_gated),
+            'passed_count': passed_cnt,
+            'total_enrolled': len(enrolled_sids) or len(all_sids),
+            'responses': [{
+                'student_id': p.student_id,
+                'student_name': users_map[p.student_id].full_name if p.student_id in users_map else 'Student',
+                'status': p.status,
+                'passed': getattr(p, 'status', '') in passed_statuses,
+                'passed_at': p.passed_at.isoformat() if getattr(p, 'passed_at', None) else None,
+            } for p in c_progs],
+        })
+
+    latest_att_by_student = {}
+    for a in att_rows:
+        if a.student_id not in latest_att_by_student or a.is_final_submission:
+            if a.student_id not in latest_att_by_student or not latest_att_by_student[a.student_id].is_final_submission:
+                latest_att_by_student[a.student_id] = a
+
+    submissions_out = []
+    for sid in sorted(all_sids, key=lambda s: (users_map[s].full_name.lower() if s in users_map else '')):
+        u = users_map.get(sid)
+        att = latest_att_by_student.get(sid)
+        gr = grade_by_student.get(sid)
+        submissions_out.append({
+            'student_id': sid,
+            'student_name': u.full_name if u else 'Student',
+            'student_email': u.email if u else '',
+            'has_submission': att is not None,
+            'is_final': bool(att.is_final_submission) if att else False,
+            'language': att.language if att else None,
+            'test_cases_passed': att.test_cases_passed if att else 0,
+            'test_cases_total': att.test_cases_total if att else 0,
+            'submitted_at': att.submitted_at.isoformat() if att and att.submitted_at else None,
+            'auto_grade': gr.auto_grade if gr else None,
+            'manual_grade': gr.manual_grade if gr else None,
+            'code_quality_grade': gr.code_quality_grade if gr else None,
+            'viva_grade': gr.viva_grade if gr else None,
+            'quiz_grade': gr.quiz_grade if gr else None,
+            'final_grade': gr.final_grade if gr else None,
+        })
+
+    return jsonify({
+        'experiment_id': exp.id,
+        'title': exp.title,
+        'enrolled_count': len(enrolled_sids) or len(all_sids),
+        'modules': modules_out,
+        'checkpoints': checkpoints_out,
+        'submissions': submissions_out,
+    }), 200

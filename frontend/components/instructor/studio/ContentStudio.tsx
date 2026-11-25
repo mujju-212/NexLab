@@ -21,7 +21,7 @@ import {
 } from './blocks';
 import StudioCell, { type SaveState } from './StudioCell';
 import CellPreview from './CellPreview';
-import AiAssistModal from './AiAssistModal';
+import { openCopilotWithPrompt, registerStudioRefresh, useRegisterCopilotContext } from '@/lib/copilot-context';
 import s from './studio.module.css';
 import shared from '@/app/instructor/shared.module.css';
 
@@ -114,6 +114,17 @@ export default function ContentStudio({ experimentId, languages, onToast, onCoun
   // Confirm dialog state
   const [confirm, setConfirm] = useState<{ message: string; onConfirm: () => void } | null>(null);
 
+  // Push live Content Studio awareness into the unified VS Code-style Copilot Sidebar
+  useRegisterCopilotContext({
+    page_title: expMeta?.title ? `Studio · ${expMeta.title}` : 'Experiment Content Studio',
+    experiment_id: experimentId,
+    experiment_title: expMeta?.title || '',
+    active_page_id: activePageId || undefined,
+    active_page_title: pages.find(p => p.id === activePageId)?.title || undefined,
+    blocks_count: pages.find(p => p.id === activePageId)?.modules?.length || 0,
+    concept_tags: expMeta?.concept_tags || [],
+  });
+
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const pending = useRef<Record<string, Patch>>({});
   const activePageIdRef = useRef<string | null>(null);
@@ -155,6 +166,7 @@ export default function ContentStudio({ experimentId, languages, onToast, onCoun
   }, [experimentId]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { registerStudioRefresh(load); return () => registerStudioRefresh(null); }, [load]);
 
   const activePage = pages.find(p => p.id === activePageId);
   const modules = activePage?.modules ?? [];
@@ -293,13 +305,15 @@ export default function ContentStudio({ experimentId, languages, onToast, onCoun
     type: string, title: string, content_data: Record<string, unknown>, targetPageId: string | null, targetPos: number,
   ) => {
     const { module: newMod } = await instructorService.addContentModule(experimentId, {
-      module_type: type as BlockType, title, content_data, page_id: targetPageId,
+      module_type: type as BlockType, title, content_data, page_id: targetPageId, position: targetPos,
     });
-    setPages(ps => ps.map(page =>
-      page.id === targetPageId
-        ? { ...page, modules: [...page.modules, newMod as ContentBlock] }
-        : page
-    ));
+    setPages(ps => ps.map(page => {
+      if (page.id !== targetPageId) return page;
+      const next = [...page.modules];
+      const clamped = Math.max(0, Math.min(targetPos, next.length));
+      next.splice(clamped, 0, newMod as ContentBlock);
+      return { ...page, modules: next };
+    }));
     return newMod;
   };
 
@@ -569,36 +583,13 @@ export default function ContentStudio({ experimentId, languages, onToast, onCoun
       const e = err as { response?: { data?: { error?: string } }; message?: string };
       const errDetail = e?.response?.data?.error || e?.message || 'AI service error';
 
-      const fallbackBlocks: ChatBlockPayload[] = [];
-      const baseKey = `gen-fallback-${Date.now()}`;
-
-      fallbackBlocks.push({
-        key: `${baseKey}-assign`,
-        type: 'assign',
-        title: 'Stack Implementation Coding Assignment',
-        data: {
-          language: 'python',
-          instructions: `## Stack Data Structure Implementation\n\nIn this assignment, you will write a complete \`Stack\` class in Python verified by 5 automated test cases.\n\n### Required Operations:\n1. \`push(item)\`: Adds item to top of stack.\n2. \`pop()\`: Removes and returns top item (raises \`IndexError\` if empty).\n3. \`peek()\`: Returns top item without removing.\n4. \`is_empty()\`: Returns \`True\` if stack contains zero elements.`,
-          starter_code: `class Stack:\n    def __init__(self):\n        self._items = []\n\n    def push(self, item):\n        # TODO: Implement push\n        pass\n\n    def pop(self):\n        # TODO: Implement pop\n        pass\n\n    def peek(self):\n        # TODO: Implement peek\n        pass\n\n    def is_empty(self):\n        # TODO: Implement is_empty\n        pass\n`,
-          pass_threshold: 60,
-          test_cases: [
-            { input: "s = Stack(); s.push(10); print(s.pop())", expected: "10", hidden: false, weight: 1 },
-            { input: "s = Stack(); s.push(5); s.push(20); print(s.peek())", expected: "20", hidden: false, weight: 1 },
-            { input: "s = Stack(); print(s.is_empty())", expected: "True", hidden: true, weight: 1 },
-            { input: "s = Stack(); s.pop()", expected: "IndexError", hidden: true, weight: 1 },
-            { input: "s = Stack()\nfor i in range(5): s.push(i)\nprint(s.pop(), s.pop())", expected: "4 3", hidden: true, weight: 1 }
-          ]
-        }
-      });
-
       setChatMessages(prev => [
         ...prev,
         {
           id: `asst-err-${Date.now()}`,
           role: 'assistant',
-          text: `Here is the generated **Stack Coding Assignment with 5 automated test cases** ready for your lab:`,
+          text: `AI generation failed: ${errDetail}. Please try again.`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          blocks: fallbackBlocks,
         },
       ]);
     } finally {
@@ -675,7 +666,7 @@ export default function ContentStudio({ experimentId, languages, onToast, onCoun
         <div className={s.expHeaderRow}>
           <div className={s.titleGroup}>
             <h1 className={s.expTitle}>
-              {expMeta?.title || 'Stack Implementation using Arrays'}
+              {expMeta?.title || 'Untitled Experiment'}
               {expMeta?.is_published ? (
                 <span className={s.statusBadgePublished}>✓ Published</span>
               ) : (
@@ -707,31 +698,34 @@ export default function ContentStudio({ experimentId, languages, onToast, onCoun
               </span>
             )}
 
-            <button className={s.aiAssistHeaderBtn} onClick={() => setShowAiModal(true)}>
-              <Sparkles size={14} /> ✨ AI Assist Generator
-            </button>
+            {!preview && (
+              <button className={s.aiAssistHeaderBtn} onClick={() => openCopilotWithPrompt(expMeta?.title ? `Help me generate or refine studio content blocks for ${expMeta.title}` : 'Help me generate studio content blocks for this experiment', 'agent')}>
+                <Sparkles size={14} /> AI Copilot Sidebar
+              </button>
+            )}
 
             <button className={s.previewBtn} onClick={() => setPreview(!preview)}>
               <Eye size={14} /> {preview ? 'Back to Editor' : 'Preview as Student'}
             </button>
 
-            {expMeta?.is_published ? (
+            {!preview && (expMeta?.is_published ? (
               <>
-                <button
-                  className={s.republishBtn}
-                  disabled={!dirty}
-                  onClick={async () => {
-                    try {
-                      await experimentService.republish(experimentId);
-                      onToast?.('Republished — students now see your latest changes ✓');
-                      setDirty(false);
-                      setExpMeta({ ...expMeta, is_published: true, content_dirty: false });
-                    } catch { onToast?.('Failed to republish.'); }
-                  }}
-                  title={dirty ? 'Push your saved drafts live to students' : 'No unpublished changes'}
-                >
-                  <Send size={14} /> {dirty ? 'Republish changes' : 'Up to date'}
-                </button>
+                {dirty && (
+                  <button
+                    className={s.republishBtn}
+                    onClick={async () => {
+                      try {
+                        await experimentService.republish(experimentId);
+                        onToast?.('Republished — students now see your latest changes ✓');
+                        setDirty(false);
+                        setExpMeta({ ...expMeta, is_published: true, content_dirty: false });
+                      } catch { onToast?.('Failed to republish.'); }
+                    }}
+                    title="Push your saved drafts live to students"
+                  >
+                    <Send size={14} /> Republish changes
+                  </button>
+                )}
                 <button
                   className={s.unpublishBtn}
                   onClick={async () => {
@@ -759,25 +753,29 @@ export default function ContentStudio({ experimentId, languages, onToast, onCoun
               >
                 <Send size={14} /> Publish Experiment
               </button>
-            )}
+            ))}
           </div>
         </div>
 
         <div className={s.metaRow}>
-          <span className={s.metaChip}><BookOpen size={14} color="#7c3aed" /> Data Structures</span>
+          <span className={s.metaChip}><BookOpen size={14} color="#7c3aed" /> {(expMeta as any)?.subject_name || 'Lab Experiment'}</span>
           <span>•</span>
-          <span className={s.metaChip}><Layers size={14} color="#0891b2" /> Intermediate (Level {expMeta?.difficulty_level || 2})</span>
+          <span className={s.metaChip}><Layers size={14} color="#0891b2" /> Level {expMeta?.difficulty_level ?? 1}</span>
           <span>•</span>
           <span className={s.metaChip} title="Per-run code execution time limit (seconds) — not the exam/attempt duration"><Clock size={14} color="#059669" /> {expMeta?.time_limit_sec ?? 10}s run limit</span>
-          <span>•</span>
-          <span className={s.metaChip}><Globe size={14} color="#7c3aed" /> {expMeta?.concept_tags?.join(', ') || 'arrays, stack, lifo'}</span>
+          {expMeta?.concept_tags && expMeta.concept_tags.length > 0 && (
+            <>
+              <span>•</span>
+              <span className={s.metaChip}><Globe size={14} color="#7c3aed" /> {expMeta.concept_tags.join(', ')}</span>
+            </>
+          )}
           <span>•</span>
           <span className={s.metaChip} style={{ color: '#16a34a' }}>✓ {lastSavedText}</span>
         </div>
       </div>
 
       {/* ══ MAIN TWO-COLUMN STUDIO LAYOUT ══ */}
-      <div className={s.studioMainLayout}>
+      <div className={`${s.studioMainLayout} ${preview ? s.studioMainLayoutPreview : ''}`}>
 
         {/* ── LEFT COLUMN: CANVAS & PAGES ── */}
         <div className={s.canvasCol}>
@@ -789,9 +787,11 @@ export default function ContentStudio({ experimentId, languages, onToast, onCoun
                 <h3 className={s.pagesTitle}>Pages</h3>
                 <p className={s.pagesSub}>Organize your experiment into logical pages/sections.</p>
               </div>
-              <button className={s.reorderBtn} onClick={() => onToast?.('Reorder pages using Page Settings')}>
-                Reorder Pages
-              </button>
+              {!preview && (
+                <button className={s.reorderBtn} onClick={() => onToast?.('Reorder pages using Page Settings')}>
+                  Reorder Pages
+                </button>
+              )}
             </div>
 
             <div className={s.pageCardsRow}>
@@ -807,25 +807,30 @@ export default function ContentStudio({ experimentId, languages, onToast, onCoun
                     <div className={s.pageNumBadge}>{idx + 1}</div>
                     <div className={s.pageCardMeta}>
                       <span className={s.pageCardTitle}>{displayTitle}</span>
-                      <span className={s.pageCardBlocks}>{p.modules.length} blocks</span>
+                      <span className={s.pageCardBlocks}>{p.modules.length} {p.modules.length === 1 ? 'block' : 'blocks'}</span>
                     </div>
-                    <button
-                      className={s.iconBtn}
-                      onClick={e => {
-                        e.stopPropagation();
-                        openPageSettings(p);
-                      }}
-                      title="Page Settings"
-                    >
-                      <Settings size={14} />
-                    </button>
+                    {!preview && (
+                      <button
+                        className={s.iconBtn}
+                        onClick={e => {
+                          e.stopPropagation();
+                          openPageSettings(p);
+                        }}
+                        title="Page Settings"
+                        aria-label={`Page settings for ${displayTitle}`}
+                      >
+                        <Settings size={14} />
+                      </button>
+                    )}
                   </div>
                 );
               })}
 
-              <button className={s.addPageCardBtn} onClick={addPage}>
-                <Plus size={15} /> Add Page
-              </button>
+              {!preview && (
+                <button className={s.addPageCardBtn} onClick={addPage}>
+                  <Plus size={15} /> Add Page
+                </button>
+              )}
             </div>
           </div>
 
@@ -848,12 +853,14 @@ export default function ContentStudio({ experimentId, languages, onToast, onCoun
                 <span>{modules.length} blocks</span>
                 <span>•</span>
                 <span>~ 15 min</span>
-                <button
-                  className={s.pageSettingsBtn}
-                  onClick={() => openPageSettings(activePage)}
-                >
-                  <Settings size={13} /> Page Settings
-                </button>
+                {!preview && (
+                  <button
+                    className={s.pageSettingsBtn}
+                    onClick={() => openPageSettings(activePage)}
+                  >
+                    <Settings size={13} /> Page Settings
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -913,7 +920,7 @@ export default function ContentStudio({ experimentId, languages, onToast, onCoun
         </div>
 
         {/* ── RIGHT COLUMN: INTERACTIVE CONVERSATIONAL AI ASSISTANT SIDEBAR ── */}
-        <div
+        {!preview && <div
           className={`${s.aiSidebarCard} ${isDropActive ? s.aiSidebarCardDropActive : ''}`}
           onDragOver={e => { e.preventDefault(); setIsDropActive(true); }}
           onDragLeave={() => setIsDropActive(false)}
@@ -933,9 +940,9 @@ export default function ContentStudio({ experimentId, languages, onToast, onCoun
             <button
               className={shared.secondaryBtn}
               style={{ fontSize: 11.5, padding: '4px 10px', height: 'auto' }}
-              onClick={() => setShowAiModal(true)}
+              onClick={() => openCopilotWithPrompt(expMeta?.title ? `Help me generate or refine studio content blocks for ${expMeta.title}` : 'Help me generate studio content blocks for this experiment', 'agent')}
             >
-              Open Studio
+              Generator Modal
             </button>
           </div>
 
@@ -1313,22 +1320,11 @@ export default function ContentStudio({ experimentId, languages, onToast, onCoun
             </form>
           </div>
 
-        </div>
+        </div>}
 
       </div>
 
-      {/* ══ RICH AI ASSIST MODAL ══ */}
-      {showAiModal && (
-        <AiAssistModal
-          experimentId={experimentId}
-          onClose={() => setShowAiModal(false)}
-          onBlocksAdded={() => {
-            load();
-            onToast?.('AI Content Blocks Added ✓');
-          }}
-          onToast={onToast}
-        />
-      )}
+      {/* Blocking AiAssistModal retired in favor of unified docked Copilot Sidebar */}
 
       {/* ══ PAGE SETTINGS MODAL ══ */}
       {pageSettingsTarget && (

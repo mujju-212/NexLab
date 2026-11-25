@@ -222,7 +222,7 @@ export default function ConductorConference({
     chunksRef.current = [];
     rec.ondataavailable = e => { if (e.data.size) chunksRef.current.push(e.data); };
     rec.onstop = () => {
-      const blob = new Blob(chunksRef.current, { type: 'webm' });
+      const blob = new Blob(chunksRef.current, { type: 'video/webm' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -336,11 +336,11 @@ export default function ConductorConference({
         pointerEvents: 'auto',
       }}>
       <button title={isMicrophoneEnabled ? 'Mute microphone' : 'Unmute microphone'} style={glassCircle(false, !isMicrophoneEnabled)}
-        onClick={() => localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled)}>
+        onClick={() => { localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled).catch(() => {}); }}>
         {isMicrophoneEnabled ? <Mic size={18} /> : <MicOff size={18} />}
       </button>
       <button title={isCameraEnabled ? 'Stop camera' : 'Start camera'} style={glassCircle(false, !isCameraEnabled)}
-        onClick={() => localParticipant.setCameraEnabled(!isCameraEnabled)}>
+        onClick={() => { localParticipant.setCameraEnabled(!isCameraEnabled).catch(() => {}); }}>
         {isCameraEnabled ? <VideoIcon size={18} /> : <VideoOff size={18} />}
       </button>
       <button title={shareActive ? 'Stop sharing screen' : 'Share your screen'} style={glassCircle(shareActive)}

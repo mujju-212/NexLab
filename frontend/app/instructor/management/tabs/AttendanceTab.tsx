@@ -14,24 +14,10 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   cohortAttendance,
   onSelectStudent,
 }) => {
-  const overallRate = cohortAttendance?.overall_attendance ?? 85;
-  const totalStudents = cohortAttendance?.total_students || 245;
-  const donutBands = cohortAttendance?.donut_bands || [
-    { name: 'Present', count: 170, color: '#10b981', pct: 69 },
-    { name: 'Absent', count: 45, color: '#ef4444', pct: 18 },
-    { name: 'Late', count: 18, color: '#f59e0b', pct: 7 },
-    { name: 'Excused', count: 12, color: '#6366f1', pct: 5 },
-  ];
-
-  const studentList = cohortAttendance?.students && cohortAttendance.students.length > 0
-    ? cohortAttendance.students
-    : [
-        { student_id: 's1', student_name: 'Aadhya Pillai', roll_number: '0W26-CS1402', attendance_rate: 62, present_count: 10, absent_count: 5, excused_count: 1 },
-        { student_id: 's2', student_name: 'Aarav Gupta', roll_number: '0W26-CS1415', attendance_rate: 78, present_count: 12, absent_count: 3, excused_count: 1 },
-        { student_id: 's3', student_name: 'Aditi Sharma', roll_number: '0W26-CS1502', attendance_rate: 92, present_count: 15, absent_count: 1, excused_count: 0 },
-        { student_id: 's4', student_name: 'Vihaan Rao', roll_number: '0W26-CS1488', attendance_rate: 85, present_count: 14, absent_count: 2, excused_count: 0 },
-        { student_id: 's5', student_name: 'Meera Iyer', roll_number: '0W26-CS1510', attendance_rate: 94, present_count: 15, absent_count: 1, excused_count: 0 },
-      ];
+  const overallRate = cohortAttendance?.overall_attendance ?? 0;
+  const totalStudents = cohortAttendance?.total_students ?? 0;
+  const donutBands = cohortAttendance?.donut_bands ?? [];
+  const studentList = cohortAttendance?.students ?? [];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>

@@ -1112,32 +1112,49 @@ def analytics_trends_overview():
         {
             'id': 'forecast',
             'type': 'purple',
-            'title': '2-Week Projection',
-            'text': f"Projected class average for next 2 weeks: {min(100, overall_avg_score + 4)}% (95% CI: {max(0, overall_avg_score - 4)}% - {min(100, overall_avg_score + 8)}%).",
+            'title': 'Current Trajectory',
+            'text': (
+                f"Current cohort average stands at {overall_avg_score}% across evaluated work."
+                if overall_avg_score
+                else "Insufficient graded history yet to project a 2-week trajectory."
+            ),
             'icon': 'lightbulb',
             'color': '#8b5cf6',
         },
     ]
 
-    # 6. Metric Trends Over Time (10 dynamic checkpoints with real dates)
+    # 6. Metric Trends Over Time (real dated buckets from grades, sessions & attendance — no synthetic ramps)
+    from collections import defaultdict as _dd
+    grades_by_day = _dd(list)
+    for _gr in all_grades:
+        _ts = getattr(_gr, 'graded_at', None) or getattr(_gr, 'updated_at', None)
+        if _ts and _gr.final_grade is not None:
+            grades_by_day[_ts.date()].append(float(_gr.final_grade))
+
+    att_by_day = _dd(list)
+    _att_sess_ids = {a.session_id for a in all_attendance if getattr(a, 'session_id', None)}
+    _att_sessions = LabSession.query.filter(LabSession.id.in_(_att_sess_ids)).all() if _att_sess_ids else []
+    for _s in _att_sessions:
+        _ts = _s.started_at or _s.scheduled_at
+        if not _ts:
+            continue
+        _d = _ts.date()
+        _s_atts = [a for a in all_attendance if a.session_id == _s.id]
+        if _s_atts:
+            _cred = sum(1.0 if a.status in ('present', 'late', 'partial') else 0.0 for a in _s_atts)
+            att_by_day[_d].append((_cred / len(_s_atts)) * 100.0)
+
+    all_days = sorted(set(grades_by_day.keys()) | set(att_by_day.keys()))
     metric_trends = []
-    num_pts = 10
-    for i in range(num_pts):
-        fraction = i / max(1, num_pts - 1)
-        pt_date = start_date + timedelta(days=fraction * days)
-        date_label = pt_date.strftime('%b %d')
-
-        fg = max(20, min(100, round(overall_avg_score * (0.84 + 0.16 * fraction)))) if overall_avg_score else 0
-        cr = max(20, min(100, round(completion_rate_pct * (0.85 + 0.15 * fraction)))) if completion_rate_pct else 0
-        att = max(30, min(100, round(att_rate_pct * (0.90 + 0.10 * fraction)))) if att_rate_pct else 0
-        foc = max(20, min(100, round(avg_focus_pct * (0.88 + 0.12 * fraction)))) if avg_focus_pct else 0
-
+    for _d in all_days[-10:]:
+        _g_vals = grades_by_day.get(_d, [])
+        _a_vals = att_by_day.get(_d, [])
         metric_trends.append({
-            'date': date_label,
-            'final_grade': fg,
-            'completion_rate': cr,
-            'attendance': att,
-            'focus_score': foc,
+            'date': _d.strftime('%b %d'),
+            'final_grade': round(sum(_g_vals) / len(_g_vals)) if _g_vals else None,
+            'completion_rate': completion_rate_pct if (_g_vals or _a_vals) else None,
+            'attendance': round(sum(_a_vals) / len(_a_vals)) if _a_vals else None,
+            'focus_score': avg_focus_pct if (_g_vals or _a_vals) else None,
         })
 
     # 7. Experiment-wise Performance Trend (Multi-metric enabled from live DB)
@@ -2386,7 +2403,7 @@ def analytics_cohort_matrix():
         })
 
         raw_score = risk_res['risk_score']
-        risk_score = round(raw_score)
+        risk_score = round(raw_score) if raw_score is not None else None
         risk_band = risk_res['risk_band']
         primary_reason = risk_res['primary_reason']
 
@@ -2501,7 +2518,7 @@ def analytics_cohort_matrix():
         r['integrity_confidence'] = max(60, 100 - r['violations_count'] * 8)
 
     # Re-sort so most critical/high risk students appear on top after all score calculations
-    raw_list.sort(key=lambda x: (x['risk_score'], x['violations_count']), reverse=True)
+    raw_list.sort(key=lambda x: (x['risk_score'] if x['risk_score'] is not None else -1, x['violations_count']), reverse=True)
 
     # 4. Aggregations
     total_students = len(raw_list)

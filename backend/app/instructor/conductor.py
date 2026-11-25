@@ -887,6 +887,14 @@ def student_code_snapshot(session_id, student_id):
     if not sess:
         return jsonify({'error': 'Session not found or not assigned to you.'}), 404
 
+    stu = User.query.filter_by(id=student_id, institution_id=g.institution_id).first()
+    if not stu:
+        return jsonify({'error': 'Student not found.'}), 404
+    from app.models.academic import SectionSubject as _ScSS, SectionStudent as _ScSSt
+    _sc_ss = _ScSS.query.get(sess.section_subject_id)
+    if _sc_ss and not _ScSSt.query.filter_by(section_id=_sc_ss.section_id, student_id=student_id).first():
+        return jsonify({'error': 'Student is not enrolled in this session.'}), 403
+
     version = CodeVersion.query.filter_by(
         session_id=session_id, student_id=student_id
     ).order_by(CodeVersion.saved_at.desc()).first()

@@ -409,10 +409,15 @@ function AnalyticsDashboard() {
 
   const sectionCount = (name: string) =>
     sectionOptions.find((o) => o.name === normSec(name))?.count || 0;
-  const totalSectionCount = sectionsInScope.reduce(
-    (sum, s) => sum + (s.student_count || 0),
-    0,
-  );
+  const totalSectionCount = useMemo(() => {
+    const uniqueSecs = new Map<string, number>();
+    sectionsInScope.forEach((s) => {
+      const key = s.section_id || normSec(s.section_name);
+      if (!key) return;
+      uniqueSecs.set(key, Math.max(uniqueSecs.get(key) || 0, s.student_count || 0));
+    });
+    return Array.from(uniqueSecs.values()).reduce((sum, n) => sum + n, 0);
+  }, [sectionsInScope]);
 
   // Cascading Available Subjects based on Section
   const availableSubjects = useMemo(() => {

@@ -20,68 +20,7 @@ export const DeadlineReliefTab: React.FC<DeadlineReliefTabProps> = ({
   const [expFilter, setExpFilter] = useState<string>('all');
 
   const displayList = useMemo(() => {
-    const raw = extensions.length > 0 ? extensions : [
-      {
-        id: 'ext-1',
-        student_id: 's1',
-        student_name: 'Aadhya Pillai',
-        roll_number: '0W26-CS1402',
-        experiment_title: 'Lab 2 - Trees',
-        type: 'Extension',
-        original_deadline: '2026-10-18',
-        extension_until: '2026-10-25',
-        reason: 'Medical Leave',
-        status: 'Active',
-      },
-      {
-        id: 'ext-2',
-        student_id: 's2',
-        student_name: 'Aarav Gupta',
-        roll_number: '0W26-CS1415',
-        experiment_title: 'Lab 3 - Graphs',
-        type: 'Extension',
-        original_deadline: '2026-10-20',
-        extension_until: '2026-10-27',
-        reason: 'Personal Issue',
-        status: 'Active',
-      },
-      {
-        id: 'ext-3',
-        student_id: 's3',
-        student_name: 'Vihaan Rao',
-        roll_number: '0W26-CS1488',
-        experiment_title: 'Lab 4 - Stacks',
-        type: 'Excused Absence',
-        original_deadline: '2026-10-12',
-        extension_until: '2026-10-22',
-        reason: 'Exam Conflict',
-        status: 'Active',
-      },
-      {
-        id: 'ext-4',
-        student_id: 's4',
-        student_name: 'Aditi Sharma',
-        roll_number: '0W26-CS1502',
-        experiment_title: 'Lab 1 - Arrays',
-        type: 'Extension',
-        original_deadline: '2026-10-05',
-        extension_until: '2026-10-12',
-        reason: 'Health Issue',
-        status: 'Active',
-      },
-      {
-        id: 'ext-5',
-        student_id: 's5',
-        student_name: 'Meera Iyer',
-        roll_number: '0W26-CS1510',
-        experiment_title: 'Lab 2 - Trees',
-        type: 'Extension',
-        original_deadline: '2026-10-08',
-        extension_until: '2026-10-15',
-        reason: 'Family Event',
-        status: 'Expired',
-      },
-    ];
+    const raw = extensions ?? [];
 
     return raw.filter((item: any) => {
       const q = search.toLowerCase().trim();

@@ -5,7 +5,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft, Plus, Trash2, Save, Loader2, Eye, EyeOff, HelpCircle, Code2,
-  GripVertical, X, CheckCircle2, BarChart3, Settings2, ListOrdered,
+  GripVertical, X, CheckCircle2, BarChart3, Settings2, ListOrdered, Pencil, Archive, Copy,
 } from 'lucide-react';
 import InstructorShell from '@/components/layout/InstructorShell';
 import InstructorWorkspaceTabs from '@/components/layout/InstructorWorkspaceTabs';
@@ -34,6 +34,8 @@ const fmtDateTime = (iso: string | null | undefined) => {
     day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true,
   });
 };
+const getErrMsg = (e: unknown, fallback: string) =>
+  (e as { response?: { data?: { error?: string } } })?.response?.data?.error || fallback;
 
 const CODE_LANGS = ['python', 'cpp', 'c', 'java'];
 
@@ -77,6 +79,120 @@ const toDraft = (q: ExamQuestion): QDraft => ({
     : [],
 });
 
+function AttemptDetailBlock({ attempt }: { attempt: InstructorAttemptRow }) {
+  const hasViolations = (attempt.violations?.length ?? 0) > 0;
+  const hasAnswers = (attempt.answers?.length ?? 0) > 0;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {hasViolations && (
+        <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 10, padding: '10px 14px' }}>
+          <div style={{ fontSize: 12.5, fontWeight: 700, color: '#991b1b', marginBottom: 6 }}>
+            Proctoring violations ({attempt.violations!.length})
+          </div>
+          {attempt.violations!.map((v, vi) => (
+            <div key={vi} style={{ fontSize: 12.5, color: '#7f1d1d', marginBottom: 2 }}>
+              {fmtDateTime(v.recorded_at)} — <strong>{v.event_type.replace(/_/g, ' ')}</strong>
+              {v.severity ? ` (${v.severity})` : ''}
+              {v.payload?.detail ? ` · ${String(v.payload.detail)}` : ''}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {hasAnswers && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {attempt.answers!.map((qq, qi) => {
+            const isUngraded = qq.is_correct === null || qq.is_correct === undefined;
+            const isCoding = qq.question_type === 'coding';
+            const borderColor = isUngraded ? '#64748b' : qq.is_correct ? '#16a34a' : '#dc2626';
+            const answerColor = isUngraded ? '#334155' : qq.is_correct ? '#16a34a' : '#dc2626';
+            const rawAnswer = qq.student_answer_text == null || qq.student_answer_text === ''
+              ? ''
+              : String(qq.student_answer_text);
+
+            return (
+              <div key={qq.question_id} style={{ borderLeft: `3px solid ${borderColor}`, paddingLeft: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: '#111827' }}>
+                    {qi + 1}. {qq.prompt}
+                  </div>
+                  <span className={`${styles.badge} ${isUngraded ? styles.slateBadge : qq.is_correct ? styles.greenBadge : styles.redBadge}`}>
+                    {isUngraded ? 'In progress' : qq.is_correct ? 'Correct' : 'Incorrect'}
+                  </span>
+                </div>
+
+                {isCoding ? (
+                  <div style={{ marginTop: 6 }}>
+                    {rawAnswer ? (
+                      <pre style={{
+                        margin: '0 0 8px',
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        background: '#1e1b2e',
+                        color: '#e9d5ff',
+                        fontFamily: "'JetBrains Mono', monospace",
+                        fontSize: 12,
+                        lineHeight: 1.5,
+                        overflowX: 'auto',
+                        whiteSpace: 'pre-wrap',
+                        wordBreak: 'break-word',
+                      }}>
+                        <code>{rawAnswer}</code>
+                      </pre>
+                    ) : (
+                      <div style={{ fontSize: 12.5, color: '#6b7280', fontStyle: 'italic', marginBottom: 6 }}>(no code submitted)</div>
+                    )}
+                    {qq.test_results && qq.test_results.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 4 }}>
+                        {qq.test_results.map((tc, ti) => (
+                          <span
+                            key={ti}
+                            title={!tc.passed && tc.expected !== undefined ? `Expected: ${tc.expected} | Actual: ${tc.actual ?? ''}` : undefined}
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              padding: '3px 8px',
+                              borderRadius: 999,
+                              background: tc.passed ? '#ecfdf5' : '#fef2f2',
+                              color: tc.passed ? '#047857' : '#b91c1c',
+                              border: `1px solid ${tc.passed ? '#a7f3d0' : '#fecaca'}`,
+                            }}
+                          >
+                            Case {(tc.index ?? ti) + 1}{tc.hidden ? ' (hidden)' : ''}: {tc.passed ? 'PASS' : 'FAIL'}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ fontSize: 12.5, color: '#374151' }}>
+                      Student answered:{' '}
+                      <strong style={{ color: answerColor }}>
+                        {rawAnswer || '(left blank)'}
+                      </strong>
+                    </div>
+                    {!isUngraded && !qq.is_correct && qq.correct_answer_text != null && (
+                      <div style={{ fontSize: 12.5, color: '#374151' }}>
+                        Correct answer: <strong style={{ color: '#16a34a' }}>{String(qq.correct_answer_text)}</strong>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                <div style={{ fontSize: 11.5, color: '#6b7280', marginTop: 2 }}>
+                  {qq.earned != null ? `${qq.earned} / ${qq.points ?? '—'} points` : 'Ungraded'}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function EditExamPage({ params }: { params: Promise<{ examId: string }> }) {
   const router = useRouter();
   const [examId, setExamId] = useState<string | null>(null);
@@ -84,7 +200,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
   const [questions, setQuestions] = useState<ExamQuestion[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'error' } | null>(null);
   const [tab, setTab] = useState<'questions' | 'settings' | 'results'>('questions');
 
   // Question editor modal
@@ -95,16 +211,19 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
   const [settings, setSettings] = useState({
     title: '', description: '', exam_type: 'mcq' as Exam['exam_type'],
     available_from: '', due_at: '', duration_minutes: 30,
-    max_attempts: 1, pass_threshold: 40, shuffle_questions: true,
+    max_attempts: 1, pass_threshold: 40, grade_weight_pct: 0, shuffle_questions: true,
     proctor_focus_enabled: false, proctor_lockdown_enabled: false, max_violations: 0,
   });
   const [savingSettings, setSavingSettings] = useState(false);
 
   // Results
   const [studentResults, setStudentResults] = useState<InstructorStudentRow[]>([]);
+  const [resultsError, setResultsError] = useState<string | null>(null);
   const [openStudent, setOpenStudent] = useState<string | null>(null);
   const [openAttempt, setOpenAttempt] = useState<string | null>(null);
   const [loadingAttempts, setLoadingAttempts] = useState(false);
+
+  const showToast = (msg: string, tone: 'info' | 'error' = 'info') => setToast({ msg, tone });
 
   useEffect(() => {
     (async () => {
@@ -124,13 +243,15 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
         title: e.title, description: e.description || '', exam_type: e.exam_type,
         available_from: toLocalInput(e.available_from), due_at: toLocalInput(e.due_at),
         duration_minutes: e.duration_minutes, max_attempts: e.max_attempts,
-        pass_threshold: e.pass_threshold, shuffle_questions: e.shuffle_questions,
+        pass_threshold: e.pass_threshold,
+        grade_weight_pct: Math.round((e.grade_weight || 0) * 100),
+        shuffle_questions: e.shuffle_questions,
         proctor_focus_enabled: !!e.proctor_focus_enabled,
         proctor_lockdown_enabled: !!e.proctor_lockdown_enabled,
         max_violations: e.max_violations ?? 0,
       });
-    } catch {
-      setError('Could not load this exam.');
+    } catch (err) {
+      setError(getErrMsg(err, 'Could not load this exam.'));
     } finally {
       setLoading(false);
     }
@@ -141,22 +262,26 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
   useEffect(() => {
     if (tab === 'results' && examId) {
       setLoadingAttempts(true);
+      setResultsError(null);
       examService.getStudentResults(examId)
         .then(setStudentResults)
-        .catch(() => setStudentResults([]))
+        .catch(err => {
+          setStudentResults([]);
+          setResultsError(getErrMsg(err, 'Could not load student results.'));
+        })
         .finally(() => setLoadingAttempts(false));
     }
   }, [tab, examId]);
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 2600);
+    const t = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(t);
   }, [toast]);
 
   const saveQuestion = async () => {
     if (!draft || !examId) return;
-    if (!draft.prompt.trim()) { setToast('Question prompt is required.'); return; }
+    if (!draft.prompt.trim()) { showToast('Question prompt is required.', 'error'); return; }
     setSavingQ(true);
     try {
       const payload = draft.question_type === 'mcq'
@@ -173,9 +298,9 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
       else await examService.addQuestion(examId, payload);
       setDraft(null);
       await load(examId);
-      setToast('Question saved ✓');
-    } catch {
-      setToast('Failed to save question.');
+      showToast('Question saved ✓');
+    } catch (err) {
+      showToast(getErrMsg(err, 'Failed to save question.'), 'error');
     } finally {
       setSavingQ(false);
     }
@@ -186,8 +311,8 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
     try {
       await examService.deleteQuestion(qid);
       await load(examId);
-      setToast('Question deleted.');
-    } catch { setToast('Failed to delete question.'); }
+      showToast('Question deleted.');
+    } catch (err) { showToast(getErrMsg(err, 'Failed to delete question.'), 'error'); }
   };
 
   const move = async (index: number, dir: -1 | 1) => {
@@ -198,28 +323,29 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
     [next[index], next[j]] = [next[j], next[index]];
     setQuestions(next);
     try { await examService.reorderQuestions(examId, next.map(q => q.id)); }
-    catch { setToast('Reorder failed.'); await load(examId); }
+    catch (err) { showToast(getErrMsg(err, 'Reorder failed.'), 'error'); await load(examId); }
   };
 
   const saveSettings = async () => {
     if (!examId) return;
     const from = toIso(settings.available_from);
     const due = toIso(settings.due_at);
-    if (from && due && due <= from) { setToast('Due date must be after the availability start.'); return; }
+    if (from && due && due <= from) { showToast('Due date must be after the availability start.', 'error'); return; }
     setSavingSettings(true);
     try {
       const updated = await examService.updateExam(examId, {
         title: settings.title, description: settings.description, exam_type: settings.exam_type,
         available_from: from, due_at: due, duration_minutes: settings.duration_minutes,
         max_attempts: settings.max_attempts, pass_threshold: settings.pass_threshold,
+        grade_weight: Math.max(0, Math.min(100, settings.grade_weight_pct)) / 100,
         shuffle_questions: settings.shuffle_questions,
         proctor_focus_enabled: settings.proctor_focus_enabled,
         proctor_lockdown_enabled: settings.proctor_lockdown_enabled,
         max_violations: settings.max_violations,
       });
       setExam(prev => prev ? { ...prev, ...updated } : prev);
-      setToast('Settings saved ✓');
-    } catch { setToast('Failed to save settings.'); }
+      showToast('Settings saved ✓');
+    } catch (err) { showToast(getErrMsg(err, 'Failed to save settings.'), 'error'); }
     finally { setSavingSettings(false); }
   };
 
@@ -228,8 +354,31 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
     try {
       const updated = await examService.updateExam(examId, { is_published: !exam.is_published });
       setExam(prev => prev ? { ...prev, ...updated } : prev);
-      setToast(updated.is_published ? 'Exam published ✓' : 'Exam unpublished.');
-    } catch { setToast('Failed to update publish state.'); }
+      showToast(updated.is_published ? 'Exam published ✓' : 'Exam unpublished.');
+    } catch (err) { showToast(getErrMsg(err, 'Failed to update publish state.'), 'error'); }
+  };
+
+  const archiveExam = async () => {
+    if (!examId || !exam) return;
+    if (!(await confirmDialog({
+      title: `Archive "${exam.title}"?`,
+      message: 'Students will no longer see or start this exam, while all existing attempts remain intact.',
+      confirmLabel: 'Archive',
+    }))) return;
+    try {
+      const updated = await examService.archiveExam(examId);
+      setExam(prev => prev ? { ...prev, ...updated } : prev);
+      showToast('Exam archived.');
+    } catch (err) { showToast(getErrMsg(err, 'Failed to archive exam.'), 'error'); }
+  };
+
+  const cloneExam = async () => {
+    if (!examId || !exam) return;
+    try {
+      const copy = await examService.cloneExam(examId);
+      showToast('Cloned as a new draft — opening…');
+      router.push(`/instructor/exams/${copy.id}/edit`);
+    } catch (err) { showToast(getErrMsg(err, 'Failed to clone exam.'), 'error'); }
   };
 
   if (loading) {
@@ -253,20 +402,41 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
     <InstructorShell
       activePage="Experiments"
       title={exam?.title || 'Edit Exam'}
-      subtitle={`${questions.length} question${questions.length === 1 ? '' : 's'} · ${exam?.is_published ? 'Published' : 'Draft'}`}
+      subtitle={`${questions.length} question${questions.length === 1 ? '' : 's'} · ${exam?.is_archived ? 'Archived' : exam?.is_published ? 'Published' : 'Draft'}`}
     >
       <InstructorWorkspaceTabs active="timed-exams" />
-      <div className={styles.actionRow} style={{ justifyContent: 'space-between' }}>
+      <div className={styles.actionRow} style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
         <button type="button" className={styles.secondaryBtn} onClick={() => router.push('/instructor/exams')}>
           <ArrowLeft size={16} /> Back to Exams
         </button>
-        <button type="button" className={exam?.is_published ? styles.secondaryBtn : styles.primaryBtn} onClick={togglePublish}>
-          {exam?.is_published ? <><EyeOff size={16} /> Unpublish</> : <><Eye size={16} /> Publish Exam</>}
-        </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" className={styles.secondaryBtn} onClick={cloneExam}>
+            <Copy size={15} /> Clone Draft
+          </button>
+          {!exam?.is_archived && (
+            <button type="button" className={styles.secondaryBtn} onClick={archiveExam}>
+              <Archive size={15} /> Archive
+            </button>
+          )}
+          {!exam?.is_archived && (
+            <button type="button" className={exam?.is_published ? styles.secondaryBtn : styles.primaryBtn} onClick={togglePublish}>
+              {exam?.is_published ? <><EyeOff size={16} /> Unpublish</> : <><Eye size={16} /> Publish Exam</>}
+            </button>
+          )}
+        </div>
       </div>
 
       {toast && (
-        <div style={{ background: '#f5f3ff', border: '1px solid #ddd6fe', padding: '11px 16px', borderRadius: 12, marginBottom: 16, color: '#6d28d9', fontSize: 13.5, fontWeight: 600 }}>{toast}</div>
+        <div style={{
+          background: toast.tone === 'error' ? '#fef2f2' : '#f5f3ff',
+          border: `1px solid ${toast.tone === 'error' ? '#fecaca' : '#ddd6fe'}`,
+          padding: '11px 16px',
+          borderRadius: 12,
+          marginBottom: 16,
+          color: toast.tone === 'error' ? '#b91c1c' : '#6d28d9',
+          fontSize: 13.5,
+          fontWeight: 600,
+        }}>{toast.msg}</div>
       )}
       {error && (
         <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '12px 16px', borderRadius: 12, marginBottom: 16, color: '#b91c1c', fontSize: 13.5, fontWeight: 600 }}>{error}</div>
@@ -286,7 +456,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
       {/* ══ QUESTIONS ══════════════════════════════════════════════════════ */}
       {tab === 'questions' && (
         <section className={styles.sectionCard}>
-          <div className={styles.sectionHeader}>
+          <div className={styles.sectionHeader} style={{ flexWrap: 'wrap', gap: 10 }}>
             <div>
               <h2 className={styles.sectionTitle}>Questions</h2>
               <p className={styles.sectionSub}>
@@ -295,7 +465,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
                     : 'Mixed exam — add MCQ and coding questions.'}
               </p>
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {(exam?.exam_type === 'mcq' || exam?.exam_type === 'mixed') && (
                 <button type="button" className={styles.primaryBtn} onClick={() => setDraft(emptyDraft('mcq'))}>
                   <HelpCircle size={15} /> Add MCQ
@@ -334,11 +504,11 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
                     </p>
                   </div>
                   <div className={styles.rowSide}>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <button type="button" className={styles.rowAction} onClick={() => move(i, -1)} disabled={i === 0} title="Move up">↑</button>
-                      <button type="button" className={styles.rowAction} onClick={() => move(i, 1)} disabled={i === questions.length - 1} title="Move down">↓</button>
-                      <button type="button" className={styles.rowAction} onClick={() => setDraft(toDraft(q))}><Save size={14} /> Edit</button>
-                      <button type="button" className={styles.rowAction} style={{ color: '#b91c1c' }} onClick={() => deleteQuestion(q.id)}><Trash2 size={14} /></button>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button type="button" className={styles.rowAction} onClick={() => move(i, -1)} disabled={i === 0} title="Move up" aria-label="Move question up">↑</button>
+                      <button type="button" className={styles.rowAction} onClick={() => move(i, 1)} disabled={i === questions.length - 1} title="Move down" aria-label="Move question down">↓</button>
+                      <button type="button" className={styles.rowAction} onClick={() => setDraft(toDraft(q))} aria-label="Edit question"><Pencil size={14} /> Edit</button>
+                      <button type="button" className={styles.rowAction} style={{ color: '#b91c1c' }} onClick={() => deleteQuestion(q.id)} title="Delete question" aria-label="Delete question"><Trash2 size={14} /></button>
                     </div>
                   </div>
                 </div>
@@ -354,11 +524,13 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
           <div className={styles.sectionHeader}>
             <div>
               <h2 className={styles.sectionTitle}>Exam Settings</h2>
-              <p className={styles.sectionSub}>Window, timing, and grading configuration</p>
+              <p className={styles.sectionSub}>Window, timing, weightage, and proctoring configuration</p>
             </div>
-            {exam.is_published
-              ? <span className={`${styles.badge} ${styles.greenBadge}`}><CheckCircle2 size={11} /> Published</span>
-              : <span className={`${styles.badge} ${styles.slateBadge}`}>Draft</span>}
+            {exam.is_archived
+              ? <span className={`${styles.badge} ${styles.amberBadge}`}><Archive size={11} /> Archived</span>
+              : exam.is_published
+                ? <span className={`${styles.badge} ${styles.greenBadge}`}><CheckCircle2 size={11} /> Published</span>
+                : <span className={`${styles.badge} ${styles.slateBadge}`}>Draft</span>}
           </div>
 
           <div className={styles.formGroup}>
@@ -398,9 +570,23 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
               <input type="number" min={1} className={styles.input} value={settings.max_attempts} onChange={e => setSettings(s => ({ ...s, max_attempts: Math.max(1, Number(e.target.value) || 1) }))} />
             </div>
           </div>
-          <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Pass Threshold (%): {settings.pass_threshold}</label>
-            <input type="range" min={0} max={100} step={5} value={settings.pass_threshold} onChange={e => setSettings(s => ({ ...s, pass_threshold: Number(e.target.value) }))} style={{ width: '100%' }} />
+          <div className={styles.gridTwo}>
+            <div className={styles.formGroup}>
+              <label className={styles.formLabel}>Pass Threshold (%): {settings.pass_threshold}%</label>
+              <input type="range" min={0} max={100} step={5} value={settings.pass_threshold} onChange={e => setSettings(s => ({ ...s, pass_threshold: Number(e.target.value) }))} style={{ width: '100%' }} />
+            </div>
+            <div className={styles.formGroup}>
+              <label className={styles.formLabel}>Gradebook Weight (%)</label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step={5}
+                className={styles.input}
+                value={settings.grade_weight_pct}
+                onChange={e => setSettings(s => ({ ...s, grade_weight_pct: Math.max(0, Math.min(100, Number(e.target.value) || 0)) }))}
+              />
+            </div>
           </div>
 
           <div style={{ border: '1px solid #e5e7eb', borderRadius: 12, padding: 16, marginBottom: 16 }}>
@@ -465,251 +651,241 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
               <h2 className={styles.sectionTitle}>Student Results</h2>
               <p className={styles.sectionSub}>
                 {studentResults.length} student{studentResults.length === 1 ? '' : 's'}
-                {' · best score shown; expand for every attempt and the answers'}
+                {' · best score shown; expand for every attempt, answer, coding test case, and violation'}
               </p>
             </div>
           </div>
           {loadingAttempts ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: '#6b7280', fontSize: 13.5, padding: 20 }}><Loader2 size={16} className="spin" /> Loading results…</div>
+          ) : resultsError ? (
+            <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '12px 16px', borderRadius: 12, color: '#b91c1c', fontSize: 13.5, fontWeight: 600 }}>
+              {resultsError}
+            </div>
           ) : studentResults.length === 0 ? (
             <p style={{ color: '#9ca3af', fontSize: 13.5, margin: 0, padding: '16px 0' }}>No attempts yet.</p>
           ) : (
             <>
               <div className={styles.desktopTableView} style={{ overflowX: 'auto' }}>
-              <table className={styles.table}>
-                <thead>
-                  <tr>
-                    <th>Student</th><th>Attempts</th><th>Best Score</th><th>Result</th>
-                    <th>Violations</th><th>Last Activity</th><th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {studentResults.map(st => (
-                    <Fragment key={st.student_id}>
-                      <tr>
-                        <td>
-                          <span className={styles.tdStrong}>{st.student_name}</span><br />
-                          <span style={{ fontSize: 11.5, color: '#9ca3af' }}>{st.student_email}</span>
-                        </td>
-                        <td>
-                          {st.attempts_used} / {exam?.max_attempts ?? '—'}
-                          {st.attempts_count > st.attempts_used && (
-                            <span style={{ fontSize: 11, color: '#9ca3af' }}> ({st.attempts_count} total)</span>
-                          )}
-                        </td>
-                        <td>
-                          {st.best_score != null
-                            ? <span className={styles.tdStrong}>{Math.round(st.best_score)}%</span>
-                            : <span style={{ color: '#9ca3af' }}>—</span>}
-                        </td>
-                        <td>
-                          {st.best_score == null
-                            ? <span className={`${styles.badge} ${styles.blueBadge}`}>{st.latest_status}</span>
-                            : st.best_passed
-                              ? <span className={`${styles.badge} ${styles.greenBadge}`}>Passed</span>
-                              : <span className={`${styles.badge} ${styles.redBadge}`}>Failed</span>}
-                        </td>
-                        <td>
-                          {st.violation_count > 0
-                            ? <span className={`${styles.badge} ${styles.redBadge}`} title="Proctoring violations across attempts">{st.violation_count}</span>
-                            : <span style={{ color: '#9ca3af', fontSize: 12 }}>none</span>}
-                        </td>
-                        <td>{fmtDateTime(st.latest_submitted_at)}</td>
-                        <td>
-                          <button
-                            type="button"
-                            className={styles.ghostBtn}
-                            onClick={() => { setOpenStudent(openStudent === st.student_id ? null : st.student_id); setOpenAttempt(null); }}
-                          >
-                            {openStudent === st.student_id ? 'Hide' : `View attempts (${st.attempts_count})`}
-                          </button>
-                        </td>
-                      </tr>
-
-                      {openStudent === st.student_id && st.attempts.map((a, idx) => (
-                        <Fragment key={a.attempt_id}>
-                          <tr style={{ background: '#fbfaff' }}>
-                            <td style={{ paddingLeft: 28 }}>
-                              <span style={{ fontWeight: 700, color: '#4c1d95' }}>Attempt {st.attempts.length - idx}</span>
-                              <br />
-                              <span style={{ fontSize: 11.5, color: '#9ca3af' }}>
-                                <span className={`${styles.badge} ${a.status === 'submitted' ? styles.greenBadge : a.status === 'expired' ? styles.amberBadge : styles.blueBadge}`}>{a.status}</span>
-                              </span>
-                            </td>
-                            <td>
-                              <span style={{ fontWeight: 700 }}>{Math.round(a.score ?? 0)}%</span>
-                              <br />
-                              <span style={{ fontSize: 11.5, color: '#9ca3af' }}>{a.total_points ?? 0} / {a.max_points ?? 0} pts</span>
-                            </td>
-                            <td>
-                              {a.status === 'in_progress'
-                                ? <span className={`${styles.badge} ${styles.blueBadge}`}>In progress</span>
-                                : a.passed
-                                  ? <span className={`${styles.badge} ${styles.greenBadge}`}>Passed</span>
-                                  : <span className={`${styles.badge} ${styles.redBadge}`}>Failed</span>}
-                            </td>
-                            <td>
-                              {(a.violation_count ?? 0) > 0
-                                ? <span style={{ color: '#b91c1c', fontWeight: 700, fontSize: 12.5 }}>{a.violation_count} ⚠️</span>
-                                : <span style={{ color: '#9ca3af', fontSize: 12 }}>—</span>}
-                            </td>
-                            <td>{fmtDateTime(a.submitted_at)}</td>
-                            <td>
-                              {a.answers && a.answers.length > 0 && (
-                                <button
-                                  type="button"
-                                  className={styles.ghostBtn}
-                                  onClick={() => setOpenAttempt(openAttempt === a.attempt_id ? null : a.attempt_id)}
-                                >
-                                  {openAttempt === a.attempt_id ? 'Hide' : `Answers (${a.answers.length})`}
-                                </button>
-                              )}
-                            </td>
-                            <td />
-                          </tr>
-
-                          {openAttempt === a.attempt_id && (a.violations?.length ?? 0) > 0 && (
-                            <tr>
-                              <td colSpan={7} style={{ background: '#fef2f2', padding: '10px 16px' }}>
-                                <div style={{ fontSize: 12.5, fontWeight: 700, color: '#991b1b', marginBottom: 6 }}>
-                                  Proctoring violations
-                                </div>
-                                {a.violations!.map((v, vi) => (
-                                  <div key={vi} style={{ fontSize: 12.5, color: '#7f1d1d' }}>
-                                    {fmtDateTime(v.recorded_at)} — <strong>{v.event_type.replace(/_/g, ' ')}</strong>
-                                    {v.severity ? ` (${v.severity})` : ''}
-                                    {v.payload?.detail ? ` · ${String(v.payload.detail)}` : ''}
-                                  </div>
-                                ))}
-                              </td>
-                            </tr>
-                          )}
-
-                          {openAttempt === a.attempt_id && a.answers && a.answers.length > 0 && (
-                            <tr>
-                              <td colSpan={7} style={{ background: '#faf9ff', padding: '4px 16px 18px' }}>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                                  {a.answers.map((qq, qi) => (
-                                    <div key={qq.question_id} style={{ borderLeft: `3px solid ${qq.is_correct ? '#16a34a' : '#dc2626'}`, paddingLeft: 12 }}>
-                                      <div style={{ fontSize: 13, fontWeight: 600, color: '#111827', marginBottom: 4 }}>
-                                        {qi + 1}. {qq.prompt}
-                                      </div>
-                                      <div style={{ fontSize: 12.5, color: '#374151' }}>
-                                        Student answered:{' '}
-                                        <strong style={{ color: qq.is_correct ? '#16a34a' : '#dc2626' }}>
-                                          {qq.student_answer_text == null || qq.student_answer_text === '' ? '(left blank)' : String(qq.student_answer_text)}
-                                        </strong>
-                                      </div>
-                                      {!qq.is_correct && (
-                                        <div style={{ fontSize: 12.5, color: '#374151' }}>
-                                          Correct answer: <strong style={{ color: '#16a34a' }}>{String(qq.correct_answer_text ?? '—')}</strong>
-                                        </div>
-                                      )}
-                                      <div style={{ fontSize: 11.5, color: '#6b7280', marginTop: 2 }}>
-                                        {qq.earned != null ? `${qq.earned} / ${qq.points ?? '—'} points` : 'Ungraded'}
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              </td>
-                            </tr>
-                          )}
-                        </Fragment>
-                      ))}
-                    </Fragment>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile Card Feed */}
-            <div className={styles.mobileStudentCards}>
-              {studentResults.map(st => {
-                const passed = st.best_passed;
-                const statusCls = st.best_score == null ? styles.blueBadge : passed ? styles.greenBadge : styles.redBadge;
-                const statusText = st.best_score == null ? st.latest_status : passed ? 'Passed' : 'Failed';
-                return (
-                  <div key={st.student_id} className={styles.mobileCard}>
-                    <div className={styles.mobileCardHeader}>
-                      <div>
-                        <div style={{ fontSize: 14.5, fontWeight: 800, color: '#0f172a' }}>{st.student_name}</div>
-                        <div style={{ fontSize: 11.5, color: '#64748b' }}>{st.student_email}</div>
-                      </div>
-                      <span className={`${styles.badge} ${statusCls}`}>{statusText}</span>
-                    </div>
-
-                    <div className={styles.mobileCardBody}>
-                      <div className={styles.mobileCardStat}>
-                        <span className={styles.mobileCardStatLabel}>Best Score</span>
-                        <span className={styles.mobileCardStatValue} style={{ color: passed ? '#16a34a' : '#dc2626' }}>
-                          {st.best_score != null ? `${Math.round(st.best_score)}%` : '—'}
-                        </span>
-                      </div>
-                      <div className={styles.mobileCardStat}>
-                        <span className={styles.mobileCardStatLabel}>Attempts</span>
-                        <span className={styles.mobileCardStatValue}>
-                          {st.attempts_used} / {exam?.max_attempts ?? '—'}
-                        </span>
-                      </div>
-                      <div className={styles.mobileCardStat}>
-                        <span className={styles.mobileCardStatLabel}>Violations</span>
-                        <span className={styles.mobileCardStatValue} style={{ color: st.violation_count > 0 ? '#dc2626' : '#64748b' }}>
-                          {st.violation_count}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className={styles.mobileCardActions}>
-                      <button
-                        type="button"
-                        className={styles.ghostBtn}
-                        style={{ width: '100%', minHeight: 44, borderRadius: 10, fontSize: 13, fontWeight: 700, border: '1px solid #e2e8f0' }}
-                        onClick={() => { setOpenStudent(openStudent === st.student_id ? null : st.student_id); setOpenAttempt(null); }}
-                      >
-                        {openStudent === st.student_id ? 'Hide Attempts' : `View Attempts (${st.attempts_count}) →`}
-                      </button>
-                    </div>
-
-                    {openStudent === st.student_id && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8, borderTop: '1px dashed #e2e8f0', paddingTop: 10 }}>
-                        {st.attempts.map((a, idx) => (
-                          <div key={a.attempt_id} style={{ background: '#f8fafc', borderRadius: 12, padding: 12, border: '1px solid #e2e8f0' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                              <span style={{ fontWeight: 800, fontSize: 13, color: '#4c1d95' }}>Attempt {st.attempts.length - idx}</span>
-                              <span className={`${styles.badge} ${a.passed ? styles.greenBadge : styles.redBadge}`}>
-                                {Math.round(a.score ?? 0)}%
-                              </span>
-                            </div>
-                            <div style={{ fontSize: 11.5, color: '#64748b', marginBottom: 6 }}>
-                              Submitted: {fmtDateTime(a.submitted_at)} · {a.total_points ?? 0}/{a.max_points ?? 0} pts
-                            </div>
-                            {a.answers && a.answers.length > 0 && (
-                              <button
-                                type="button"
-                                className={styles.ghostBtn}
-                                style={{ fontSize: 12, padding: '4px 8px', marginTop: 4 }}
-                                onClick={() => setOpenAttempt(openAttempt === a.attempt_id ? null : a.attempt_id)}
-                              >
-                                {openAttempt === a.attempt_id ? 'Hide answers' : `Inspect ${a.answers.length} answers`}
-                              </button>
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th>Student</th>
+                      <th>Attempts</th>
+                      <th>Best Score</th>
+                      <th>Result</th>
+                      <th>Violations</th>
+                      <th>Last Activity</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {studentResults.map(st => (
+                      <Fragment key={st.student_id}>
+                        <tr>
+                          <td>
+                            <span className={styles.tdStrong}>{st.student_name}</span><br />
+                            <span style={{ fontSize: 11.5, color: '#9ca3af' }}>{st.student_email}</span>
+                          </td>
+                          <td>
+                            {st.attempts_used} / {exam?.max_attempts ?? '—'}
+                            {st.attempts_count > st.attempts_used && (
+                              <span style={{ fontSize: 11, color: '#9ca3af' }}> ({st.attempts_count} total)</span>
                             )}
-                          </div>
-                        ))}
+                          </td>
+                          <td>
+                            {st.best_score != null
+                              ? <span className={styles.tdStrong}>{Math.round(st.best_score)}%</span>
+                              : <span style={{ color: '#9ca3af' }}>—</span>}
+                          </td>
+                          <td>
+                            {st.best_score == null
+                              ? <span className={`${styles.badge} ${styles.blueBadge}`}>{st.latest_status}</span>
+                              : st.best_passed
+                                ? <span className={`${styles.badge} ${styles.greenBadge}`}>Passed</span>
+                                : <span className={`${styles.badge} ${styles.redBadge}`}>Failed</span>}
+                          </td>
+                          <td>
+                            {st.violation_count > 0
+                              ? <span className={`${styles.badge} ${styles.redBadge}`} title="Proctoring violations across attempts">{st.violation_count}</span>
+                              : <span style={{ color: '#9ca3af', fontSize: 12 }}>none</span>}
+                          </td>
+                          <td>{fmtDateTime(st.latest_submitted_at)}</td>
+                          <td>
+                            <button
+                              type="button"
+                              className={styles.ghostBtn}
+                              onClick={() => { setOpenStudent(openStudent === st.student_id ? null : st.student_id); setOpenAttempt(null); }}
+                            >
+                              {openStudent === st.student_id ? 'Hide' : `View attempts (${st.attempts_count})`}
+                            </button>
+                          </td>
+                        </tr>
+
+                        {openStudent === st.student_id && st.attempts.map((a, idx) => {
+                          const canInspect = (a.answers?.length ?? 0) > 0 || (a.violations?.length ?? 0) > 0;
+                          return (
+                            <Fragment key={a.attempt_id}>
+                              <tr style={{ background: '#fbfaff' }}>
+                                <td style={{ paddingLeft: 28 }}>
+                                  <span style={{ fontWeight: 700, color: '#4c1d95' }}>Attempt {st.attempts.length - idx}</span>
+                                  <br />
+                                  <span className={`${styles.badge} ${a.status === 'submitted' ? styles.greenBadge : a.status === 'expired' ? styles.amberBadge : styles.blueBadge}`}>{a.status}</span>
+                                </td>
+                                <td style={{ fontSize: 12, color: '#6b7280' }}>
+                                  {a.answered_count ?? a.answers?.length ?? 0} answered
+                                </td>
+                                <td>
+                                  <span style={{ fontWeight: 700 }}>{Math.round(a.score ?? 0)}%</span>
+                                  <br />
+                                  <span style={{ fontSize: 11.5, color: '#9ca3af' }}>{a.total_points ?? 0} / {a.max_points ?? 0} pts</span>
+                                </td>
+                                <td>
+                                  {a.status === 'in_progress'
+                                    ? <span className={`${styles.badge} ${styles.blueBadge}`}>In progress</span>
+                                    : a.passed
+                                      ? <span className={`${styles.badge} ${styles.greenBadge}`}>Passed</span>
+                                      : <span className={`${styles.badge} ${styles.redBadge}`}>Failed</span>}
+                                </td>
+                                <td>
+                                  {(a.violation_count ?? 0) > 0
+                                    ? <span style={{ color: '#b91c1c', fontWeight: 700, fontSize: 12.5 }}>{a.violation_count}</span>
+                                    : <span style={{ color: '#9ca3af', fontSize: 12 }}>—</span>}
+                                </td>
+                                <td>{fmtDateTime(a.submitted_at || a.started_at)}</td>
+                                <td>
+                                  {canInspect && (
+                                    <button
+                                      type="button"
+                                      className={styles.ghostBtn}
+                                      onClick={() => setOpenAttempt(openAttempt === a.attempt_id ? null : a.attempt_id)}
+                                    >
+                                      {openAttempt === a.attempt_id
+                                        ? 'Hide'
+                                        : (a.answers?.length ?? 0) > 0
+                                          ? `Answers (${a.answers!.length})`
+                                          : `Violations (${a.violations!.length})`}
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+
+                              {openAttempt === a.attempt_id && canInspect && (
+                                <tr>
+                                  <td colSpan={7} style={{ background: '#faf9ff', padding: '12px 18px 18px' }}>
+                                    <AttemptDetailBlock attempt={a} />
+                                  </td>
+                                </tr>
+                              )}
+                            </Fragment>
+                          );
+                        })}
+                      </Fragment>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Card Feed */}
+              <div className={styles.mobileStudentCards}>
+                {studentResults.map(st => {
+                  const passed = st.best_passed;
+                  const statusCls = st.best_score == null ? styles.blueBadge : passed ? styles.greenBadge : styles.redBadge;
+                  const statusText = st.best_score == null ? st.latest_status : passed ? 'Passed' : 'Failed';
+                  return (
+                    <div key={st.student_id} className={styles.mobileCard}>
+                      <div className={styles.mobileCardHeader}>
+                        <div>
+                          <div style={{ fontSize: 14.5, fontWeight: 800, color: '#0f172a' }}>{st.student_name}</div>
+                          <div style={{ fontSize: 11.5, color: '#64748b' }}>{st.student_email}</div>
+                        </div>
+                        <span className={`${styles.badge} ${statusCls}`}>{statusText}</span>
                       </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
+
+                      <div className={styles.mobileCardBody}>
+                        <div className={styles.mobileCardStat}>
+                          <span className={styles.mobileCardStatLabel}>Best Score</span>
+                          <span className={styles.mobileCardStatValue} style={{ color: st.best_score == null ? '#64748b' : passed ? '#16a34a' : '#dc2626' }}>
+                            {st.best_score != null ? `${Math.round(st.best_score)}%` : '—'}
+                          </span>
+                        </div>
+                        <div className={styles.mobileCardStat}>
+                          <span className={styles.mobileCardStatLabel}>Attempts</span>
+                          <span className={styles.mobileCardStatValue}>
+                            {st.attempts_used} / {exam?.max_attempts ?? '—'}
+                          </span>
+                        </div>
+                        <div className={styles.mobileCardStat}>
+                          <span className={styles.mobileCardStatLabel}>Violations</span>
+                          <span className={styles.mobileCardStatValue} style={{ color: st.violation_count > 0 ? '#dc2626' : '#64748b' }}>
+                            {st.violation_count}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className={styles.mobileCardActions}>
+                        <button
+                          type="button"
+                          className={styles.ghostBtn}
+                          style={{ width: '100%', minHeight: 44, borderRadius: 10, fontSize: 13, fontWeight: 700, border: '1px solid #e2e8f0' }}
+                          onClick={() => { setOpenStudent(openStudent === st.student_id ? null : st.student_id); setOpenAttempt(null); }}
+                        >
+                          {openStudent === st.student_id ? 'Hide Attempts' : `View Attempts (${st.attempts_count}) →`}
+                        </button>
+                      </div>
+
+                      {openStudent === st.student_id && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8, borderTop: '1px dashed #e2e8f0', paddingTop: 10 }}>
+                          {st.attempts.map((a, idx) => {
+                            const canInspect = (a.answers?.length ?? 0) > 0 || (a.violations?.length ?? 0) > 0;
+                            return (
+                              <div key={a.attempt_id} style={{ background: '#f8fafc', borderRadius: 12, padding: 12, border: '1px solid #e2e8f0' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                                  <span style={{ fontWeight: 800, fontSize: 13, color: '#4c1d95' }}>Attempt {st.attempts.length - idx}</span>
+                                  <span className={`${styles.badge} ${a.status === 'in_progress' ? styles.blueBadge : a.passed ? styles.greenBadge : styles.redBadge}`}>
+                                    {a.status === 'in_progress' ? 'In progress' : `${Math.round(a.score ?? 0)}%`}
+                                  </span>
+                                </div>
+                                <div style={{ fontSize: 11.5, color: '#64748b', marginBottom: 6 }}>
+                                  {a.submitted_at ? `Submitted: ${fmtDateTime(a.submitted_at)}` : `Started: ${fmtDateTime(a.started_at)}`} · {a.total_points ?? 0}/{a.max_points ?? 0} pts
+                                  {(a.violation_count ?? 0) > 0 ? ` · ${a.violation_count} violation${a.violation_count === 1 ? '' : 's'}` : ''}
+                                </div>
+                                {canInspect && (
+                                  <button
+                                    type="button"
+                                    className={styles.ghostBtn}
+                                    style={{ fontSize: 12, padding: '6px 10px', marginTop: 4 }}
+                                    onClick={() => setOpenAttempt(openAttempt === a.attempt_id ? null : a.attempt_id)}
+                                  >
+                                    {openAttempt === a.attempt_id
+                                      ? 'Hide details'
+                                      : (a.answers?.length ?? 0) > 0
+                                        ? `Inspect ${a.answers!.length} answers`
+                                        : `Inspect ${a.violations!.length} violations`}
+                                  </button>
+                                )}
+                                {openAttempt === a.attempt_id && canInspect && (
+                                  <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid #e2e8f0' }}>
+                                    <AttemptDetailBlock attempt={a} />
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </section>
       )}
 
       {/* ══ QUESTION EDITOR MODAL ══════════════════════════════════════════ */}
       {draft && (
         <div className={styles.modalOverlay} onClick={() => !savingQ && setDraft(null)}>
-          <div className={styles.modalCard} onClick={e => e.stopPropagation()} style={{ maxWidth: 720 }}>
+          <div className={styles.modalCard} role="dialog" aria-modal="true" aria-label="Question Editor" onClick={e => e.stopPropagation()} style={{ maxWidth: 720 }}>
             <div className={styles.modalHeader}>
               <h3 className={styles.modalTitle}>
                 {draft.id ? 'Edit' : 'Add'} {draft.question_type === 'mcq' ? 'MCQ' : 'Coding'} Question

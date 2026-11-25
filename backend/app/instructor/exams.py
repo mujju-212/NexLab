@@ -7,7 +7,7 @@ MCQ/coding questions, publish/unpublish, and per-student attempt results.
 All routes are scoped to the instructor's institution and require the
 'instructor' or 'institution_admin' role.
 """
-from datetime import datetime
+from datetime import datetime, timezone
 
 from flask import Blueprint, request, jsonify, g
 from sqlalchemy import func
@@ -25,14 +25,18 @@ exam_bp = Blueprint('instructor_exams', __name__)
 
 
 def _parse_dt(raw):
-    """Parse an ISO-8601 datetime (with/without 'Z' or '+00:00') → naive UTC.
+    """Parse an ISO-8601 datetime (with/without 'Z' or offset) → naive UTC.
 
-    Returns None when raw is None/empty. Raises ValueError on a bad format.
+    Converts timezone-aware datetimes to UTC before stripping tzinfo so offsets
+    like +05:30 are never silently corrupted.
     """
     if raw is None or raw == '':
         return None
     s = str(raw).replace('Z', '+00:00')
-    return datetime.fromisoformat(s).replace(tzinfo=None)
+    dt = datetime.fromisoformat(s)
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
 
 
 def _instructor_exam_subject_ids():
@@ -102,23 +106,31 @@ def list_exams():
         q = q.filter_by(subject_id=subject_id)
     exams = q.order_by(Exam.created_at.desc()).all()
 
-    # Attempt counts per exam (single grouped query)
+    # Attempt & question counts per exam (single grouped queries each — zero N+1)
+    exam_ids = [e.id for e in exams]
     counts = dict(
         db.session.query(ExamAttempt.exam_id, func.count(ExamAttempt.id))
-        .filter(ExamAttempt.exam_id.in_([e.id for e in exams]))
+        .filter(ExamAttempt.exam_id.in_(exam_ids))
         .group_by(ExamAttempt.exam_id).all()
-    ) if exams else {}
+    ) if exam_ids else {}
+    q_counts = dict(
+        db.session.query(ExamQuestion.exam_id, func.count(ExamQuestion.id))
+        .filter(ExamQuestion.exam_id.in_(exam_ids))
+        .group_by(ExamQuestion.exam_id).all()
+    ) if exam_ids else {}
 
     subjects = {s.id: s for s in Subject.query.filter(
-        Subject.id.in_({e.subject_id for e in exams})).all()} if exams else {}
+        Subject.id.in_({e.subject_id for e in exams if e.subject_id})).all()} if exams else {}
 
     result = []
     for e in exams:
-        d = e.to_dict()
+        d = e.to_dict(include_questions=False)
+        d['question_count'] = q_counts.get(e.id, 0)
         d['attempt_count'] = counts.get(e.id, 0)
         subj = subjects.get(e.subject_id)
         d['subject_name'] = subj.name if subj else ''
         d['subject_code'] = subj.code if subj else ''
+        d['subject_is_active'] = bool(getattr(subj, 'is_active', True)) if subj else True
         result.append(d)
     return jsonify({'exams': result, 'count': len(result)}), 200
 
@@ -187,6 +199,8 @@ def create_exam():
         exam.due_at = _parse_dt(data.get('due_at'))
     except ValueError:
         return jsonify({'error': 'Invalid available_from/due_at format (expected ISO-8601).'}), 400
+    if exam.available_from and exam.due_at and exam.due_at <= exam.available_from:
+        return jsonify({'error': 'due_at must be strictly after available_from.'}), 400
 
     db.session.add(exam)
     db.session.commit()
@@ -225,11 +239,21 @@ def update_exam(exam_id):
     if has_attempts:
         locked_fields = ('exam_type', 'duration_minutes', 'max_attempts', 'pass_threshold', 'shuffle_questions')
         for lf in locked_fields:
-            if lf in data and data[lf] != getattr(exam, lf):
-                return jsonify({
-                    'error': f'Cannot change {lf} after students have started attempts.',
-                    'code': 'exam_locked',
-                }), 409
+            if lf in data and data[lf] is not None:
+                cur_val = getattr(exam, lf)
+                new_val = data[lf]
+                try:
+                    if isinstance(cur_val, bool):
+                        new_val = bool(new_val)
+                    elif isinstance(cur_val, int):
+                        new_val = int(new_val)
+                except (TypeError, ValueError):
+                    pass
+                if new_val != cur_val:
+                    return jsonify({
+                        'error': f'Cannot change {lf} after students have started attempts.',
+                        'code': 'exam_locked',
+                    }), 409
         if 'is_published' in data and not bool(data['is_published']) and was_published:
             return jsonify({
                 'error': 'Cannot unpublish an exam that already has student attempts; archive it instead.',
@@ -238,7 +262,12 @@ def update_exam(exam_id):
 
     for f in text_fields:
         if f in data:
-            setattr(exam, f, data[f])
+            val = data[f]
+            if f == 'title':
+                if not isinstance(val, str) or not val.strip():
+                    return jsonify({'error': 'title cannot be empty.'}), 400
+                val = val.strip()
+            setattr(exam, f, val)
     if 'exam_type' in data and exam.exam_type not in ('mcq', 'coding', 'mixed'):
         return jsonify({'error': 'exam_type must be mcq, coding, or mixed.'}), 400
     _int_bounds = {
@@ -292,6 +321,9 @@ def update_exam(exam_id):
                 setattr(exam, f, _parse_dt(data[f]))
             except ValueError:
                 return jsonify({'error': f'Invalid {f} format (expected ISO-8601).'}), 400
+    if exam.available_from and exam.due_at and exam.due_at <= exam.available_from:
+        db.session.rollback()
+        return jsonify({'error': 'due_at must be strictly after available_from.'}), 400
 
     db.session.commit()
     return jsonify({'exam': exam.to_dict()}), 200
@@ -320,6 +352,49 @@ def archive_exam(exam_id):
     exam.is_archived = True
     db.session.commit()
     return jsonify({'exam': exam.to_dict(), 'archived': True}), 200
+
+
+@exam_bp.route('/exams/<exam_id>/clone', methods=['POST'])
+@require_role('instructor', 'institution_admin')
+def clone_exam(exam_id):
+    """Clone an exam and all its questions into a new unpublished draft."""
+    src_exam = _exam_or_404(exam_id)
+    cloned = Exam(
+        institution_id=g.institution_id,
+        subject_id=src_exam.subject_id,
+        created_by=g.user_id,
+        title=f'{src_exam.title} (Copy)',
+        description=src_exam.description,
+        exam_type=src_exam.exam_type,
+        duration_minutes=src_exam.duration_minutes,
+        max_attempts=src_exam.max_attempts,
+        pass_threshold=src_exam.pass_threshold,
+        shuffle_questions=src_exam.shuffle_questions,
+        proctor_focus_enabled=src_exam.proctor_focus_enabled,
+        proctor_lockdown_enabled=src_exam.proctor_lockdown_enabled,
+        max_violations=src_exam.max_violations,
+        grade_weight=src_exam.grade_weight,
+        is_published=False,
+        is_archived=False,
+    )
+    db.session.add(cloned)
+    db.session.flush()
+    for q in ExamQuestion.query.filter_by(exam_id=src_exam.id).order_by(ExamQuestion.display_order).all():
+        db.session.add(ExamQuestion(
+            exam_id=cloned.id,
+            question_type=q.question_type,
+            prompt=q.prompt,
+            options=q.options,
+            correct_answer=q.correct_answer,
+            language=q.language,
+            starter_code=q.starter_code,
+            test_cases=q.test_cases,
+            explanation=q.explanation,
+            points=q.points,
+            display_order=q.display_order,
+        ))
+    db.session.commit()
+    return jsonify({'exam': cloned.to_dict(include_questions=True)}), 201
 
 
 @exam_bp.route('/exams/<exam_id>', methods=['DELETE'])
@@ -511,26 +586,55 @@ def exam_attempts(exam_id):
     # Question text/options so the instructor can read what the student answered.
     questions = {q.id: q for q in ExamQuestion.query.filter_by(exam_id=exam.id).all()}
 
-    # Proctoring violations recorded during these attempts.
+    # Proctoring violations recorded during these attempts (including exam-level events with NULL attempt_id).
     from app.models.proctor_event import ProctorEvent
+    from sqlalchemy import or_
     violation_by_attempt = {}
     if attempts:
-        vrows = ProctorEvent.query.filter(
-            ProctorEvent.attempt_id.in_([a.id for a in attempts])
-        ).order_by(ProctorEvent.recorded_at).all()
-        for v in vrows:
-            violation_by_attempt.setdefault(v.attempt_id, []).append({
-                'event_type': v.event_type,
-                'severity': v.severity,
-                'payload': v.payload or {},
-                'recorded_at': v.recorded_at.isoformat() + 'Z' if v.recorded_at else None,
-            })
+        attempt_ids = [a.id for a in attempts]
+        student_ids = list({a.student_id for a in attempts})
+        attempts_by_student = {}
+        for a in attempts:
+            attempts_by_student.setdefault(a.student_id, []).append(a)
 
+        vrows = ProctorEvent.query.filter(
+            ProctorEvent.exam_id == exam.id,
+            or_(
+                ProctorEvent.attempt_id.in_(attempt_ids),
+                db.and_(ProctorEvent.attempt_id.is_(None), ProctorEvent.student_id.in_(student_ids)),
+            ),
+        ).order_by(ProctorEvent.recorded_at).all()
+
+        for v in vrows:
+            target_attempt_id = v.attempt_id
+            if target_attempt_id is None:
+                cands = attempts_by_student.get(v.student_id) or []
+                matched = None
+                if v.recorded_at:
+                    for cand in cands:
+                        if cand.started_at and v.recorded_at >= cand.started_at and (
+                            cand.submitted_at is None or v.recorded_at <= cand.submitted_at
+                        ):
+                            matched = cand
+                            break
+                if matched is None and cands:
+                    matched = cands[0]
+                if matched is not None:
+                    target_attempt_id = matched.id
+            if target_attempt_id is not None:
+                violation_by_attempt.setdefault(target_attempt_id, []).append({
+                    'event_type': v.event_type,
+                    'severity': v.severity,
+                    'payload': v.payload or {},
+                    'recorded_at': v.recorded_at.isoformat() + 'Z' if v.recorded_at else None,
+                })
+
+    exam_total_question_points = sum(float(q.points or 0) for q in questions.values())
     result = []
     for a in attempts:
         u = students.get(a.student_id)
 
-        # attempt.answers is {question_id: {answer, correct, earned, points, ...}}
+        # attempt.answers is {question_id: {answer|code, correct, earned, points, results|test_results, ...}}
         # after grading. Hydrate it into readable per-question rows.
         answers = []
         stored = a.answers if isinstance(a.answers, dict) else {}
@@ -539,7 +643,10 @@ def exam_attempts(exam_id):
             if not isinstance(detail, dict):
                 detail = {'answer': detail}
             options = q.options if q is not None and isinstance(q.options, list) else []
-            given = detail.get('answer')
+            is_coding = q is not None and q.question_type == 'coding'
+            given = detail.get('code') if (is_coding and detail.get('code') is not None) else detail.get('answer')
+            if given is None and detail.get('code') is not None:
+                given = detail.get('code')
 
             def _as_index(value):
                 """correct_answer is stored as a letter ("A") or index ("0")."""
@@ -560,9 +667,23 @@ def exam_attempts(exam_id):
                     return options[idx]
                 return value
 
+            max_q_pts = detail.get('max_points')
+            if max_q_pts is None:
+                max_q_pts = q.points if (q is not None and q.points is not None) else detail.get('points')
+            earned_pts = detail.get('earned')
+            if earned_pts is None:
+                if detail.get('correct') is True:
+                    earned_pts = detail.get('points') if detail.get('points') is not None else max_q_pts
+                elif detail.get('correct') is False:
+                    earned_pts = 0
+                elif detail.get('points') is not None:
+                    earned_pts = detail.get('points')
+            test_results = detail.get('results') if detail.get('results') is not None else detail.get('test_results')
+
             correct_answer = getattr(q, 'correct_answer', None) if q is not None else None
             answers.append({
                 'question_id': qid,
+                'display_order': q.display_order if q is not None else 9999,
                 'prompt': q.prompt if q is not None else '(question deleted)',
                 'question_type': q.question_type if q is not None else None,
                 'options': options,
@@ -571,11 +692,18 @@ def exam_attempts(exam_id):
                 'correct_answer': correct_answer,
                 'correct_answer_text': _as_text(correct_answer),
                 'is_correct': detail.get('correct'),
-                'earned': detail.get('earned'),
-                'points': detail.get('points'),
-                'test_results': detail.get('results'),
+                'earned': earned_pts,
+                'points': max_q_pts,
+                'test_results': test_results,
             })
-        answers.sort(key=lambda r: (r['prompt'] or ''))
+        answers.sort(key=lambda r: (r.get('display_order', 9999), r['prompt'] or ''))
+
+        eff_max_pts = a.max_points if (a.max_points is not None and a.max_points > 0) else (exam_total_question_points or None)
+        eff_total_pts = a.total_points
+        if (eff_total_pts is None or (eff_total_pts == 0 and any((ans.get('earned') or 0) > 0 for ans in answers))):
+            earned_vals = [float(ans['earned']) for ans in answers if ans.get('earned') is not None]
+            if earned_vals:
+                eff_total_pts = sum(earned_vals)
 
         result.append({
             'attempt_id': a.id,
@@ -584,8 +712,8 @@ def exam_attempts(exam_id):
             'student_email': (u.email if u else ''),
             'status': a.status,
             'score': a.score,
-            'total_points': a.total_points,
-            'max_points': a.max_points,
+            'total_points': eff_total_pts,
+            'max_points': eff_max_pts,
             'passed': bool(a.passed),
             'answers': answers,
             'answered_count': len(answers),

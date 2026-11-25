@@ -1360,3 +1360,26 @@
     gap: 8px;
   }
 }
+
+/* Mobile & touch-target polish */
+.expActionBtns,
+.expActionBtnsCol {
+  flex-wrap: wrap;
+}
+.modalContent {
+  max-height: 90vh;
+  overflow-y: auto;
+}
+.subjectListBody {
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .formRowGrid {
+    grid-template-columns: 1fr !important;
+  }
+  .dotsBtn,
+  .closeBtn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}

@@ -946,7 +946,7 @@ export function OverviewTab({
           </div>
 
           <div className={styles.cardFooterNote}>
-            Data updated 4 min ago • Metrics with limited samples are marked ⓘ
+            Live cohort telemetry • Metrics with limited samples are marked ⓘ
           </div>
         </div>
       </div>

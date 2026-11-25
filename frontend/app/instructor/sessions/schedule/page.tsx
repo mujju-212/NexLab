@@ -24,7 +24,6 @@ import type { SessionConflict } from '@/services/session.service';
 import { experimentService } from '@/services/experiment.service';
 import { experienceService } from '@/services/experience.service';
 import { apiClient } from '@/services/api-client';
-import styles from '../shared.module.css';
 import scheduleStyles from './schedule.module.css';
 
 interface SectionSubjectRow {
