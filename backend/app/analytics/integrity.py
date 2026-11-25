@@ -210,11 +210,142 @@ def get_integrity_review_queue(
         if b_id in st_set:
             flagged_students.add(b_id)
 
+    if not flagged_students:
+        return []
+
+    flagged_list = list(flagged_students)
+    # Batch fetch all flagged users + plagiarism counterparts
+    pe_query = ProctorEvent.query.filter(ProctorEvent.student_id.in_(flagged_list))
+    if institution_id:
+        pe_query = pe_query.filter_by(institution_id=institution_id)
+    pe_by_student = defaultdict(list)
+    for ev in pe_query.order_by(ProctorEvent.recorded_at.desc()).all():
+        pe_by_student[ev.student_id].append(ev)
+
+    plag_query = PlagiarismFlag.query.filter(
+        or_(
+            PlagiarismFlag.student_a_id.in_(flagged_list),
+            PlagiarismFlag.student_b_id.in_(flagged_list),
+        )
+    )
+    if institution_id:
+        plag_query = plag_query.filter_by(institution_id=institution_id)
+    plag_by_student = defaultdict(list)
+    all_user_ids = set(flagged_list)
+    for pf in plag_query.all():
+        all_user_ids.add(pf.student_a_id)
+        all_user_ids.add(pf.student_b_id)
+        if pf.student_a_id in flagged_students:
+            plag_by_student[pf.student_a_id].append(pf)
+        if pf.student_b_id in flagged_students and pf.student_b_id != pf.student_a_id:
+            plag_by_student[pf.student_b_id].append(pf)
+
+    users_map = {
+        u.id: u for u in User.query.filter(User.id.in_(list(all_user_ids))).all()
+    } if all_user_ids else {}
+
+    ca_by_student = defaultdict(list)
+    for a in (
+        CodeAttempt.query.filter(CodeAttempt.student_id.in_(flagged_list))
+        .order_by(CodeAttempt.submitted_at.asc())
+        .all()
+    ):
+        ca_by_student[a.student_id].append(a)
+
+    from app.analytics.integrity_score import score_events
+
     queue = []
-    for sid in flagged_students:
-        report = compute_integrity_confidence(student_id=sid, institution_id=institution_id)
-        conf = report.get('integrity_confidence')
-        if report['review_recommended'] or (conf is not None and conf < 85.0):
+    for sid in flagged_list:
+        user = users_map.get(sid)
+        events = pe_by_student.get(sid, [])
+        plag_rows = plag_by_student.get(sid, [])
+        attempts = ca_by_student.get(sid, [])
+
+        violation_counts = defaultdict(int)
+        severity_counts = {'high': 0, 'medium': 0, 'low': 0}
+        timeline = []
+        for ev in events:
+            v_type = ev.event_type or 'unknown'
+            sev = (ev.severity or 'low').lower()
+            if sev not in severity_counts:
+                sev = 'low'
+            violation_counts[v_type] += 1
+            severity_counts[sev] += 1
+            timeline.append({
+                'id': ev.id,
+                'session_id': ev.session_id,
+                'event_type': v_type,
+                'severity': sev,
+                'payload': ev.payload or {},
+                'recorded_at': ev.recorded_at.isoformat() if ev.recorded_at else None,
+            })
+
+        plag_flags = []
+        for pf in plag_rows:
+            sim = float(pf.similarity_pct or 0.0)
+            other_id = pf.student_b_id if pf.student_a_id == sid else pf.student_a_id
+            other_user = users_map.get(other_id)
+            plag_flags.append({
+                'id': pf.id,
+                'similarity_pct': sim,
+                'status': pf.status,
+                'counterpart_name': other_user.name if other_user else 'Unknown',
+                'detected_at': pf.detected_at.isoformat() if pf.detected_at else None,
+            })
+
+        anomalies = []
+        prev_passed = None
+        prev_total = None
+        for a in attempts:
+            passed = a.test_cases_passed or 0
+            total = getattr(a, 'test_cases_total', None) or getattr(a, 'total_test_cases', 0) or 0
+            if prev_passed is not None and prev_total is not None and prev_total > 0:
+                if prev_passed == 0 and passed == total and total >= 5:
+                    sub_dt = getattr(a, 'submitted_at', getattr(a, 'created_at', None))
+                    anomalies.append({
+                        'type': 'instant_solution_leap',
+                        'description': f'Abrupt jump from 0/{prev_total} to {passed}/{total} test cases passed',
+                        'attempt_number': a.attempt_number,
+                        'experiment_id': a.experiment_id,
+                        'created_at': sub_dt.isoformat() if sub_dt else None,
+                    })
+            prev_passed = passed
+            prev_total = total
+
+        scored = score_events([{'event_type': ev.event_type, 'severity': ev.severity} for ev in events])
+        deduction = scored['penalty'] + (15.0 * len(plag_flags))
+        has_evidence = bool(events or attempts or plag_flags)
+        confidence = max(0.0, round(100.0 - deduction, 1)) if has_evidence else None
+        review_recommended = bool(
+            (confidence is not None and confidence < 70.0)
+            or severity_counts['high'] >= 1
+            or len(plag_flags) > 0
+            or len(anomalies) > 0
+        )
+        if confidence is None:
+            band = 'no_data'
+        elif confidence >= 85.0:
+            band = 'trustworthy'
+        elif confidence >= 70.0:
+            band = 'minor_flags'
+        elif confidence >= 50.0:
+            band = 'suspicious'
+        else:
+            band = 'high_risk'
+
+        report = {
+            'student_id': sid,
+            'student_name': user.name if user else 'Unknown',
+            'integrity_confidence': confidence,
+            'confidence_band': band,
+            'review_recommended': review_recommended,
+            'severity_breakdown': severity_counts,
+            'violation_counts': dict(violation_counts),
+            'timeline': timeline[:50],
+            'plagiarism_flags': plag_flags,
+            'code_anomalies': anomalies,
+        }
+        if report['review_recommended'] or (confidence is not None and confidence < 85.0):
             queue.append(report)
 
     # Sort ascending by confidence (lowest confidence / most suspicious first)

@@ -221,7 +221,8 @@ def compute_cohort_risk_summary(
                 reasons[reason] = reasons.get(reason, 0) + 1
 
     at_risk_count = band_counts['critical'] + band_counts['high']
-    at_risk_pct = round((at_risk_count / total) * 100.0, 1)
+    measured_total = len(measured_risk)
+    at_risk_pct = round((at_risk_count / measured_total) * 100.0, 1) if measured_total > 0 else 0.0
 
     return {
         'total_students': total,
@@ -229,7 +230,8 @@ def compute_cohort_risk_summary(
         'at_risk_pct': at_risk_pct,
         'bands': band_counts,
         'band_percentages': {
-            k: round((v / total) * 100.0, 1) for k, v in band_counts.items()
+            k: round((v / measured_total) * 100.0, 1) if measured_total > 0 else 0.0
+            for k, v in band_counts.items()
         },
         'avg_risk_score': round(sum(measured_risk) / len(measured_risk), 1) if measured_risk else None,
         'measured_students': len(measured_risk),

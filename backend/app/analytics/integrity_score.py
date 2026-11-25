@@ -16,9 +16,10 @@ Rules:
 
 # How much one occurrence of an event costs, by severity.
 SEVERITY_PENALTY = {
-    'high':   6.0,
-    'medium': 2.5,
-    'low':    1.0,
+    'critical': 15.0,
+    'high':     6.0,
+    'medium':   2.5,
+    'low':      1.0,
 }
 
 # Every event type the proctoring layer can record. Kept here so the breakdown
