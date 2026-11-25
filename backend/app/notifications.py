@@ -1,13 +1,18 @@
 """
 Universal notifications API — works for every role (student, instructor,
-institution_admin, platform_admin, platform_user). The shells' bell buttons poll
-this; on open, everything is marked read.
+institution_admin, platform_admin, platform_user).
 
-GET  /api/notifications              → {notifications: [...], unread: n}
-POST /api/notifications/read-all     → marks every unread row read
-POST /api/notifications/<id>/read    → marks one read
+GET    /api/notifications              → {notifications: [...], unread: n, total, page, pages, type_counts}
+GET    /api/notifications/unread       → {unread: n}
+POST   /api/notifications/read-all     → marks every unread row read
+POST   /api/notifications/<id>/read    → marks one read
+POST   /api/notifications/<id>/unread  → marks one unread
+DELETE /api/notifications/<id>         → deletes one notification
+DELETE /api/notifications/clear-read   → clears all read notifications
 """
+from datetime import datetime
 from flask import Blueprint, jsonify, g, request
+from sqlalchemy import func, or_
 from app.auth.utils import require_auth
 from app.models.feedback import Notification
 from app.extensions import db
@@ -23,17 +28,164 @@ NOTIF_ICONS = {
     'alert': 'alert',
     'announcement': 'megaphone',
     'catchup_available': 'rotate',
+    'billing': 'credit-card',
+    'environment': 'cpu',
+    'support': 'life-buoy',
+    'security': 'shield',
 }
+
+
+def _emit_notification(user_id: str, notif: Notification) -> None:
+    try:
+        from app.extensions import socketio
+        socketio.emit('notification', {
+            'id': notif.id,
+            'type': notif.type or 'alert',
+            'title': notif.title,
+            'message': notif.message,
+            'is_read': bool(notif.is_read),
+            'created_at': notif.created_at.isoformat() + 'Z' if notif.created_at else None,
+        }, room=f'user_{user_id}')
+    except Exception:
+        pass
+
+
+def notify_institution_admins(
+    institution_id: str,
+    notif_type: str,
+    title: str,
+    message: str,
+    pref_key: str | None = None,
+    exclude_user_id: str | None = None,
+    commit: bool = False,
+) -> int:
+    """Create in-app notifications for active institution_admin users, respecting in-app alert preferences."""
+    from app.models.institution import Institution
+    from app.models.user import User
+
+    inst = Institution.query.get(institution_id)
+    if not inst:
+        return 0
+    if pref_key:
+        prefs = inst.get_in_app_alert_prefs()
+        if not prefs.get(pref_key, True):
+            return 0
+
+    admins = User.query.filter_by(
+        institution_id=institution_id,
+        role='institution_admin',
+        is_active=True,
+    ).all()
+    created = []
+    now = datetime.utcnow()
+    for admin in admins:
+        if exclude_user_id and admin.id == exclude_user_id:
+            continue
+        n = Notification(
+            user_id=admin.id,
+            type=notif_type or 'alert',
+            title=title[:200],
+            message=(message or '')[:500],
+            is_read=False,
+            created_at=now,
+        )
+        db.session.add(n)
+        created.append((admin.id, n))
+
+    if commit and created:
+        db.session.commit()
+        for uid, n in created:
+            _emit_notification(uid, n)
+    return len(created)
+
+
+def notify_platform_admins(
+    notif_type: str,
+    title: str,
+    message: str,
+    exclude_user_id: str | None = None,
+    commit: bool = False,
+) -> int:
+    """Create in-app notifications for active platform_admin users."""
+    from app.models.user import User
+
+    admins = User.query.filter_by(role='platform_admin', is_active=True).all()
+    created = []
+    now = datetime.utcnow()
+    for admin in admins:
+        if exclude_user_id and admin.id == exclude_user_id:
+            continue
+        n = Notification(
+            user_id=admin.id,
+            type=notif_type or 'alert',
+            title=title[:200],
+            message=(message or '')[:500],
+            is_read=False,
+            created_at=now,
+        )
+        db.session.add(n)
+        created.append((admin.id, n))
+
+    if commit and created:
+        db.session.commit()
+        for uid, n in created:
+            _emit_notification(uid, n)
+    return len(created)
 
 
 @notif_bp.route('/notifications', methods=['GET'])
 @require_auth
 def my_notifications():
-    """Latest 30 notifications + unread count (any role)."""
-    rows = Notification.query.filter_by(user_id=g.user_id).order_by(
-        Notification.created_at.desc()).limit(30).all()
-    unread = Notification.query.filter_by(
-        user_id=g.user_id, is_read=False).count()
+    """Paginated & filterable notifications + unread count + category counts (any role)."""
+    filter_status = (request.args.get('filter') or 'all').strip().lower()
+    notif_type = (request.args.get('type') or '').strip().lower()
+    search = (request.args.get('q') or request.args.get('search') or '').strip()
+
+    try:
+        page = max(1, int(request.args.get('page', 1)))
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        per_page = max(1, min(100, int(request.args.get('per_page', 30))))
+    except (TypeError, ValueError):
+        per_page = 30
+
+    query = Notification.query.filter_by(user_id=g.user_id)
+    if filter_status == 'unread':
+        query = query.filter_by(is_read=False)
+    elif filter_status == 'read':
+        query = query.filter_by(is_read=True)
+
+    if notif_type and notif_type != 'all':
+        if notif_type == 'sessions':
+            query = query.filter(Notification.type.in_([
+                'session_reminder', 'session_scheduled', 'session_started', 'session_ended', 'catchup_available'
+            ]))
+        else:
+            query = query.filter(Notification.type == notif_type)
+
+    if search:
+        like = f'%{search}%'
+        query = query.filter(or_(Notification.title.ilike(like), Notification.message.ilike(like)))
+
+    total = query.count()
+    pages = max(1, (total + per_page - 1) // per_page)
+    rows = (
+        query.order_by(Notification.created_at.desc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
+        .all()
+    )
+    unread = Notification.query.filter_by(user_id=g.user_id, is_read=False).count()
+
+    raw_counts = (
+        db.session.query(Notification.type, func.count(Notification.id))
+        .filter(Notification.user_id == g.user_id)
+        .group_by(Notification.type)
+        .all()
+    )
+    type_counts = {str(t or 'alert'): int(c) for t, c in raw_counts}
+
     return jsonify({
         'notifications': [{
             'id':         n.id,
@@ -44,6 +196,11 @@ def my_notifications():
             'created_at': n.created_at.isoformat() + 'Z' if n.created_at else None,
         } for n in rows],
         'unread': unread,
+        'total': total,
+        'page': page,
+        'per_page': per_page,
+        'pages': pages,
+        'type_counts': type_counts,
     }), 200
 
 
@@ -75,6 +232,18 @@ def mark_one_read(notif_id):
     row.is_read = True
     db.session.commit()
     return jsonify({'message': 'Marked read.'}), 200
+
+
+@notif_bp.route('/notifications/<notif_id>/unread', methods=['POST'])
+@require_auth
+def mark_one_unread(notif_id):
+    row = Notification.query.filter_by(
+        id=notif_id, user_id=g.user_id).first()
+    if not row:
+        return jsonify({'error': 'Notification not found.'}), 404
+    row.is_read = False
+    db.session.commit()
+    return jsonify({'message': 'Marked unread.'}), 200
 
 
 @notif_bp.route('/notifications/<notif_id>', methods=['DELETE'])
