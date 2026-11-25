@@ -17,7 +17,12 @@ class AcademicYear(db.Model):
     batches        = db.relationship('Batch', backref='academic_year', lazy='dynamic')
 
     def to_dict(self):
-        return {'id': self.id, 'year_label': self.year_label, 'is_active': self.is_active}
+        return {
+            'id': self.id,
+            'year_label': self.year_label,
+            'is_active': bool(self.is_active) if self.is_active is not None else True,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+        }
 
 
 class Batch(db.Model):

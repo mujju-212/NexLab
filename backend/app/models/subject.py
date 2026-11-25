@@ -58,8 +58,20 @@ class EnvironmentProfile(db.Model):
     build_status        = db.Column(db.String(20), default='active')
     # build_status: pending | building | active | failed
 
+    # Hardware & runtime resource specs
+    cpu_limit           = db.Column(db.Float, nullable=False, default=1.0)
+    memory_mb           = db.Column(db.Integer, nullable=False, default=256)
+    disk_mb             = db.Column(db.Integer, nullable=False, default=64)
+    timeout_sec         = db.Column(db.Integer, nullable=False, default=5)
+    compile_timeout_sec = db.Column(db.Integer, nullable=False, default=10)
+    pids_limit          = db.Column(db.Integer, nullable=False, default=64)
+    allow_network       = db.Column(db.Boolean, nullable=False, default=False)
+    min_plan_key        = db.Column(db.String(50), nullable=True)
+
     created_by          = db.Column(db.String(36), db.ForeignKey('users.id'))
     approved_by         = db.Column(db.String(36), db.ForeignKey('users.id'))
+    review_note         = db.Column(db.Text, nullable=True)
+    decided_at          = db.Column(db.DateTime, nullable=True)
     created_at          = db.Column(db.DateTime, default=datetime.utcnow)
 
     def to_dict(self):
@@ -73,7 +85,17 @@ class EnvironmentProfile(db.Model):
             'pip_packages': self.pip_packages or [],
             'apt_packages': self.apt_packages or [],
             'build_status': self.build_status,
+            'cpu_limit': float(self.cpu_limit) if self.cpu_limit is not None else 1.0,
+            'memory_mb': int(self.memory_mb) if self.memory_mb is not None else 256,
+            'disk_mb': int(self.disk_mb) if self.disk_mb is not None else 64,
+            'timeout_sec': int(self.timeout_sec) if self.timeout_sec is not None else 5,
+            'compile_timeout_sec': int(self.compile_timeout_sec) if self.compile_timeout_sec is not None else 10,
+            'pids_limit': int(self.pids_limit) if self.pids_limit is not None else 64,
+            'allow_network': bool(self.allow_network),
+            'min_plan_key': self.min_plan_key,
             'created_by': self.created_by,
             'approved_by': self.approved_by,
+            'review_note': self.review_note or '',
+            'decided_at': self.decided_at.isoformat() if self.decided_at else None,
             'created_at': self.created_at.isoformat() if self.created_at else None,
         }

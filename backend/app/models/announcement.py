@@ -44,6 +44,7 @@ class Announcement(db.Model):
 
     # State & Timestamps
     status = db.Column(db.String(20), default='sent', nullable=False, index=True)  # sent | scheduled | draft
+    is_pinned = db.Column(db.Boolean, default=False, nullable=False)
     send_at = db.Column(db.DateTime, nullable=True, index=True)
     sent_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
@@ -63,7 +64,7 @@ class Announcement(db.Model):
         db.Index('ix_announcements_inst_created', 'institution_id', 'created_at'),
     )
 
-    def to_dict(self, current_user_id=None):
+    def to_dict(self, current_user_id=None, interaction=None):
         out = {
             'id': self.id,
             'institution_id': self.institution_id,
@@ -84,6 +85,7 @@ class Announcement(db.Model):
             'attachment_url': self.attachment_url,
             'attachment_size': self.attachment_size,
             'status': self.status,
+            'is_pinned': bool(self.is_pinned),
             'send_at': self.send_at.isoformat() + 'Z' if self.send_at else None,
             'sent_at': self.sent_at.isoformat() + 'Z' if self.sent_at else None,
             'created_at': self.created_at.isoformat() + 'Z' if self.created_at else None,
@@ -94,7 +96,11 @@ class Announcement(db.Model):
             'open_rate_pct': round((self.views_count / self.reach_count * 100), 1) if self.reach_count > 0 else 0,
         }
 
-        if current_user_id:
+        if interaction is not None:
+            out['is_read'] = bool(interaction.read_at is not None)
+            out['is_liked'] = bool(interaction.liked)
+            out['read_at'] = interaction.read_at.isoformat() + 'Z' if interaction.read_at else None
+        elif current_user_id:
             interaction = AnnouncementInteraction.query.filter_by(
                 announcement_id=self.id, user_id=current_user_id
             ).first()

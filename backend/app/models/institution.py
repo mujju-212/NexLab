@@ -17,8 +17,8 @@ class Institution(db.Model):
     contact_email   = db.Column(db.Text)
     phone           = db.Column(db.String(20))          # includes country code, e.g. "+91XXXXXXXXXX"
     website         = db.Column(db.Text)                # must start with http:// or https://
-    plan            = db.Column(db.String(20), default='free')   # free | pro | enterprise
-    is_active       = db.Column(db.Boolean, default=True)
+    plan            = db.Column(db.String(20), default='free', index=True)   # free | pro | enterprise
+    is_active       = db.Column(db.Boolean, default=True, index=True)
     # Timestamp is stamped when onboarding COMPLETES, not at creation —
     # a fresh tenant has no users/experiments yet and must show as pending.
     onboarded_at    = db.Column(db.DateTime)
@@ -32,15 +32,68 @@ class Institution(db.Model):
     auto_renewal           = db.Column(db.Boolean, default=True)
     next_billing_date      = db.Column(db.String(30), nullable=True)
     billing_contact_person = db.Column(db.String(100), default='Institution Admin')
+    subscription_status    = db.Column(db.String(30), default='active', index=True)  # active | trialing | past_due | suspended | cancelled
+    trial_ends_at          = db.Column(db.DateTime, nullable=True, index=True)
+    current_period_start   = db.Column(db.DateTime, nullable=True)
+    current_period_end     = db.Column(db.DateTime, nullable=True)
+    scheduled_plan         = db.Column(db.String(30), nullable=True)
+    parent_institution_id  = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=True, index=True)
+    custom_limits_json     = db.Column(db.Text, nullable=True)
+    created_at             = db.Column(db.DateTime, default=datetime.utcnow, index=True)
 
     # ── Onboarding workflow ───────────────────────────────────────────────
     # status: pending | active | suspended — new tenants start 'pending'
-    onboarding_status       = db.Column(db.String(20), default='pending')
+    onboarding_status       = db.Column(db.String(20), default='pending', index=True)
     onboarding_completed_at = db.Column(db.DateTime)
     # checklist flags (set true as each step is done)
     has_users               = db.Column(db.Boolean, default=False)
     has_experiments         = db.Column(db.Boolean, default=False)
     has_environment         = db.Column(db.Boolean, default=False)
+
+    # ── Operational & academic policy settings ───────────────────────────
+    # JSON blob; see OPERATIONAL_DEFAULTS for accepted keys.
+    operational_settings    = db.Column(db.Text)
+
+    OPERATIONAL_DEFAULTS = {
+        'enforce_email_domain': False,
+        'require_password_reset_first_login': True,
+        'default_timezone': '(GMT+05:30) Asia/Kolkata',
+        'default_language': 'English (India)',
+        'default_session_duration_mins': 90,
+        'allow_late_submissions': True,
+        'late_grace_minutes': 30,
+        'default_passing_score': 40,
+        'auto_close_session_mins': 180,
+        'default_strict_exam_mode': True,
+        'plagiarism_threshold_pct': 80,
+        'allow_student_certificates': True,
+        'require_resubmission_approval': False,
+    }
+
+    def get_operational_settings(self) -> dict:
+        """Stored operational settings merged over defaults."""
+        import json
+        merged = dict(self.OPERATIONAL_DEFAULTS)
+        if self.operational_settings:
+            try:
+                stored = json.loads(self.operational_settings)
+                if isinstance(stored, dict):
+                    for k, default_val in self.OPERATIONAL_DEFAULTS.items():
+                        if k not in stored:
+                            continue
+                        val = stored[k]
+                        if isinstance(default_val, bool):
+                            merged[k] = bool(val)
+                        elif isinstance(default_val, int):
+                            try:
+                                merged[k] = int(val)
+                            except (ValueError, TypeError):
+                                pass
+                        elif isinstance(default_val, str) and isinstance(val, str) and val.strip():
+                            merged[k] = val.strip()[:50]
+            except (ValueError, TypeError):
+                pass
+        return merged
 
     # ── Admin notification preferences ────────────────────────────────────
     # JSON blob; see NOTIFICATION_DEFAULTS for the accepted keys.
@@ -69,9 +122,46 @@ class Institution(db.Model):
                 pass
         return prefs
 
+    IN_APP_ALERT_DEFAULTS = {
+        'support_updates':     True,   # Platform support replies & ticket status updates
+        'billing_alerts':      True,   # Invoices issued, plan upgrades, quota warnings
+        'environment_updates': True,   # Custom Docker environment approvals/rejections
+        'session_alerts':      True,   # Lab session schedule, start, and completion notices
+        'announcements':       True,   # Platform & campus announcements
+        'security_alerts':     True,   # Security events & user onboarding alerts
+    }
+
+    def get_in_app_alert_prefs(self) -> dict:
+        """Stored in-app alert preferences merged over defaults."""
+        import json
+        merged = dict(self.IN_APP_ALERT_DEFAULTS)
+        if self.notification_prefs:
+            try:
+                stored = json.loads(self.notification_prefs)
+                if isinstance(stored, dict):
+                    in_app = stored.get('in_app_alerts')
+                    if isinstance(in_app, dict):
+                        for k in self.IN_APP_ALERT_DEFAULTS:
+                            if k in in_app:
+                                merged[k] = bool(in_app[k])
+            except (ValueError, TypeError):
+                pass
+        return merged
+
     # Relationships
     users           = db.relationship('User', backref='institution', lazy='dynamic')
     subjects        = db.relationship('Subject', backref='institution', lazy='dynamic')
+
+    def get_custom_limits(self) -> dict:
+        """Parsed enterprise custom limit overrides dict."""
+        import json
+        if not self.custom_limits_json:
+            return {}
+        try:
+            parsed = json.loads(self.custom_limits_json)
+            return parsed if isinstance(parsed, dict) else {}
+        except (ValueError, TypeError):
+            return {}
 
     def _computed_next_billing_date(self) -> str:
         if self.next_billing_date and self.next_billing_date != '10 Oct 2026':
@@ -104,8 +194,17 @@ class Institution(db.Model):
             'auto_renewal':             bool(self.auto_renewal) if self.auto_renewal is not None else True,
             'next_billing_date':        self._computed_next_billing_date(),
             'billing_contact_person':   self.billing_contact_person or 'Institution Admin',
+            'subscription_status':      self.subscription_status or 'active',
+            'trial_ends_at':            self.trial_ends_at.isoformat() if self.trial_ends_at else None,
+            'current_period_start':     self.current_period_start.isoformat() if self.current_period_start else None,
+            'current_period_end':       self.current_period_end.isoformat() if self.current_period_end else None,
+            'scheduled_plan':           self.scheduled_plan,
+            'parent_institution_id':    self.parent_institution_id,
+            'custom_limits':            self.get_custom_limits(),
+            'created_at':               self.created_at.isoformat() if self.created_at else None,
             'onboarding_status':        self.onboarding_status,
             'onboarding_completed_at':  self.onboarding_completed_at.isoformat() if self.onboarding_completed_at else None,
+            'operational_settings':     self.get_operational_settings(),
             'checklist': {
                 'has_users':        self.has_users,
                 'has_experiments':  self.has_experiments,
@@ -132,6 +231,7 @@ class PlatformConfig(db.Model):
         'ai_hints_enabled':         'true',
         'code_execution_enabled':   'true',
         'max_students_free':        '100',
+        'max_students_starter':     '250',
         'max_students_pro':         '500',
         'max_students_enterprise':  '99999',
         'allow_self_registration':  'true',
@@ -149,10 +249,39 @@ class PlatformConfig(db.Model):
             'updated_at':  self.updated_at.isoformat() if self.updated_at else None,
         }
 
+    _CACHE = {}
+    _CACHE_TTL_SEC = 30.0
+
+    @classmethod
+    def _cache_key(cls, key):
+        try:
+            from flask import current_app, has_app_context
+            if has_app_context():
+                return (id(current_app._get_current_object()), key)
+        except Exception:
+            pass
+        return (None, key)
+
+    @classmethod
+    def invalidate_cache(cls, key=None):
+        if key is None:
+            cls._CACHE.clear()
+        else:
+            cls._CACHE.pop(cls._cache_key(key), None)
+
     @classmethod
     def get(cls, key, default=None):
+        import time
+        ck = cls._cache_key(key)
+        now = time.monotonic()
+        cached = cls._CACHE.get(ck)
+        if cached is not None and cached[1] > now:
+            val = cached[0]
+            return val if val is not None else cls.DEFAULTS.get(key, default)
         row = cls.query.get(key)
-        return row.value if row else cls.DEFAULTS.get(key, default)
+        val = row.value if row else None
+        cls._CACHE[ck] = (val, now + cls._CACHE_TTL_SEC)
+        return val if val is not None else cls.DEFAULTS.get(key, default)
 
     @classmethod
     def set(cls, key, value, updated_by=None):
@@ -164,6 +293,7 @@ class PlatformConfig(db.Model):
         else:
             row = cls(key=key, value=str(value), updated_by=updated_by)
             db.session.add(row)
+        cls.invalidate_cache(key)
         return row
 
     @classmethod

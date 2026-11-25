@@ -26,6 +26,7 @@ class AnalyticsConfig(db.Model):
     risk_bands            = db.Column(db.JSON, nullable=False, default=lambda: dict(DEFAULT_RISK_BANDS))
     mastery_halflife_days = db.Column(db.Integer, default=30)
     min_sample_size       = db.Column(db.Integer, default=3)
+    pass_threshold        = db.Column(db.Float, default=50.0)
     updated_at            = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     def get_risk_weights(self) -> dict:
@@ -48,5 +49,6 @@ class AnalyticsConfig(db.Model):
             'risk_bands': self.get_risk_bands(),
             'mastery_halflife_days': self.mastery_halflife_days or 30,
             'min_sample_size': self.min_sample_size or 3,
+            'pass_threshold': float(self.pass_threshold if self.pass_threshold is not None else 50.0),
             'updated_at': self.updated_at.isoformat() if self.updated_at else None,
         }
