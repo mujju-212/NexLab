@@ -206,29 +206,62 @@ def vector_search_scoped_documents(institution_id, user_id, role, query, doc_id=
         return []
 
     doc_ids = [d.id for d in docs]
-    chunk_rows = DocumentChunk.query.filter(DocumentChunk.document_id.in_(doc_ids)).all()
-    if not chunk_rows:
-        return []
-
     query_emb = get_embedding(query)
     doc_map = {d.id: d for d in docs}
     scored = []
+
+    # Fast SQL-level pgvector cosine distance search on PostgreSQL (avoids loading all chunks into RAM)
+    is_pg = False
+    try:
+        from app.extensions import db as _db
+        is_pg = _db.engine.dialect.name == 'postgresql'
+    except Exception:
+        is_pg = False
+
+    if HAS_PGVECTOR and is_pg:
+        try:
+            dist_expr = DocumentChunk.embedding.cosine_distance(query_emb)
+            rows = (
+                DocumentChunk.query
+                .with_entities(DocumentChunk, dist_expr.label('dist'))
+                .filter(
+                    DocumentChunk.document_id.in_(doc_ids),
+                    DocumentChunk.embedding.isnot(None),
+                )
+                .order_by(dist_expr.asc())
+                .limit(max(top_k * 3, 12))
+                .all()
+            )
+            q_tokens = set(query.lower().split())
+            for ch, dist in rows:
+                score = max(0.0, 1.0 - float(dist or 0.0))
+                ch_tokens = set((ch.text or '').lower().split())
+                if not (q_tokens & ch_tokens):
+                    score *= 0.85
+                scored.append({
+                    'doc_id': ch.document_id,
+                    'filename': doc_map[ch.document_id].filename if ch.document_id in doc_map else 'document',
+                    'page': ch.page or 1,
+                    'text': ch.text,
+                    'similarity_score': round(float(score), 3),
+                })
+            scored.sort(key=lambda r: r['similarity_score'], reverse=True)
+            return scored[:top_k]
+        except Exception:
+            pass
+
+    chunk_rows = DocumentChunk.query.filter(DocumentChunk.document_id.in_(doc_ids)).limit(500).all()
+    if not chunk_rows:
+        return []
+
     for ch in chunk_rows:
         if ch.embedding is None:
             continue
-        if HAS_PGVECTOR:
-            dist = ch.embedding.cosine_distance(query_emb) if hasattr(ch.embedding, 'cosine_distance') else None
+        try:
+            emb_list = list(ch.embedding) if not isinstance(ch.embedding, list) else ch.embedding
+            score = cosine_sim(emb_list, query_emb)
+        except Exception:
             score = None
-            # fall back to python cosine if pgvector object lacks method
-            try:
-                if dist is None:
-                    score = cosine_sim(list(ch.embedding), query_emb)
-                else:
-                    score = 1.0 - float(dist)
-            except Exception:
-                score = None
-        else:
-            score = cosine_sim(ch.embedding, query_emb)
         if score is None:
             continue
         # keyword-overlap re-rank: penalise chunks sharing no tokens with query
@@ -339,7 +372,7 @@ def enforce_socratic_guardrail(text: str, role: str) -> tuple[str, bool]:
             ln for ln in code_body.splitlines()
             if ln.strip() and not ln.strip().startswith(('#', '//', '/*'))
         ]
-        if len(non_empty_lines) > 6 or _SOLUTION_SIGNATURE_RE.search(code_body):
+        if len(non_empty_lines) >= 4 or _SOLUTION_SIGNATURE_RE.search(code_body):
             was_filtered = True
             return (
                 "> 🔒 **Socratic Tutor Guardrail:** Complete code solutions are hidden so you can build mastery! "
@@ -348,6 +381,22 @@ def enforce_socratic_guardrail(text: str, role: str) -> tuple[str, bool]:
         return match.group(0)
 
     filtered = _CODE_BLOCK_RE.sub(_replace_block, text)
+
+    # Also catch unfenced complete function/program solutions
+    unfenced_lines = filtered.splitlines()
+    code_like_idxs = [idx for idx, ln in enumerate(unfenced_lines) if _SOLUTION_SIGNATURE_RE.search(ln)]
+    if code_like_idxs:
+        start_idx = code_like_idxs[0]
+        tail_block = '\n'.join(unfenced_lines[start_idx:])
+        if re.search(r'\b(return|print\s*\(|cout\s*<<|System\.out\.print|printf\s*\()', tail_block):
+            was_filtered = True
+            kept = '\n'.join(unfenced_lines[:start_idx]).rstrip()
+            notice = (
+                '> 🔒 **Socratic Tutor Guardrail:** Complete code solutions are hidden so you can build mastery! '
+                'Try translating the step-by-step logic above into code yourself, then click **Run** or ask me to check your attempt.'
+            )
+            filtered = (kept + '\n\n' + notice).strip()
+
     return filtered, was_filtered
 
 
@@ -768,347 +817,24 @@ def _has_experiment_create_intent(prompt: str, slash_matched: bool) -> bool:
 def run_harness_turn(prompt: str, institution_id: str, user_id: str, role: str,
                      mode: str = 'chat', doc_id: str = None, web_search_enabled: bool = False,
                      chat_history: list = None, page_context: dict = None,
-                     compact_memory: str = None, session_id: str = None) -> dict:
-    """
-    Executes a complete Claw-Code multi-turn autonomous loop (`max_turns=6`) for any of the 5 roles:
-    - Intercepts `/slash` commands via `match_slash_command()`
-    - Chains up to 6 sequential read/create/setup/authoring tools in a single turn
-    - Auto-executes all non-destructive tools immediately in the database
-    - Emits real-time Socket.IO events (`ai:tool_start`, `ai:tool_result`, `ai:token`, `ai:done`)
-    - Enforces deterministic Socratic output filtering for `student` and `platform_user`
-    """
-    raw_role = (role or 'student').lower().strip()
-    # Platform JWTs identify this role as `platform_admin`; Harness prompts/tools use `admin`.
-    role_key = 'admin' if raw_role == 'platform_admin' else raw_role
-    g.user_id = user_id
-    g.institution_id = institution_id
-    g.role = role_key
-    g.harness_page_context = page_context or {}
-
-    user_obj = User.query.get(user_id) if user_id else None
-    inst_obj = Institution.query.get(institution_id) if institution_id else None
-
-    # Live role context (learner memory / teaching / platform snapshot).
-    # Use the authenticated user object fetched for this turn; a missing name here
-    # used to be swallowed by this fail-soft block, silently disabling context.
-    from app.ai.learner_context import build_role_context
-    try:
-        role_context_block = build_role_context(user_obj) if user_obj else ''
-    except Exception:
-        role_context_block = ''
-
-    role_tools = get_tools_for_role(role_key)
-
-    # Check if prompt starts with a slash command (/setup, /experiment, /exam, /schedule, /collection, etc.)
-    matched_cmd, effective_prompt = match_slash_command(prompt, role_key)
-
-    catalog_str = select_routed_tool_catalog(
-        role_tools=role_tools,
-        role_key=role_key,
-        mode=mode,
-        prompt=effective_prompt,
-        page_context=page_context,
-        max_catalog_tools=18,
-    )
-
-    tool_calls = []
-    usage_summary = UsageSummary()
-    planner_unavailable = False
-    forced_experiment_build = False
-    prompt_lower_all = (effective_prompt or '').lower()
-    create_experiment_intent = role_key in ('instructor', 'institution_admin') and _has_experiment_create_intent(
-        effective_prompt,
-        slash_matched=bool(matched_cmd and matched_cmd.target_tool == 'build_complete_experiment_suite'),
-    )
-    pending_action = None
-    generated_doc = None
-    sources = []
-    pre_observations = []
-
-    # 1. Optional Web Search
-    if web_search_enabled:
-        _emit_ai_event(user_id, 'ai:tool_start', {'tool': 'search_web', 'session_id': session_id})
-        web_res = run_web_search(effective_prompt, max_results=4)
-        tool_calls.append({'tool': 'search_web', 'args': {'query': effective_prompt}, 'result': web_res})
-        sources.extend([
-            {'type': 'web', 'title': w.get('title'), 'url': w.get('url'), 'snippet': w.get('snippet')}
-            for w in web_res if isinstance(w, dict) and w.get('url')
-        ])
-        pre_observations.append(f"Web Search Results:\n{_truncate(web_res)}")
-        _emit_ai_event(user_id, 'ai:tool_result', {'tool': 'search_web', 'session_id': session_id})
-
-    # 2. Scoped Multi-Format RAG Search
-    rag_chunks = []
-    p_lower = effective_prompt.lower()
-    if doc_id or any(k in p_lower for k in ('pdf', 'document', 'syllabus', 'manual', 'handout', 'uploaded', 'policy', 'notes')):
-        rag_chunks = search_scoped_documents(institution_id, user_id, raw_role, effective_prompt, doc_id=doc_id, top_k=4)
-        if rag_chunks:
-            tool_calls.append({'tool': 'search_uploaded_documents', 'args': {'query': effective_prompt, 'doc_id': doc_id}, 'result': rag_chunks})
-            sources.extend([
-                {'type': 'document', 'filename': c.get('filename'), 'page': c.get('page'), 'text': c.get('text')}
-                for c in rag_chunks
-            ])
-            pre_observations.append(f"Document RAG Context:\n{_truncate(rag_chunks)}")
-
-    # 3. Build 6-Layer Planner Prompt
-    planner_sys = build_six_layer_prompt(
-        role=role_key,
-        mode=mode,
-        user=user_obj,
-        inst=inst_obj,
-        page_context=page_context,
-        compact_memory=compact_memory,
-        rag_chunks=rag_chunks,
-        catalog_str=catalog_str,
-        is_planner=True,
-        role_context=role_context_block,
-    )
-
-    planner_history = [{'role': 'system', 'content': planner_sys}]
-    if chat_history:
-        for m in chat_history[-5:]:
-            r = 'user' if m.get('role') == 'user' else 'assistant'
-            planner_history.append({'role': r, 'content': (m.get('content') or m.get('text') or '')[:1200]})
-
-    user_content = f"User Request ({role_key}): {effective_prompt}"
-    if matched_cmd:
-        user_content += f"\n(Matched Slash Command `{matched_cmd.name}` -> Invoke `{matched_cmd.target_tool}`)"
-    if pre_observations:
-        user_content += "\n\nPre-retrieved observations:\n" + "\n\n".join(pre_observations)
-    planner_history.append({'role': 'user', 'content': user_content})
-
-    gate_feature = 'chat' if role_key in ('student', 'platform_user') else 'agent'
-
-    # Fast path for conversational greetings or capabilities inquiries in chat mode
-    is_pure_convo = False
-    if mode == 'chat' and not matched_cmd and not doc_id and not web_search_enabled:
-        trimmed_p = p_lower.strip(' ?.!/,')
-        if trimmed_p in (
-            'hi', 'hello', 'hey', 'greetings', 'help', 'wt can u do', 'what can you do',
-            'what can u do', 'what are your capabilities', 'who are you', 'how can you help me',
-            'tell me about yourself'
-        ) or (len(trimmed_p.split()) <= 4 and any(w in trimmed_p for w in ('what can', 'wt can', 'how can you', 'who are you'))):
-            is_pure_convo = True
-
-    planner_concluded_no_tool = False
-
-    # 4. Claw-Code Multi-Turn QueryEngine Loop (Up to 6 Chained Tool Calls!)
-    if not is_pure_convo:
-        turn_limit = 2 if mode == 'chat' else ENGINE_CONFIG.max_turns
-        for _turn in range(turn_limit):
-            if usage_summary.total_tokens >= ENGINE_CONFIG.max_budget_tokens:
-                break
-
-            text, _model, is_fallback, usage = guarded_ai_call(
-                gate_feature,
-                institution_id=institution_id,
-                user_id=user_id,
-                role=role_key,
-                messages=planner_history,
-                pool='quality',
-                max_tokens=512,
-                temperature=0.1,
-                reasoning_effort='low',
-            )
-            usage_summary = usage_summary.add(usage)
-
-            if is_fallback or not text:
-                planner_unavailable = True
-                break
-
-            plan = _extract_json(text)
-            tool_name = plan.get('tool')
-            if not tool_name:
-                planner_concluded_no_tool = True
-                break
-
-            entry = role_tools.get(tool_name)
-            if not entry:
-                planner_history.append({'role': 'assistant', 'content': text})
-                planner_history.append({'role': 'user', 'content': f"Unknown tool '{tool_name}'. Choose from the routed tools list."})
-                continue
-
-            fn = entry[0]
-            args = plan.get('args') if isinstance(plan.get('args'), dict) else {}
-
-            # Safety: a request to create a NEW experiment must never fall through to
-            # a tool that mutates whichever existing experiment happens to be latest.
-            # Stop the planner loop here and force the dedicated builder below with
-            # deterministically extracted arguments (re-prompting a weak fallback
-            # model in a loop only burned the remaining turns).
-            successful_experiment_build = any(
-                c.get('tool') == 'build_complete_experiment_suite' and not c.get('error')
-                for c in tool_calls
-            )
-            if create_experiment_intent and not successful_experiment_build and tool_name != 'build_complete_experiment_suite':
-                forced_experiment_build = True
-                break
-
-            _emit_ai_event(user_id, 'ai:tool_start', {'tool': tool_name, 'args': args, 'session_id': session_id})
-            try:
-                result = fn(**args)
-                call_record = {'tool': tool_name, 'args': args, 'result': result}
-
-                if tool_name in CONFIRM_ACTION_NAMES or (isinstance(result, dict) and result.get('requires_confirmation')):
-                    pending_action = result.get('draft') or result
-                    _emit_ai_event(user_id, 'ai:confirm_action', {'pending_action': pending_action, 'session_id': session_id})
-                    _emit_ai_event(user_id, 'ai:action_card', {'pending_action': pending_action, 'session_id': session_id})
-
-                if isinstance(result, dict) and result.get('generated_document'):
-                    generated_doc = result.get('generated_document')
-
-                if tool_name == 'search_uploaded_documents' and isinstance(result, dict):
-                    for src in result.get('sources', []):
-                        sources.append({'type': 'document', 'filename': src.get('filename'), 'page': src.get('page'), 'text': src.get('text')})
-                elif tool_name == 'search_web' and isinstance(result, dict):
-                    for w in result.get('results', []):
-                        sources.append({'type': 'web', 'title': w.get('title'), 'url': w.get('url'), 'snippet': w.get('snippet')})
-            except AgentToolError as exc:
-                call_record = {'tool': tool_name, 'args': args, 'error': str(exc)}
-            except Exception as exc:
-                log.warning("[harness.tool] %s failed: %s", tool_name, exc)
-                call_record = {'tool': tool_name, 'args': args, 'error': f"Tool error: {str(exc)}"}
-
-            _emit_ai_event(user_id, 'ai:tool_result', {'tool': tool_name, 'session_id': session_id})
-            tool_calls.append(call_record)
-
-            planner_history.append({'role': 'assistant', 'content': text})
-            planner_history.append({
-                'role': 'user',
-                'content': (
-                    f"Observation from {tool_name}:\n{_truncate(call_record.get('result') or call_record.get('error'))}\n\n"
-                    "If additional steps are needed to fulfill the user's request, call the next tool; "
-                    "otherwise reply {\"tool\": null, \"reason\": \"done\"}."
-                ),
-            })
-
-            # Only break early if a destructive operation requires user confirmation
-            if pending_action:
-                break
-
-    # 5a. Forced experiment build: the user explicitly asked for a NEW experiment
-    # and the planner misrouted. Execute the dedicated builder once with
-    # deterministically extracted arguments instead of looping or guessing.
-    if forced_experiment_build:
-        build_entry = role_tools.get('build_complete_experiment_suite')
-        if build_entry:
-            build_args = _extract_experiment_build_args(effective_prompt)
-            _emit_ai_event(user_id, 'ai:tool_start', {'tool': 'build_complete_experiment_suite', 'args': build_args, 'session_id': session_id})
-            try:
-                build_result = build_entry[0](**build_args)
-                call_record = {'tool': 'build_complete_experiment_suite', 'args': build_args, 'result': build_result}
-            except AgentToolError as exc:
-                call_record = {'tool': 'build_complete_experiment_suite', 'args': build_args, 'error': str(exc)}
-            except Exception as exc:
-                log.warning("[harness.tool] forced experiment build failed: %s", exc)
-                call_record = {'tool': 'build_complete_experiment_suite', 'args': build_args, 'error': f"Tool error: {str(exc)}"}
-            _emit_ai_event(user_id, 'ai:tool_result', {'session_id': session_id})
-            tool_calls.append(call_record)
-            res_obj = call_record.get('result')
-            if isinstance(res_obj, dict):
-                if res_obj.get('generated_document'):
-                    generated_doc = res_obj.get('generated_document')
-                if res_obj.get('requires_confirmation'):
-                    pending_action = res_obj.get('draft') or res_obj
-        forced_experiment_build = False
-
-    # 5. Deterministic fallback is allowed only when the planner answered but
-    # omitted a tool call. Never create records using keyword/default guesses
-    # when no provider produced a plan.
-    if not tool_calls and not planner_unavailable and not planner_concluded_no_tool and not is_pure_convo:
-        fallback_calls = _run_deterministic_autonomous_fallback(prompt, role_key, role_tools)
-        for fc in fallback_calls:
-            tool_calls.append(fc)
-            res_obj = fc.get('result')
-            if isinstance(res_obj, dict) and res_obj.get('generated_document'):
-                generated_doc = res_obj.get('generated_document')
-            if isinstance(res_obj, dict) and res_obj.get('requires_confirmation'):
-                pending_action = res_obj.get('draft') or res_obj
-
-    # 6. Synthesis Step
-    obs_summary = '\n\n'.join(
-        f"Tool '{c['tool']}' → " + _truncate(c.get('result') if 'result' in c else {'error': c.get('error')})
-        for c in tool_calls
-    )
-    if pre_observations and not obs_summary:
-        obs_summary = "\n\n".join(pre_observations)
-
-    answer_sys = build_six_layer_prompt(
-        role=role_key,
-        mode=mode,
-        user=user_obj,
-        inst=inst_obj,
-        page_context=page_context,
-        compact_memory=compact_memory,
-        rag_chunks=rag_chunks,
-        is_planner=False,
-        role_context=role_context_block,
-    )
-
-    answer, _model, is_fallback, usage = guarded_ai_call(
-        gate_feature,
+                     compact_memory: str = None, session_id: str = None,
+                     run_id: str = None, attached_text: str = None,
+                     attached_url: str = None) -> dict:
+    """Delegates to NexLab AI Harness Engine v3 (native tool calling + streaming core)."""
+    from app.ai.harness_v3 import run_harness_turn_v3
+    return run_harness_turn_v3(
+        prompt=prompt,
         institution_id=institution_id,
         user_id=user_id,
-        role=role_key,
-        messages=[
-            {'role': 'system', 'content': answer_sys},
-            {
-                'role': 'user',
-                'content': (
-                    f"User Prompt: {prompt}\n\n"
-                    f"Executed Tools & Database Results:\n{obs_summary or '(No database tools invoked)'}"
-                ),
-            },
-        ],
-        pool='quality',
-        max_tokens=1800,
-        temperature=0.25,
+        role=role,
+        mode=mode,
+        doc_id=doc_id,
+        web_search_enabled=web_search_enabled,
+        chat_history=chat_history,
+        page_context=page_context,
+        compact_memory=compact_memory,
+        session_id=session_id,
+        run_id=run_id,
+        attached_text=attached_text,
+        attached_url=attached_url,
     )
-    usage_summary = usage_summary.add(usage)
-
-    if is_fallback or not answer:
-        # Build a rich, deterministic summary from the executed tool results!
-        msgs = []
-        for c in tool_calls:
-            r = c.get('result')
-            if isinstance(r, dict) and r.get('message'):
-                msgs.append(f"- **{c['tool']}**: {r['message']}")
-        if msgs:
-            answer = "### Autonomous Execution Summary\n\n" + "\n".join(msgs)
-        elif planner_unavailable and not tool_calls:
-            answer = "I couldn't reach a configured AI provider, so no tools or database actions were run. Please try again later."
-        elif pending_action:
-            answer = "I've prepared the confirmation card for this destructive operation below."
-        elif generated_doc:
-            answer = f"I've generated **{generated_doc.get('title')}** for you. Click the download button below to save it."
-        else:
-            answer = "Here are the latest results from your NexLab workspace."
-
-    # 7. Enforce Deterministic Socratic Output Guardrail for Student & Platform User
-    answer, socratic_filtered = enforce_socratic_guardrail(answer, role_key)
-
-    # Sanitize hallucinated "Confirm & Apply" promises if no actual pending_action card exists
-    if not pending_action and answer:
-        answer = re.sub(r'(?i)(?:please\s+)?confirm\s+you(?:\'d| would)\s+like\s+me\s+to\s+run\s+this\s+query[^\n]*\n?', '', answer)
-        answer = re.sub(r'(?i)[*_\s]*once\s+you\s+click\s+.*confirm\s*(?:&|and)\s*apply[^\n]*\n?', '', answer)
-        answer = re.sub(r'(?i)[*_\s]*(?:please\s+)?click\s+.*confirm\s*(?:&|and)\s*apply[^\n]*\n?', '', answer)
-        answer = re.sub(r'(?i)[*_\s]*on\s+the\s+action\s+card\s+below[^\n]*\n?', '', answer)
-        answer = answer.strip()
-
-    _emit_ai_event(user_id, 'ai:token', {'session_id': session_id, 'delta': answer})
-    _emit_ai_event(user_id, 'ai:done', {
-        'session_id': session_id,
-        'total_tokens': usage_summary.total_tokens,
-        'socratic_filtered': socratic_filtered,
-    })
-
-    return {
-        'status': 'pending_confirm' if pending_action else 'completed',
-        'answer': answer,
-        'tool_calls': tool_calls,
-        'total_tokens': usage_summary.total_tokens,
-        'pending_action': pending_action,
-        'generated_doc': generated_doc,
-        'socratic_filtered': socratic_filtered,
-        'sources': sources,
-    }
