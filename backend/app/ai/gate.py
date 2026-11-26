@@ -1,35 +1,35 @@
 """
 AI governance gate — the single choke-point for every AI call.
 
-Every route that wants to call an AI model must go through guarded_ai_call()
-instead of calling groq_chat / groq_single directly.  This enforces:
+Enforces:
+  1. Platform-level global switches (`PlatformConfig.ai_enabled`, `ai_hints_enabled`)
+  2. Institution-level and per-role AI policy (`AIPolicy` + `AIFeatureConfig`)
+  3. Daily & monthly token quotas (with Redis counter caching to avoid 20+ SUM queries/turn)
+  4. Per-student daily token cap & `AIUserQuota` monthly cap
+  5. Usage logging to `AIUsageLog` (fail-open — logging failure never blocks the response)
 
-  1. Institution-level and per-role AI policy (on/off / per-feature toggle)
-  2. Platform-level global toggle (PlatformConfig.ai_hints_enabled)
-  3. Daily token quota (institution-level, hard-stop or warn-only)
-  4. Per-student daily token cap (fairness)
-  5. Usage logging to AIUsageLog (fail-open — logging failure never blocks the response)
-
-Usage:
-    from app.ai.gate import guarded_ai_call, AIDisabled, AIQuotaExceeded
-
-    text, model, is_fallback, usage = guarded_ai_call(
-        feature='hint',
-        institution_id=g.institution_id,
-        user_id=g.user_id,
-        role=g.role,
-        messages=[...],           # passed through to groq_chat
-        pool='fast',
-        max_tokens=120,
-        temperature=0.3,
-        section_subject_id=ss_id, # optional — for per-subject cost tracking
-    )
+Exports:
+  - `guarded_ai_call(...)`      — backward-compatible 4-tuple `(text, model, is_fallback, usage_dict)`
+  - `guarded_ai_complete(...)`  — structured `LLMResponse | None` with native `tools` / `tool_choice`
+  - `guarded_ai_stream(...)`    — streaming `(spec, model, chunk_iterator)` with policy/quota enforcement
 """
-import time
+from __future__ import annotations
+
 import logging
-from datetime import datetime, date
-from flask import current_app
+import time
+from datetime import datetime, timedelta
+from typing import Any, Iterator
+
 from sqlalchemy import func
+
+from app.ai.providers.base import LLMResponse, LLMStreamChunk, LLMUsage, ProviderConfigSpec
+from app.ai.providers.circuit_breaker import (
+    bump_cached_token_count,
+    get_cached_token_count,
+    set_cached_token_count,
+    token_scope_keys,
+)
+from app.ai.providers.registry import complete_with_failover, stream_with_failover
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ class AIDisabled(Exception):
 
 
 class AIQuotaExceeded(Exception):
-    """Quota check failed: institution or student has hit their daily token limit."""
+    """Quota check failed: institution or student has hit their daily/monthly token limit."""
     def __init__(self, reason: str, quota: int, used: int):
         super().__init__(reason)
         self.reason = reason
@@ -50,25 +50,16 @@ class AIQuotaExceeded(Exception):
         self.used = used
 
 
-# ── platform-default daily quota (requests, for legacy _check_quota compat) ─
-# Gate uses token counts; this value is only a fallback if platform config missing.
-_DEFAULT_PLATFORM_DAILY_TOKENS = 2_000_000   # 2M tokens / institution / day
-_DEFAULT_PLATFORM_USER_DAILY_TOKENS = 50_000 # 50k tokens / individual platform_user / day
+_DEFAULT_PLATFORM_DAILY_TOKENS = 2_000_000
+_DEFAULT_PLATFORM_USER_DAILY_TOKENS = 50_000
 
 
 def _platform_daily_tokens() -> int:
-    """Read groq_daily_limit from PlatformConfig, convert to a token count.
-
-    Legacy: PlatformConfig stores a *request* count ('200').  We treat it as
-    requests and multiply by 2000 tokens/request as a rough cap so there is no
-    hard behaviour change for institutions that have never set a token quota.
-    """
     try:
         from app.models.institution import PlatformConfig
         raw = PlatformConfig.get('groq_daily_limit')
         if raw:
-            count = int(raw)
-            return count * 2_000   # 200 requests * 2 000 tokens/req = 400 000 tokens
+            return int(raw) * 2_000
     except Exception as exc:
         from app.extensions import db
         try:
@@ -80,7 +71,6 @@ def _platform_daily_tokens() -> int:
 
 
 def _platform_user_daily_tokens() -> int:
-    """Read platform_user_daily_tokens from PlatformConfig for individual accounts."""
     try:
         from app.models.institution import PlatformConfig
         raw = PlatformConfig.get('platform_user_daily_tokens')
@@ -99,7 +89,12 @@ def _platform_user_daily_tokens() -> int:
 
 
 def _user_tokens_today(user_id: str) -> int:
-    """Sum total_tokens from AIUsageLog for an individual (institution_id=None) user today (UTC day)."""
+    scope_key = token_scope_keys(user_id=user_id).get('user_day')
+    if scope_key:
+        cached = get_cached_token_count(scope_key)
+        if cached is not None:
+            return cached
+
     from app.models.ai_usage import AIUsageLog
     from app.extensions import db
     today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -112,7 +107,10 @@ def _user_tokens_today(user_id: str) -> int:
                    AIUsageLog.success == True,
                )
                .scalar())
-        return int(row or 0)
+        val = int(row or 0)
+        if scope_key:
+            set_cached_token_count(scope_key, val, ttl_seconds=90)
+        return val
     except Exception as exc:
         try:
             db.session.rollback()
@@ -123,7 +121,12 @@ def _user_tokens_today(user_id: str) -> int:
 
 
 def _tokens_used_today(institution_id: str) -> int:
-    """Sum total_tokens from AIUsageLog for this institution today (UTC day)."""
+    scope_key = token_scope_keys(institution_id=institution_id).get('inst_day')
+    if scope_key:
+        cached = get_cached_token_count(scope_key)
+        if cached is not None:
+            return cached
+
     from app.models.ai_usage import AIUsageLog
     from app.extensions import db
     today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -135,18 +138,26 @@ def _tokens_used_today(institution_id: str) -> int:
                    AIUsageLog.success == True,
                )
                .scalar())
-        return int(row or 0)
+        val = int(row or 0)
+        if scope_key:
+            set_cached_token_count(scope_key, val, ttl_seconds=90)
+        return val
     except Exception as exc:
         try:
             db.session.rollback()
         except Exception:
             pass
         log.warning('[ai.gate] _tokens_used_today failed: %s', exc)
-        return 0   # fail-open: don't block on DB error
+        return 0
 
 
 def _tokens_used_this_month(institution_id: str) -> int:
-    """Sum total_tokens from AIUsageLog for this institution this calendar month (UTC)."""
+    scope_key = token_scope_keys(institution_id=institution_id).get('inst_month')
+    if scope_key:
+        cached = get_cached_token_count(scope_key)
+        if cached is not None:
+            return cached
+
     from app.models.ai_usage import AIUsageLog
     from app.extensions import db
     month_start = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -158,18 +169,26 @@ def _tokens_used_this_month(institution_id: str) -> int:
                    AIUsageLog.success == True,
                )
                .scalar())
-        return int(row or 0)
+        val = int(row or 0)
+        if scope_key:
+            set_cached_token_count(scope_key, val, ttl_seconds=120)
+        return val
     except Exception as exc:
         try:
             db.session.rollback()
         except Exception:
             pass
         log.warning('[ai.gate] _tokens_used_this_month failed: %s', exc)
-        return 0   # fail-open: don't block on DB error
+        return 0
 
 
 def _student_tokens_today(institution_id: str, user_id: str) -> int:
-    """Sum total_tokens from AIUsageLog for this student today (UTC day)."""
+    scope_key = token_scope_keys(institution_id=institution_id, user_id=user_id).get('student_day')
+    if scope_key:
+        cached = get_cached_token_count(scope_key)
+        if cached is not None:
+            return cached
+
     from app.models.ai_usage import AIUsageLog
     from app.extensions import db
     today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -182,7 +201,10 @@ def _student_tokens_today(institution_id: str, user_id: str) -> int:
                    AIUsageLog.success == True,
                )
                .scalar())
-        return int(row or 0)
+        val = int(row or 0)
+        if scope_key:
+            set_cached_token_count(scope_key, val, ttl_seconds=90)
+        return val
     except Exception as exc:
         try:
             db.session.rollback()
@@ -194,7 +216,7 @@ def _student_tokens_today(institution_id: str, user_id: str) -> int:
 
 def _log_usage(institution_id, user_id, role, feature, model, provider,
                usage_dict, cost, latency_ms, success, section_subject_id):
-    """Write one AIUsageLog row.  Wrapped in try/except — never raises."""
+    """Write one AIUsageLog row and bump Redis token counters. Never raises."""
     try:
         from app.models.ai_usage import AIUsageLog, _estimate_cost
         from app.extensions import db
@@ -203,13 +225,17 @@ def _log_usage(institution_id, user_id, role, feature, model, provider,
         completion_tokens = (usage_dict or {}).get('completion_tokens', 0)
         total_tokens      = (usage_dict or {}).get('total_tokens', 0)
 
+        if success and total_tokens > 0:
+            for k in token_scope_keys(institution_id=institution_id, user_id=user_id).values():
+                bump_cached_token_count(k, total_tokens)
+
         log_row = AIUsageLog(
             institution_id     = institution_id,
             user_id            = user_id,
             role               = role,
             feature            = feature,
             model              = model or 'unknown',
-            provider           = provider,
+            provider           = provider or 'unknown',
             prompt_tokens      = prompt_tokens,
             completion_tokens  = completion_tokens,
             total_tokens       = total_tokens,
@@ -252,38 +278,17 @@ def _log_usage(institution_id, user_id, role, feature, model, provider,
         log.warning('[ai.gate] usage log write failed (non-fatal): %s', exc)
 
 
-def guarded_ai_call(
+def enforce_ai_policy_and_quota(
     feature: str,
     *,
-    institution_id: str = None,
-    user_id: str = None,
+    institution_id: str | None = None,
+    user_id: str | None = None,
     role: str = 'student',
-    messages: list,              # forwarded to groq_chat
-    pool: str = 'fast',
-    max_tokens: int = 200,
-    temperature: float = 0.3,
-    section_subject_id: str = None,
-    json_mode: bool = False,
-    reasoning_effort: str = None,
-):
-    """
-    Policy check → quota check → call → log → return.
-
-    Returns the same 4-tuple as groq_chat: (text, model, is_fallback, usage_dict).
-
-    Raises:
-      AIDisabled(reason)          → caller should 403
-      AIQuotaExceeded(reason)     → caller should 429
-
-    Args:
-      institution_id: caller's institution; used for policy lookup + quota scoping.
-      user_id:        caller's user id; used for per-student quota + usage log.
-      role:           'student' | 'instructor' | 'institution_admin' — used for
-                      role-level policy toggle.
-    """
+) -> None:
+    """Run all platform, institution, feature, and quota checks. Raises AIDisabled or AIQuotaExceeded."""
     user_role = role
 
-    # ── 1. Platform global switch ─────────────────────────────────────────
+    # 1. Platform global switch
     try:
         from app.models.institution import PlatformConfig
         if PlatformConfig.get('ai_enabled', 'true').lower() == 'false':
@@ -301,7 +306,7 @@ def guarded_ai_call(
         log.error('[ai.gate] PlatformConfig check failed (fail-closed): %s', exc)
         raise AIDisabled('AI platform policy verification failed; blocking call safely.')
 
-    # ── 2. Institution policy switch ──────────────────────────────────────
+    # 2. Institution policy switch
     policy = None
     if institution_id:
         try:
@@ -358,10 +363,9 @@ def guarded_ai_call(
                     ).count()
                     if recent_calls >= feat_cfg.rate_limit_per_hour:
                         raise AIQuotaExceeded(
-                            f'Hourly rate limit ({feat_cfg.rate_limit_per_hour}/hr) reached for {feat_cfg.name or feature}.',
+                            reason=f'Hourly rate limit ({feat_cfg.rate_limit_per_hour}/hr) reached for {feat_cfg.name or feature}.',
+                            quota=feat_cfg.rate_limit_per_hour,
                             used=recent_calls,
-                            limit=feat_cfg.rate_limit_per_hour,
-                            scope='feature_rate_limit',
                         )
         except (AIDisabled, AIQuotaExceeded):
             raise
@@ -369,16 +373,29 @@ def guarded_ai_call(
             log.error('[ai.gate] AIFeatureConfig check failed (fail-closed): %s', exc)
             raise AIDisabled('AI feature policy verification failed; blocking call safely.')
 
-    # ── 3. Quota check ────────────────────────────────────────────────────
+    # 3. Quota check
     if institution_id:
         used_today = _tokens_used_today(institution_id)
-
-        # Determine effective institution quota
         inst_quota = None
+        inst_plan_monthly = None
         if policy and policy.daily_token_quota:
             inst_quota = policy.daily_token_quota
         else:
-            inst_quota = _platform_daily_tokens()
+            try:
+                from app.models.institution import Institution
+                from app.institution.quota import get_plan_spec
+                inst_obj = Institution.query.get(institution_id)
+                if inst_obj:
+                    spec = get_plan_spec(inst_obj.plan)
+                    inst_plan_monthly = spec.get('ai_tokens_monthly')
+                    if inst_obj.groq_limit_override is not None:
+                        inst_quota = int(inst_obj.groq_limit_override) * 2_000
+                    elif spec.get('groq_daily_default'):
+                        inst_quota = int(spec['groq_daily_default']) * 2_000
+            except Exception:
+                pass
+            if inst_quota is None:
+                inst_quota = _platform_daily_tokens()
 
         hard_stop = policy.hard_stop if policy else True
 
@@ -389,25 +406,22 @@ def guarded_ai_call(
                     quota=inst_quota,
                     used=used_today,
                 )
-            else:
-                log.warning('[ai.gate] institution %s over daily quota (%d/%d) — warn-only',
-                            institution_id, used_today, inst_quota)
+            log.warning('[ai.gate] institution %s over daily quota (%d/%d) — warn-only',
+                        institution_id, used_today, inst_quota)
 
-        # Monthly institution quota (calendar month, UTC)
-        if policy and policy.monthly_token_quota:
+        eff_monthly = (policy.monthly_token_quota if (policy and policy.monthly_token_quota) else inst_plan_monthly)
+        if eff_monthly:
             used_month = _tokens_used_this_month(institution_id)
-            if used_month >= policy.monthly_token_quota:
+            if used_month >= eff_monthly:
                 if hard_stop:
                     raise AIQuotaExceeded(
-                        reason=f'Monthly AI token quota ({policy.monthly_token_quota:,}) reached for this institution.',
-                        quota=policy.monthly_token_quota,
+                        reason=f'Monthly AI token quota ({eff_monthly:,}) reached for this institution.',
+                        quota=eff_monthly,
                         used=used_month,
                     )
-                else:
-                    log.warning('[ai.gate] institution %s over monthly quota (%d/%d) — warn-only',
-                                institution_id, used_month, policy.monthly_token_quota)
+                log.warning('[ai.gate] institution %s over monthly quota (%d/%d) — warn-only',
+                            institution_id, used_month, eff_monthly)
 
-        # Per-student daily cap (students only)
         if user_role == 'student' and policy and policy.per_student_daily_quota:
             student_used = _student_tokens_today(institution_id, user_id)
             if student_used >= policy.per_student_daily_quota:
@@ -417,11 +431,9 @@ def guarded_ai_call(
                         quota=policy.per_student_daily_quota,
                         used=student_used,
                     )
-                else:
-                    log.warning('[ai.gate] student %s over per-student quota (%d/%d) — warn-only',
-                                user_id, student_used, policy.per_student_daily_quota)
+                log.warning('[ai.gate] student %s over per-student quota (%d/%d) — warn-only',
+                            user_id, student_used, policy.per_student_daily_quota)
 
-        # Per-user monthly quota (AIUserQuota — applies to all institution roles)
         if user_id:
             try:
                 from app.models.ai_governance import AIUserQuota
@@ -438,9 +450,8 @@ def guarded_ai_call(
                                 quota=uq_limit,
                                 used=uq_used,
                             )
-                        else:
-                            log.warning('[ai.gate] user %s over monthly AIUserQuota (%d/%d) — warn-only',
-                                        user_id, uq_used, uq_limit or 0)
+                        log.warning('[ai.gate] user %s over monthly AIUserQuota (%d/%d) — warn-only',
+                                    user_id, uq_used, uq_limit or 0)
             except AIQuotaExceeded:
                 raise
             except Exception as exc:
@@ -455,63 +466,171 @@ def guarded_ai_call(
                 used=user_used,
             )
 
-    # ── 4. AI call ────────────────────────────────────────────────────────
-    from app.ai.groq_client import groq_chat
+
+def guarded_ai_complete(
+    feature: str,
+    *,
+    institution_id: str | None = None,
+    user_id: str | None = None,
+    role: str = 'student',
+    messages: list[dict[str, Any]],
+    pool: str = 'fast',
+    max_tokens: int = 1024,
+    temperature: float = 0.3,
+    section_subject_id: str | None = None,
+    json_mode: bool = False,
+    reasoning_effort: str | None = None,
+    tools: list[dict[str, Any]] | None = None,
+    tool_choice: str | dict | None = None,
+    skip_policy_check: bool = False,
+) -> LLMResponse | None:
+    """
+    Policy check -> quota check -> ProviderRegistry completion -> usage log.
+    Returns structured LLMResponse (including native `tool_calls`) or None.
+    """
+    if not skip_policy_check:
+        enforce_ai_policy_and_quota(feature, institution_id=institution_id, user_id=user_id, role=role)
+
     from app.models.ai_usage import _estimate_cost
 
     t0 = time.time()
-    text, model, is_fallback, usage_dict = None, None, True, None
-    success = False
-
     try:
-        text, model, is_fallback, usage_dict = groq_chat(
+        res = complete_with_failover(
             messages,
             pool=pool,
             max_tokens=max_tokens,
             temperature=temperature,
+            tools=tools,
+            tool_choice=tool_choice,
             json_mode=json_mode,
             reasoning_effort=reasoning_effort,
         )
-        success = (text is not None and not is_fallback)
     except Exception as exc:
-        log.error('[ai.gate] groq_chat raised unexpectedly: %s', exc)
-        # Log the failure, then re-raise or return None-tuple
         latency_ms = int((time.time() - t0) * 1000)
+        log.error('[ai.gate] provider completion raised unexpectedly: %s', exc)
         _log_usage(
-            institution_id, user_id, user_role, feature,
-            model='unknown', provider='groq',
+            institution_id, user_id, role, feature,
+            model='unknown', provider='unknown',
             usage_dict=None, cost=0, latency_ms=latency_ms,
             success=False, section_subject_id=section_subject_id,
         )
         raise
 
     latency_ms = int((time.time() - t0) * 1000)
+    if res is None:
+        _log_usage(
+            institution_id, user_id, role, feature,
+            model='unavailable', provider='none',
+            usage_dict=None, cost=0, latency_ms=latency_ms,
+            success=False, section_subject_id=section_subject_id,
+        )
+        return None
 
-    # Determine provider for the log row
-    if model and model.startswith('gemini:'):
-        provider = 'gemini'
-        model_name = model.replace('gemini:', '', 1)
-    elif model and model.startswith('openrouter:'):
-        provider = 'openrouter'
-        model_name = model.replace('openrouter:', '', 1)
-    elif model and model.startswith('deepseek/'):
-        provider = 'deepseek'
-        model_name = model
-    else:
-        provider = 'groq'
-        model_name = model or 'unknown'
-
-    # ── 5. Usage logging (fail-open) ─────────────────────────────────────
-    total_tokens = (usage_dict or {}).get('total_tokens', 0)
-    cost = _estimate_cost(model_name, total_tokens)
-
+    usage_dict = res.usage.to_dict()
+    cost = _estimate_cost(res.model, usage_dict.get('total_tokens', 0))
     _log_usage(
-        institution_id, user_id, user_role, feature,
-        model=model_name, provider=provider,
+        institution_id, user_id, role, feature,
+        model=res.model, provider=res.provider,
         usage_dict=usage_dict, cost=cost,
         latency_ms=latency_ms,
-        success=success,
+        success=True,
         section_subject_id=section_subject_id,
     )
+    return res
 
-    return text, model, is_fallback, usage_dict
+
+def guarded_ai_stream(
+    feature: str,
+    *,
+    institution_id: str | None = None,
+    user_id: str | None = None,
+    role: str = 'student',
+    messages: list[dict[str, Any]],
+    pool: str = 'fast',
+    max_tokens: int = 1024,
+    temperature: float = 0.3,
+    section_subject_id: str | None = None,
+    json_mode: bool = False,
+    reasoning_effort: str | None = None,
+    tools: list[dict[str, Any]] | None = None,
+    tool_choice: str | dict | None = None,
+    skip_policy_check: bool = False,
+) -> tuple[ProviderConfigSpec | None, str | None, Iterator[LLMStreamChunk] | None]:
+    """Policy-checked streaming completion with automatic usage logging on stream completion."""
+    if not skip_policy_check:
+        enforce_ai_policy_and_quota(feature, institution_id=institution_id, user_id=user_id, role=role)
+
+    t0 = time.time()
+    spec, model, raw_iter = stream_with_failover(
+        messages,
+        pool=pool,
+        max_tokens=max_tokens,
+        temperature=temperature,
+        tools=tools,
+        tool_choice=tool_choice,
+        json_mode=json_mode,
+        reasoning_effort=reasoning_effort,
+    )
+    if raw_iter is None or spec is None or model is None:
+        return None, None, None
+
+    def _logged_stream():
+        final_usage: LLMUsage | None = None
+        success = False
+        try:
+            for chunk in raw_iter:
+                if chunk.type == 'done':
+                    final_usage = chunk.usage
+                    success = True
+                yield chunk
+        finally:
+            latency_ms = int((time.time() - t0) * 1000)
+            from app.models.ai_usage import _estimate_cost
+            u_dict = final_usage.to_dict() if final_usage else None
+            cost = _estimate_cost(model, (u_dict or {}).get('total_tokens', 0))
+            _log_usage(
+                institution_id, user_id, role, feature,
+                model=model, provider=spec.provider_type,
+                usage_dict=u_dict, cost=cost,
+                latency_ms=latency_ms,
+                success=success,
+                section_subject_id=section_subject_id,
+            )
+
+    return spec, model, _logged_stream()
+
+
+def guarded_ai_call(
+    feature: str,
+    *,
+    institution_id: str | None = None,
+    user_id: str | None = None,
+    role: str = 'student',
+    messages: list[dict[str, Any]],
+    pool: str = 'fast',
+    max_tokens: int = 200,
+    temperature: float = 0.3,
+    section_subject_id: str | None = None,
+    json_mode: bool = False,
+    reasoning_effort: str | None = None,
+):
+    """
+    Backward-compatible 4-tuple wrapper:
+      (text, model_tag, is_fallback, usage_dict)
+    """
+    res = guarded_ai_complete(
+        feature,
+        institution_id=institution_id,
+        user_id=user_id,
+        role=role,
+        messages=messages,
+        pool=pool,
+        max_tokens=max_tokens,
+        temperature=temperature,
+        section_subject_id=section_subject_id,
+        json_mode=json_mode,
+        reasoning_effort=reasoning_effort,
+    )
+    if res is None:
+        return None, None, True, None
+    return res.content, res.raw_model_tag or res.model, False, res.usage.to_dict()

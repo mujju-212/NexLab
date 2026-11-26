@@ -1324,6 +1324,9 @@ def send_chat_message():
     web_search = bool(data.get('web_search', False))
     session_id = data.get('session_id')
     page_context = data.get('page_context') if isinstance(data.get('page_context'), dict) else {}
+    attached_text = data.get('attached_text') if isinstance(data.get('attached_text'), str) else None
+    attached_url = data.get('attached_url') if isinstance(data.get('attached_url'), str) else None
+    wants_stream = bool(data.get('stream', False)) or ('text/event-stream' in (request.headers.get('Accept') or ''))
 
     # Students and Platform Users are always in Socratic 'chat' mode (cannot execute administrative agent mutations)
     if g.role in ('student', 'platform_user'):
@@ -1365,7 +1368,8 @@ def send_chat_message():
             merged_ctx.update(page_context)
             session.page_context = merged_ctx
 
-    # Record User Message
+    # Record User Message and COMMIT immediately so we DO NOT hold a DB
+    # connection open while waiting on multi-turn LLM HTTP round-trips.
     user_msg = AdminChatMessage(
         session_id=session.id,
         role='user',
@@ -1375,23 +1379,203 @@ def send_chat_message():
     db.session.add(user_msg)
     db.session.flush()
 
-    # Fetch recent history for multi-turn context
+    # Snapshot all needed values before releasing the DB session
+    session_id_val = session.id
+    user_msg_dict = user_msg.to_dict()
+    effective_page_ctx = dict(session.page_context or page_context or {})
+    compact_mem_val = session.compact_memory
     recent_msgs = session.messages.order_by(AdminChatMessage.created_at.desc()).limit(7).all()
     history = [{'role': m.role, 'content': m.content} for m in reversed(recent_msgs) if m.id != user_msg.id]
+
+    db.session.commit()
+    db.session.remove()
+
+    from flask import Response, stream_with_context, current_app
+    import threading
+    import uuid as _uuid
+    from app.models.ai_provider import HarnessRun
+    from app.ai.harness_v3 import stream_harness_turn
+    from app.ai.providers.circuit_breaker import acquire_concurrency_slot, release_concurrency_slot
+
+    tenant_slot_key = f'inst:{inst_id}' if inst_id else f'user:{g.user_id}'
+    if not acquire_concurrency_slot(tenant_slot_key, max_concurrent=25):
+        return jsonify({'error': 'Too many simultaneous AI requests for your workspace. Please retry in a few seconds.'}), 429
+
+    run_uuid = str(_uuid.uuid4())
+    caller_inst_id = g.institution_id
+    caller_user_id = g.user_id
+    caller_role = g.role
+    app_obj = current_app._get_current_object()
+
+    def _finalize_turn(harness_result: dict) -> dict:
+        sess = AdminChatSession.query.get(session_id_val)
+        if not sess:
+            return {'error': 'Chat session no longer exists.'}
+
+        assistant_msg = AdminChatMessage(
+            session_id=sess.id,
+            role='assistant',
+            content=harness_result.get('answer', ''),
+            mode=mode,
+            tool_calls=harness_result.get('tool_calls', []),
+            pending_action=harness_result.get('pending_action'),
+            sources=harness_result.get('sources', []),
+            generated_doc=harness_result.get('generated_doc'),
+            socratic_filtered=bool(harness_result.get('socratic_filtered', False)),
+            total_tokens=harness_result.get('total_tokens', 0),
+        )
+        db.session.add(assistant_msg)
+
+        # Persist HarnessRun (plan steps + pause/resume state)
+        try:
+            hrun = HarnessRun(
+                id=harness_result.get('run_id') or run_uuid,
+                session_id=sess.id,
+                institution_id=caller_inst_id,
+                user_id=caller_user_id,
+                role=caller_role,
+                mode=mode,
+                status=harness_result.get('status', 'completed'),
+                prompt=prompt,
+                plan_steps=harness_result.get('plan_steps', []),
+                tool_calls=harness_result.get('tool_calls', []),
+                pending_action=harness_result.get('pending_action'),
+                resume_state=harness_result.get('resume_state'),
+                provider_used=harness_result.get('provider_used'),
+                model_used=harness_result.get('model_used'),
+                total_tokens=harness_result.get('total_tokens', 0),
+                latency_ms=harness_result.get('latency_ms', 0),
+                completed_at=datetime.utcnow() if harness_result.get('status') in ('completed', 'failed') else None,
+            )
+            db.session.add(hrun)
+        except Exception:
+            pass
+
+        if caller_inst_id:
+            try:
+                run_row = AIAgentRun(
+                    institution_id=caller_inst_id,
+                    user_id=caller_user_id,
+                    prompt=prompt,
+                    tool_calls=json.dumps(harness_result.get('tool_calls', []), default=str),
+                    result=harness_result.get('answer', ''),
+                    total_tokens=harness_result.get('total_tokens', 0),
+                    status=harness_result.get('status', 'completed'),
+                )
+                db.session.add(run_row)
+            except Exception:
+                pass
+
+        sess.updated_at = datetime.utcnow()
+        sess.mode = mode
+        msg_count = sess.messages.count()
+        if msg_count <= 2 or sess.title.endswith('...') or sess.title in ('New Chat', 'New Conversation'):
+            smart_fallback = _generate_smart_fallback_title(prompt)
+            if smart_fallback:
+                sess.title = smart_fallback
+
+        db.session.commit()
+        payload = {
+            'session_id': sess.id,
+            'session_title': sess.title,
+            'user_message': user_msg_dict,
+            'assistant_message': assistant_msg.to_dict(),
+            'plan_steps': harness_result.get('plan_steps', []),
+            'pending_action': harness_result.get('pending_action'),
+            'generated_doc': harness_result.get('generated_doc'),
+            'socratic_filtered': harness_result.get('socratic_filtered', False),
+            'sources': harness_result.get('sources', []),
+            'provider_used': harness_result.get('provider_used'),
+            'model_used': harness_result.get('model_used'),
+            'run_id': harness_result.get('run_id') or run_uuid,
+        }
+
+        # Async background memory compaction (never blocks HTTP response)
+        if not app_obj.config.get('TESTING'):
+            def _bg_compact(sid=sess.id):
+                with app_obj.app_context():
+                    try:
+                        s_obj = AdminChatSession.query.get(sid)
+                        if s_obj:
+                            maybe_compact_session_memory(s_obj, caller_inst_id, caller_user_id, caller_role)
+                            db.session.commit()
+                    except Exception:
+                        db.session.rollback()
+                    finally:
+                        db.session.remove()
+            threading.Thread(target=_bg_compact, daemon=True).start()
+
+        return payload
+
+    if wants_stream:
+        def _sse_gen():
+            final_harness_result = None
+            try:
+                for evt in stream_harness_turn(
+                    prompt=prompt,
+                    institution_id=caller_inst_id,
+                    user_id=caller_user_id,
+                    role=caller_role,
+                    mode=mode,
+                    doc_id=doc_id,
+                    web_search_enabled=web_search,
+                    chat_history=history,
+                    page_context=effective_page_ctx,
+                    compact_memory=compact_mem_val,
+                    session_id=session_id_val,
+                    run_id=run_uuid,
+                    attached_text=attached_text,
+                    attached_url=attached_url,
+                ):
+                    ename = evt.get('event')
+                    edata = evt.get('data') or {}
+                    if ename == 'done':
+                        final_harness_result = edata
+                        persisted = _finalize_turn(final_harness_result)
+                        yield f"event: done\ndata: {json.dumps(persisted, default=str)}\n\n"
+                    else:
+                        yield f"event: {ename}\ndata: {json.dumps(edata, default=str)}\n\n"
+            except AgentAIDisabled as e:
+                db.session.rollback()
+                yield f"event: error\ndata: {json.dumps({'error': str(e.reason), 'status': 403})}\n\n"
+            except AgentQuotaExceeded as e:
+                db.session.rollback()
+                yield f"event: error\ndata: {json.dumps({'error': str(e.reason), 'status': 429})}\n\n"
+            except Exception as exc:
+                db.session.rollback()
+                import logging
+                logging.getLogger(__name__).error("AI Harness SSE error: %s", exc, exc_info=True)
+                yield f"event: error\ndata: {json.dumps({'error': 'AI Assistant encountered an internal error.', 'status': 500})}\n\n"
+            finally:
+                release_concurrency_slot(tenant_slot_key)
+                db.session.remove()
+
+        return Response(
+            stream_with_context(_sse_gen()),
+            mimetype='text/event-stream',
+            headers={
+                'Cache-Control': 'no-cache',
+                'X-Accel-Buffering': 'no',
+                'Connection': 'keep-alive',
+            },
+        )
 
     try:
         harness_result = run_harness_turn(
             prompt=prompt,
-            institution_id=g.institution_id,
-            user_id=g.user_id,
-            role=g.role,
+            institution_id=caller_inst_id,
+            user_id=caller_user_id,
+            role=caller_role,
             mode=mode,
             doc_id=doc_id,
             web_search_enabled=web_search,
             chat_history=history,
-            page_context=session.page_context or page_context,
-            compact_memory=session.compact_memory,
-            session_id=session.id,
+            page_context=effective_page_ctx,
+            compact_memory=compact_mem_val,
+            session_id=session_id_val,
+            run_id=run_uuid,
+            attached_text=attached_text,
+            attached_url=attached_url,
         )
     except AgentAIDisabled as e:
         db.session.rollback()
@@ -1404,75 +1588,13 @@ def send_chat_message():
         import logging
         logging.getLogger(__name__).error("AI Harness turn execution error: %s", exc, exc_info=True)
         return jsonify({'error': 'AI Assistant encountered an internal error.'}), 500
+    finally:
+        release_concurrency_slot(tenant_slot_key)
 
-
-    # Record Assistant Message
-    assistant_msg = AdminChatMessage(
-        session_id=session.id,
-        role='assistant',
-        content=harness_result.get('answer', ''),
-        mode=mode,
-        tool_calls=harness_result.get('tool_calls', []),
-        pending_action=harness_result.get('pending_action'),
-        sources=harness_result.get('sources', []),
-        generated_doc=harness_result.get('generated_doc'),
-        socratic_filtered=bool(harness_result.get('socratic_filtered', False)),
-        total_tokens=harness_result.get('total_tokens', 0),
-    )
-    db.session.add(assistant_msg)
-
-    # Log to AIAgentRun if institution_id is present
-    run_id = None
-    if g.institution_id:
-        try:
-            run_row = AIAgentRun(
-                institution_id=g.institution_id,
-                user_id=g.user_id,
-                prompt=prompt,
-                tool_calls=json.dumps(harness_result.get('tool_calls', []), default=str),
-                result=harness_result.get('answer', ''),
-                total_tokens=harness_result.get('total_tokens', 0),
-                status=harness_result.get('status', 'completed'),
-            )
-            db.session.add(run_row)
-            db.session.flush()
-            run_id = run_row.id
-        except Exception:
-            pass
-
-    session.updated_at = datetime.utcnow()
-    session.mode = mode
-
-    # Auto-compact memory when conversation reaches threshold
-    maybe_compact_session_memory(session, g.institution_id, g.user_id, g.role)
-
-    # Keep chat-title generation local: another provider round-trip after a
-    # completed answer made every first turn slower and could exceed the UI
-    # request timeout. The prompt-derived title is sufficient for navigation.
-    msg_count = session.messages.count()
-    needs_smart_title = (
-        msg_count <= 2 or
-        session.title.endswith('...') or
-        session.title in ('New Chat', 'New Conversation')
-    )
-    if needs_smart_title:
-        smart_fallback = _generate_smart_fallback_title(prompt)
-        if smart_fallback:
-            session.title = smart_fallback
-
-    db.session.commit()
-
-    return jsonify({
-        'session_id': session.id,
-        'session_title': session.title,
-        'user_message': user_msg.to_dict(),
-        'assistant_message': assistant_msg.to_dict(),
-        'pending_action': harness_result.get('pending_action'),
-        'generated_doc': harness_result.get('generated_doc'),
-        'socratic_filtered': harness_result.get('socratic_filtered', False),
-        'sources': harness_result.get('sources', []),
-        'run_id': run_id,
-    }), 201
+    final_payload = _finalize_turn(harness_result)
+    if 'error' in final_payload and 'session_id' not in final_payload:
+        return jsonify(final_payload), 404
+    return jsonify(final_payload), 201
 
 
 @ai_bp.route('/chat/actions/execute', methods=['POST'])
@@ -1502,6 +1624,7 @@ def execute_chat_action():
         .filter(
             AdminChatMessage.id == message_id,
             AdminChatSession.user_id == g.user_id,
+            AdminChatSession.institution_id == g.institution_id,
         )
         .with_for_update()
         .first()
@@ -1534,6 +1657,102 @@ def execute_chat_action():
         return jsonify({'error': 'Action execution failed'}), 500
 
 
+@ai_bp.route('/harness/runs/<run_id>/resume', methods=['POST'])
+@require_auth
+def resume_harness_run(run_id):
+    """Confirm and execute a paused HarnessRun's pending_action (with optional edited args)."""
+    from app.models.ai_provider import HarnessRun
+    from app.models.admin_copilot import AdminChatMessage
+    from app.ai.role_tools import execute_role_action, get_tools_for_role, AgentToolError
+    from app.ai.tool_schemas import validate_and_coerce_args
+
+    if g.role in ('student', 'platform_user'):
+        return jsonify({'error': 'Students cannot execute administrative write actions.'}), 403
+
+    run = HarnessRun.query.filter_by(id=run_id, user_id=g.user_id).first()
+    if not run:
+        return jsonify({'error': 'Harness run not found.'}), 404
+    if run.status != 'awaiting_confirmation' or not isinstance(run.pending_action, dict):
+        return jsonify({'error': 'Run is not awaiting confirmation.'}), 409
+
+    data = request.get_json(silent=True) or {}
+    action_payload = dict(run.pending_action)
+    if isinstance(data.get('args'), dict):
+        merged_args = dict(action_payload.get('args') or {})
+        merged_args.update(data['args'])
+        action_payload['args'] = merged_args
+
+    role_key = 'admin' if g.role == 'platform_admin' else g.role
+    action_name = action_payload.get('action') or ''
+    role_tools = get_tools_for_role(role_key)
+
+    try:
+        if action_name in role_tools:
+            fn = role_tools[action_name][0]
+            clean_args, val_err = validate_and_coerce_args(fn, action_payload.get('args') or {})
+            if val_err:
+                return jsonify({'error': val_err}), 400
+            result = fn(**clean_args)
+        else:
+            result = execute_role_action(
+                action_payload=action_payload,
+                institution_id=g.institution_id,
+                user_id=g.user_id,
+                role=role_key,
+            )
+
+        steps = list(run.plan_steps or [])
+        for st in steps:
+            if st.get('status') == 'awaiting_confirmation':
+                st['status'] = 'done'
+                st['summary'] = (result.get('message') if isinstance(result, dict) else 'Confirmed & executed') or 'Executed'
+        run.plan_steps = steps
+        run.pending_action = None
+        run.status = 'completed'
+        run.completed_at = datetime.utcnow()
+
+        summary_text = (result.get('message') if isinstance(result, dict) else None) or f"Confirmed and executed `{action_name}`."
+        follow_msg = None
+        if run.session_id:
+            follow_msg = AdminChatMessage(
+                session_id=run.session_id,
+                role='assistant',
+                content=summary_text,
+                mode=run.mode or 'agent',
+                tool_calls=[{'tool': action_name, 'args': action_payload.get('args') or {}, 'result': result}],
+            )
+            db.session.add(follow_msg)
+        db.session.commit()
+        return jsonify({
+            'success': True,
+            'result': result,
+            'run': run.to_dict(),
+            'assistant_message': follow_msg.to_dict() if follow_msg else None,
+        }), 200
+    except AgentToolError as exc:
+        db.session.rollback()
+        return jsonify({'error': str(exc)}), 400
+    except Exception as exc:
+        db.session.rollback()
+        return jsonify({'error': f'Confirmed action failed: {exc}'}), 500
+
+
+@ai_bp.route('/harness/runs/<run_id>/cancel', methods=['POST'])
+@require_auth
+def cancel_harness_run(run_id):
+    """Cancel an active or awaiting_confirmation HarnessRun."""
+    from app.models.ai_provider import HarnessRun
+
+    run = HarnessRun.query.filter_by(id=run_id, user_id=g.user_id).first()
+    if not run:
+        return jsonify({'error': 'Harness run not found.'}), 404
+    run.status = 'cancelled'
+    run.pending_action = None
+    run.completed_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify({'success': True, 'run': run.to_dict()}), 200
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Multi-Format Document Management for Scoped RAG + Generated Document Downloads
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1559,6 +1778,7 @@ def list_documents():
 
 @ai_bp.route('/documents/upload', methods=['POST'])
 @ai_bp.route('/harness/documents/upload', methods=['POST'])
+@limiter.limit("10 per minute")
 @require_auth
 def upload_document():
     """
@@ -1585,7 +1805,7 @@ def upload_document():
         }), 400
 
     raw_scope_type = (request.form.get('scope_type') or '').strip()
-    scope_type = raw_scope_type or ('institution' if g.role == 'institution_admin' else 'user')
+    scope_type = raw_scope_type or 'user'
     if scope_type not in ('institution', 'course', 'section', 'user'):
         return jsonify({'error': 'Invalid scope_type'}), 400
     raw_scope_id = (request.form.get('scope_id') or '').strip() or None
@@ -1638,6 +1858,22 @@ def upload_document():
                 return jsonify({'error': 'Forbidden: not assigned to this section'}), 403
         scope_id = sec.id
         target_inst_id = sec.institution_id
+
+    if target_inst_id:
+        existing_count = InstitutionDocument.query.filter_by(institution_id=target_inst_id).count()
+        if existing_count >= 200:
+            return jsonify({'error': 'Institution document quota reached (max 200 documents). Delete unused files first.'}), 400
+
+    # Magic-byte validation to block disguised executables/scripts
+    head = file.stream.read(16)
+    file.stream.seek(0)
+    ext_lower = os.path.splitext(orig_filename)[1].lower()
+    if ext_lower == '.pdf' and not head.startswith(b'%PDF-'):
+        return jsonify({'error': 'Invalid PDF file signature.'}), 400
+    if ext_lower in ('.docx', '.xlsx', '.pptx') and not head.startswith(b'PK\x03\x04'):
+        return jsonify({'error': f'Invalid {ext_lower} archive signature.'}), 400
+    if ext_lower in ('.txt', '.md', '.csv', '.json') and b'\x00' in head:
+        return jsonify({'error': 'Binary content detected in text document.'}), 400
 
     upload_dir = os.path.join(current_app.root_path, '..', 'uploads', 'institution_docs')
     os.makedirs(upload_dir, exist_ok=True)
@@ -1746,25 +1982,22 @@ def delete_document(doc_id):
     if not doc:
         return jsonify({'error': 'Document not found or permission denied'}), 404
 
-    try:
-        if os.path.exists(doc.file_path):
-            os.remove(doc.file_path)
-    except Exception:
-        pass
-
+    file_to_remove = doc.file_path
     try:
         from app.models.ai_documents import DocumentChunk
         DocumentChunk.query.filter_by(document_id=doc_id).delete()
-        db.session.commit()
-    except Exception:
-        db.session.rollback()
-
-    try:
         db.session.delete(doc)
         db.session.commit()
     except Exception:
         db.session.rollback()
         return jsonify({'error': 'Failed to delete document'}), 500
+
+    if file_to_remove:
+        try:
+            if os.path.exists(file_to_remove):
+                os.remove(file_to_remove)
+        except OSError as exc:
+            current_app.logger.warning("[harness.rag] failed to unlink %s: %s", file_to_remove, exc)
     return jsonify({'success': True, 'deleted_id': doc_id}), 200
 
 
@@ -1802,7 +2035,10 @@ def download_generated_document(doc_id):
     dl_name = f"{safe_title}.{doc.format}"
 
     if doc.file_path and os.path.exists(doc.file_path):
-        return send_file(doc.file_path, mimetype=mimetype, as_attachment=True, download_name=dl_name)
+        allowed_base = os.path.realpath(os.path.join(current_app.root_path, '..', 'uploads'))
+        real_target = os.path.realpath(doc.file_path)
+        if os.path.commonpath([allowed_base, real_target]) == allowed_base:
+            return send_file(real_target, mimetype=mimetype, as_attachment=True, download_name=dl_name)
 
     # Fallback to serving content_text from DB
     buf = io.BytesIO((doc.content_text or '').encode('utf-8'))
