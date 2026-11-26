@@ -86,6 +86,49 @@ def _learner_snapshot(user) -> str:
             f"{t['topic']} ({t['strength']:.0f})" for t in weakest))
     if mistakes:
         lines.append("- Recent mistakes to revisit: " + "; ".join(mistakes))
+    # Enrich with institutional lab context (recent CodeAttempts, Grades, active LabSession)
+    try:
+        from app.models.submission import CodeAttempt
+        from app.models.experiment import Experiment
+        from app.models.grading import Grade
+        from app.models.session import LabSession, SessionAttendance
+
+        recent_att = (
+            CodeAttempt.query.filter_by(student_id=user.id)
+            .order_by(CodeAttempt.submitted_at.desc())
+            .first()
+        )
+        if recent_att:
+            exp = db.session.get(Experiment, recent_att.experiment_id)
+            exp_name = exp.title if exp else recent_att.experiment_id
+            err_snip = ((recent_att.stderr or recent_att.compile_output or '').strip().splitlines() or [''])[-1][:140]
+            lines.append(
+                f"- Latest lab attempt: {exp_name} ({recent_att.language}, "
+                f"{recent_att.test_cases_passed or 0}/{recent_att.test_cases_total or 0} tests passed"
+                + (f", last error: {err_snip}" if err_snip else "") + ")"
+            )
+
+        recent_grades = (
+            Grade.query.filter(Grade.student_id == user.id, Grade.final_grade.isnot(None))
+            .order_by(Grade.graded_at.desc())
+            .limit(3)
+            .all()
+        )
+        if recent_grades:
+            avg_g = round(sum(float(g_row.final_grade or 0) for g_row in recent_grades) / len(recent_grades), 1)
+            lines.append(f"- Recent lab grades average: {avg_g}% across last {len(recent_grades)} graded lab(s)")
+
+        if getattr(user, 'institution_id', None):
+            active_sess = (
+                LabSession.query.filter_by(institution_id=user.institution_id, status='active')
+                .order_by(LabSession.started_at.desc())
+                .first()
+            )
+            if active_sess:
+                lines.append(f"- Active lab session: {active_sess.title} (mode={active_sess.current_mode or 'coding'})")
+    except Exception:
+        pass
+
     return "\n".join(lines)
 
 
