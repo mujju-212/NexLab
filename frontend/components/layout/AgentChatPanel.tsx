@@ -12,6 +12,15 @@ import { toast } from '@/components/ui/toast';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
+  consumePendingOpen,
+  setCopilotDisplayMode,
+  setCopilotSidebarWidth,
+  triggerStudioRefresh,
+  useCopilotContextStore,
+} from '@/lib/copilot-context';
+import { useVoiceInput } from '@/hooks/useVoiceInput';
+import { Eye, Layers, Mic, MicOff, PanelRight, Square, Wrench } from 'lucide-react';
+import {
   Sparkles,
   Bot,
   Send,
@@ -236,8 +245,8 @@ const ROLE_CONFIGS: Record<string, RoleHarnessConfig> = {
       'Get progressive hints without spoiling solutions, understand compiler errors, check your grades/attendance/SPARK score, or generate study sheets.',
     emptyAgentTitle: 'Study Sheet & Revision Generator',
     emptyAgentSub: 'Generate downloadable study sheets, flashcards, and practice recommendations.',
-    chatPlaceholder: 'Ask for a hint on your code, explain an error, check your grades/attendance, or generate a study sheet...',
-    agentPlaceholder: 'Ask to generate a study sheet or recommend practice problems...',
+    chatPlaceholder: 'Ask for a hint, explain an error, or check grades...',
+    agentPlaceholder: 'Generate a study sheet or practice plan...',
     chatSuggestions: [
       { icon: <Code2 size={13} />, text: 'Give me a Level 1 Socratic hint for my current lab code' },
       { icon: <Sparkles size={13} />, text: '/collection Build a 5-problem practice playlist in my account for my weakest topics' },
@@ -259,7 +268,7 @@ const ROLE_CONFIGS: Record<string, RoleHarnessConfig> = {
       'Analyze your practice submissions, diagnose weak algorithm topics, get progressive hints without spoilers, and build custom study plans.',
     emptyAgentTitle: 'Personalized Study Plan Builder',
     emptyAgentSub: 'Create multi-day coding roadmaps and cheat sheets.',
-    chatPlaceholder: 'Ask about your practice stats, get a Socratic hint, or generate a 7-day study plan...',
+    chatPlaceholder: 'Ask for a Socratic hint or 7-day study plan...',
     agentPlaceholder: 'Generate a study plan...',
     chatSuggestions: [
       { icon: <Sparkles size={13} />, text: '/collection Build a custom 5-problem playlist & bookmarks for my weakest topics' },
@@ -282,8 +291,8 @@ const ROLE_CONFIGS: Record<string, RoleHarnessConfig> = {
       'Analyze grades and attendance across your assigned sections, cluster common student code errors, identify at-risk students, or export reports.',
     emptyAgentTitle: 'Autonomous Experiment Authoring & Actions',
     emptyAgentSub: 'Propose and create new lab experiments with starter code or export section gradebooks.',
-    chatPlaceholder: 'Ask about your assigned sections, at-risk students, common code errors, or export a section report...',
-    agentPlaceholder: 'Instruct: e.g. "Create a new Python experiment on Binary Search Trees"...',
+    chatPlaceholder: 'Ask about sections, errors, or lab content...',
+    agentPlaceholder: 'e.g. "Create a Python BST experiment with 5 tests"...',
     chatSuggestions: [
       { icon: <FlaskConical size={13} />, text: '/experiment Create a complete experiment on "Binary Search Tree Operations" with interactive HTML visualizer, quiz, viva, test cases & SPARK checkpoints' },
       { icon: <BookOpen size={13} />, text: '/exam Create and publish a 45-minute mixed MCQ + Coding exam for my subject' },
@@ -311,8 +320,8 @@ const ROLE_CONFIGS: Record<string, RoleHarnessConfig> = {
     emptyAgentTitle: 'Autonomous Action Execution',
     emptyAgentSub:
       'Schedule lab sessions, create students/instructors, update token quotas, configure departments, and broadcast announcements.',
-    chatPlaceholder: "Ask about today's sessions, instructors, 7-domain analytics, AI tokens, or attached documents...",
-    agentPlaceholder: 'Instruct: e.g. "Schedule Python Lab for Section A tomorrow 10am" or "Create student..."',
+    chatPlaceholder: "Ask about sessions, analytics, or AI usage...",
+    agentPlaceholder: 'e.g. "Schedule Python Lab tomorrow 10am"...',
     chatSuggestions: [
       { icon: <Sparkles size={13} />, text: '/setup Set up 2026-2027 CSE Department, CSE 2nd Year Batch, Sections A & B, Data Structures Lab, assign instructor, enroll students & schedule 8 weeks of sessions' },
       { icon: <Calendar size={13} />, text: '/schedule Create a recurring Tue/Thu 10:00 AM timetable for Section A across 8 weeks' },
@@ -338,8 +347,8 @@ const ROLE_CONFIGS: Record<string, RoleHarnessConfig> = {
     emptyChatSub: 'Inspect all institutions, active users by role, global AI token burn, and platform flags.',
     emptyAgentTitle: 'Platform Governance Actions',
     emptyAgentSub: 'Propose and confirm updates to global PlatformConfig settings.',
-    chatPlaceholder: 'Ask about total institutions, global AI token usage, or platform settings...',
-    agentPlaceholder: 'Instruct: e.g. "Propose updating platform config ai_hints_enabled to true"...',
+    chatPlaceholder: 'Ask about institutions, AI usage, or settings...',
+    agentPlaceholder: 'e.g. "Update platform config ai_hints_enabled"...',
     chatSuggestions: [
       { icon: <Building2 size={13} />, text: 'Show global platform overview, user counts by role, and today’s AI token usage' },
       { icon: <Users size={13} />, text: 'List all institutions on the platform with their plan and user count' },
@@ -353,9 +362,10 @@ const ROLE_CONFIGS: Record<string, RoleHarnessConfig> = {
 export interface AgentChatPanelProps {
   roleOverride?: string;
   pageContext?: Record<string, any>;
+  hideLauncher?: boolean;
 }
 
-export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatPanelProps = {}) {
+export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher = false }: AgentChatPanelProps = {}) {
   const pathname = usePathname();
   const { user } = useAuthStore();
 
@@ -403,6 +413,86 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
   const [webSearch, setWebSearch] = useState(false);
   const [thinkingPhase, setThinkingPhase] = useState(0);
 
+  // Phase 4: VS Code-style Docked/Hover/Float state, Screen-Awareness, Live SSE & Voice
+  const copilotStore = useCopilotContextStore();
+  const displayMode = copilotStore.displayMode;
+  const sidebarWidth = copilotStore.sidebarWidth;
+  const voice = useVoiceInput();
+  const [isResizing, setIsResizing] = useState(false);
+  const [livePlanSteps, setLivePlanSteps] = useState<Array<{ id: string; title: string; status: string }>>([]);
+  const [liveTools, setLiveTools] = useState<Array<{ id: string; tool: string; label: string; status: string; summary?: string; duration_ms?: number }>>([]);
+  const [streamingText, setStreamingText] = useState('');
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const abortCtrlRef = useRef<AbortController | null>(null);
+
+  // Sync docked sidebar width CSS custom property so the main app shifts smoothly like VS Code
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    const apply = () => {
+      const isDesktop = window.innerWidth >= 1024;
+      const isDockedOpen = open && displayMode === 'docked' && !isExpanded && isDesktop;
+      document.documentElement.setAttribute('data-copilot-docked', isDockedOpen ? 'true' : 'false');
+      document.documentElement.style.setProperty('--copilot-docked-width', isDockedOpen ? `${sidebarWidth}px` : '0px');
+      document.body.style.paddingRight = isDockedOpen ? `${sidebarWidth}px` : '';
+      document.body.style.transition = 'padding-right 0.2s cubic-bezier(0.16, 1, 0.3, 1)';
+    };
+    apply();
+    window.addEventListener('resize', apply);
+    return () => {
+      window.removeEventListener('resize', apply);
+      document.documentElement.setAttribute('data-copilot-docked', 'false');
+      document.documentElement.style.setProperty('--copilot-docked-width', '0px');
+      document.body.style.paddingRight = '';
+    };
+  }, [open, displayMode, sidebarWidth, isExpanded]);
+
+  // Listen for external openCopilotWithPrompt() calls (e.g. from ContentStudio toolbar)
+  useEffect(() => {
+    if (!copilotStore.pendingOpen) return;
+    const req = copilotStore.pendingOpen;
+    setOpen(true);
+    if (req.mode && (req.mode === 'chat' || roleCfg.supportsAgentMode)) {
+      setMode(req.mode);
+    }
+    if (req.prompt) {
+      setInput(req.prompt);
+    }
+    consumePendingOpen();
+  }, [copilotStore.pendingOpen, roleCfg.supportsAgentMode]);
+
+  // 4px left-edge drag resize handler for Docked mode
+  const startResize = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    setIsResizing(true);
+    const onMove = (ev: MouseEvent) => {
+      const nextW = window.innerWidth - ev.clientX;
+      setCopilotSidebarWidth(nextW);
+    };
+    const onUp = () => {
+      setIsResizing(false);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, []);
+
+  const stopGeneration = useCallback(() => {
+    try {
+      abortCtrlRef.current?.abort();
+    } catch {
+      /* ignore */
+    }
+    if (activeRunId) {
+      const tok = typeof window !== 'undefined' ? localStorage.getItem('nexlab_token') || localStorage.getItem('access_token') : null;
+      fetch(`/api/ai/harness/runs/${activeRunId}/cancel`, {
+        method: 'POST',
+        headers: { ...(tok ? { Authorization: `Bearer ${tok}` } : {}) },
+      }).catch(() => {});
+    }
+    setBusy(false);
+  }, [activeRunId]);
+
   // Cycle reasoning phases smoothly while busy
   useEffect(() => {
     if (!busy) {
@@ -420,6 +510,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
   const [attachedDoc, setAttachedDoc] = useState<HarnessDocument | null>(null);
   const [showDocsModal, setShowDocsModal] = useState(false);
   const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [uploadScope, setUploadScope] = useState<'user' | 'institution'>('user');
 
   // Actions Execution & File Download
   const [executingActionId, setExecutingActionId] = useState<string | null>(null);
@@ -439,6 +530,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
     const ctx: Record<string, any> = {
       route: pathname || '/',
       ...(pageContext || {}),
+      ...(copilotStore.screenContext || {}),
     };
     if (typeof window !== 'undefined') {
       const sp = new URLSearchParams(window.location.search);
@@ -453,24 +545,43 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
       ctx.problem_slug = parts[2];
     }
     return ctx;
-  }, [pathname, pageContext]);
+  }, [pathname, pageContext, copilotStore.screenContext]);
 
   // Auto-scroll on messages change
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, busy]);
 
-  // ── Keyboard shortcut: Ctrl+K or Ctrl+/ to toggle AI Harness ──
+  // ── External topbar toggle event ──
+  useEffect(() => {
+    const onToggle = () => setOpen(prev => !prev);
+    window.addEventListener('nexlab:toggle-copilot', onToggle);
+    return () => window.removeEventListener('nexlab:toggle-copilot', onToggle);
+  }, []);
+
+  // ── Keyboard shortcut: Ctrl+/ or Cmd+/ to toggle AI Harness; Escape to close ──
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K' || e.key === '/')) {
+      if ((e.ctrlKey || e.metaKey) && e.key === '/') {
         e.preventDefault();
         setOpen(prev => !prev);
+        return;
+      }
+      if (e.key === 'Escape' && open) {
+        if (renamingId) {
+          setRenamingId(null);
+        } else if (showDocsModal) {
+          setShowDocsModal(false);
+        } else if (showHistorySidebar) {
+          setShowHistorySidebar(false);
+        } else {
+          setOpen(false);
+        }
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, []);
+  }, [open, renamingId, showDocsModal, showHistorySidebar]);
 
   // Detect if any modal or drawer overlay is active in the page to prevent obstructing modal actions
   const [hasActiveOverlay, setHasActiveOverlay] = useState(false);
@@ -480,7 +591,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
     const checkOverlays = () => {
       if (typeof document === 'undefined') return;
       const elements = document.querySelectorAll(
-        '[class*="drawerOverlay"], [class*="modalOverlay"], [class*="confirmOverlay"], [class*="aiOverlay"], [class*="certModalOverlay"], [class*="drawerBackdrop"], [data-modal-overlay="true"], [role="dialog"], [aria-modal="true"]'
+        '[class*="drawerOverlay"], [class*="modalOverlay"], [class*="confirmOverlay"], [class*="aiOverlay"], [class*="certModalOverlay"], [class*="drawerBackdrop"], [data-modal-overlay="true"], [aria-modal="true"]'
       );
       if (elements.length === 0) {
         setHasActiveOverlay(false);
@@ -489,7 +600,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
       for (let i = 0; i < elements.length; i++) {
         const el = elements[i] as HTMLElement;
         if (el.closest('[class*="copilotContainer"]')) continue;
-        if (el.offsetParent !== null || el.getAttribute('aria-modal') === 'true' || el.getAttribute('role') === 'dialog') {
+        if (el.offsetParent !== null || el.getAttribute('aria-modal') === 'true') {
           setHasActiveOverlay(true);
           return;
         }
@@ -545,6 +656,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
       }
     } catch (err) {
       console.error('Failed to load AI harness sessions', err);
+      toast.error('Failed to load conversation history.');
     }
   };
 
@@ -554,6 +666,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
       setDocuments(docs);
     } catch (err) {
       console.error('Failed to load RAG documents', err);
+      toast.error('Failed to load knowledge base documents.');
     }
   };
 
@@ -573,6 +686,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
       }
     } catch (err) {
       console.error('Failed to load session messages', err);
+      toast.error('Failed to load conversation messages.');
     } finally {
       setLoadingMessages(false);
     }
@@ -622,6 +736,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
       }
     } catch (err) {
       console.error('Failed to delete session', err);
+      toast.error('Failed to delete conversation.');
     }
   };
 
@@ -640,6 +755,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
       );
     } catch (err) {
       console.error('Failed to toggle pin', err);
+      toast.error('Failed to update pin status.');
     }
   };
 
@@ -660,6 +776,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
       setSessions(prev => prev.map(s => (s.id === sessionId ? { ...s, title: updated.title } : s)));
     } catch (err) {
       console.error('Failed to rename session', err);
+      toast.error('Failed to rename conversation.');
     } finally {
       setRenamingId(null);
     }
@@ -677,7 +794,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
 
     setUploadingDoc(true);
     try {
-      const res = await aiService.uploadHarnessDocument(file);
+      const res = await aiService.uploadHarnessDocument(file, uploadScope);
       setDocuments(prev => [res.document, ...prev]);
       setAttachedDoc(res.document);
       setShowDocsModal(false);
@@ -698,6 +815,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
       }
     } catch (err) {
       console.error('Failed to delete document', err);
+      toast.error('Failed to delete document.');
     }
   };
 
@@ -707,6 +825,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
       await aiService.downloadGeneratedDocument(doc.id, `${doc.title}.${doc.format}`);
     } catch (err) {
       console.error('Failed to download generated document', err);
+      toast.error('Failed to download generated document.');
     } finally {
       setDownloadingDocId(null);
     }
@@ -730,37 +849,144 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
       setMessages(prev => [...prev, tempUserMsg]);
       setBusy(true);
 
+      setLivePlanSteps([]);
+      setLiveTools([]);
+      setStreamingText('');
+      setActiveRunId(null);
+      const ctrl = new AbortController();
+      abortCtrlRef.current = ctrl;
+
       try {
-        const res = await aiService.sendHarnessMessage({
+        const token = typeof window !== 'undefined' ? (localStorage.getItem('nexlab_token') || localStorage.getItem('access_token')) : null;
+        const payload = {
           prompt: text,
           mode: roleCfg.supportsAgentMode ? mode : 'chat',
           session_id: activeSessionId || undefined,
           doc_id: attachedDoc?.id,
           web_search: webSearch,
           page_context: livePageContext,
+          stream: true,
+        };
+
+        const rawResp = await fetch('/api/ai/harness/message', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(payload),
+          signal: ctrl.signal,
         });
 
-        const targetSessionId = res.session_id || activeSessionIdRef.current;
-        if (targetSessionId) {
-          activeSessionIdRef.current = targetSessionId;
-          setActiveSessionId(targetSessionId);
-          activeSessionByMode.current[mode] = targetSessionId;
-          if (res.session_title) {
-            setSessions(prev =>
-              prev.map(s =>
-                s.id === targetSessionId
-                  ? { ...s, title: res.session_title, updated_at: new Date().toISOString() }
-                  : s
-              )
-            );
-          }
-          loadSessions(false);
+        if (!rawResp.ok) {
+          const errJson = await rawResp.json().catch(() => ({}));
+          const errObj: any = new Error(errJson?.error || `HTTP ${rawResp.status}`);
+          errObj.response = { status: rawResp.status, data: errJson };
+          throw errObj;
         }
 
-        setMessages(prev => {
-          const withoutTemp = prev.filter(m => m.id !== tempUserMsg.id);
-          return [...withoutTemp, res.user_message, res.assistant_message];
-        });
+        const ctype = rawResp.headers.get('content-type') || '';
+        let finalData: any = null;
+        let touchedAuthoring = false;
+
+        if (ctype.includes('text/event-stream') && rawResp.body) {
+          const reader = rawResp.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          let accText = '';
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const blocks = buffer.split('\n\n');
+            buffer = blocks.pop() || '';
+            for (const block of blocks) {
+              if (!block.trim()) continue;
+              let evName = 'message';
+              let dataStr = '';
+              for (const ln of block.split('\n')) {
+                if (ln.startsWith('event:')) evName = ln.slice(6).trim();
+                else if (ln.startsWith('data:')) dataStr += ln.slice(5).trim();
+              }
+              if (!dataStr) continue;
+              let evData: any = {};
+              try { evData = JSON.parse(dataStr); } catch { continue; }
+
+              if (evName === 'run_start') {
+                if (evData.run_id) setActiveRunId(evData.run_id);
+                if (evData.session_id) {
+                  activeSessionIdRef.current = evData.session_id;
+                  setActiveSessionId(evData.session_id);
+                  activeSessionByMode.current[mode] = evData.session_id;
+                }
+              } else if (evName === 'plan_update' && Array.isArray(evData.steps)) {
+                setLivePlanSteps(evData.steps);
+              } else if (evName === 'tool_start') {
+                const tName = String(evData.tool || '');
+                if (tName.includes('experiment') || tName.includes('content') || tName.includes('test_case') || tName.includes('exam')) {
+                  touchedAuthoring = true;
+                }
+                setLiveTools(prev => [...prev, { id: evData.id || `${Date.now()}`, tool: tName, label: evData.label || tName, status: 'running' }]);
+              } else if (evName === 'tool_result') {
+                setLiveTools(prev =>
+                  prev.map(t =>
+                    t.id === evData.id || t.tool === evData.tool
+                      ? { ...t, status: evData.ok ? 'done' : 'error', summary: evData.summary, duration_ms: evData.duration_ms }
+                      : t
+                  )
+                );
+              } else if (evName === 'token' && typeof evData.text === 'string') {
+                accText += evData.text;
+                setStreamingText(accText);
+              } else if (evName === 'done') {
+                finalData = evData;
+              } else if (evName === 'error') {
+                const errObj: any = new Error(evData.error || 'Harness stream error');
+                errObj.response = { status: 500, data: evData };
+                throw errObj;
+              }
+            }
+          }
+        } else {
+          finalData = await rawResp.json();
+        }
+
+        const res = finalData;
+        if (res) {
+          const targetSessionId = res.session_id || activeSessionIdRef.current;
+          if (targetSessionId) {
+            activeSessionIdRef.current = targetSessionId;
+            setActiveSessionId(targetSessionId);
+            activeSessionByMode.current[mode] = targetSessionId;
+            if (res.session_title) {
+              setSessions(prev =>
+                prev.map(s =>
+                  s.id === targetSessionId
+                    ? { ...s, title: res.session_title, updated_at: new Date().toISOString() }
+                    : s
+                )
+              );
+            }
+            loadSessions(false);
+          }
+
+          if (res.assistant_message) {
+            const assistantMsg = {
+              ...res.assistant_message,
+              ...(res.run_id ? { run_id: res.run_id } : {}),
+            };
+            setMessages(prev => {
+              const withoutTemp = prev.filter(m => m.id !== tempUserMsg.id);
+              return [...withoutTemp, res.user_message || tempUserMsg, assistantMsg];
+            });
+          }
+          if (touchedAuthoring) {
+            triggerStudioRefresh();
+          }
+        }
+        setStreamingText('');
       } catch (err: any) {
         const isTimeout = err?.code === 'ECONNABORTED' || err?.message?.toLowerCase().includes('timeout');
         const errorMsg =
@@ -850,10 +1076,24 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
     setExecutingActionId(msg.id);
 
     try {
-      const res = await aiService.executeHarnessAction({
-        action_payload: msg.pending_action,
-        message_id: msg.id,
-      });
+      const runId = (msg as any).run_id || (msg.pending_action as any)?.run_id;
+      let res: any;
+      if (runId) {
+        const tok = typeof window !== 'undefined' ? (localStorage.getItem('nexlab_token') || localStorage.getItem('access_token')) : null;
+        const r = await fetch(`/api/ai/harness/runs/${runId}/resume`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: `Bearer ${tok}` } : {}) },
+          body: JSON.stringify({ args: (msg.pending_action as any)?.args || {} }),
+        });
+        res = await r.json();
+        if (!r.ok) throw { response: { data: res } };
+      } else {
+        res = await aiService.executeHarnessAction({
+          action_payload: msg.pending_action,
+          message_id: msg.id,
+        });
+      }
+      triggerStudioRefresh();
 
       // Build a full, chat-style answer from the execution result instead of a
       // single "done" line — the agent should report outcomes with the same
@@ -933,24 +1173,55 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
   const activeSuggestions =
     mode === 'agent' && roleCfg.supportsAgentMode ? roleCfg.agentSuggestions : roleCfg.chatSuggestions;
 
+  const isDockedDesktop = open && displayMode === 'docked' && !isExpanded;
+  const screenSeeingLabel =
+    livePageContext.experiment_title ||
+    livePageContext.page_title ||
+    livePageContext.problem_slug ||
+    livePageContext.route ||
+    'Workspace';
+
   return (
-    <div className={`${styles.copilotContainer} ${open ? styles.copilotContainerOpen : ''}`}>
+    <div
+      className={`${styles.copilotContainer} ${open ? styles.copilotContainerOpen : ''} ${isDockedDesktop ? styles.copilotDockedContainer : ''}`}
+      data-display-mode={displayMode}
+    >
       {/* ── Floating Launcher (avatar-style) ── */}
-      {!open && !hasActiveOverlay && (
+      {!open && !hasActiveOverlay && !hideLauncher && (
         <button
           onClick={() => setOpen(true)}
           className={styles.launcherBtn}
           aria-label={`Open ${roleCfg.launcherLabel}`}
-          title={`${roleCfg.launcherLabel} — Ctrl+K`}
+          title={`${roleCfg.launcherLabel} — Ctrl+/`}
         >
-          <Bot size={26} strokeWidth={2} />
-          <span className={styles.pulseDot} />
+          <Bot size={15} strokeWidth={2.2} />
+          <span>Ask AI</span>
         </button>
       )}
 
       {/* ── Main Copilot / Harness Window ── */}
       {open && (
-        <div className={`${styles.panelWindow} ${isExpanded ? styles.expandedWindow : styles.compactWindow}`}>
+        <div
+          className={`${styles.panelWindow} ${
+            isExpanded
+              ? styles.expandedWindow
+              : displayMode === 'docked'
+              ? styles.dockedWindow
+              : displayMode === 'hover'
+              ? styles.hoverWindow
+              : styles.compactWindow
+          }`}
+          style={!isExpanded && displayMode === 'docked' ? { width: `${sidebarWidth}px` } : undefined}
+        >
+          {!isExpanded && displayMode === 'docked' && (
+            <div
+              className={`${styles.resizeHandle} ${isResizing ? styles.resizeHandleActive : ''}`}
+              onMouseDown={startResize}
+              title="Drag to resize sidebar"
+              role="separator"
+              aria-orientation="vertical"
+            />
+          )}
           {/* Header */}
           <div className={styles.header}>
             <div className={styles.headerTop}>
@@ -965,7 +1236,7 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
                 <div className={styles.subtitle}>
                   {mode === 'chat' ? roleCfg.chatSubtitle : roleCfg.agentSubtitle}
                   <span className={styles.shortcutBadge}>
-                    Ctrl+K
+                    Ctrl+/
                   </span>
                 </div>
               </div>
@@ -988,10 +1259,21 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
                   <FileText size={16} />
                 </button>
                 <button
+                  onClick={() => {
+                    setIsExpanded(false);
+                    setCopilotDisplayMode(displayMode === 'docked' ? 'hover' : 'docked');
+                  }}
+                  className={`${styles.iconBtn} ${styles.expandBtn} ${displayMode === 'docked' && !isExpanded ? styles.activeIconBtn : ''}`}
+                  title={displayMode === 'docked' ? 'Switch to Hover / Peek Drawer' : 'Dock as VS Code Sidebar'}
+                  aria-label="Toggle Docked or Hover Mode"
+                >
+                  {displayMode === 'docked' ? <PanelRight size={16} /> : <Layers size={16} />}
+                </button>
+                <button
                   onClick={() => setIsExpanded(!isExpanded)}
                   className={`${styles.iconBtn} ${styles.expandBtn}`}
-                  title={isExpanded ? 'Compact View' : 'Expand Studio'}
-                  aria-label={isExpanded ? 'Compact View' : 'Expand Studio'}
+                  title={isExpanded ? 'Exit Full View' : 'Expand Full View'}
+                  aria-label={isExpanded ? 'Exit Full View' : 'Expand Full View'}
                 >
                   {isExpanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
                 </button>
@@ -1027,6 +1309,18 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
                 <span className={styles.socraticRoute}>{livePageContext.route}</span>
               </div>
             )}
+            <div className={styles.screenContextBar} data-testid="copilot-screen-context">
+              <div className={styles.screenContextPill} title={`Agent sees: ${screenSeeingLabel}`}>
+                <span className={styles.screenContextDot} />
+                <Eye size={12} />
+                <span>Seeing: {screenSeeingLabel}</span>
+              </div>
+              {livePageContext.language && (
+                <span style={{ fontSize: 10.5, fontWeight: 700, padding: '1px 6px', borderRadius: 999, background: '#ede9fe', color: '#5b21b6' }}>
+                  {String(livePageContext.language).toUpperCase()}
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Body Container */}
@@ -1186,6 +1480,37 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
                 </div>
 
                 <div style={{ marginBottom: 14 }}>
+                  {(effectiveRole === 'institution_admin' || effectiveRole === 'admin' || effectiveRole === 'platform_admin') && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+                      <span style={{ fontSize: 11.5, fontWeight: 600, color: '#4b5563' }}>Visibility:</span>
+                      <button
+                        type="button"
+                        onClick={() => setUploadScope('user')}
+                        style={{
+                          fontSize: 11.5, padding: '4px 10px', borderRadius: 999, cursor: 'pointer',
+                          border: uploadScope === 'user' ? '1px solid #7c3aed' : '1px solid #e5e7eb',
+                          background: uploadScope === 'user' ? '#f5f3ff' : '#fff',
+                          color: uploadScope === 'user' ? '#6d28d9' : '#4b5563',
+                          fontWeight: uploadScope === 'user' ? 700 : 500,
+                        }}
+                      >
+                        Private (only me)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setUploadScope('institution')}
+                        style={{
+                          fontSize: 11.5, padding: '4px 10px', borderRadius: 999, cursor: 'pointer',
+                          border: uploadScope === 'institution' ? '1px solid #7c3aed' : '1px solid #e5e7eb',
+                          background: uploadScope === 'institution' ? '#f5f3ff' : '#fff',
+                          color: uploadScope === 'institution' ? '#6d28d9' : '#4b5563',
+                          fontWeight: uploadScope === 'institution' ? 700 : 500,
+                        }}
+                      >
+                        Share with Institution
+                      </button>
+                    </div>
+                  )}
                   <input
                     type="file"
                     ref={fileInputRef}
@@ -1519,8 +1844,52 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
                   </div>
                 ))}
 
+                {/* Live SSE Plan Checklist, Tool Timeline & Streaming Preview */}
+                {busy && (livePlanSteps.length > 0 || liveTools.length > 0 || streamingText) && (
+                  <div className={`${styles.messageRow} ${styles.assistantMessageRow}`}>
+                    <div style={{ width: '100%' }}>
+                      {livePlanSteps.length > 0 && (
+                        <div className={styles.livePlanCard}>
+                          <div className={styles.livePlanHeader}>
+                            <span>Execution Plan</span>
+                            <span>{livePlanSteps.filter(s => s.status === 'completed').length}/{livePlanSteps.length}</span>
+                          </div>
+                          {livePlanSteps.map(step => (
+                            <div key={step.id} className={styles.livePlanStep}>
+                              <span style={{ color: step.status === 'completed' ? '#16a34a' : step.status === 'in_progress' ? '#7c3aed' : '#94a3b8' }}>
+                                {step.status === 'completed' ? '✓' : step.status === 'in_progress' ? '●' : '○'}
+                              </span>
+                              <span>{step.title}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {liveTools.length > 0 && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 8 }}>
+                          {liveTools.map(t => (
+                            <div key={t.id} className={styles.liveToolRow}>
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                                <Wrench size={12} color="#7c3aed" />
+                                {t.label}
+                              </span>
+                              <span style={{ fontSize: 11, color: t.status === 'done' ? '#16a34a' : t.status === 'error' ? '#dc2626' : '#7c3aed' }}>
+                                {t.status === 'running' ? 'Running…' : t.status === 'done' ? `${t.duration_ms || 0}ms` : 'Error'}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {streamingText && (
+                        <div className={styles.assistantBubble} style={{ whiteSpace: 'pre-wrap' }}>
+                          {streamingText}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {/* Thinking / Busy Indicator */}
-                {busy && (
+                {busy && !streamingText && (
                   <div className={`${styles.messageRow} ${styles.assistantMessageRow}`}>
                     <div className={styles.thinkingCard}>
                       <div className={styles.thinkingMainRow}>
@@ -1615,13 +1984,44 @@ export default function AgentChatPanel({ roleOverride, pageContext }: AgentChatP
                   />
 
                   <button
-                    type="submit"
-                    disabled={busy || !input.trim()}
-                    className={styles.sendBtn}
-                    aria-label="Send"
+                    type="button"
+                    onClick={() => {
+                      if (!voice.supported) {
+                        toast.info('Voice input requires a browser supporting Web Speech API.');
+                        return;
+                      }
+                      if (voice.listening) voice.stop();
+                      else voice.start(transcript => setInput(prev => (prev ? `${prev} ${transcript}` : transcript)));
+                    }}
+                    className={`${styles.micBtn} ${voice.listening ? styles.micBtnActive : ''}`}
+                    title={!voice.supported ? 'Voice input requires Chrome, Edge, or Safari' : voice.listening ? 'Stop voice input' : 'Voice input (speech to text)'}
+                    aria-label="Voice input"
+                    disabled={busy || !voice.supported}
+                    style={!voice.supported ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
                   >
-                    <Send size={16} />
+                    {voice.listening ? <MicOff size={15} /> : <Mic size={15} />}
                   </button>
+
+                  {busy ? (
+                    <button
+                      type="button"
+                      onClick={stopGeneration}
+                      className={styles.stopBtn}
+                      title="Stop generating"
+                      aria-label="Stop generating"
+                    >
+                      <Square size={14} />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={!input.trim()}
+                      className={styles.sendBtn}
+                      aria-label="Send"
+                    >
+                      <Send size={16} />
+                    </button>
+                  )}
                 </form>
               </div>
             </div>
