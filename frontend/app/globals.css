@@ -132,6 +132,11 @@ h1, h2, h3, h4 { font-family: var(--font-display); }
   outline-offset: 2px;
 }
 
+[data-portal="admin"] :is(button, a, input, select, textarea, [tabindex], [role="button"]):focus-visible {
+  outline: 2px solid var(--accent-indigo);
+  outline-offset: 2px;
+}
+
 /* Shared loading spinner utility */
 @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 .spin { animation: spin 1s linear infinite; }
@@ -151,7 +156,6 @@ body:has([class*="modalOverlay"]) [class*="copilotContainer"]:not([class*="copil
 body:has([class*="confirmOverlay"]) [class*="copilotContainer"]:not([class*="copilotContainerOpen"]),
 body:has([class*="drawerBackdrop"]) [class*="copilotContainer"]:not([class*="copilotContainerOpen"]),
 body:has([data-modal-overlay="true"]) [class*="copilotContainer"]:not([class*="copilotContainerOpen"]),
-body:has([role="dialog"]) [class*="copilotContainer"]:not([class*="copilotContainerOpen"]),
 body:has([aria-modal="true"]) [class*="copilotContainer"]:not([class*="copilotContainerOpen"]) {
   display: none !important;
   opacity: 0 !important;
@@ -182,11 +186,13 @@ body:has([aria-modal="true"]) [class*="copilotContainer"]:not([class*="copilotCo
    Tables size to their content (min-width: min(max-content, 640px)) instead of
    compressing columns; the nearest block wrapper becomes the scroll surface. */
 @media (max-width: 768px) {
-  [data-portal="institution"] div:has(> table) {
+  [data-portal="institution"] div:has(> table),
+  [data-portal="admin"] div:has(> table) {
     overflow-x: auto !important;
     -webkit-overflow-scrolling: touch;
   }
-  [data-portal="institution"] table {
+  [data-portal="institution"] table,
+  [data-portal="admin"] table {
     min-width: min(max-content, 640px) !important;
   }
 }
@@ -226,5 +232,12 @@ button:active:not(:disabled), [role="button"]:active:not([aria-disabled="true"])
   [data-portal="institution"] [class*="tabsRow"]::-webkit-scrollbar,
   [data-portal="institution"] [class*="tabsContainer"]::-webkit-scrollbar {
     display: none;
+  }
+}
+
+/* Hide floating AI launcher on mobile admin where bottom nav sits */
+@media (max-width: 768px) {
+  [data-portal="admin"] button[aria-label^="Open Ask AI"] {
+    display: none !important;
   }
 }

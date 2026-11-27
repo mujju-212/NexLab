@@ -339,6 +339,11 @@ export const studentService = {
     return data;
   },
 
+  async markAllAnnouncementsRead(): Promise<{ marked_read: number }> {
+    const { data } = await apiClient.post('/student/announcements/read-all');
+    return data;
+  },
+
   async toggleAnnouncementLike(id: string): Promise<{ liked: boolean; likes_count: number }> {
     const { data } = await apiClient.post(`/student/announcements/${id}/like`);
     return data;

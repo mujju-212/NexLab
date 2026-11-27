@@ -80,7 +80,7 @@ def _visible_exam_or_404(exam_id):
         ).first()
         if exp:
             exam = exp
-    if not exam or not exam.is_published:
+    if not exam or not exam.is_published or getattr(exam, 'is_archived', False):
         return None, (jsonify({'error': 'Exam not found.'}), 404)
     if exam.subject_id not in _enrolled_subject_ids():
         return None, (jsonify({'error': 'You are not enrolled in this exam.'}), 403)
@@ -379,6 +379,7 @@ def _questions_for_attempt(exam, attempt):
 @student_exam_bp.route('/exams', methods=['GET'])
 @require_role('student')
 def list_exams():
+    from sqlalchemy import or_
     """Published exams for the student's enrolled subjects, with attempt state."""
     subject_ids = _enrolled_subject_ids()
     if not subject_ids:
@@ -405,7 +406,7 @@ def list_exams():
     all_assessment_items = list(exams) + [e for e in exps if e.id not in exam_ids]
     all_ids = [e.id for e in all_assessment_items]
 
-    from sqlalchemy import or_
+    # or_ imported at top
     my_attempts = ExamAttempt.query.filter(
         ExamAttempt.student_id == g.user_id,
         or_(ExamAttempt.exam_id.in_(all_ids), ExamAttempt.experiment_id.in_(all_ids)),

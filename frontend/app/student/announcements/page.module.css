@@ -3,7 +3,7 @@
 .container {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
   max-width: 1000px;
   margin: 0 auto;
   padding-bottom: 60px;
@@ -14,7 +14,7 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: 14px;
 }
 
 .headerTitle {
@@ -29,6 +29,109 @@
   font-size: 13.5px;
   color: #6b7280;
   margin: 0;
+}
+
+.markAllBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid #d8b4fe;
+  background: #faf5ff;
+  color: #6d28d9;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.markAllBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.controlsBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.searchWrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 220px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 11px;
+  padding: 9px 13px;
+}
+
+.searchInput {
+  border: none;
+  background: transparent;
+  outline: none;
+  width: 100%;
+  font-size: 13px;
+  color: #111827;
+}
+
+.sourceGroup {
+  display: inline-flex;
+  background: #f3f4f6;
+  border-radius: 10px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.sourceBtn {
+  border: none;
+  background: transparent;
+  color: #4b5563;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.sourceBtnActive {
+  background: #ffffff;
+  color: #6d28d9;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.errorBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  padding: 12px 16px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+
+.errorBanner span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.retryBtn {
+  border: 1px solid #fca5a5;
+  background: #ffffff;
+  color: #b91c1c;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .filterChips {
@@ -47,7 +150,7 @@
   background: #ffffff;
   color: #4b5563;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .filterChip:hover {
@@ -76,7 +179,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
   position: relative;
 }
 
@@ -119,6 +222,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 
 .authorName {
@@ -138,6 +242,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .priorityBadge {
@@ -145,6 +250,15 @@
   font-weight: 700;
   padding: 3px 8px;
   border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pinBadge {
+  background: #f3e8ff;
+  color: #6d28d9;
+  border: 1px solid #d8b4fe;
 }
 
 .priorityUrgent {
@@ -179,28 +293,6 @@
   white-space: pre-wrap;
 }
 
-.attachmentPill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  background: #f9fafb;
-  border: 1px solid #e5e7eb;
-  padding: 8px 14px;
-  border-radius: 10px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #374151;
-  text-decoration: none;
-  width: fit-content;
-  transition: all 0.15s ease;
-}
-
-.attachmentPill:hover {
-  background: #faf5ff;
-  border-color: #c4b5fd;
-  color: #7c3aed;
-}
-
 .cardBottomRow {
   display: flex;
   align-items: center;
@@ -212,7 +304,8 @@
 .bottomActions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .actionBtn {
@@ -221,13 +314,13 @@
   gap: 6px;
   font-size: 12.5px;
   font-weight: 600;
-  padding: 5px 10px;
+  padding: 6px 11px;
   border-radius: 8px;
   border: 1px solid #e5e7eb;
   background: #ffffff;
   color: #4b5563;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .actionBtn:hover {
@@ -247,13 +340,78 @@
   color: #dc2626 !important;
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   RESPONSIVE DESIGN (MOBILE & TABLET)
-   ═══════════════════════════════════════════════════════════════════════════ */
+/* Modal */
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(17, 24, 39, 0.5);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1050;
+  padding: 16px;
+}
+
+.modalCard {
+  background: #ffffff;
+  border-radius: 20px;
+  width: 100%;
+  max-width: 640px;
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 24px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.12);
+}
+
+.modalHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid #ede8f5;
+  padding-bottom: 12px;
+}
+
+.modalTitle {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+  color: #111827;
+  margin: 0;
+}
+
+.closeModalBtn {
+  background: transparent;
+  border: none;
+  color: #9ca3af;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 6px;
+}
+
+.closeModalBtn:hover {
+  background: #f3f4f6;
+  color: #111827;
+}
+
+.modalBody {
+  background: #fafafa;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 14px 16px;
+  font-size: 14px;
+  color: #1f2937;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
 
 @media (max-width: 768px) {
   .container {
-    gap: 16px;
+    gap: 14px;
     padding-bottom: 30px;
   }
 
@@ -261,8 +419,19 @@
     font-size: 20px;
   }
 
-  .headerSub {
-    font-size: 12.5px;
+  .controlsBar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .sourceGroup {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .sourceBtn {
+    flex: 1;
+    text-align: center;
   }
 
   .filterChips {
@@ -298,26 +467,7 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
-    padding-right: 18px; /* avoid unread dot overlap */
-  }
-
-  .cardTitle {
-    font-size: 15px;
-  }
-
-  .cardMessage {
-    font-size: 13px;
-    line-height: 1.5;
-  }
-
-  .attachmentPill {
-    width: 100%;
-    box-sizing: border-box;
-    font-size: 12px;
-    padding: 8px 12px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    padding-right: 18px;
   }
 
   .cardBottomRow {
@@ -328,7 +478,6 @@
 
   .bottomActions {
     width: 100%;
-    justify-content: space-between;
   }
 
   .actionBtn {
@@ -337,5 +486,8 @@
     padding: 7px 10px;
     font-size: 12px;
   }
-}
 
+  .modalCard {
+    padding: 18px;
+  }
+}

@@ -1,3 +1,4 @@
+from app.analytics.metrics import normalize_mastery_pct
 """
 NexLab Cohort Conversion Funnel.
 Monotonically non-increasing stage funnel: enrolled -> started -> attempted -> completed -> mastered.
@@ -28,6 +29,7 @@ def compute_student_funnel(
     section_id: Optional[str] = None,
     department_id: Optional[str] = None,
     batch_id: Optional[str] = None,
+    academic_year_id: Optional[str] = None,
     section_subject_id: Optional[str] = None,
     pass_grade_threshold: float = 50.0,
     mastery_threshold: float = 75.0,
@@ -37,29 +39,19 @@ def compute_student_funnel(
     enrolled -> started -> attempted -> completed -> mastered.
     Guarantees monotonic non-increasing sets and counts across stages.
     """
-    # 1. Base query for enrolled students in scope
-    enrolled_q = db.session.query(User).filter(
-        User.institution_id == institution_id,
-        User.role == 'student',
-        User.is_active == True,
+    # 1. Base query for enrolled students in scope (canonical intersecting filter)
+    from app.analytics.scope import resolve_institution_filters
+    fscope = resolve_institution_filters(
+        institution_id=institution_id,
+        academic_year_id=academic_year_id,
+        department_id=department_id,
+        batch_id=batch_id,
+        section_id=section_id,
     )
-
-    if department_id:
-        enrolled_q = enrolled_q.filter(User.department_id == department_id)
-
-    if section_id:
-        enrolled_q = enrolled_q.join(
-            SectionStudent, SectionStudent.student_id == User.id
-        ).filter(SectionStudent.section_id == section_id)
-    elif batch_id:
-        enrolled_q = enrolled_q.join(
-            SectionStudent, SectionStudent.student_id == User.id
-        ).join(
-            Section, SectionStudent.section_id == Section.id
-        ).filter(Section.batch_id == batch_id)
-
-    all_students = enrolled_q.all()
-    enrolled_ids = {s.id for s in all_students}
+    if fscope['is_archived_year']:
+        window_start = min(window_start, datetime.utcnow() - timedelta(days=3650))
+    enrolled_ids = set(fscope['student_ids'])
+    all_students = User.query.filter(User.id.in_(list(enrolled_ids))).all() if enrolled_ids else []
     total_enrolled = len(enrolled_ids)
 
     if total_enrolled == 0:
@@ -117,7 +109,7 @@ def compute_student_funnel(
     ).group_by(ConceptMastery.student_id).all()
 
     for r in mastery_rows:
-        if float(r.avg_mastery or 0.0) >= mastery_threshold:
+        if normalize_mastery_pct(r.avg_mastery) >= mastery_threshold:
             actual_mastered_ids.add(r.student_id)
 
     # 3. Natural Monotonic Milestone Hierarchy
@@ -403,9 +395,9 @@ def compute_student_funnel(
             days_in_st = max(1, (window_end - (st.created_at or window_start)).days)
             act_date = 'No activity'
 
-        dept_n = dept_map.get(st.department_id, 'Computer Science')
-        sec_n = sec_map.get(st.id, 'Section A')
-        student_display_sec = f"{dept_n[:3].upper()} - {sec_n[-1] if sec_n else 'A'}"
+        dept_n = dept_map.get(st.department_id, 'Unassigned')
+        sec_n = sec_map.get(st.id, 'Unassigned')
+        student_display_sec = f"{dept_n[:3].upper()} - {sec_n}" if sec_n != 'Unassigned' else dept_n
 
         stuck_candidates.append({
             'student_id': st.id,

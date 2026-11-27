@@ -125,7 +125,7 @@ class SessionAttendance(db.Model):
     def to_dict(self):
         return {
             'student_id': self.student_id,
-            'joined_at': self.joined_at.isoformat() if self.joined_at else None,
+            'joined_at': _iso_z(self.joined_at),
             'total_time_seconds': self.total_time_seconds,
             'status': self.status,
             'is_active_participant': self.is_active_participant,

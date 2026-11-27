@@ -43,7 +43,7 @@ from app.models.conductor import (
 from app.models.planner import RecurringPlan
 from app.models.announcement import Announcement, AnnouncementInteraction
 from app.models.billing import Invoice, PaymentMethod
-from app.models.help import FAQArticle, SupportTicket
+from app.models.help import FAQArticle, SupportTicket, SupportTicketReply, SupportCannedReply
 from app.models.ai_governance import AIUserQuota, AIFeatureConfig, SecurityEvent, ComplianceSetting
 from app.models.admin_copilot import (
     AdminChatSession, AdminChatMessage, InstitutionDocument,
@@ -53,6 +53,13 @@ from app.models.ai_documents import DocumentChunk
 from app.models.analytics_config import AnalyticsConfig
 from app.models.analytics_snapshot import StudentMetricSnapshot, InstitutionDailyKPI
 from app.models.analytics_rank import RankSnapshot
+from app.models.plan_catalog import PlanTier, PaymentGatewayConfig
+from app.models.certificates import (
+    CertificateTemplate, IssuedCertificate, UserSubscription,
+    UserPlanRequest, QuestDefinition, BadgeDefinition,
+)
+from app.models.platform_ops import PlatformAnnouncement, AIModelPricing
+from app.models.ai_provider import AIProviderConfig, HarnessRun
 
 __all__ = [
     'User', 'Institution', 'PlatformConfig', 'PlatformUserChangeRequest',
@@ -87,11 +94,16 @@ __all__ = [
     'TestCaseResult', 'Report', 'InstructorSettings',
     'RecurringPlan',
     'Invoice', 'PaymentMethod',
-    'FAQArticle', 'SupportTicket',
+    'FAQArticle', 'SupportTicket', 'SupportTicketReply', 'SupportCannedReply',
     'AIUserQuota', 'AIFeatureConfig', 'SecurityEvent', 'ComplianceSetting',
     'AdminChatSession', 'AdminChatMessage', 'InstitutionDocument',
     'DocumentChunk',
     'AIGeneratedDocument', 'AIConversation', 'AIMessage',
     'AnalyticsConfig', 'StudentMetricSnapshot', 'InstitutionDailyKPI',
     'RankSnapshot', 'ExperimentConcept', 'ConceptPrereq',
+    'PlanTier', 'PaymentGatewayConfig',
+    'CertificateTemplate', 'IssuedCertificate', 'UserSubscription',
+    'UserPlanRequest', 'QuestDefinition', 'BadgeDefinition',
+    'PlatformAnnouncement', 'AIModelPricing',
+    'AIProviderConfig', 'HarnessRun',
 ]

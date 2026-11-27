@@ -193,8 +193,17 @@ def resolve_scope_entities(
             ss_q = SectionSubject.query.filter(SectionSubject.section_id.in_(list(section_ids)))
             if institution_id:
                 ss_q = ss_q.filter(SectionSubject.institution_id == institution_id)
+            yr_subj_ids = set()
             for s in ss_q.all():
                 ss_ids.add(s.id)
+                if s.subject_id:
+                    yr_subj_ids.add(s.subject_id)
+            if yr_subj_ids:
+                yr_exp_q = Experiment.query.filter(Experiment.subject_id.in_(list(yr_subj_ids)))
+                if institution_id:
+                    yr_exp_q = yr_exp_q.filter(Experiment.institution_id == institution_id)
+                for e in yr_exp_q.all():
+                    experiment_ids.add(e.id)
             if ss_ids:
                 sess_q = LabSession.query.filter(LabSession.section_subject_id.in_(list(ss_ids)))
                 if institution_id:
@@ -303,3 +312,179 @@ def count_unattributed_grades(student_ids: Optional[List[str]] = None) -> int:
         Grade.experiment_id.is_(None),
         Grade.final_grade.isnot(None),
     ).count()
+
+
+def resolve_institution_filters(
+    institution_id: str,
+    academic_year_id: Optional[str] = None,
+    department_id: Optional[str] = None,
+    batch_id: Optional[str] = None,
+    section_id: Optional[str] = None,
+    subject_id: Optional[str] = None,
+) -> Dict[str, object]:
+    """
+    Canonical intersecting filter resolver for all Institution Analytics endpoints.
+    Intersects academic_year_id, department_id, batch_id, section_id, and subject_id.
+    When any filter is active and matches nothing, returns empty lists (never falls back to all).
+    """
+    ay_id = academic_year_id if academic_year_id and academic_year_id != 'all' else None
+    dept_id = department_id if department_id and department_id != 'all' else None
+    b_id = batch_id if batch_id and batch_id != 'all' else None
+    sec_id = section_id if section_id and section_id != 'all' else None
+    subj_id = subject_id if subject_id and subject_id != 'all' else None
+
+    is_filtered = any([ay_id, dept_id, b_id, sec_id, subj_id])
+    is_archived_year = False
+    if ay_id:
+        ay = AcademicYear.query.filter_by(id=ay_id, institution_id=institution_id).first()
+        if ay and not bool(ay.is_active):
+            is_archived_year = True
+
+    # Base active students in institution
+    all_stu_rows = User.query.filter_by(
+        institution_id=institution_id, role='student', is_active=True
+    ).all()
+    stu_ids: Set[str] = {u.id for u in all_stu_rows}
+
+    # Base sections in institution
+    all_sec_rows = Section.query.filter_by(institution_id=institution_id).all()
+    sec_ids: Set[str] = {s.id for s in all_sec_rows}
+
+    # Base batches in institution
+    all_batches = Batch.query.filter_by(institution_id=institution_id).all()
+    batch_map = {b.id: b for b in all_batches}
+
+    if ay_id:
+        ay_batch_ids = {b.id for b in all_batches if b.year_id == ay_id}
+        ay_sec_ids = {s.id for s in all_sec_rows if s.batch_id in ay_batch_ids}
+        sec_ids &= ay_sec_ids
+        if ay_sec_ids:
+            ay_stu_ids = {
+                ss.student_id for ss in SectionStudent.query.filter(
+                    SectionStudent.section_id.in_(list(ay_sec_ids))
+                ).all()
+            }
+        else:
+            ay_stu_ids = set()
+        stu_ids &= ay_stu_ids
+
+    if dept_id:
+        dept_stu_ids = {u.id for u in all_stu_rows if u.department_id == dept_id}
+        dept_batch_ids = {b.id for b in all_batches if b.department_id == dept_id}
+        dept_sec_ids = {s.id for s in all_sec_rows if s.batch_id in dept_batch_ids}
+        # Also include sections teaching subjects in this department
+        dept_subj_ids = {
+            sb.id for sb in Subject.query.filter_by(institution_id=institution_id, department_id=dept_id).all()
+        }
+        if dept_subj_ids:
+            for ss_row in SectionSubject.query.filter(
+                SectionSubject.institution_id == institution_id,
+                SectionSubject.subject_id.in_(list(dept_subj_ids)),
+            ).all():
+                dept_sec_ids.add(ss_row.section_id)
+        sec_ids &= dept_sec_ids
+        stu_ids &= dept_stu_ids
+
+    if b_id:
+        b_sec_ids = {s.id for s in all_sec_rows if s.batch_id == b_id}
+        sec_ids &= b_sec_ids
+        if b_sec_ids:
+            b_stu_ids = {
+                ss.student_id for ss in SectionStudent.query.filter(
+                    SectionStudent.section_id.in_(list(b_sec_ids))
+                ).all()
+            }
+        else:
+            b_stu_ids = set()
+        stu_ids &= b_stu_ids
+
+    if sec_id:
+        sec_ids &= {sec_id}
+        s_stu_ids = {
+            ss.student_id for ss in SectionStudent.query.filter_by(section_id=sec_id).all()
+        }
+        stu_ids &= s_stu_ids
+
+    # Resolve SectionSubjects for the matched sections
+    if sec_ids:
+        ss_q = SectionSubject.query.filter(
+            SectionSubject.institution_id == institution_id,
+            SectionSubject.section_id.in_(list(sec_ids)),
+        )
+        if subj_id:
+            ss_q = ss_q.filter(SectionSubject.subject_id == subj_id)
+        ss_rows = ss_q.all()
+    else:
+        ss_rows = []
+
+    if subj_id:
+        subj_sec_ids = {r.section_id for r in ss_rows}
+        sec_ids &= subj_sec_ids
+        if subj_sec_ids:
+            subj_stu_ids = {
+                ss.student_id for ss in SectionStudent.query.filter(
+                    SectionStudent.section_id.in_(list(subj_sec_ids))
+                ).all()
+            }
+        else:
+            subj_stu_ids = set()
+        stu_ids &= subj_stu_ids
+
+    ss_ids = [r.id for r in ss_rows]
+    instructor_ids = list({r.instructor_id for r in ss_rows if r.instructor_id})
+    matched_subj_ids = list({r.subject_id for r in ss_rows if r.subject_id})
+    if subj_id:
+        exp_ids = [
+            e.id for e in Experiment.query.filter_by(
+                institution_id=institution_id, subject_id=subj_id
+            ).all()
+        ]
+    elif matched_subj_ids and is_filtered:
+        exp_ids = [
+            e.id for e in Experiment.query.filter(
+                Experiment.institution_id == institution_id,
+                Experiment.subject_id.in_(matched_subj_ids),
+            ).all()
+        ]
+    else:
+        exp_ids = [
+            e.id for e in Experiment.query.filter_by(institution_id=institution_id).all()
+        ]
+
+    scoped_sess_ids = []
+    if ss_ids:
+        scoped_sess_ids = [
+            r[0] for r in db.session.query(LabSession.id).filter(
+                LabSession.institution_id == institution_id,
+                LabSession.section_subject_id.in_(ss_ids),
+            ).all()
+        ]
+
+    year_date_min = None
+    year_date_max = None
+    if ay_id and ss_ids:
+        from datetime import timedelta
+        yr_sess_dates = [
+            r[0] for r in db.session.query(LabSession.scheduled_at).filter(
+                LabSession.institution_id == institution_id,
+                LabSession.section_subject_id.in_(ss_ids),
+                LabSession.scheduled_at.isnot(None),
+            ).all()
+        ]
+        if yr_sess_dates:
+            year_date_min = min(yr_sess_dates) - timedelta(days=45)
+            year_date_max = max(yr_sess_dates) + timedelta(days=45)
+
+    return {
+        'is_filtered': is_filtered,
+        'is_archived_year': is_archived_year,
+        'year_date_min': year_date_min,
+        'year_date_max': year_date_max,
+        'student_ids': list(stu_ids),
+        'section_ids': list(sec_ids),
+        'section_subject_ids': ss_ids,
+        'session_ids': scoped_sess_ids,
+        'experiment_ids': exp_ids,
+        'instructor_ids': instructor_ids,
+        'subject_ids': matched_subj_ids,
+    }

@@ -20,6 +20,7 @@ def get_analytics_config(institution_id: str) -> dict:
             'risk_bands': dict(DEFAULT_RISK_BANDS),
             'mastery_halflife_days': 30,
             'min_sample_size': 3,
+            'pass_threshold': 50.0,
             'updated_at': None,
         }
 
@@ -31,6 +32,7 @@ def get_analytics_config(institution_id: str) -> dict:
             'risk_bands': dict(DEFAULT_RISK_BANDS),
             'mastery_halflife_days': 30,
             'min_sample_size': 3,
+            'pass_threshold': 50.0,
             'updated_at': None,
         }
 
@@ -92,20 +94,18 @@ def save_analytics_config(institution_id: str, data: dict) -> dict:
             'watch': round(watch, 1),
         }
 
-    # 3. Tunable half-life and min sample size
+    # 3. Tunable half-life, min sample size, and pass threshold
     if 'mastery_halflife_days' in data:
-        try:
-            val = int(data['mastery_halflife_days'])
-            cfg.mastery_halflife_days = max(1, min(365, val))
-        except (ValueError, TypeError):
-            pass
+        val = int(_finite_float(data['mastery_halflife_days'], 'mastery_halflife_days'))
+        cfg.mastery_halflife_days = max(1, min(365, val))
 
     if 'min_sample_size' in data:
-        try:
-            val = int(data['min_sample_size'])
-            cfg.min_sample_size = max(1, min(50, val))
-        except (ValueError, TypeError):
-            pass
+        val = int(_finite_float(data['min_sample_size'], 'min_sample_size'))
+        cfg.min_sample_size = max(1, min(50, val))
+
+    if 'pass_threshold' in data:
+        val = _finite_float(data['pass_threshold'], 'pass_threshold')
+        cfg.pass_threshold = round(max(10.0, min(100.0, val)), 1)
 
     cfg.updated_at = datetime.utcnow()
     db.session.commit()

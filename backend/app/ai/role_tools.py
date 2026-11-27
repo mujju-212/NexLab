@@ -216,11 +216,14 @@ def _attempt_error_text(attempt) -> str:
 
 
 def student_analyze_my_code(experiment_id: str = None, code: str = None,
-                            language: str = None, error: str = None, **_):
+                            language: str = None, error: str = None, **kwargs):
     """
-    Inspect the student's current lab code (from live editor context or latest saved
-    CodeVersion/CodeAttempt) alongside the experiment's objective and visible constraints.
+    Inspect the student's current lab code (tenant-scoped via tools_v3).
     """
+    from app.ai.tools_v3 import student_analyze_my_code_v3
+    return student_analyze_my_code_v3(
+        experiment_id=experiment_id, code=code, language=language, error=error, **kwargs
+    )
     uid = g.user_id
     ctx = getattr(g, 'harness_page_context', None) or {}
     exp_id = experiment_id or ctx.get('experiment_id')
@@ -317,8 +320,10 @@ def student_explain_error(error_message: str = None, language: str = 'python', *
     }
 
 
-def student_get_socratic_hint(experiment_id: str = None, level: int = None, **_):
-    """Retrieve a progressive 3-level Socratic hint for the current experiment."""
+def student_get_socratic_hint(experiment_id: str = None, level: int = None, **kwargs):
+    """Retrieve a progressive 3-level Socratic hint (tenant-scoped + persists HintLog via tools_v3)."""
+    from app.ai.tools_v3 import student_get_socratic_hint_v3
+    return student_get_socratic_hint_v3(experiment_id=experiment_id, level=level, **kwargs)
     uid = g.user_id
     ctx = getattr(g, 'harness_page_context', None) or {}
     exp_id = experiment_id or ctx.get('experiment_id')
@@ -1361,6 +1366,12 @@ def build_complete_experiment_suite(
                 return None
             opts = [str(o).strip() for o in opts]
             ca = str(q.get('correct_answer') or q.get('answer') or q.get('correct') or '').strip().upper()
+            if ca not in ('A', 'B', 'C', 'D'):
+                ci = q.get('correct_index')
+                if ci is None and ca in ('0', '1', '2', '3'):
+                    ci = int(ca)
+                if isinstance(ci, int) and 0 <= ci <= 3:
+                    ca = ('A', 'B', 'C', 'D')[ci]
             if len(opts) != 4 or ca not in ('A', 'B', 'C', 'D') or not qt:
                 return None
             return {
@@ -1801,6 +1812,8 @@ def autonomous_add_experiment_content_or_html(
     module_title: str = None,
     content_body: str = None,
     page_title: str = None,
+    language: str = 'python',
+    questions: list = None,
     **_,
 ):
     """
@@ -1857,7 +1870,16 @@ def autonomous_add_experiment_content_or_html(
     elif m_type == 'markdown':
         c_data = {'md': content_body or f"## {m_title}\n\nKey concepts and walkthrough for {exp.title}."}
     elif m_type == 'code':
-        c_data = {'language': 'python', 'code': content_body or f"# Example for {exp.title}\nprint('Ready')\n", 'runnable': True, 'stdin': ''}
+        c_data = {'language': (language or 'python').lower().strip(), 'code': content_body or f"# Example for {exp.title}\nprint('Ready')\n", 'runnable': True, 'stdin': ''}
+    elif m_type == 'quiz':
+        c_data = {'instructions': content_body or f"Answer the quiz questions for {exp.title}.", 'passing_score': 60}
+    elif m_type == 'viva':
+        q_list = questions if isinstance(questions, list) and questions else [
+            {'question': content_body or f"Explain the core invariant and time complexity of {exp.title}.", 'expected_points': ['Correctness', 'Complexity', 'Edge cases']}
+        ]
+        c_data = {'questions': q_list}
+    elif m_type == 'assign':
+        c_data = {'instructions': content_body or f"Complete the coding assignment for {exp.title}.", 'language': (language or 'python').lower().strip()}
     else:
         c_data = {'html': f"<p>{content_body or m_title}</p>"}
 
@@ -1871,6 +1893,28 @@ def autonomous_add_experiment_content_or_html(
     )
     db.session.add(mod)
     db.session.flush()
+
+    if m_type == 'quiz':
+        q_items = questions if isinstance(questions, list) and questions else [
+            {
+                'question_text': content_body or f"Which statement accurately describes the key concept of {exp.title}?",
+                'options': ['Preserves the core algorithm invariant', 'Ignores boundary inputs', 'Uses infinite recursion', 'Skips validation'],
+                'correct_answer': 'A',
+                'points': 2.0,
+                'explanation': f'Core concept verification for {exp.title}.',
+            }
+        ]
+        for qi in q_items:
+            if isinstance(qi, dict) and (qi.get('question_text') or qi.get('question')):
+                db.session.add(QuizQuestion(
+                    module_id=mod.id,
+                    question_text=str(qi.get('question_text') or qi.get('question')),
+                    options=qi.get('options') or ['A', 'B', 'C', 'D'],
+                    correct_answer=str(qi.get('correct_answer') or 'A')[:1].upper(),
+                    points=float(qi.get('points') or 2.0),
+                    explanation=str(qi.get('explanation') or ''),
+                ))
+        db.session.flush()
     publish_experiment_content(exp, commit=True)
 
     return {
@@ -1889,14 +1933,23 @@ def autonomous_add_experiment_content_or_html(
 def build_complete_exam(
     title: str = None,
     subject_name: str = None,
+    topic: str = None,
     exam_type: str = 'mixed',
+    language: str = 'python',
     duration_minutes: int = 45,
     mcq_count: int = 3,
     coding_count: int = 1,
     pass_threshold: int = 40,
     days_open: int = 7,
-    **_,
+    **kwargs,
 ):
+    from app.ai.tools_v3 import build_complete_exam_v3
+    return build_complete_exam_v3(
+        title=title, subject_name=subject_name, topic=topic, exam_type=exam_type,
+        language=language, duration_minutes=duration_minutes, mcq_count=mcq_count,
+        coding_count=coding_count, pass_threshold=pass_threshold, days_open=days_open,
+        **kwargs,
+    )
     """
     [AUTONOMOUS EXAM BUILDER — Executes Immediately]
     Creates and publishes a standalone timed `Exam` (`exams` + `exam_questions`) with both
@@ -2039,7 +2092,16 @@ def autonomous_bulk_autograde(experiment_title: str = None, publish_immediately:
     if not exp:
         raise AgentToolError(f"No experiment found matching '{experiment_title or 'latest'}'")
 
-    attempts = CodeAttempt.query.filter_by(experiment_id=exp.id).order_by(CodeAttempt.submitted_at.asc()).all()
+    allowed_sids = _instructor_allowed_student_ids() if getattr(g, 'role', '') == 'instructor' else None
+    att_q = CodeAttempt.query.join(User, User.id == CodeAttempt.student_id).filter(
+        CodeAttempt.experiment_id == exp.id,
+        User.institution_id == g.institution_id,
+    )
+    if allowed_sids is not None:
+        if not allowed_sids:
+            return {'success': True, 'experiment_id': exp.id, 'graded_count': 0, 'message': 'No students in your assigned sections submitted yet.'}
+        att_q = att_q.filter(CodeAttempt.student_id.in_(list(allowed_sids)))
+    attempts = att_q.order_by(CodeAttempt.submitted_at.asc()).all()
     best_by_student = {}
     for att in attempts:
         pct = (float(att.test_cases_passed or 0) / max(int(att.test_cases_total or 1), 1)) * 100.0
@@ -2481,11 +2543,18 @@ def instructor_query_submissions_and_plagiarism(experiment_title: str = None, **
             CodeAttempt.student_id.in_(list(allowed_sids)) if allowed_sids else True,
         ).scalar() or 0
 
-        graded_cnt = Grade.query.filter(
+        gr_q = Grade.query.join(User, User.id == Grade.student_id).filter(
             Grade.experiment_id == exp.id,
             Grade.final_grade.isnot(None),
-        ).count()
-        plag_cnt = PlagiarismFlag.query.filter_by(experiment_id=exp.id).count()
+            User.institution_id == g.institution_id,
+        )
+        if allowed_sids:
+            gr_q = gr_q.filter(Grade.student_id.in_(list(allowed_sids)))
+        graded_cnt = gr_q.count()
+        plag_q = PlagiarismFlag.query.filter_by(experiment_id=exp.id)
+        if hasattr(PlagiarismFlag, 'institution_id'):
+            plag_q = plag_q.filter(PlagiarismFlag.institution_id == g.institution_id)
+        plag_cnt = plag_q.count()
 
         exp_summaries.append({
             'experiment_id': exp.id,
@@ -4005,6 +4074,19 @@ PLATFORM_USER_TOOLS = {
     ),
 }
 
+from app.ai.tools_v3 import (
+    admin_get_billing_and_usage_summary,
+    admin_manage_academic_entity_crud,
+    admin_manage_ai_governance,
+    admin_unenroll_student_from_section,
+    instructor_configure_experiment_runtime,
+    instructor_control_live_session,
+    instructor_grade_submission,
+    instructor_manage_class_roster,
+    instructor_manage_test_cases,
+    instructor_post_class_announcement,
+)
+
 INSTRUCTOR_TOOLS = {
     'build_complete_experiment_suite': (
         build_complete_experiment_suite,
@@ -4074,6 +4156,36 @@ INSTRUCTOR_TOOLS = {
     'generate_section_report': (
         instructor_generate_section_report,
         "generate_section_report(section_name?, report_type='section_gradebook'|'at_risk_roster'|'error_clusters', fmt='csv'|'xlsx') — Generate a downloadable section gradebook, at-risk roster, or error report",
+        'both',
+    ),
+    'manage_test_cases': (
+        instructor_manage_test_cases,
+        "manage_test_cases(action='list'|'add'|'update'|'delete', experiment_title_or_id, input_data?, expected_output?, is_hidden=False, points_weight=1.0, description?, test_case_id?) — Manage Docker-graded test cases for an experiment",
+        'both',
+    ),
+    'configure_experiment_runtime': (
+        instructor_configure_experiment_runtime,
+        "configure_experiment_runtime(experiment_title_or_id, allowed_languages?, time_limit_sec?, memory_limit_kb?, allow_ai_hints?, enable_lockdown?, enable_viva?, is_published?, max_attempts?) — Configure experiment languages, execution limits, lockdown, viva, and AI hints",
+        'both',
+    ),
+    'manage_class_roster': (
+        instructor_manage_class_roster,
+        "manage_class_roster(action='list'|'enroll'|'remove', section_name, student_name_or_email?) — List, enroll, or remove students in an assigned class section",
+        'both',
+    ),
+    'post_class_announcement': (
+        instructor_post_class_announcement,
+        "post_class_announcement(title, message, section_name?, priority='normal') — Post an announcement to your class section",
+        'both',
+    ),
+    'grade_submission': (
+        instructor_grade_submission,
+        "grade_submission(experiment_title_or_id, student_name_or_email, manual_grade?, viva_grade?, feedback?, lock_grade=False) — Grade or update manual/viva score and feedback for a student submission",
+        'both',
+    ),
+    'control_live_session': (
+        instructor_control_live_session,
+        "control_live_session(session_id_or_title, action='status'|'start'|'pause'|'resume'|'end', mode?) — Inspect or control a live lab session",
         'both',
     ),
 }
@@ -4241,6 +4353,26 @@ def get_tools_for_role(role: str) -> dict:
         'generate_executive_report': (
             admin_generate_executive_report,
             "generate_executive_report(report_type='executive_summary'|'naac_nba_accreditation'|'at_risk_intervention_roster'|'faculty_workload_matrix'|'ai_governance_audit', fmt='csv'|'xlsx'|'md') — Generate a downloadable institutional or accreditation report",
+            'both',
+        ),
+        'manage_academic_entity_crud': (
+            admin_manage_academic_entity_crud,
+            "manage_academic_entity_crud(action='update'|'archive'|'delete', entity_type='department'|'batch'|'section'|'subject'|'academic_year', entity_id_or_name, name?, code?, max_students?, is_active?) — Update, archive, or delete academic entities",
+            'both',
+        ),
+        'unenroll_student_from_section': (
+            admin_unenroll_student_from_section,
+            "unenroll_student_from_section(student_name_or_email, section_name) — Remove a student from a class section",
+            'both',
+        ),
+        'manage_ai_governance': (
+            admin_manage_ai_governance,
+            "manage_ai_governance(ai_enabled_global?, ai_enabled_students?, ai_enabled_instructors?, daily_token_quota?, monthly_token_quota?, per_student_daily_quota?, hard_stop?) — Inspect or update institutional AI policies and quotas",
+            'both',
+        ),
+        'get_billing_and_usage_summary': (
+            admin_get_billing_and_usage_summary,
+            "get_billing_and_usage_summary() — View institution subscription plan, AI token usage vs quota, invoices, and pending plan requests",
             'both',
         ),
     })

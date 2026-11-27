@@ -113,11 +113,46 @@ def _generate_plan_certificate(student_id, plan) -> str:
     from app.models.user import User as _User
 
     user = _User.query.get(student_id)
-    student_name = _html.escape(user.full_name if user and user.full_name else 'Student')
+    raw_name = user.full_name if user and user.full_name else 'Student'
+    student_name = _html.escape(raw_name)
     plan_title = _html.escape(plan.title or 'Practice Plan')
     plan_diff = _html.escape(str(plan.difficulty_mix or ''))
-    issued = datetime.utcnow().strftime('%d %B %Y')
-    cert_id = _html.escape(f'NEX-{plan.slug[:10].upper()}-{student_id[:8].upper()}')
+    issued_dt = datetime.utcnow()
+    issued = issued_dt.strftime('%d %B %Y')
+    cert_code = f'NEX-{plan.slug[:10].upper()}-{student_id[:8].upper()}'
+
+    try:
+        from app.models.certificates import IssuedCertificate, CertificateTemplate
+        existing_cert = IssuedCertificate.query.filter_by(
+            user_id=student_id,
+            course_slug=plan.slug,
+            track_type='study_plan',
+        ).first()
+        if existing_cert:
+            cert_code = existing_cert.certificate_code
+            if existing_cert.issued_at:
+                issued = existing_cert.issued_at.strftime('%d %B %Y')
+        else:
+            default_tpl = CertificateTemplate.query.filter_by(is_default=True, is_active=True).first()
+            cert_row = IssuedCertificate(
+                certificate_code=cert_code,
+                user_id=student_id,
+                institution_id=user.institution_id if user else None,
+                course_slug=plan.slug,
+                course_title=plan.title or 'Practice Plan',
+                track_type='study_plan',
+                template_id=default_tpl.id if default_tpl else None,
+                status='active',
+                issued_at=issued_dt,
+                recipient_name=raw_name,
+            )
+            db.session.add(cert_row)
+            db.session.flush()
+    except Exception:
+        pass
+
+    cert_id = _html.escape(cert_code)
+    verify_url = _html.escape(f'/api/certificates/verify/{cert_code}')
 
     html = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><style>
@@ -140,7 +175,7 @@ def _generate_plan_certificate(student_id, plan) -> str:
        ({len(_available_plan_slugs(plan))} problems &middot; {plan_diff})</p>
     <div class="meta">
       Certificate ID: {cert_id} &middot; Issued {issued}<br/>
-      Verify at your NexLab profile.
+      Verify at {verify_url}
     </div>
   </div>
 </body></html>"""
@@ -1059,8 +1094,19 @@ def download_plan_certificate(plan_id):
             path = prog.certificate_path
         except Exception:
             return jsonify({'error': 'Certificate unavailable.'}), 404
-    return send_file(path, as_attachment=True,
+    resp = send_file(path, as_attachment=True,
                      download_name=f'nexlab_certificate_{plan.slug}.pdf')
+    try:
+        from app.models.certificates import IssuedCertificate
+        cert_row = IssuedCertificate.query.filter_by(
+            user_id=g.user_id, course_slug=plan.slug, track_type='study_plan'
+        ).first()
+        if cert_row:
+            resp.headers['X-Certificate-Code'] = cert_row.certificate_code
+            resp.headers['X-Verify-URL'] = f'/api/certificates/verify/{cert_row.certificate_code}'
+    except Exception:
+        pass
+    return resp
 
 
 @practice_bp.route('/plans/<plan_id>/enroll', methods=['POST'])

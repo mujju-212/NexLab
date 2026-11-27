@@ -48,6 +48,9 @@ export interface Exam {
   proctor_lockdown_enabled?: boolean;
   max_violations?: number;
   is_published: boolean;
+  is_archived?: boolean;
+  grade_weight?: number;
+  subject_is_active?: boolean;
   window_state: WindowState;
   question_count: number;
   created_at?: string | null;
@@ -159,7 +162,8 @@ export interface InstructorAnswerRow {
   is_correct: boolean | null;
   earned: number | null;
   points: number | null;
-  test_results?: Array<{ index: number; passed: boolean; hidden: boolean }> | null;
+  display_order?: number;
+  test_results?: Array<{ index: number; passed: boolean; hidden: boolean; input?: string; expected?: string; actual?: string }> | null;
 }
 
 export interface ProctorViolationRow {
@@ -217,6 +221,7 @@ export interface ExamCreatePayload {
   proctor_focus_enabled?: boolean;
   proctor_lockdown_enabled?: boolean;
   max_violations?: number;
+  grade_weight?: number;
 }
 
 export type ExamUpdatePayload = Partial<ExamCreatePayload> & { is_published?: boolean };
@@ -238,6 +243,8 @@ export interface SubjectOption {
   subject_id: string;
   subject_name: string;
   subject_code: string;
+  is_archived?: boolean;
+  academic_year?: string;
 }
 
 // ── Service ──────────────────────────────────────────────────────────────────
@@ -245,7 +252,7 @@ export const examService = {
   // ══ Instructor ══════════════════════════════════════════════════════════
   /** Unique subjects the instructor teaches (for the exam creation form). */
   async listSubjectOptions(): Promise<SubjectOption[]> {
-    const { data } = await apiClient.get<{ section_subjects: Array<{ subject_id: string; subject_name: string; subject_code: string }> }>(
+    const { data } = await apiClient.get<{ section_subjects: Array<{ subject_id: string; subject_name: string; subject_code: string; is_archived?: boolean; academic_year?: string }> }>(
       '/instructor/section-subjects'
     );
     const seen = new Map<string, SubjectOption>();
@@ -255,6 +262,8 @@ export const examService = {
           subject_id: ss.subject_id,
           subject_name: ss.subject_name || '',
           subject_code: ss.subject_code || '',
+          is_archived: Boolean(ss.is_archived),
+          academic_year: ss.academic_year,
         });
       }
     }
@@ -285,6 +294,16 @@ export const examService = {
 
   async deleteExam(id: string): Promise<void> {
     await apiClient.delete(`/instructor/exams/${id}`);
+  },
+
+  async archiveExam(id: string): Promise<Exam> {
+    const { data } = await apiClient.post<{ exam: Exam }>(`/instructor/exams/${id}/archive`);
+    return data.exam;
+  },
+
+  async cloneExam(id: string): Promise<Exam> {
+    const { data } = await apiClient.post<{ exam: Exam }>(`/instructor/exams/${id}/clone`);
+    return data.exam;
   },
 
   async addQuestion(examId: string, payload: QuestionPayload): Promise<ExamQuestion> {

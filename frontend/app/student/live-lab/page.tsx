@@ -97,12 +97,13 @@ export default function StudentLiveLabPage() {
 
       const enriched = (sess as SessionWithMeta[]).map(s => {
         const sub = expToSubjectMap[s.experiment_id];
+        const raw = s as SessionWithMeta & { subject_name?: string; subject_code?: string; experiment_title?: string };
         return {
           ...s,
-          experiment_title: titles[s.experiment_id] || s.title || 'Scheduled lab session',
+          experiment_title: raw.experiment_title || titles[s.experiment_id] || s.title || 'Scheduled Lab Session',
           experiment_aim: aims[s.experiment_id] || '',
-          subject_name: sub?.subject_name || 'Laboratory Subject',
-          subject_code: sub?.subject_code || '',
+          subject_name: raw.subject_name || sub?.subject_name || 'Assigned Lab',
+          subject_code: raw.subject_code || sub?.subject_code || '',
         };
       });
 
@@ -638,8 +639,11 @@ export default function StudentLiveLabPage() {
             <div className={styles.calendarGrid}>
               {calendarDays.map((day, idx) => {
                 const today = isToday(day);
-                const daySessions = sessions.filter(s => {
-                  const sDate = new Date(s.scheduled_at || s.started_at || '');
+                const daySessions = filteredSessions.filter(s => {
+                  const rawDate = s.scheduled_at || s.started_at;
+                  if (!rawDate) return false;
+                  const sDate = new Date(rawDate);
+                  if (Number.isNaN(sDate.getTime())) return false;
                   return sDate.getFullYear() === day.getFullYear() &&
                     sDate.getMonth() === day.getMonth() &&
                     sDate.getDate() === day.getDate();

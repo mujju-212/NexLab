@@ -84,21 +84,24 @@ def record_daily_snapshot_for_institution(
         prev_r = prev_risk_map.get(sid)
         r = compute_student_risk(m, cfg, previous_risk=prev_r)
 
-        def _mval(key, default):
+        def _mval(key, default=None):
             entry = m.get(key) if isinstance(m, dict) else None
-            return entry.get('value', default) if isinstance(entry, dict) else default
+            if not isinstance(entry, dict):
+                return default
+            val = entry.get('value')
+            return val if val is not None else default
 
         frozen_metrics = {
-            'mastery_avg': _mval('mastery_avg', 0.0),
-            'mastery_breadth': _mval('mastery_breadth', 0),
-            'grade_avg': _mval('grade_avg', 0.0),
-            'grade_trend': _mval('grade_trend', 0.0),
-            'attendance_rate': _mval('attendance_rate', 0.0),
-            'focus_avg': _mval('focus_avg', 50.0),
-            'consistency': _mval('consistency', 100.0),
-            'efficiency': _mval('efficiency', 70.0),
-            'submission_recency_days': _mval('submission_recency_days', 99.0),
-            'integrity_score': _mval('integrity_score', 100.0),
+            'mastery_avg': _mval('mastery_avg', None),
+            'mastery_breadth': _mval('mastery_breadth', None),
+            'grade_avg': _mval('grade_avg', None),
+            'grade_trend': _mval('grade_trend', None),
+            'attendance_rate': _mval('attendance_rate', None),
+            'focus_avg': _mval('focus_avg', None),
+            'consistency': _mval('consistency', None),
+            'efficiency': _mval('efficiency', None),
+            'submission_recency_days': _mval('submission_recency_days', None),
+            'integrity_score': _mval('integrity_score', None),
             'risk': r,
         }
 
@@ -122,7 +125,7 @@ def record_daily_snapshot_for_institution(
     cohort_risk = compute_cohort_risk_summary(student_risk_items, cfg)
     
     # Campus-wide average grade, attendance, focus
-    valid_grades = [item['metrics']['grade_avg'] for item in student_risk_items if item['metrics']['grade_avg'] is not None and item['metrics']['grade_avg'] > 0]
+    valid_grades = [item['metrics']['grade_avg'] for item in student_risk_items if item['metrics']['grade_avg'] is not None]
     valid_atts = [item['metrics']['attendance_rate'] for item in student_risk_items if item['metrics']['attendance_rate'] is not None]
     valid_focus = [item['metrics']['focus_avg'] for item in student_risk_items if item['metrics']['focus_avg'] is not None]
 

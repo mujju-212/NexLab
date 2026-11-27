@@ -27,6 +27,7 @@ ATT_CREDIT_MAP = {
     'late': 0.8,
     'partial': 0.6,
     'inactive_present': 0.5,
+    'excused': 0.5,
     'absent': 0.0,
 }
 
@@ -217,6 +218,7 @@ def get_student_360_overview(
     scope_level: str = 'subject',
     scope_id: Optional[str] = None,
     institution_id: Optional[str] = None,
+    days: int = 30,
 ) -> Dict[str, Any]:
     """
     Assembles the complete Student 360 profile payload including:
@@ -273,19 +275,24 @@ def get_student_360_overview(
     # 3. Attendance Rollup
     attendance = compute_student_attendance_rollup(student_id, effective_scope_level, effective_scope_id, iid)
 
-    # 4. Atomic metrics & Risk score
-    start_dt = datetime.utcnow().replace(month=1, day=1) if datetime.utcnow().month > 6 else datetime.utcnow().replace(year=datetime.utcnow().year-1, month=7, day=1)
-    end_dt = datetime.utcnow()
+    # 4. Atomic metrics & Risk score (same canonical 30-day window & AnalyticsConfig as Overview/Risk tabs)
+    from app.analytics.config import get_analytics_config
+    from app.analytics.metrics import resolve_window
+    cfg = get_analytics_config(iid)
+    start_dt, end_dt, _ = resolve_window(days=days)
     scoped_entities = resolve_scope_entities(effective_scope_level, effective_scope_id, iid)
+    is_student_scope = (effective_scope_level == 'student')
     atomic = compute_student_atomic_metrics(
         student_id=student_id,
         institution_id=iid,
-        experiment_ids=scoped_entities.get('experiment_ids', []),
-        session_ids=scoped_entities.get('session_ids', []),
+        experiment_ids=None if is_student_scope else scoped_entities.get('experiment_ids', []),
+        session_ids=None if is_student_scope else scoped_entities.get('session_ids', []),
         window_start=start_dt,
         window_end=end_dt,
+        min_sample_size=cfg.get('min_sample_size', 3),
+        halflife_days=cfg.get('mastery_halflife_days', 30),
     )
-    risk = compute_student_risk(student_metrics=atomic)
+    risk = compute_student_risk(student_metrics=atomic, config=cfg)
 
     # 5. Scoped Mastery
     mastery = compute_scoped_mastery(
@@ -309,8 +316,9 @@ def get_student_360_overview(
     grade_list = []
     for g in grades_rows:
         exp = getattr(g, 'experiment', None) or (Experiment.query.get(g.experiment_id) if g.experiment_id else None)
-        if not exp or not exp.grade_scale or exp.grade_scale <= 0 or not exp.weightage or exp.weightage <= 0:
+        if not exp or not exp.grade_scale or exp.grade_scale <= 0:
             continue
+        exp_weight = float(exp.weightage) if (exp.weightage and exp.weightage > 0) else 1.0
         exp_name = exp.title
         grade_list.append({
             'experiment_id': g.experiment_id,
@@ -318,6 +326,7 @@ def get_student_360_overview(
             'final_grade': max(0.0, min(100.0, float(g.final_grade))),
             'auto_grade': float(g.auto_grade) if g.auto_grade is not None else None,
             'manual_grade': float(g.manual_grade) if g.manual_grade is not None else None,
+            'weightage': exp_weight,
             'created_at': g.created_at.isoformat() if g.created_at else None,
         })
 

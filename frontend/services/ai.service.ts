@@ -149,12 +149,12 @@ export const aiService = {
   },
 
   async executeHarnessAction(payload: {
-    action_payload: Record<string, any>;
-    message_id?: string;
+    action_payload?: Record<string, any>;
+    message_id: string;
   }): Promise<{ success: boolean; result: any }> {
     const { data } = await apiClient.post<{ success: boolean; result: any }>(
       '/ai/harness/actions/execute',
-      payload
+      { message_id: payload.message_id }
     );
     return data;
   },

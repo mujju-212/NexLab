@@ -1,4 +1,5 @@
 'use client';
+import { setCopilotScreenContext, clearCopilotScreenContext } from '@/lib/copilot-context';
 
 /**
  * Student Compiler Playground — modern 3-column SaaS IDE.
@@ -205,6 +206,46 @@ export default function CompilerPlayground({ Shell = StudentShell }: CompilerPla
   const [isDraggingResizer, setIsDraggingResizer] = useState<boolean>(false);
   const startDragX = useRef<number>(0);
   const startWidth = useRef<number>(390);
+  const preCopilotPanelsRef = useRef<{ files: boolean; inspector: boolean } | null>(null);
+
+  // Auto-collapse side panes when the VS Code-style Docked Copilot opens so the code editor never collapses
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncPanels = () => {
+      const docked = document.documentElement.getAttribute('data-copilot-docked') === 'true';
+      if (docked) {
+        if (!preCopilotPanelsRef.current) {
+          preCopilotPanelsRef.current = { files: filesCollapsed, inspector: inspectorCollapsed };
+        }
+        setFilesCollapsed(true);
+        setInspectorCollapsed(true);
+      } else if (preCopilotPanelsRef.current) {
+        setFilesCollapsed(preCopilotPanelsRef.current.files);
+        setInspectorCollapsed(preCopilotPanelsRef.current.inspector);
+        preCopilotPanelsRef.current = null;
+      }
+    };
+    syncPanels();
+    const obs = new MutationObserver(syncPanels);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-copilot-docked'] });
+    return () => obs.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Push live compiler code & language into Copilot screen context
+  useEffect(() => {
+    setCopilotScreenContext({
+      page_title: fileTitle ? `Compiler · ${fileTitle}` : 'Compiler',
+      language: langId || undefined,
+      code: (debouncedCode || '').slice(0, 6000),
+    });
+  }, [fileTitle, langId, debouncedCode]);
+
+  useEffect(() => {
+    return () => {
+      clearCopilotScreenContext();
+    };
+  }, []);
 
   const handleMouseDownResizer = useCallback((e: React.MouseEvent) => {
     e.preventDefault();

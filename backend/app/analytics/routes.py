@@ -89,11 +89,16 @@ def student_360_overview(student_id):
     scope_level = request.args.get('scope') or request.args.get('scope_level') or 'subject'
     scope_id = request.args.get('id') or request.args.get('scope_id')
 
+    try:
+        days = max(1, min(365, int(request.args.get('days', 30) or 30)))
+    except (TypeError, ValueError):
+        days = 30
     data = get_student_360_overview(
         student_id=student_id,
         scope_level=scope_level,
         scope_id=scope_id,
         institution_id=g.institution_id,
+        days=days,
     )
     if 'error' in data:
         return jsonify(data), 404
@@ -408,7 +413,13 @@ def attempt_replay(student_id, experiment_id):
     if blocked:
         return blocked
 
-    data = get_attempt_replay(student_id=student_id, experiment_id=experiment_id)
+    data = get_attempt_replay(
+        student_id=student_id,
+        experiment_id=experiment_id,
+        institution_id=g.institution_id if g.role != 'platform_admin' else None,
+    )
+    if isinstance(data, dict) and 'error' in data:
+        return jsonify(data), 404
     return jsonify(data), 200
 
 

@@ -1,3 +1,4 @@
+from app.analytics.metrics import normalize_mastery_pct
 """
 Scoped Mastery & Prerequisite Dependency Engine
 Computes concept mastery filtered to curriculum scopes (subject, experiment, section)
@@ -84,7 +85,7 @@ def compute_scoped_mastery(
     total_score = 0.0
 
     for m in mastery_rows:
-        score = float(m.mastery_score or 0.0)
+        score = normalize_mastery_pct(m.mastery_score)
         total_score += score
         is_weak = score < 50.0
 
@@ -156,7 +157,7 @@ def get_concept_prerequisite_graph(
     if institution_id:
         cm_q = cm_q.filter_by(institution_id=institution_id)
     st_mastery = {
-        m.concept: float(m.mastery_score)
+        m.concept: normalize_mastery_pct(m.mastery_score)
         for m in cm_q.all()
         if m.mastery_score is not None
     }

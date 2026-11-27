@@ -82,18 +82,20 @@ def compute_struggle_quadrant(
         hints = hint_counts.get(sid, 0)
         # Effort: normalized metric based on execution iterations and hint lookups
         effort = min(100.0, (atts * 8.0) + (hints * 5.0))
-        outcome = float(grade_avgs.get(sid, 0.0) or 0.0)
+        raw_grade = grade_avgs.get(sid)
+        outcome = float(raw_grade) if raw_grade is not None else None
 
         records.append({
             'student_id': sid,
             'student_name': user_map.get(sid, 'Student'),
             'effort': round(effort, 1),
-            'outcome': round(outcome, 1),
+            'outcome': round(outcome, 1) if outcome is not None else None,
             'attempt_count': atts,
             'hint_count': hints,
         })
         effort_vals.append(effort)
-        outcome_vals.append(outcome)
+        if outcome is not None:
+            outcome_vals.append(outcome)
 
     # Compute cohort medians
     med_effort = round(statistics.median(effort_vals) if effort_vals else 0.0, 1)
@@ -103,7 +105,13 @@ def compute_struggle_quadrant(
 
     for r in records:
         # No effort and no outcome => never assessed, not "thriving" by median tie.
-        if r['effort'] == 0 and r['outcome'] == 0:
+        if r['effort'] == 0 and (r['outcome'] is None or r['outcome'] == 0):
+            r['quadrant'] = 'disengaged'
+            r['assessed'] = False
+            quadrant_counts['disengaged'] += 1
+            continue
+
+        if r['outcome'] is None:
             r['quadrant'] = 'disengaged'
             r['assessed'] = False
             quadrant_counts['disengaged'] += 1
@@ -211,16 +219,35 @@ def cluster_error_patterns(
 def get_attempt_replay(
     student_id: str,
     experiment_id: str,
+    institution_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Reconstructs the step-by-step code evolution and convergence timeline
     for a student on an experiment using CodeVersion diffs and CodeAttempt execution states.
     """
     student = User.query.get(student_id)
-    if student and student.institution_id:
-        exp = Experiment.query.filter_by(id=experiment_id, institution_id=student.institution_id).first()
+    effective_iid = institution_id if institution_id is not None else (student.institution_id if student else None)
+
+    if effective_iid:
+        exp = Experiment.query.filter_by(id=experiment_id, institution_id=effective_iid).first()
     else:
         exp = Experiment.query.get(experiment_id)
+
+    if not exp or (effective_iid and exp.institution_id != effective_iid):
+        return {
+            'error': 'Experiment not found',
+            'student_id': student_id,
+            'student_name': student.name if student else 'Student',
+            'experiment_id': experiment_id,
+            'experiment_title': None,
+            'total_versions': 0,
+            'total_attempts': 0,
+            'is_solved': False,
+            'time_to_first_pass_seconds': None,
+            'stuck_episodes': 0,
+            'convergence_curve': [],
+            'versions': [],
+        }
 
     versions = (
         CodeVersion.query.filter_by(student_id=student_id, experiment_id=experiment_id)

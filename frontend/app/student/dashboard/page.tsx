@@ -103,7 +103,7 @@ export default function StudentDashboardPage() {
       // Fetch announcements for top urgent notice
       studentService.getAnnouncements().then(res => {
         const urgent = res.announcements.find((a: any) => (a.priority === 'urgent' || a.priority === 'important') && !a.is_read);
-        if (urgent) setUrgentAnnouncement(urgent);
+        setUrgentAnnouncement(urgent || null);
       }).catch(() => {});
       // Fetch student exams (runs in parallel, non-blocking)
       studentService.getExams().then(setExams).catch(() => {});
@@ -137,12 +137,14 @@ export default function StudentDashboardPage() {
     socket.on('session_ended', onSessionChange);
     socket.on('new_notification', onSessionChange);
     socket.on('grade_published', onSessionChange);
+    socket.on('new_announcement', onSessionChange);
 
     return () => {
       socket.off('session_started', onSessionChange);
       socket.off('session_ended', onSessionChange);
       socket.off('new_notification', onSessionChange);
       socket.off('grade_published', onSessionChange);
+      socket.off('new_announcement', onSessionChange);
     };
   }, [fetchData]);
 
@@ -217,7 +219,7 @@ export default function StudentDashboardPage() {
           <div style={{
             background: urgentAnnouncement.priority === 'urgent' ? '#fee2e2' : '#fef3c7',
             border: urgentAnnouncement.priority === 'urgent' ? '1px solid #fca5a5' : '1px solid #fde68a',
-            borderRadius: 14, padding: '12px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14,
+            borderRadius: 14, padding: '12px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap',
             boxShadow: '0 2px 8px rgba(0,0,0,0.03)'
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -310,7 +312,14 @@ export default function StudentDashboardPage() {
           </div>
 
           {/* Right: Overall Progress Card */}
-          <div className={styles.progressCard}>
+          <div
+            className={`${styles.progressCard} ${styles.progressCardClickable}`}
+            role="button"
+            tabIndex={0}
+            onClick={() => router.push('/student/subjects')}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); router.push('/student/subjects'); } }}
+            title="View your enrolled subjects and lab completion"
+          >
             <div className={styles.progressTop}>
               <div className={styles.ringWrap}>
                 <svg className={styles.progressSvg} width="96" height="96" viewBox="0 0 96 96">
@@ -349,7 +358,9 @@ export default function StudentDashboardPage() {
               <div className={styles.progressLabels}>
                 <h3 className={styles.progressTitle}>Published Lab Completion</h3>
                 <p className={styles.progressSubtitle}>
-                  {overallProgress != null ? 'Based on final submissions for your assigned experiments.' : 'Completion is unavailable until experiments are assigned.'}
+                  {overallProgress != null
+                    ? `Based on final submissions${dash.avg_grade != null ? ` · Avg grade ${Math.round(dash.avg_grade)}%` : ''}.`
+                    : 'Completion is unavailable until experiments are assigned.'}
                 </p>
               </div>
             </div>
@@ -404,16 +415,25 @@ export default function StudentDashboardPage() {
           </div>
 
           {/* Card 3: Unread Notifications */}
-          <div className={`${styles.metricCard} ${styles.metricCardStatic}`}>
+          <div
+            className={styles.metricCard}
+            role="button"
+            tabIndex={0}
+            onClick={() => router.push('/student/announcements')}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); router.push('/student/announcements'); } }}
+          >
             <div className={styles.metricHeader}>
               <div className={`${styles.metricIconBox} ${styles.iconRose}`}>
                 <Bell size={18} strokeWidth={2.2} />
               </div>
+              <ChevronRight size={16} className={styles.metricChevron} />
             </div>
             <div className={styles.metricBody}>
               <span className={styles.metricLabel}>Unread Notifications</span>
               <div className={styles.metricValue}>{dash.unread_notifications}</div>
-              <span className={styles.metricSub}>Open the bell menu to view details</span>
+              <span className={styles.metricSub}>
+                {dash.unread_notifications > 0 ? 'Click to review unread alerts' : 'All caught up'}
+              </span>
             </div>
           </div>
 
@@ -591,7 +611,8 @@ export default function StudentDashboardPage() {
                   <div
                     key={c.concept}
                     className={styles.conceptItem}
-                    onClick={() => router.push('/student/practice')}
+                    onClick={() => router.push(`/student/practice?topic=${encodeURIComponent(c.concept)}`)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); router.push(`/student/practice?topic=${encodeURIComponent(c.concept)}`); } }}
                     role="button"
                     tabIndex={0}
                   >
@@ -627,12 +648,14 @@ export default function StudentDashboardPage() {
             </div>
           </div>
 
-          {/* Col 3: Today & Calendar */}
+          {/* Col 3: Schedule & Calendar */}
           <div className={styles.panelCard}>
             <div className={styles.panelHeader}>
-              <h2 className={styles.panelTitle}>Today</h2>
+              <h2 className={styles.panelTitle}>
+                {weekDays.find((d) => d.dayIndex === selectedDayOffset)?.isToday ? 'Today' : 'Schedule'}
+              </h2>
               <span className={styles.todayDateBadge}>
-                {new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                {(weekDays.find((d) => d.dayIndex === selectedDayOffset)?.dateObj || new Date()).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
               </span>
             </div>
 
@@ -640,14 +663,19 @@ export default function StudentDashboardPage() {
             <div className={styles.weekStrip}>
               {weekDays.map((day) => {
                 const isSelected = day.dayIndex === selectedDayOffset;
+                const hasSess = (sessions.length > 0 ? sessions : dash.upcoming_sessions).some(
+                  (s) => (s.scheduled_at || s.started_at) && new Date(s.scheduled_at || s.started_at || '').toDateString() === day.dateObj.toDateString()
+                );
                 return (
                   <button
                     key={day.dayName + day.dayNumber}
+                    type="button"
                     className={`${styles.dayPill} ${isSelected ? styles.dayPillSelected : ''} ${day.isToday ? styles.dayPillToday : ''}`}
                     onClick={() => setSelectedDayOffset(day.dayIndex)}
                   >
                     <span className={styles.dayNameText}>{day.dayName}</span>
                     <span className={styles.dayNumText}>{day.dayNumber}</span>
+                    {hasSess && <span className={styles.calSessionDot} aria-label="Session scheduled" />}
                   </button>
                 );
               })}
@@ -657,29 +685,44 @@ export default function StudentDashboardPage() {
             <div className={styles.agendaWrap}>
               {sessionsOnSelectedDay.length > 0 ? (
                 <div className={styles.agendaList}>
-                  {sessionsOnSelectedDay.map((s) => (
-                    <div
-                      key={s.id}
-                      className={styles.agendaItem}
-                      onClick={() => router.push(s.status === 'active' ? `/student/live-lab/${s.id}` : '/student/pre-lab')}
-                    >
-                      <div className={styles.agendaDot} />
-                      <div className={styles.agendaInfo}>
-                        <p className={styles.agendaTitle}>{expTitles[s.experiment_id] || s.title || 'Session title unavailable'}</p>
-                        <p className={styles.agendaMeta}>
-                          {s.scheduled_at ? new Date(s.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Time unavailable'} • {s.status}
-                        </p>
+                  {sessionsOnSelectedDay.map((s) => {
+                    const targetHref =
+                      s.status === 'active'
+                        ? `/student/live-lab/${s.id}`
+                        : s.status === 'ended' || (s.status as string) === 'completed'
+                          ? '/student/submissions'
+                          : '/student/pre-lab';
+                    return (
+                      <div
+                        key={s.id}
+                        role="button"
+                        tabIndex={0}
+                        className={styles.agendaItem}
+                        onClick={() => router.push(targetHref)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); router.push(targetHref); } }}
+                      >
+                        <div className={styles.agendaDot} />
+                        <div className={styles.agendaInfo}>
+                          <p className={styles.agendaTitle}>{expTitles[s.experiment_id] || s.title || 'Session title unavailable'}</p>
+                          <p className={styles.agendaMeta}>
+                            {s.scheduled_at ? new Date(s.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Time unavailable'} • {s.status}
+                          </p>
+                        </div>
+                        <ChevronRight size={14} className={styles.agendaChevron} />
                       </div>
-                      <ChevronRight size={14} className={styles.agendaChevron} />
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div className={styles.noSessionsBox}>
                   <div className={styles.calendarOutlineIcon}>
                     <CalendarIcon size={26} strokeWidth={1.8} />
                   </div>
-                  <h4 className={styles.noSessionsTitle}>No sessions today</h4>
+                  <h4 className={styles.noSessionsTitle}>
+                    {weekDays.find((d) => d.dayIndex === selectedDayOffset)?.isToday
+                      ? 'No sessions today'
+                      : `No sessions on ${(weekDays.find((d) => d.dayIndex === selectedDayOffset)?.dateObj || new Date()).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}`}
+                  </h4>
                   <p className={styles.noSessionsSub}>
                     Take some time to practice or explore new experiments!
                   </p>

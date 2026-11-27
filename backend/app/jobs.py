@@ -223,8 +223,9 @@ def _auto_end_expired_sessions():
         active_sessions = LabSession.query.filter_by(status='active').all()
 
         for session in active_sessions:
-            if session.started_at:
-                end_time = session.started_at + timedelta(minutes=session.duration_minutes)
+            base_start = session.started_at or session.scheduled_at
+            if base_start:
+                end_time = base_start + timedelta(minutes=session.duration_minutes or 60)
                 if now > end_time + timedelta(minutes=5):  # 5 min grace period
                     from app.services.session_closure import finalize_session_close
                     finalize_session_close(
@@ -459,6 +460,13 @@ def _dispatch_scheduled_announcements():
         from app.extensions import db
         from app.models.scheduled_announcement import ScheduledAnnouncement
         from app.institution.routes import _send_targeted_announcement
+        from app.institution.announcements import dispatch_due_announcements
+
+        # Dispatch canonical scheduled Announcement rows first
+        try:
+            dispatch_due_announcements()
+        except Exception as exc:
+            scheduler.app.logger.warning('[jobs] dispatch_due_announcements failed: %s', exc)
 
         due = (ScheduledAnnouncement.query
                .filter_by(status='pending')

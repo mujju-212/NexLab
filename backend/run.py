@@ -1,5 +1,15 @@
 import os
 
+# Monkey-patch stdlib I/O BEFORE importing Flask/httpx/SQLAlchemy when running
+# under eventlet (e.g. `gunicorn -k eventlet run:app`), so outbound LLM HTTP
+# calls yield cooperatively instead of stalling the entire worker.
+if os.environ.get('SOCKETIO_ASYNC_MODE', '').strip().lower() == 'eventlet':
+    try:
+        import eventlet
+        eventlet.monkey_patch()
+    except ImportError:
+        pass
+
 from app import create_app, socketio
 
 app = create_app()

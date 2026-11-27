@@ -738,8 +738,36 @@ export const experienceService = {
     const { data } = await apiClient.get('/instructor/announcements/recipients');
     return data;
   },
-  async instructorAnnounce(payload: { section_subject_id: string; title: string; message: string }): Promise<{ sent_to: number }> {
+  async instructorAnnounce(payload: {
+    section_subject_id: string;
+    title: string;
+    message?: string;
+    priority?: 'normal' | 'important' | 'urgent';
+    category?: 'general' | 'cancellation' | 'schedule' | 'exam' | 'event';
+    status?: 'sent' | 'scheduled' | 'draft';
+    send_at?: string;
+    is_pinned?: boolean;
+    attachment_name?: string;
+    attachment_url?: string;
+    attachment_size?: string;
+  }): Promise<{ announcement: any; sent_to: number }> {
     const { data } = await apiClient.post('/instructor/announcements', payload);
+    return data;
+  },
+  async updateInstructorAnnouncement(id: string, patch: Record<string, any>): Promise<{ announcement: any; sent_to?: number }> {
+    const { data } = await apiClient.patch(`/instructor/announcements/${id}`, patch);
+    return data;
+  },
+  async deleteInstructorAnnouncement(id: string): Promise<{ message: string }> {
+    const { data } = await apiClient.delete(`/instructor/announcements/${id}`);
+    return data;
+  },
+  async uploadAnnouncementFile(file: File): Promise<{ filename: string; url: string; size: string }> {
+    const formData = new FormData();
+    formData.append('file', file);
+    const { data } = await apiClient.post('/institution/announcements/upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
     return data;
   },
   async listInstructorAnnouncements(): Promise<{ announcements: any[]; unread_count: number; total: number }> {

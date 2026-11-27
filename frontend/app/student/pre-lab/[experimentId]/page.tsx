@@ -697,7 +697,7 @@ export default function PreLabDetailPage() {
           <div className={styles.heroLeft}>
             <div className={styles.heroIconBox}>
               <Image
-                src={iconDef.src}
+                src={iconDef.src} unoptimized={Boolean(iconDef.isCustom)}
                 alt={experiment?.title || 'Subject Icon'}
                 fill
                 style={{ objectFit: 'cover' }}

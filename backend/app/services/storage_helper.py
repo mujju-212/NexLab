@@ -1,6 +1,9 @@
 """Shared icon/avatar upload helper (Cloudinary or safe local storage facade)."""
+import re
+
 IMG_OK = {'png', 'jpg', 'jpeg', 'gif', 'webp'}
 MAX_ICON_BYTES = 5 * 1024 * 1024
+_PRESET_ICON_RE = re.compile(r'^[a-zA-Z0-9_-]{1,64}$')
 
 
 def _matches_image_magic(data: bytes, ext: str) -> bool:
@@ -13,6 +16,35 @@ def _matches_image_magic(data: bytes, ext: str) -> bool:
     if ext == 'webp':
         return len(data) >= 12 and data[:4] == b'RIFF' and data[8:12] == b'WEBP'
     return False
+
+
+def validate_subject_icon(value) -> str:
+    """Validate a subject icon identifier or custom uploaded image URL.
+
+    Allows:
+    - Preset icon keys (e.g. 'datastruct', 'cybersecurity', 'electronics_vlsi')
+    - Local uploaded asset paths ('/api/uploads/...') or bundled '/subjects/...'
+    - HTTPS URLs (e.g. Cloudinary)
+    Rejects unsafe schemes (javascript:, data:, vbscript:), path traversal, and overly long strings.
+    """
+    if value is None or value == '':
+        return 'datastruct'
+    if not isinstance(value, str):
+        raise ValueError('icon must be a string.')
+    v = value.strip()
+    if not v:
+        return 'datastruct'
+    if len(v) > 512 or any(ord(ch) < 32 for ch in v):
+        raise ValueError('Invalid subject icon value.')
+    if _PRESET_ICON_RE.match(v):
+        return v
+    if '..' in v or '\\' in v:
+        raise ValueError('Invalid subject icon path.')
+    if v.startswith('/api/uploads/') or v.startswith('/subjects/'):
+        return v
+    if v.startswith('https://') and len(v) > 10:
+        return v
+    raise ValueError('Subject icon must be a valid preset key or uploaded image URL.')
 
 
 def upload_icon_file(file_storage, prefix='icons'):

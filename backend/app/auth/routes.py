@@ -549,8 +549,11 @@ def toggle_2fa():
                 return jsonify({'error': 'Current password or a 6-digit authenticator code is required to disable 2FA.'}), 400
             pw_ok = False
             if has_password and user.password_hash:
+                pw_bytes = password.encode('utf-8')
+                if len(pw_bytes) > 72:
+                    return jsonify({'error': 'Password exceeds maximum length of 72 bytes.'}), 400
                 try:
-                    pw_ok = bcrypt.checkpw(password.encode('utf-8'), user.password_hash.encode('utf-8'))
+                    pw_ok = bcrypt.checkpw(pw_bytes, user.password_hash.encode('utf-8'))
                 except ValueError:
                     pw_ok = False
             if not pw_ok:

@@ -1,7 +1,9 @@
 /**
  * notificationService — universal notifications for every role.
- * GET  /notifications          list + unread count
+ * GET  /notifications          list + unread count + type_counts
  * POST /notifications/read-all
+ * POST /notifications/:id/read
+ * POST /notifications/:id/unread
  * GET  /notifications/unread   cheap badge poll
  */
 import { apiClient } from './api-client';
@@ -16,8 +18,15 @@ export interface NotificationRow {
 }
 
 export const notificationService = {
-  async list(): Promise<{ notifications: NotificationRow[]; unread: number }> {
-    const { data } = await apiClient.get('/notifications');
+  async list(params?: { filter?: 'all' | 'unread' | 'read'; type?: string; q?: string; page?: number; per_page?: number }): Promise<{
+    notifications: NotificationRow[];
+    unread: number;
+    total?: number;
+    page?: number;
+    pages?: number;
+    type_counts?: Record<string, number>;
+  }> {
+    const { data } = await apiClient.get('/notifications', { params });
     return data;
   },
   async unreadCount(): Promise<number> {
@@ -34,6 +43,12 @@ export const notificationService = {
     await apiClient.post(`/notifications/${id}/read`);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('nexlab:notifications-updated', { detail: { delta: -1 } }));
+    }
+  },
+  async markUnread(id: string): Promise<void> {
+    await apiClient.post(`/notifications/${id}/unread`);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('nexlab:notifications-updated', { detail: { delta: 1 } }));
     }
   },
   async deleteNotification(id: string): Promise<void> {

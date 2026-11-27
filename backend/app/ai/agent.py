@@ -403,7 +403,7 @@ def tool_query_student_performance(metric: str = 'at_risk', section_id: str = No
         })
 
     # Average attendance summary
-    attendance_rate = 78.5
+    attendance_rate = None
     try:
         att_data = _call_view(_resolve('app.institution.extended', 'analytics_attendance'), {'days': 30})
         attendance_rate = att_data.get('overall_attendance_rate', attendance_rate)
@@ -1368,15 +1368,15 @@ def execute_copilot_action(action_payload: dict, institution_id: str, user_id: s
         if not User.query.filter_by(id=target_uid, institution_id=institution_id).first():
             raise AgentToolError('User not found in your institution')
 
-        quota = AIUserQuota.query.filter_by(user_id=target_uid).first()
+        quota = AIUserQuota.query.filter_by(institution_id=institution_id, user_id=target_uid).first()
         if not quota:
-            quota = AIUserQuota(user_id=target_uid)
+            quota = AIUserQuota(institution_id=institution_id, user_id=target_uid)
             db.session.add(quota)
 
-        if d_tokens is not None:
-            quota.daily_token_quota = d_tokens
         if m_tokens is not None:
-            quota.monthly_token_quota = m_tokens
+            quota.monthly_token_quota = int(m_tokens)
+        elif d_tokens is not None:
+            quota.monthly_token_quota = int(d_tokens) * 30
         db.session.commit()
 
         write_audit(user_id, institution_id, 'copilot_quota_update', 'user', target_uid, "Updated AI token quota")

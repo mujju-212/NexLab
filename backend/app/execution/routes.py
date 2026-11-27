@@ -646,7 +646,7 @@ def _generate_ai_execution_trace(code: str, language: str, stdin: str = '', actu
 
     from app.ai.gate import guarded_ai_call, AIDisabled, AIQuotaExceeded
     try:
-        content, model, is_fallback = guarded_ai_call(
+        content, model, is_fallback, _usage = guarded_ai_call(
             feature='code_assist',
             institution_id=institution_id,
             user_id=user_id,

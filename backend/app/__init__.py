@@ -141,6 +141,7 @@ def create_app(config_name=None):
             not request.path.startswith('/api/instructor/simulations/')
             and not request.path.startswith('/lab_records/')
             and not request.path.startswith('/api/uploads/')
+            and not request.path.startswith('/api/institution/billing/invoices/')
         ):
             response.headers.setdefault(
                 'Content-Security-Policy',
@@ -202,7 +203,9 @@ def create_app(config_name=None):
 
     # ── Register blueprints ───────────────────────────────────────────────
     from app.auth.routes import auth_bp
-    from app.admin.routes import admin_bp
+    from app.admin.routes import admin_bp, support_portal_bp
+    from app.admin.certificates import admin_certs_bp, public_certs_bp
+    from app.admin.ai_providers import admin_ai_providers_bp
     from app.admin.platform import platform_bp
     from app.institution.routes import institution_bp
     from app.institution.extended import institution_ext_bp
@@ -241,12 +244,16 @@ def create_app(config_name=None):
 
     app.register_blueprint(auth_bp,               url_prefix='/api/auth')
     app.register_blueprint(admin_bp,              url_prefix='/api/admin')
+    app.register_blueprint(admin_ai_providers_bp, url_prefix='/api/admin')
     app.register_blueprint(admin_users_bp,         url_prefix='/api/admin')
     app.register_blueprint(admin_tenant_bp,        url_prefix='/api/admin')
     app.register_blueprint(admin_content_bp,      url_prefix='/api/admin')
     app.register_blueprint(admin_growth_bp,       url_prefix='/api/admin')
     app.register_blueprint(admin_metrics_bp,      url_prefix='/api/admin')
     app.register_blueprint(admin_governance_bp,   url_prefix='/api/admin')
+    app.register_blueprint(admin_certs_bp)
+    app.register_blueprint(public_certs_bp)
+    app.register_blueprint(support_portal_bp)
     app.register_blueprint(tutor_bp,             url_prefix='/api/ai')
     app.register_blueprint(platform_bp,           url_prefix='/api/platform')
     app.register_blueprint(platform_public_bp,    url_prefix='/api/platform')
@@ -318,6 +325,11 @@ def create_app(config_name=None):
         except Exception:
             pass
         try:
+            from app.models.billing import PlanChangeRequest
+            PlanChangeRequest.__table__.create(bind=db.engine, checkfirst=True)
+        except Exception:
+            pass
+        try:
             from sqlalchemy import text as _sa_text
             _SCHEMA_AND_INDEX_DDL = [
                 # AI Harness Phase 1 & 2 schema upgrades (safe idempotent column additions)
@@ -365,7 +377,54 @@ def create_app(config_name=None):
                 "CREATE INDEX IF NOT EXISTS ix_inst_docs_scope ON institution_documents (scope_type, scope_id)",
                 "ALTER TABLE code_attempts ADD COLUMN IF NOT EXISTS weighted_score DOUBLE PRECISION",
                 "ALTER TABLE exams ADD COLUMN IF NOT EXISTS is_archived BOOLEAN DEFAULT FALSE",
+            "ALTER TABLE announcements ADD COLUMN is_pinned BOOLEAN DEFAULT FALSE",
                 "ALTER TABLE exam_attempts ADD COLUMN IF NOT EXISTS question_snapshot JSON",
+                "ALTER TABLE environment_profiles ADD COLUMN review_note TEXT",
+                "ALTER TABLE environment_profiles ADD COLUMN decided_at TIMESTAMP",
+                "ALTER TABLE invoices ADD COLUMN billing_cycle VARCHAR(20) DEFAULT 'monthly'",
+                "ALTER TABLE invoices ADD COLUMN due_date TIMESTAMP",
+                "ALTER TABLE invoices ADD COLUMN notes TEXT",
+                "ALTER TABLE invoices ADD COLUMN issued_by_user_id VARCHAR(36)",
+                "ALTER TABLE institutions ADD COLUMN operational_settings TEXT",
+                "ALTER TABLE support_tickets ADD COLUMN assigned_to_user_id VARCHAR(36)",
+                "ALTER TABLE support_tickets ADD COLUMN resolution_note TEXT",
+                "ALTER TABLE support_tickets ADD COLUMN resolved_at TIMESTAMP",
+            "ALTER TABLE analytics_config ADD COLUMN pass_threshold DOUBLE PRECISION DEFAULT 50.0",
+                "ALTER TABLE institutions ADD COLUMN subscription_status VARCHAR(30) DEFAULT 'active'",
+                "ALTER TABLE institutions ADD COLUMN trial_ends_at TIMESTAMP",
+                "ALTER TABLE institutions ADD COLUMN current_period_start TIMESTAMP",
+                "ALTER TABLE institutions ADD COLUMN current_period_end TIMESTAMP",
+                "ALTER TABLE institutions ADD COLUMN scheduled_plan VARCHAR(30)",
+                "ALTER TABLE institutions ADD COLUMN parent_institution_id VARCHAR(36)",
+                "ALTER TABLE institutions ADD COLUMN custom_limits_json TEXT",
+                "ALTER TABLE institutions ADD COLUMN created_at TIMESTAMP",
+                "ALTER TABLE support_tickets ALTER COLUMN institution_id DROP NOT NULL",
+                "ALTER TABLE support_tickets ADD COLUMN requester_role VARCHAR(30) DEFAULT 'institution_admin'",
+                "ALTER TABLE support_tickets ADD COLUMN first_responded_at TIMESTAMP",
+                "ALTER TABLE support_tickets ADD COLUMN sla_first_response_due TIMESTAMP",
+                "ALTER TABLE support_tickets ADD COLUMN sla_resolution_due TIMESTAMP",
+                "ALTER TABLE support_tickets ADD COLUMN sla_breached BOOLEAN DEFAULT FALSE",
+                "ALTER TABLE support_tickets ADD COLUMN attachments_json TEXT",
+                # Track B1: PlanTier compute & resource limits (SQLite & Postgres compatible)
+                "ALTER TABLE plan_tiers ADD COLUMN cpu_limit_per_run FLOAT DEFAULT 1.0",
+                "ALTER TABLE plan_tiers ADD COLUMN memory_mb_per_run INTEGER DEFAULT 256",
+                "ALTER TABLE plan_tiers ADD COLUMN disk_mb_per_run INTEGER DEFAULT 64",
+                "ALTER TABLE plan_tiers ADD COLUMN storage_gb_limit FLOAT DEFAULT 5.0",
+                "ALTER TABLE plan_tiers ADD COLUMN run_timeout_sec INTEGER DEFAULT 5",
+                "ALTER TABLE plan_tiers ADD COLUMN compile_timeout_sec INTEGER DEFAULT 10",
+                "ALTER TABLE plan_tiers ADD COLUMN max_concurrent_runs INTEGER DEFAULT 4",
+                "ALTER TABLE plan_tiers ADD COLUMN daily_exec_runs_limit INTEGER DEFAULT 500",
+                "ALTER TABLE plan_tiers ADD COLUMN pids_limit INTEGER DEFAULT 64",
+                "ALTER TABLE plan_tiers ADD COLUMN allow_custom_envs BOOLEAN DEFAULT FALSE",
+                # Track B1: EnvironmentProfile hardware & runtime specs
+                "ALTER TABLE environment_profiles ADD COLUMN cpu_limit FLOAT DEFAULT 1.0",
+                "ALTER TABLE environment_profiles ADD COLUMN memory_mb INTEGER DEFAULT 256",
+                "ALTER TABLE environment_profiles ADD COLUMN disk_mb INTEGER DEFAULT 64",
+                "ALTER TABLE environment_profiles ADD COLUMN timeout_sec INTEGER DEFAULT 5",
+                "ALTER TABLE environment_profiles ADD COLUMN compile_timeout_sec INTEGER DEFAULT 10",
+                "ALTER TABLE environment_profiles ADD COLUMN pids_limit INTEGER DEFAULT 64",
+                "ALTER TABLE environment_profiles ADD COLUMN allow_network BOOLEAN DEFAULT FALSE",
+                "ALTER TABLE environment_profiles ADD COLUMN min_plan_key VARCHAR(50)",
             ]
             for _ddl in _SCHEMA_AND_INDEX_DDL:
                 try:
