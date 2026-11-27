@@ -3,7 +3,7 @@ import Cookies from 'js-cookie';
 
 // Flask backend runs on :5000 with /api prefix already in .env.local
 export const apiClient = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:5000/api',
+  baseURL: process.env.NEXT_PUBLIC_API_URL || (process.env.NODE_ENV === 'production' ? '/api' : 'http://127.0.0.1:5000/api'),
   timeout: 60000, // allow deep analytics and multi-step AI agent operations
   headers: {
     'Content-Type': 'application/json',
