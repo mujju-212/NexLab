@@ -1437,3 +1437,35 @@
 .viewLink { white-space: nowrap; flex-shrink: 0; }
 .tabLineBtn { white-space: nowrap; }
 .tabLineRow { gap: 10px; flex-wrap: wrap; }
+
+/* ── Interactive & Mobile Responsive Polish ── */
+.progressCardClickable {
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+.progressCardClickable:hover {
+  transform: translateY(-2px);
+  border-color: #c4b5fd;
+  box-shadow: 0 10px 26px rgba(124, 58, 237, 0.12);
+}
+.calSessionDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #7c3aed;
+  margin-top: 2px;
+}
+.tabPillRow {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.conceptName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .heroGraphicWrap {
+    display: none !important;
+  }
+}

@@ -16,11 +16,12 @@ import styles from './page.module.css';
 
 import { getSubjectIconDef } from '@/lib/subject-icons';
 
-function getSubjectIcon(sub?: Partial<SectionSubject>, index = 0): { src?: string; gradient: string } {
+function getSubjectIcon(sub?: Partial<SectionSubject>, index = 0): { src?: string; gradient: string; isCustom?: boolean } {
   const def = getSubjectIconDef(sub?.icon || sub?.subject_icon, sub?.subject_code, sub?.subject_name, index);
   return {
     src: def.src,
     gradient: def.gradient,
+    isCustom: def.isCustom,
   };
 }
 

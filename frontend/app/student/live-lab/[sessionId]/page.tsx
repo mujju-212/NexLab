@@ -1648,7 +1648,7 @@ export default function LiveLabRoomPage() {
     };
     const t = setInterval(tick, 20000);
     return () => { cancelled = true; clearInterval(t); };
-  }, [gate, sessionId]);
+  }, [Boolean(gate), sessionId]);
 
   // ── Gate check on mount ────────────────────────────────────────────────────
   useEffect(() => {

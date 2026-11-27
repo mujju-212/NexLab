@@ -1,18 +1,13 @@
 'use client';
-const safeUrl = (value: string): string => {
-  const url = (value || '').trim();
-  if (!url) return '';
-  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) return url;
-  return /^https?:\/\//i.test(url) ? url : '';
-};
 
-import { useEffect, useState, useMemo } from 'react';
+import { useCallback, useEffect, useState, useMemo } from 'react';
 import StudentShell from '@/components/layout/StudentShell';
+import AttachmentPreview from '@/components/announcements/AttachmentPreview';
 import { studentService } from '@/services/student.service';
 import { getGlobalSocket } from '@/lib/socket';
 import {
-  Megaphone, Bell, Check, ThumbsUp, Paperclip,
-  Clock, ShieldAlert, Sparkles, Loader2, ArrowRight
+  Megaphone, Check, CheckCheck, ThumbsUp, Paperclip,
+  Sparkles, Loader2, Search, Pin, AlertCircle, Eye, X, Users
 } from 'lucide-react';
 import styles from './page.module.css';
 
@@ -21,24 +16,35 @@ interface Announcement {
   title: string;
   message: string;
   priority: 'normal' | 'important' | 'urgent';
-  category: 'general' | 'cancellation' | 'schedule' | 'exam' | 'event';
-  author_name: string;
-  author_role: string;
+  category?: string | null;
+  author_name?: string | null;
+  author_role?: string | null;
+  audience_label?: string | null;
+  is_pinned?: boolean;
   attachment_name?: string | null;
   attachment_url?: string | null;
   attachment_size?: string | null;
   sent_at?: string | null;
-  created_at: string;
+  created_at?: string | null;
   likes_count: number;
   is_read: boolean;
   is_liked: boolean;
 }
 
+type FilterKey = 'all' | 'unread' | 'important' | 'exam' | 'schedule' | 'event';
+type SourceKey = 'all' | 'institution' | 'instructor';
+
 export default function StudentAnnouncementsPage() {
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<'all' | 'unread' | 'important' | 'exam' | 'schedule'>('all');
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [markingAll, setMarkingAll] = useState(false);
+
+  const [filter, setFilter] = useState<FilterKey>('all');
+  const [sourceFilter, setSourceFilter] = useState<SourceKey>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedNotice, setSelectedNotice] = useState<Announcement | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -46,46 +52,73 @@ export default function StudentAnnouncementsPage() {
     setTimeout(() => setToast(null), 3500);
   };
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
+    setLoadError(null);
     try {
       const res = await studentService.getAnnouncements();
-      setAnnouncements(res.announcements);
-      setUnreadCount(res.unread_count);
-    } catch {
-      // keep fallback
+      setAnnouncements(res.announcements || []);
+      setUnreadCount(res.unread_count || 0);
+    } catch (e) {
+      const err = e as { response?: { data?: { error?: string } }; message?: string };
+      setLoadError(err?.response?.data?.error || err?.message || 'Unable to load announcements.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadData();
+    void loadData();
 
-    // Listen to real-time new announcements
     const socket = getGlobalSocket();
     if (socket) {
       const handleNew = (data: any) => {
-        showToast(`New Announcement: ${data.title}`);
-        loadData();
+        showToast(`New Announcement: ${data?.title || 'Update received'}`);
+        void loadData();
       };
       socket.on('new_announcement', handleNew);
       return () => {
         socket.off('new_announcement', handleNew);
       };
     }
-  }, []);
+  }, [loadData]);
+
+  // Close modal on Escape
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && selectedNotice) setSelectedNotice(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedNotice]);
 
   const handleMarkRead = async (id: string) => {
     const previous = announcements.find(a => a.id === id);
     if (!previous || previous.is_read) return;
     setAnnouncements(prev => prev.map(a => a.id === id ? { ...a, is_read: true } : a));
+    setSelectedNotice(prev => prev && prev.id === id ? { ...prev, is_read: true } : prev);
     setUnreadCount(prev => Math.max(0, prev - 1));
     try {
       await studentService.markAnnouncementRead(id);
     } catch {
       setAnnouncements(prev => prev.map(a => a.id === id ? { ...a, is_read: false } : a));
+      setSelectedNotice(prev => prev && prev.id === id ? { ...prev, is_read: false } : prev);
       setUnreadCount(prev => prev + 1);
       showToast('Could not mark this announcement as read.');
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    if (unreadCount === 0 || markingAll) return;
+    setMarkingAll(true);
+    try {
+      await studentService.markAllAnnouncementsRead();
+      setAnnouncements(prev => prev.map(a => ({ ...a, is_read: true })));
+      setUnreadCount(0);
+      showToast('All announcements marked as read.');
+    } catch {
+      showToast('Could not mark all announcements as read.');
+    } finally {
+      setMarkingAll(false);
     }
   };
 
@@ -93,41 +126,63 @@ export default function StudentAnnouncementsPage() {
     const previous = announcements.find(a => a.id === id);
     if (!previous) return;
     const nextLiked = !previous.is_liked;
-    setAnnouncements(prev => prev.map(a => a.id === id ? {
-      ...a, is_liked: nextLiked,
-      likes_count: nextLiked ? a.likes_count + 1 : Math.max(0, a.likes_count - 1),
-    } : a));
+    const nextLikes = nextLiked ? previous.likes_count + 1 : Math.max(0, previous.likes_count - 1);
+    setAnnouncements(prev => prev.map(a => a.id === id ? { ...a, is_liked: nextLiked, likes_count: nextLikes } : a));
+    setSelectedNotice(prev => prev && prev.id === id ? { ...prev, is_liked: nextLiked, likes_count: nextLikes } : prev);
     try {
       const result = await studentService.toggleAnnouncementLike(id);
       setAnnouncements(prev => prev.map(a => a.id === id ? { ...a, is_liked: result.liked, likes_count: result.likes_count } : a));
+      setSelectedNotice(prev => prev && prev.id === id ? { ...prev, is_liked: result.liked, likes_count: result.likes_count } : prev);
     } catch {
       setAnnouncements(prev => prev.map(a => a.id === id ? { ...a, is_liked: previous.is_liked, likes_count: previous.likes_count } : a));
+      setSelectedNotice(prev => prev && prev.id === id ? { ...prev, is_liked: previous.is_liked, likes_count: previous.likes_count } : prev);
       showToast('Could not update the announcement like.');
     }
   };
 
+  const openNotice = (ann: Announcement) => {
+    setSelectedNotice(ann);
+    if (!ann.is_read) void handleMarkRead(ann.id);
+  };
+
   const filtered = useMemo(() => {
     return announcements.filter(a => {
-      if (filter === 'unread') return !a.is_read;
-      if (filter === 'important') return a.priority === 'important' || a.priority === 'urgent';
-      if (filter === 'exam') return a.category === 'exam';
-      if (filter === 'schedule') return a.category === 'schedule' || a.category === 'cancellation';
+      const cat = (a.category || 'general').toLowerCase();
+      const role = (a.author_role || '').toLowerCase();
+      if (filter === 'unread' && a.is_read) return false;
+      if (filter === 'important' && a.priority !== 'important' && a.priority !== 'urgent') return false;
+      if (filter === 'exam' && cat !== 'exam') return false;
+      if (filter === 'schedule' && cat !== 'schedule' && cat !== 'cancellation') return false;
+      if (filter === 'event' && cat !== 'event') return false;
+
+      if (sourceFilter === 'instructor' && role !== 'instructor') return false;
+      if (sourceFilter === 'institution' && role === 'instructor') return false;
+
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const hit =
+          (a.title || '').toLowerCase().includes(q) ||
+          (a.message || '').toLowerCase().includes(q) ||
+          (a.author_name || '').toLowerCase().includes(q) ||
+          (a.audience_label || '').toLowerCase().includes(q);
+        if (!hit) return false;
+      }
       return true;
     });
-  }, [announcements, filter]);
+  }, [announcements, filter, sourceFilter, searchQuery]);
 
   return (
     <StudentShell activePage="Announcements">
       {toast && (
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 1100,
-          background: '#1a1528', color: '#fff', padding: '12px 22px',
+          background: '#1a1528', color: '#fff', padding: '12px 20px',
           borderRadius: 12, fontSize: 13.5, fontWeight: 600,
           boxShadow: '0 10px 25px -5px rgba(0,0,0,0.3)',
-          display: 'flex', alignItems: 'center', gap: 8
+          display: 'flex', alignItems: 'center', gap: 8, maxWidth: 'calc(100vw - 32px)',
         }}>
           <Sparkles size={16} color="#c084fc" />
-          {toast}
+          <span>{toast}</span>
         </div>
       )}
 
@@ -136,48 +191,82 @@ export default function StudentAnnouncementsPage() {
           <div>
             <h1 className={styles.headerTitle}>Campus & Lab Announcements</h1>
             <p className={styles.headerSub}>
-              {unreadCount > 0 ? `You have ${unreadCount} unread announcement(s)` : 'You are all caught up!'}
+              {unreadCount > 0 ? `You have ${unreadCount} unread announcement${unreadCount === 1 ? '' : 's'}` : 'You are all caught up!'}
             </p>
           </div>
 
-          <div className={styles.filterChips}>
+          {unreadCount > 0 && (
             <button
               type="button"
-              className={`${styles.filterChip} ${filter === 'all' ? styles.filterChipActive : ''}`}
-              onClick={() => setFilter('all')}
+              className={styles.markAllBtn}
+              disabled={markingAll}
+              onClick={() => void handleMarkAllRead()}
             >
-              All ({announcements.length})
+              {markingAll ? <Loader2 size={14} className="animate-spin" /> : <CheckCheck size={14} />}
+              Mark All Read
             </button>
-            <button
-              type="button"
-              className={`${styles.filterChip} ${filter === 'unread' ? styles.filterChipActive : ''}`}
-              onClick={() => setFilter('unread')}
-            >
-              Unread ({unreadCount})
-            </button>
-            <button
-              type="button"
-              className={`${styles.filterChip} ${filter === 'important' ? styles.filterChipActive : ''}`}
-              onClick={() => setFilter('important')}
-            >
-              Important
-            </button>
-            <button
-              type="button"
-              className={`${styles.filterChip} ${filter === 'exam' ? styles.filterChipActive : ''}`}
-              onClick={() => setFilter('exam')}
-            >
-              Exams
-            </button>
-            <button
-              type="button"
-              className={`${styles.filterChip} ${filter === 'schedule' ? styles.filterChipActive : ''}`}
-              onClick={() => setFilter('schedule')}
-            >
-              Schedules
-            </button>
+          )}
+        </div>
+
+        {/* Search + Source Filter + Category Chips */}
+        <div className={styles.controlsBar}>
+          <div className={styles.searchWrap}>
+            <Search size={15} color="#9ca3af" />
+            <input
+              type="text"
+              className={styles.searchInput}
+              placeholder="Search announcements, authors, or topics..."
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+            />
+          </div>
+
+          <div className={styles.sourceGroup}>
+            {([
+              { id: 'all', label: 'All Sources' },
+              { id: 'institution', label: 'Institution' },
+              { id: 'instructor', label: 'Instructors' },
+            ] as const).map(s => (
+              <button
+                key={s.id}
+                type="button"
+                className={`${styles.sourceBtn} ${sourceFilter === s.id ? styles.sourceBtnActive : ''}`}
+                onClick={() => setSourceFilter(s.id)}
+              >
+                {s.label}
+              </button>
+            ))}
           </div>
         </div>
+
+        <div className={styles.filterChips}>
+          {([
+            { id: 'all', label: `All (${announcements.length})` },
+            { id: 'unread', label: `Unread (${unreadCount})` },
+            { id: 'important', label: 'Important' },
+            { id: 'exam', label: 'Exams' },
+            { id: 'schedule', label: 'Schedules' },
+            { id: 'event', label: 'Events' },
+          ] as const).map(chip => (
+            <button
+              key={chip.id}
+              type="button"
+              className={`${styles.filterChip} ${filter === chip.id ? styles.filterChipActive : ''}`}
+              onClick={() => setFilter(chip.id)}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+
+        {loadError && (
+          <div role="alert" className={styles.errorBanner}>
+            <span><AlertCircle size={16} /> {loadError}</span>
+            <button type="button" className={styles.retryBtn} onClick={() => { setLoading(true); void loadData(); }}>
+              Retry
+            </button>
+          </div>
+        )}
 
         {loading ? (
           <div style={{ textAlign: 'center', padding: '60px 20px', color: '#6b7280' }}>
@@ -188,7 +277,9 @@ export default function StudentAnnouncementsPage() {
           <div style={{ textAlign: 'center', padding: '60px 20px', background: '#fff', borderRadius: 16, border: '1px solid #ede8f5' }}>
             <Megaphone size={32} color="#9ca3af" style={{ margin: '0 auto 12px' }} />
             <h3 style={{ margin: '0 0 6px', fontSize: 16, fontWeight: 700, color: '#111827' }}>No announcements found</h3>
-            <p style={{ margin: 0, fontSize: 13, color: '#6b7280' }}>There are currently no notices matching this filter.</p>
+            <p style={{ margin: 0, fontSize: 13, color: '#6b7280' }}>
+              {searchQuery ? 'Try adjusting your search query or filters.' : 'There are currently no notices matching this filter.'}
+            </p>
           </div>
         ) : (
           <div className={styles.announcementsList}>
@@ -197,12 +288,16 @@ export default function StudentAnnouncementsPage() {
               const formattedDate = dateStr
                 ? new Date(dateStr).toLocaleDateString('en-IN', {
                     day: 'numeric', month: 'short', year: 'numeric',
-                    hour: '2-digit', minute: '2-digit'
+                    hour: '2-digit', minute: '2-digit',
                   })
                 : 'Recent';
+              const roleLabel = (ann.author_role || 'admin').replace(/_/g, ' ');
+              const catLabel = ann.category
+                ? ann.category.charAt(0).toUpperCase() + ann.category.slice(1)
+                : 'General';
 
               return (
-                <div key={ann.id} className={styles.announcementCard}>
+                <article key={ann.id} className={styles.announcementCard}>
                   {!ann.is_read && <div className={styles.unreadDot} title="Unread" />}
 
                   <div className={styles.cardTopRow}>
@@ -212,11 +307,16 @@ export default function StudentAnnouncementsPage() {
                       </div>
                       <div>
                         <p className={styles.authorName}>{ann.author_name || 'NexLab Admin'}</p>
-                        <p className={styles.sentTime}>{formattedDate} • {ann.author_role.replace('_', ' ')}</p>
+                        <p className={styles.sentTime}>{formattedDate} • {roleLabel}</p>
                       </div>
                     </div>
 
                     <div className={styles.badgeRow}>
+                      {ann.is_pinned && (
+                        <span className={`${styles.priorityBadge} ${styles.pinBadge}`}>
+                          <Pin size={10} /> Pinned
+                        </span>
+                      )}
                       {ann.priority === 'urgent' && (
                         <span className={`${styles.priorityBadge} ${styles.priorityUrgent}`}>
                           🔥 Urgent
@@ -228,7 +328,7 @@ export default function StudentAnnouncementsPage() {
                         </span>
                       )}
                       <span className={`${styles.priorityBadge} ${styles.priorityNormal}`}>
-                        {ann.category.charAt(0).toUpperCase() + ann.category.slice(1)}
+                        {catLabel}
                       </span>
                     </div>
                   </div>
@@ -236,19 +336,13 @@ export default function StudentAnnouncementsPage() {
                   <h3 className={styles.cardTitle}>{ann.title}</h3>
                   <p className={styles.cardMessage}>{ann.message}</p>
 
-                  {ann.attachment_name && safeUrl(ann.attachment_url || '') && (
-                    <a
-                      href={safeUrl(ann.attachment_url || '')}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={styles.attachmentPill}
-                    >
-                      <Paperclip size={14} color="#7c3aed" />
-                      <span>{ann.attachment_name}</span>
-                      <span style={{ color: '#9ca3af', fontSize: 11.5 }}>
-                        ({ann.attachment_size || 'Document'})
-                      </span>
-                    </a>
+                  {ann.attachment_name && ann.attachment_url && (
+                    <AttachmentPreview
+                      name={ann.attachment_name}
+                      url={ann.attachment_url}
+                      size={ann.attachment_size}
+                      compact
+                    />
                   )}
 
                   <div className={styles.cardBottomRow}>
@@ -256,7 +350,7 @@ export default function StudentAnnouncementsPage() {
                       <button
                         type="button"
                         className={`${styles.actionBtn} ${ann.is_liked ? styles.actionBtnLiked : ''}`}
-                        onClick={() => handleToggleLike(ann.id)}
+                        onClick={() => void handleToggleLike(ann.id)}
                       >
                         <ThumbsUp size={13} fill={ann.is_liked ? '#dc2626' : 'none'} />
                         <span>{ann.likes_count > 0 ? ann.likes_count : 'Like'}</span>
@@ -265,19 +359,112 @@ export default function StudentAnnouncementsPage() {
                       <button
                         type="button"
                         className={`${styles.actionBtn} ${ann.is_read ? styles.actionBtnActive : ''}`}
-                        onClick={() => handleMarkRead(ann.id)}
+                        onClick={() => void handleMarkRead(ann.id)}
                       >
                         <Check size={13} />
                         <span>{ann.is_read ? 'Read' : 'Mark as Read'}</span>
                       </button>
+
+                      <button
+                        type="button"
+                        className={styles.actionBtn}
+                        onClick={() => openNotice(ann)}
+                      >
+                        <Eye size={13} />
+                        <span>View Details</span>
+                      </button>
                     </div>
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>
         )}
       </div>
+
+      {/* Announcement Detail Modal */}
+      {selectedNotice && (
+        <div
+          className={styles.modalBackdrop}
+          onClick={() => setSelectedNotice(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Announcement details"
+        >
+          <div className={styles.modalCard} onClick={e => e.stopPropagation()}>
+            <div className={styles.modalHeader}>
+              <div>
+                <h2 className={styles.modalTitle}>{selectedNotice.title}</h2>
+                <p className={styles.sentTime} style={{ marginTop: 4 }}>
+                  {selectedNotice.author_name || 'NexLab Admin'} • {(selectedNotice.author_role || 'admin').replace(/_/g, ' ')}
+                  {selectedNotice.audience_label ? ` • ${selectedNotice.audience_label}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                className={styles.closeModalBtn}
+                onClick={() => setSelectedNotice(null)}
+                aria-label="Close modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className={styles.badgeRow} style={{ flexWrap: 'wrap' }}>
+              {selectedNotice.is_pinned && (
+                <span className={`${styles.priorityBadge} ${styles.pinBadge}`}><Pin size={10} /> Pinned</span>
+              )}
+              {selectedNotice.priority === 'urgent' && (
+                <span className={`${styles.priorityBadge} ${styles.priorityUrgent}`}>🔥 Urgent</span>
+              )}
+              {selectedNotice.priority === 'important' && (
+                <span className={`${styles.priorityBadge} ${styles.priorityImportant}`}>! Important</span>
+              )}
+              {selectedNotice.category && (
+                <span className={`${styles.priorityBadge} ${styles.priorityNormal}`}>
+                  {selectedNotice.category.charAt(0).toUpperCase() + selectedNotice.category.slice(1)}
+                </span>
+              )}
+              {selectedNotice.audience_label && (
+                <span className={`${styles.priorityBadge} ${styles.priorityNormal}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <Users size={11} /> {selectedNotice.audience_label}
+                </span>
+              )}
+            </div>
+
+            <div className={styles.modalBody}>{selectedNotice.message}</div>
+
+            {selectedNotice.attachment_name && selectedNotice.attachment_url && (
+              <div>
+                <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', margin: '0 0 8px', display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <Paperclip size={13} /> Attachment
+                </p>
+                <AttachmentPreview
+                  name={selectedNotice.attachment_name}
+                  url={selectedNotice.attachment_url}
+                  size={selectedNotice.attachment_size}
+                />
+              </div>
+            )}
+
+            <div className={styles.cardBottomRow}>
+              <div className={styles.bottomActions}>
+                <button
+                  type="button"
+                  className={`${styles.actionBtn} ${selectedNotice.is_liked ? styles.actionBtnLiked : ''}`}
+                  onClick={() => void handleToggleLike(selectedNotice.id)}
+                >
+                  <ThumbsUp size={13} fill={selectedNotice.is_liked ? '#dc2626' : 'none'} />
+                  <span>{selectedNotice.likes_count > 0 ? selectedNotice.likes_count : 'Like'}</span>
+                </button>
+                <span className={`${styles.actionBtn} ${styles.actionBtnActive}`} style={{ cursor: 'default' }}>
+                  <Check size={13} /> Read
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </StudentShell>
   );
 }
