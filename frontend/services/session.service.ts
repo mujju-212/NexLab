@@ -12,9 +12,9 @@ export interface SessionConflict {
 export const sessionService = {
 
   // ── Instructor: List sessions ─────────────────────────────────────────────────
-  // GET /api/instructor/sessions (enriched with experiment/section labels)
-  async list() {
-    const { data } = await apiClient.get('/instructor/sessions');
+  // GET /api/instructor/sessions (enriched with experiment/section labels & real metrics)
+  async list(params?: Record<string, string | number>) {
+    const { data } = await apiClient.get('/instructor/sessions', { params });
     return data;
   },
 
@@ -27,8 +27,10 @@ export const sessionService = {
 
   // ── Instructor: Dashboard aggregates ──────────────────────────────────────────
   // GET /api/instructor/dashboard
-  async getDashboard() {
-    const { data } = await apiClient.get('/instructor/dashboard');
+  async getDashboard(subjectId?: string) {
+    const { data } = await apiClient.get('/instructor/dashboard', {
+      params: subjectId ? { subject_id: subjectId } : undefined,
+    });
     return data;
   },
 
@@ -86,6 +88,18 @@ export const sessionService = {
   // POST /api/instructor/sessions/<id>/end
   async end(id: string) {
     const { data } = await apiClient.post(`/instructor/sessions/${id}/end`);
+    return data;
+  },
+
+  // POST /api/instructor/sessions/<id>/cancel
+  async cancel(id: string, reason?: string) {
+    const { data } = await apiClient.post(`/instructor/sessions/${id}/cancel`, { reason });
+    return data;
+  },
+
+  // DELETE /api/instructor/sessions/<id>
+  async delete(id: string) {
+    const { data } = await apiClient.delete(`/instructor/sessions/${id}`);
     return data;
   },
 

@@ -74,6 +74,67 @@ export const experimentService = {
     await apiClient.delete(`/instructor/experiments/${id}`);
   },
 
+  // ── Instructor: Per-component student responses ─────────────────────────────
+  async getComponentResponses(id: string): Promise<{
+    experiment_id: string;
+    title: string;
+    enrolled_count: number;
+    modules: Array<{
+      id: string;
+      title: string;
+      module_type: string;
+      display_order: number;
+      completed_count: number;
+      total_enrolled: number;
+      avg_score: number | null;
+      responses: Array<{
+        student_id: string;
+        student_name: string;
+        student_email: string;
+        completed: boolean;
+        score: number | null;
+        attempts: number | null;
+        watch_pct: number | null;
+        answers: unknown;
+        updated_at: string | null;
+      }>;
+    }>;
+    checkpoints: Array<{
+      id: string;
+      title: string;
+      display_order: number;
+      is_required: boolean;
+      passed_count: number;
+      total_enrolled: number;
+      responses: Array<{
+        student_id: string;
+        student_name: string;
+        passed: boolean;
+        passed_at: string | null;
+      }>;
+    }>;
+    submissions: Array<{
+      student_id: string;
+      student_name: string;
+      student_email: string;
+      has_submission: boolean;
+      is_final: boolean;
+      language: string | null;
+      test_cases_passed: number;
+      test_cases_total: number;
+      submitted_at: string | null;
+      auto_grade: number | null;
+      manual_grade: number | null;
+      code_quality_grade: number | null;
+      viva_grade: number | null;
+      quiz_grade: number | null;
+      final_grade: number | null;
+    }>;
+  }> {
+    const { data } = await apiClient.get(`/instructor/experiments/${id}/component-responses`);
+    return data;
+  },
+
   // ── Instructor: Test cases ──────────────────────────────────────────────────
   // GET /api/instructor/experiments/<id>/test-cases
   async getTestCases(id: string): Promise<unknown[]> {
@@ -119,6 +180,15 @@ export const experimentService = {
 
   // ── Instructor: Update Subject details & 3D icon ────────────────────────────
   // PATCH /api/instructor/subjects/<subject_id>
+  async uploadSubjectIcon(file: File): Promise<{ url: string }> {
+    const formData = new FormData();
+    formData.append('icon_file', file);
+    const { data } = await apiClient.post<{ url: string }>('/instructor/subjects/upload-icon', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return data;
+  },
+
   async updateSubject(subjectId: string, payload: {
     name?: string;
     code?: string;
