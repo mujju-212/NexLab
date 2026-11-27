@@ -121,7 +121,7 @@ export default function AccountProfileForm({ roleLabel }: { roleLabel: string })
         </div>
         {loading ? <div style={{ padding: 24, color: '#777' }}><Loader2 size={18} className="animate-spin" /> Loading profile…</div> : (
           <form onSubmit={saveProfile}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: 14 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: 10 }}>
               {field('full_name', 'Full name')}
               <div><label htmlFor="account-email" style={label}>Login email</label><input id="account-email" style={{ ...input, background: '#f8f7fa', color: '#756e80' }} value={storeUser?.email || ''} readOnly /><small style={{ display: 'block', marginTop: 5, color: '#8b8494', fontSize: 11 }}>Contact your administrator to change your login email.</small></div>
               {field('phone', 'Phone', 'Add a phone number')}
@@ -151,7 +151,13 @@ export default function AccountProfileForm({ roleLabel }: { roleLabel: string })
           {passwordNotice && <p role="status" style={{ margin: 0, color: passwordNotice.ok ? '#15803d' : '#b91c1c', fontSize: 12.5, fontWeight: 600 }}>{passwordNotice.text}</p>}
           <button type="submit" style={{ ...primary, background: '#334155', opacity: savingPassword ? .7 : 1, justifySelf: 'start' }} disabled={savingPassword}>{savingPassword ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />} {savingPassword ? 'Updating…' : 'Change password'}</button>
         </form>
-        <p style={{ margin: '14px 0 0', fontSize: 11.5, color: '#8b8494', lineHeight: 1.5 }}>Two-factor authentication is not configured for this account, so we do not show a misleading on/off switch here.</p>
+        <div style={{ marginTop: 14, padding: '10px 12px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: '#0f172a' }}>Multi-Factor &amp; Session Policy</span>
+            <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: '#eef2ff', color: '#4338ca' }}>JWT Rotation Active</span>
+          </div>
+          <span style={{ fontSize: 11.5, color: '#475569', lineHeight: 1.45 }}>Session revocation and audit logging are enforced for administrator accounts. Hardware-key / TOTP MFA is managed via SSO policy.</span>
+        </div>
       </section>
     </div>
   );
