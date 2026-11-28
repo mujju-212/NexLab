@@ -58,6 +58,12 @@ def compute_sla_deadlines(priority: str, created_at=None):
     return base + timedelta(hours=fr_hrs), base + timedelta(hours=res_hrs)
 
 
+ALLOWED_SUPPORT_CATEGORIES = (
+    'technical', 'billing', 'academic', 'general',
+    'security', 'ai', 'account', 'bug', 'feature_request',
+)
+
+
 class SupportTicket(db.Model):
     __tablename__ = 'support_tickets'
 
@@ -68,7 +74,7 @@ class SupportTicket(db.Model):
     requester_role         = db.Column(db.String(30), default='institution_admin', nullable=False, index=True)
     assigned_to_user_id    = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=True, index=True)
     subject                = db.Column(db.String(255), nullable=False)
-    category               = db.Column(db.String(50), default='general', index=True)  # technical | billing | academic | general | security | ai | account
+    category               = db.Column(db.String(50), default='general', index=True)  # technical | billing | academic | general | security | ai | account | bug | feature_request
     priority               = db.Column(db.String(20), default='medium', index=True)   # low | medium | high | urgent
     message                = db.Column(db.Text, nullable=False)
     status                 = db.Column(db.String(20), default='open', index=True)     # open | in_progress | resolved | closed
@@ -79,6 +85,7 @@ class SupportTicket(db.Model):
     sla_resolution_due     = db.Column(db.DateTime, nullable=True)
     sla_breached           = db.Column(db.Boolean, default=False, nullable=False, index=True)
     attachments_json       = db.Column(db.Text, nullable=True)
+    context_json           = db.Column(db.Text, nullable=True)
     created_at             = db.Column(db.DateTime, default=datetime.utcnow, index=True)
     updated_at             = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, index=True)
 
@@ -142,6 +149,14 @@ class SupportTicket(db.Model):
                     attachments = parsed
             except Exception:
                 attachments = []
+        context = {}
+        if self.context_json:
+            try:
+                parsed_ctx = json.loads(self.context_json)
+                if isinstance(parsed_ctx, dict):
+                    context = parsed_ctx
+            except Exception:
+                context = {}
 
         data = {
             'id':                     self.id,
@@ -164,6 +179,8 @@ class SupportTicket(db.Model):
             'sla_status':             self.compute_sla_status(),
             'attachments':            attachments,
             'attachments_json':       self.attachments_json,
+            'context':                context,
+            'context_json':           self.context_json,
             'created_at':             self.created_at.isoformat() + 'Z' if self.created_at else None,
             'updated_at':             self.updated_at.isoformat() + 'Z' if self.updated_at else None,
             'formatted_date':         date_str,

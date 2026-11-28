@@ -195,3 +195,65 @@ class ContestParticipant(db.Model):
             'score':        self.score or 0,
             'joined_at':    self.joined_at.isoformat() + 'Z' if self.joined_at else None,
         }
+
+
+class CourseNote(db.Model):
+    __tablename__ = 'course_notes'
+
+    id          = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id     = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=False, index=True)
+    course_id   = db.Column(db.String(36), db.ForeignKey('platform_courses.id'), nullable=False, index=True)
+    exercise_id = db.Column(db.String(36), nullable=True)
+    title       = db.Column(db.String(200), nullable=False)
+    content     = db.Column(db.Text, nullable=False)
+    created_at  = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at  = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    def to_dict(self):
+        return {
+            'id':          self.id,
+            'course_id':   self.course_id,
+            'exercise_id': self.exercise_id,
+            'title':       self.title,
+            'content':     self.content,
+            'created_at':  self.created_at.isoformat() + 'Z' if self.created_at else None,
+            'updated_at':  self.updated_at.isoformat() + 'Z' if self.updated_at else None,
+        }
+
+
+class CourseDiscussion(db.Model):
+    __tablename__ = 'course_discussions'
+
+    id          = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    course_id   = db.Column(db.String(36), db.ForeignKey('platform_courses.id'), nullable=False, index=True)
+    user_id     = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=False, index=True)
+    parent_id   = db.Column(db.String(36), db.ForeignKey('course_discussions.id'), nullable=True, index=True)
+    title       = db.Column(db.String(220), nullable=True)
+    body        = db.Column(db.Text, nullable=False)
+    tag         = db.Column(db.String(40), nullable=False, default='Question')
+    upvotes     = db.Column(db.Integer, nullable=False, default=0)
+    created_at  = db.Column(db.DateTime, default=datetime.utcnow)
+
+    author = db.relationship('User', foreign_keys=[user_id])
+
+    def to_dict(self, replies=None):
+        author_name = (
+            getattr(self.author, 'full_name', None)
+            or getattr(self.author, 'name', None)
+            or 'Learner'
+        ) if self.author else 'Learner'
+        d = {
+            'id':          self.id,
+            'course_id':   self.course_id,
+            'user_id':     self.user_id,
+            'author_name': author_name,
+            'parent_id':   self.parent_id,
+            'title':       self.title,
+            'body':        self.body,
+            'tag':         self.tag or 'Question',
+            'upvotes':     self.upvotes or 0,
+            'created_at':  self.created_at.isoformat() + 'Z' if self.created_at else None,
+        }
+        if replies is not None:
+            d['replies'] = replies
+        return d

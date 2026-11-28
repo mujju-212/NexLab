@@ -44,6 +44,8 @@ class Grade(db.Model):
     # calculation entirely (its weight is removed from the denominator) instead of
     # silently counting as a zero. See calculate_final().
     assessed_components = db.Column(db.JSON)
+    source_attempt_id   = db.Column(db.String(36), nullable=True)
+    overridden_components = db.Column(db.JSON, nullable=True)
     created_at          = db.Column(db.DateTime, default=datetime.utcnow)
 
     inline_comments     = db.relationship('InlineComment', backref='grade', lazy='dynamic')
@@ -142,6 +144,8 @@ class Grade(db.Model):
             'graded_at': self.graded_at.isoformat() if self.graded_at else None,
             'is_locked': self.is_locked,
             'assessed_components': self.assessed_components or {},
+            'source_attempt_id': getattr(self, 'source_attempt_id', None),
+            'overridden_components': getattr(self, 'overridden_components', None) or [],
         }
 
 
@@ -156,6 +160,16 @@ class InlineComment(db.Model):
     line_number = db.Column(db.Integer, nullable=False)
     comment     = db.Column(db.Text, nullable=False)
     created_at  = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'grade_id': self.grade_id,
+            'file_name': self.file_name or 'main',
+            'line_number': self.line_number,
+            'comment': self.comment,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+        }
 
 
 class HintLog(db.Model):

@@ -13,9 +13,12 @@ from app.extensions import db
 
 class PlanTier(db.Model):
     __tablename__ = 'plan_tiers'
+    __table_args__ = (
+        db.UniqueConstraint('scope', 'key', name='uq_plan_tier_scope_key'),
+    )
 
     id                = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    key               = db.Column(db.String(50), unique=True, nullable=False, index=True)
+    key               = db.Column(db.String(50), nullable=False, index=True)
     scope             = db.Column(db.String(20), nullable=False, default='institution', index=True)  # institution | individual
     name              = db.Column(db.String(100), nullable=False)
     description       = db.Column(db.Text, nullable=True)
@@ -233,44 +236,44 @@ DEFAULT_PLAN_TIERS = [
     },
     # ── Individual learner tiers ─────────────────────────────────────────────
     {
-        'key': 'individual_free',
+        'key': 'basic',
         'scope': 'individual',
-        'name': 'Individual Free',
-        'description': 'Free access to practice problems, courses, and daily AI hints.',
+        'name': 'Basic',
+        'description': 'Default free tier for individual learners and institutional students on the direct practice platform.',
         'price_monthly': 0.0,
         'price_yearly': 0.0,
         'currency': 'INR',
-        'price_label': '₹0',
+        'price_label': '₹0 / Free',
         'students_limit': None,
         'instructors_limit': None,
         'subjects_limit': None,
-        'ai_daily_calls': 10,
-        'ai_tokens_monthly': 150_000,
-        'cpu_limit_per_run': 0.5,
-        'memory_mb_per_run': 128,
+        'ai_daily_calls': 15,
+        'ai_tokens_monthly': 200_000,
+        'cpu_limit_per_run': 1.0,
+        'memory_mb_per_run': 256,
         'disk_mb_per_run': 64,
         'storage_gb_limit': 1.0,
         'run_timeout_sec': 5,
         'compile_timeout_sec': 10,
         'max_concurrent_runs': 2,
-        'daily_exec_runs_limit': 50,
+        'daily_exec_runs_limit': 75,
         'pids_limit': 64,
         'allow_custom_envs': False,
         'features': [
-            'Unlimited code playground runs',
-            'Core practice tracks',
-            '10 AI hints per day',
-            'Public progress profile',
+            'All core practice problems & daily challenges',
+            'Interactive multi-language Playground IDE',
+            '15 AI Coding Coach calls per day',
+            'Public developer profile & Executive Parchment certificates',
         ],
         'is_public': True,
         'is_active': True,
         'sort_order': 10,
     },
     {
-        'key': 'individual_pro',
+        'key': 'pro',
         'scope': 'individual',
-        'name': 'Individual Pro',
-        'description': 'Expanded AI tutor quota, advanced practice tracks, and certificates.',
+        'name': 'Pro',
+        'description': 'Expanded AI Coding Coach quota, full guided study plans, and all 4 executive certificate variants.',
         'price_monthly': 499.0,
         'price_yearly': 399.0,
         'currency': 'INR',
@@ -291,23 +294,59 @@ DEFAULT_PLAN_TIERS = [
         'pids_limit': 128,
         'allow_custom_envs': False,
         'features': [
-            'Everything in Individual Free',
-            '100 AI tutor calls per day',
-            'Priority execution queue',
-            'Verified skill certificates',
+            'Everything in Basic',
+            '100 AI Coding Coach calls per day',
+            'Full access to all guided courses & study plans',
+            'Priority execution queue & 512 MB sandbox RAM',
+            'All 4 executive verified certificate variants',
         ],
         'is_public': True,
         'is_active': True,
         'sort_order': 20,
+    },
+    {
+        'key': 'ultimate',
+        'scope': 'individual',
+        'name': 'Ultimate',
+        'description': 'Maximum AI mentorship capacity, high-compute sandboxes, and priority interview preparation.',
+        'price_monthly': 999.0,
+        'price_yearly': 799.0,
+        'currency': 'INR',
+        'price_label': '₹999/mo',
+        'students_limit': None,
+        'instructors_limit': None,
+        'subjects_limit': None,
+        'ai_daily_calls': 300,
+        'ai_tokens_monthly': 10_000_000,
+        'cpu_limit_per_run': 4.0,
+        'memory_mb_per_run': 1024,
+        'disk_mb_per_run': 512,
+        'storage_gb_limit': 25.0,
+        'run_timeout_sec': 15,
+        'compile_timeout_sec': 45,
+        'max_concurrent_runs': 6,
+        'daily_exec_runs_limit': 2000,
+        'pids_limit': 256,
+        'allow_custom_envs': True,
+        'features': [
+            'Everything in Pro',
+            '300 AI Coding Coach calls per day (10M tokens/mo)',
+            'High-compute 4-vCPU / 1 GB RAM code sandboxes',
+            'Custom runtime environments & priority support',
+        ],
+        'is_public': True,
+        'is_active': True,
+        'sort_order': 30,
     },
 ]
 
 
 def seed_default_plan_tiers() -> int:
     """Idempotently seed default institution & individual PlanTier rows. Returns count inserted."""
+    from sqlalchemy.exc import IntegrityError
     inserted = 0
     for spec in DEFAULT_PLAN_TIERS:
-        if not PlanTier.query.filter_by(key=spec['key']).first():
+        if not PlanTier.query.filter_by(scope=spec['scope'], key=spec['key']).first():
             row = PlanTier(
                 key=spec['key'],
                 scope=spec['scope'],
@@ -337,10 +376,12 @@ def seed_default_plan_tiers() -> int:
                 is_active=spec['is_active'],
                 sort_order=spec['sort_order'],
             )
-            db.session.add(row)
-            inserted += 1
-    if inserted:
-        db.session.commit()
+            try:
+                db.session.add(row)
+                db.session.commit()
+                inserted += 1
+            except IntegrityError:
+                db.session.rollback()
     return inserted
 
 
@@ -420,20 +461,23 @@ DEFAULT_PAYMENT_GATEWAYS = [
 
 def seed_default_gateways() -> int:
     """Idempotently seed default payment gateway configs. Returns count inserted."""
+    from sqlalchemy.exc import IntegrityError
     inserted = 0
     for gw in DEFAULT_PAYMENT_GATEWAYS:
         if not PaymentGatewayConfig.query.filter_by(provider=gw['provider']).first():
-            db.session.add(PaymentGatewayConfig(
-                provider=gw['provider'],
-                display_name=gw['display_name'],
-                is_enabled=gw['is_enabled'],
-                mode=gw['mode'],
-                public_key_hint=gw['public_key_hint'],
-                has_secret_configured=gw['has_secret_configured'],
-                webhook_url=gw['webhook_url'],
-                supported_currencies=json.dumps(gw['supported_currencies']),
-            ))
-            inserted += 1
-    if inserted:
-        db.session.commit()
+            try:
+                db.session.add(PaymentGatewayConfig(
+                    provider=gw['provider'],
+                    display_name=gw['display_name'],
+                    is_enabled=gw['is_enabled'],
+                    mode=gw['mode'],
+                    public_key_hint=gw['public_key_hint'],
+                    has_secret_configured=gw['has_secret_configured'],
+                    webhook_url=gw['webhook_url'],
+                    supported_currencies=json.dumps(gw['supported_currencies']),
+                ))
+                db.session.commit()
+                inserted += 1
+            except IntegrityError:
+                db.session.rollback()
     return inserted

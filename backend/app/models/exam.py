@@ -87,10 +87,12 @@ class Exam(db.Model):
     due_at            = db.Column(db.DateTime)
 
     duration_minutes  = db.Column(db.Integer, default=30)         # per-attempt countdown
+    grace_seconds     = db.Column(db.Integer, default=15)         # post-expiry submission grace
     max_attempts      = db.Column(db.Integer, default=1)
     pass_threshold    = db.Column(db.Integer, default=40)         # % to pass
     shuffle_questions = db.Column(db.Boolean, default=True)
     is_published      = db.Column(db.Boolean, default=False)
+    results_released  = db.Column(db.Boolean, default=False)
     is_archived       = db.Column(db.Boolean, default=False)
     # Contribution to the student's final grade (0.0–1.0 = 0–100%).
     # e.g. 0.3 means this exam counts as 30% of the overall grade.
@@ -136,6 +138,7 @@ class Exam(db.Model):
             'available_from': _iso_z(self.available_from),
             'due_at': _iso_z(self.due_at),
             'duration_minutes': self.duration_minutes,
+            'grace_seconds': int(self.grace_seconds) if self.grace_seconds is not None else 15,
             'max_attempts': self.max_attempts,
             'pass_threshold': self.pass_threshold,
             'shuffle_questions': bool(self.shuffle_questions),
@@ -143,6 +146,7 @@ class Exam(db.Model):
             'proctor_lockdown_enabled': bool(self.proctor_lockdown_enabled),
             'max_violations': int(self.max_violations or 0),
             'is_published': bool(self.is_published),
+            'results_released': bool(getattr(self, 'results_released', False)),
             'is_archived': bool(self.is_archived),
             'grade_weight': float(self.grade_weight or 0.0),
             'window_state': self.window_state(),
@@ -236,11 +240,13 @@ class ExamAttempt(db.Model):
     expires_at    = db.Column(db.DateTime)        # started_at + duration (capped at due_at)
     submitted_at  = db.Column(db.DateTime)
 
-    score         = db.Column(db.Float, default=0.0)     # percentage 0-100
-    total_points  = db.Column(db.Float, default=0.0)     # earned raw points
-    max_points    = db.Column(db.Float, default=0.0)     # total available points
-    passed        = db.Column(db.Boolean, default=False)
-    status        = db.Column(db.String(20), default='in_progress')  # in_progress|submitted|expired
+    score         = db.Column(db.Float, default=None, nullable=True)     # percentage 0-100; NULL while grading_pending
+    total_points  = db.Column(db.Float, default=None, nullable=True)     # earned raw points
+    max_points    = db.Column(db.Float, default=None, nullable=True)     # total available points
+    passed        = db.Column(db.Boolean, default=None, nullable=True)
+    status        = db.Column(db.String(20), default='in_progress')  # in_progress|submitted|expired|grading_pending
+    grading_status = db.Column(db.String(20), default='pending')     # pending|graded|failed
+    grading_error = db.Column(db.Text, nullable=True)
 
     # Per-question answers/detail. Shape:
     #   { "<question_id>": {"answer": ..., "earned": float, "points": float,
@@ -262,8 +268,10 @@ class ExamAttempt(db.Model):
             'score': self.score,
             'total_points': self.total_points,
             'max_points': self.max_points,
-            'passed': bool(self.passed),
+            'passed': bool(self.passed) if self.passed is not None else None,
             'status': self.status,
+            'grading_status': getattr(self, 'grading_status', None) or ('graded' if self.score is not None else 'pending'),
+            'grading_pending': (self.status in ('submitted', 'expired', 'grading_pending') and (self.score is None or getattr(self, 'grading_status', None) in ('pending', 'failed'))),
             'created_at': _iso_z(self.created_at),
         }
         if include_answers:

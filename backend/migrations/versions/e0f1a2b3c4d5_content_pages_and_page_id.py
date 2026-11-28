@@ -49,12 +49,13 @@ def upgrade():
         op.create_index('ix_content_pages_experiment_id', 'content_pages', ['experiment_id'])
 
     if 'content_modules' in have and 'page_id' not in _columns('content_modules'):
-        op.add_column('content_modules', sa.Column('page_id', sa.String(length=36), nullable=True))
-        op.create_index('ix_content_modules_page_id', 'content_modules', ['page_id'])
-        op.create_foreign_key(
-            'fk_content_modules_page_id', 'content_modules', 'content_pages',
-            ['page_id'], ['id'],
-        )
+        with op.batch_alter_table('content_modules', schema=None) as batch_op:
+            batch_op.add_column(sa.Column('page_id', sa.String(length=36), nullable=True))
+            batch_op.create_index('ix_content_modules_page_id', ['page_id'])
+            batch_op.create_foreign_key(
+                'fk_content_modules_page_id', 'content_pages',
+                ['page_id'], ['id'],
+            )
 
 
 def downgrade():

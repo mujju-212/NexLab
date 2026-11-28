@@ -58,8 +58,9 @@ from app.models.certificates import (
     CertificateTemplate, IssuedCertificate, UserSubscription,
     UserPlanRequest, QuestDefinition, BadgeDefinition,
 )
-from app.models.platform_ops import PlatformAnnouncement, AIModelPricing
+from app.models.platform_ops import PlatformAnnouncement, AIModelPricing, PlatformIncident
 from app.models.ai_provider import AIProviderConfig, HarnessRun
+from app.models.creator import PersonalCourse, PersonalCourseLesson, PersonalCourseRevision
 
 __all__ = [
     'User', 'Institution', 'PlatformConfig', 'PlatformUserChangeRequest',
@@ -104,6 +105,7 @@ __all__ = [
     'PlanTier', 'PaymentGatewayConfig',
     'CertificateTemplate', 'IssuedCertificate', 'UserSubscription',
     'UserPlanRequest', 'QuestDefinition', 'BadgeDefinition',
-    'PlatformAnnouncement', 'AIModelPricing',
+    'PlatformAnnouncement', 'AIModelPricing', 'PlatformIncident',
     'AIProviderConfig', 'HarnessRun',
+    'PersonalCourse', 'PersonalCourseLesson', 'PersonalCourseRevision',
 ]

@@ -92,17 +92,26 @@ class Extension(db.Model):
         db.Index('ix_extension_student_exp', 'student_id', 'experiment_id'),
     )
 
-    def to_dict(self):
+    def to_dict(self, original_deadline=None):
+        orig_dl = None
+        if original_deadline is not None:
+            orig_dl = (
+                original_deadline.isoformat() + 'Z'
+                if hasattr(original_deadline, 'isoformat')
+                else str(original_deadline)
+            )
         return {
-            'id':              self.id,
-            'institution_id':  self.institution_id,
-            'student_id':      self.student_id,
-            'student_name':    self.student_rel.full_name if self.student_rel else None,
-            'experiment_id':   self.experiment_id,
-            'experiment_title': self.experiment_rel.title if self.experiment_rel else None,
-            'granted_by':      self.granted_by,
-            'reason':          self.reason,
-            'extension_until': self.extension_until.isoformat() + 'Z' if self.extension_until else None,
-            'excused':         self.excused,
-            'created_at':      self.created_at.isoformat() + 'Z' if self.created_at else None,
+            'id':                self.id,
+            'institution_id':    self.institution_id,
+            'student_id':        self.student_id,
+            'student_name':      self.student_rel.full_name if self.student_rel else None,
+            'roll_number':       self.student_rel.roll_number if self.student_rel else None,
+            'experiment_id':     self.experiment_id,
+            'experiment_title':  self.experiment_rel.title if self.experiment_rel else None,
+            'granted_by':        self.granted_by,
+            'reason':            self.reason,
+            'original_deadline': orig_dl,
+            'extension_until':   self.extension_until.isoformat() + 'Z' if self.extension_until else None,
+            'excused':           self.excused,
+            'created_at':        self.created_at.isoformat() + 'Z' if self.created_at else None,
         }

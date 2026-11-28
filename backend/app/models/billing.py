@@ -7,21 +7,25 @@ from app.extensions import db
 class Invoice(db.Model):
     __tablename__ = 'invoices'
 
-    id                = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    institution_id    = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=False, index=True)
-    invoice_number    = db.Column(db.String(50), nullable=False, unique=True, index=True)
-    amount            = db.Column(db.Float, nullable=False, default=4999.0)
-    currency          = db.Column(db.String(10), default='₹')
-    plan              = db.Column(db.String(50), default='NexLab Pro')
-    billing_cycle     = db.Column(db.String(20), default='monthly')  # monthly | yearly | custom
-    billing_date      = db.Column(db.DateTime, default=datetime.utcnow)
-    due_date          = db.Column(db.DateTime, nullable=True)
-    status            = db.Column(db.String(20), default='paid')  # paid | pending | failed | void
-    payment_method    = db.Column(db.String(50), default='Bank Transfer')
-    items_json        = db.Column(db.Text)  # JSON breakdown of line items
-    notes             = db.Column(db.Text, nullable=True)
-    issued_by_user_id = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=True)
-    created_at        = db.Column(db.DateTime, default=datetime.utcnow)
+    id                 = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    institution_id     = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=True, index=True)
+    user_id            = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=True, index=True)
+    billing_scope      = db.Column(db.String(20), nullable=False, default='institution')  # institution | individual
+    invoice_number     = db.Column(db.String(50), nullable=False, unique=True, index=True)
+    amount             = db.Column(db.Float, nullable=False, default=4999.0)
+    currency           = db.Column(db.String(10), default='₹')
+    plan               = db.Column(db.String(50), default='NexLab Pro')
+    billing_cycle      = db.Column(db.String(20), default='monthly')  # monthly | yearly | custom
+    billing_date       = db.Column(db.DateTime, default=datetime.utcnow)
+    due_date           = db.Column(db.DateTime, nullable=True)
+    status             = db.Column(db.String(20), default='paid')  # paid | pending | failed | void
+    payment_method     = db.Column(db.String(50), default='Bank Transfer')
+    payment_provider   = db.Column(db.String(32), nullable=True)  # manual | razorpay | stripe
+    provider_reference = db.Column(db.String(128), nullable=True)
+    items_json         = db.Column(db.Text)  # JSON breakdown of line items
+    notes              = db.Column(db.Text, nullable=True)
+    issued_by_user_id  = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=True)
+    created_at         = db.Column(db.DateTime, default=datetime.utcnow)
 
     def to_dict(self):
         items = []
@@ -37,25 +41,42 @@ class Invoice(db.Model):
         amt_fmt = f"{self.currency}{int(amt_val):,}" if (self.currency and float(amt_val).is_integer()) else (
             f"{self.currency}{amt_val:,.2f}" if self.currency else f"{amt_val}"
         )
+        user_name = None
+        user_email = None
+        if self.user_id:
+            try:
+                from app.models.user import User
+                u = User.query.get(self.user_id)
+                if u:
+                    user_name = u.full_name
+                    user_email = u.email
+            except Exception:
+                pass
         return {
-            'id':                self.id,
-            'institution_id':    self.institution_id,
-            'invoice_number':    self.invoice_number,
-            'amount':            amt_val,
-            'amount_formatted':  amt_fmt,
-            'currency':          self.currency or '₹',
-            'plan':              self.plan,
-            'billing_cycle':     self.billing_cycle or 'monthly',
-            'billing_date':      self.billing_date.isoformat() if self.billing_date else None,
-            'date':              date_str,
-            'due_date':          self.due_date.isoformat() if self.due_date else None,
+            'id':                 self.id,
+            'institution_id':     self.institution_id,
+            'user_id':            self.user_id,
+            'user_name':          user_name,
+            'user_email':         user_email,
+            'billing_scope':      self.billing_scope or ('individual' if (self.user_id and not self.institution_id) else 'institution'),
+            'invoice_number':     self.invoice_number,
+            'amount':             amt_val,
+            'amount_formatted':   amt_fmt,
+            'currency':           self.currency or '₹',
+            'plan':               self.plan,
+            'billing_cycle':      self.billing_cycle or 'monthly',
+            'billing_date':       self.billing_date.isoformat() if self.billing_date else None,
+            'date':               date_str,
+            'due_date':           self.due_date.isoformat() if self.due_date else None,
             'due_date_formatted': due_str,
-            'status':            self.status,
-            'payment_method':    self.payment_method,
-            'items':             items,
-            'notes':             self.notes or '',
-            'issued_by_user_id': self.issued_by_user_id,
-            'created_at':        self.created_at.isoformat() if self.created_at else None,
+            'status':             self.status,
+            'payment_method':     self.payment_method,
+            'payment_provider':   self.payment_provider,
+            'provider_reference': self.provider_reference,
+            'items':              items,
+            'notes':              self.notes or '',
+            'issued_by_user_id':  self.issued_by_user_id,
+            'created_at':         self.created_at.isoformat() if self.created_at else None,
         }
 
 

@@ -23,6 +23,7 @@ class PlatformCourse(db.Model):
     language    = db.Column(db.String(20), default='python')     # primary language
     is_published= db.Column(db.Boolean, default=False)
     order_index = db.Column(db.Integer, default=0)               # display order
+    free_preview_count = db.Column(db.Integer, nullable=False, default=3)
     created_at  = db.Column(db.DateTime, default=datetime.utcnow)
 
     exercises   = db.relationship('PlatformExercise', backref='course',
@@ -42,6 +43,7 @@ class PlatformCourse(db.Model):
             'language':     self.language,
             'is_published': self.is_published,
             'order_index':  self.order_index,
+            'free_preview_count': self.free_preview_count,
             'exercise_count': len(exs),
             'total_xp':     calc_xp,
         }

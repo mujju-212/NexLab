@@ -29,6 +29,8 @@ class Experiment(db.Model):
     problem_statement = db.Column(db.Text)
     input_format    = db.Column(db.Text)
     output_format   = db.Column(db.Text)
+    prerequisites   = db.Column(db.Text)
+    learning_outcomes = db.Column(db.Text)
 
     difficulty_level    = db.Column(db.Integer, default=1)   # 1-4 (DPKT paper framework)
     concept_tags        = db.Column(db.JSON)                 # REQUIRED: ["arrays", "sorting"]
@@ -140,6 +142,8 @@ class Experiment(db.Model):
             'problem_statement': self.problem_statement,
             'input_format': self.input_format,
             'output_format': self.output_format,
+            'prerequisites': self.prerequisites,
+            'learning_outcomes': self.learning_outcomes,
             'difficulty_level': self.difficulty_level,
             'concept_tags': self.concept_tags or [],
             'allowed_languages': self.allowed_languages,
@@ -167,7 +171,7 @@ class Experiment(db.Model):
             'due_at': _iso_z(self.due_at),
             'duration_minutes': (self.time_limit_sec // 60) if self.time_limit_sec else 30,
             'max_attempts': self.max_attempts or 1,
-            'pass_threshold': self.pass_threshold or 40,
+            'pass_threshold': self.pass_threshold if self.pass_threshold is not None else 40,
             'shuffle_questions': bool(self.shuffle_questions),
             'window_state': self.window_state() if (self.delivery_mode == 'exam') else 'open',
             'proctor_defaults': self.proctor_defaults or {},
@@ -308,5 +312,6 @@ class ContentProgress(db.Model):
     # {question_id: {"answer": "A", "correct": true}}
     answers         = db.Column(db.JSON)
     watch_pct       = db.Column(db.Float)          # for video modules
+    quiz_started_at = db.Column(db.DateTime)
     last_attempt_at = db.Column(db.DateTime)
     completed_at    = db.Column(db.DateTime)

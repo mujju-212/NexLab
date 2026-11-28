@@ -46,6 +46,7 @@ class CertificateTemplate(db.Model):
     slug            = db.Column(db.String(80), unique=True, nullable=False, index=True)
     description     = db.Column(db.Text, nullable=True)
     accent_color    = db.Column(db.String(20), nullable=False, default='#4f46e5')
+    layout_style    = db.Column(db.String(40), nullable=False, default='executive_parchment')
     signatory_name  = db.Column(db.String(120), nullable=True)
     signatory_title = db.Column(db.String(120), nullable=True)
     issuer_name     = db.Column(db.String(120), nullable=False, default='NexLab')
@@ -62,6 +63,7 @@ class CertificateTemplate(db.Model):
             'slug':            self.slug,
             'description':     self.description,
             'accent_color':    self.accent_color or '#4f46e5',
+            'layout_style':    self.layout_style or 'executive_parchment',
             'signatory_name':  self.signatory_name,
             'signatory_title': self.signatory_title,
             'issuer_name':     self.issuer_name or 'NexLab',
@@ -124,13 +126,17 @@ class UserSubscription(db.Model):
 
     id                    = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id               = db.Column(db.String(36), db.ForeignKey('users.id'), unique=True, nullable=False, index=True)
-    plan_key              = db.Column(db.String(50), nullable=False, default='individual_free', index=True)
+    plan_key              = db.Column(db.String(50), nullable=False, default='basic', index=True)
     status                = db.Column(db.String(20), nullable=False, default='active', index=True)  # active | trialing | past_due | cancelled
     billing_cycle         = db.Column(db.String(20), nullable=False, default='monthly')  # monthly | yearly
     current_period_start  = db.Column(db.DateTime, nullable=True, default=datetime.utcnow)
     current_period_end    = db.Column(db.DateTime, nullable=True)
     auto_renew            = db.Column(db.Boolean, nullable=False, default=False)
     custom_ai_daily_calls = db.Column(db.Integer, nullable=True)
+    trial_ends_at         = db.Column(db.DateTime, nullable=True)
+    scheduled_plan        = db.Column(db.String(50), nullable=True)
+    billing_notes         = db.Column(db.Text, nullable=True)
+    custom_limits_json    = db.Column(db.Text, nullable=True)
     updated_at            = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     def to_dict(self):
@@ -144,6 +150,10 @@ class UserSubscription(db.Model):
             'current_period_end':    _iso(self.current_period_end),
             'auto_renew':            bool(self.auto_renew),
             'custom_ai_daily_calls': self.custom_ai_daily_calls,
+            'trial_ends_at':         _iso(self.trial_ends_at),
+            'scheduled_plan':        self.scheduled_plan,
+            'billing_notes':         self.billing_notes,
+            'custom_limits':         json.loads(self.custom_limits_json) if self.custom_limits_json else None,
             'updated_at':            _iso(self.updated_at),
         }
 

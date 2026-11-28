@@ -13,24 +13,39 @@ from app.extensions import db
 
 # ─── Problem Library ──────────────────────────────────────────────────────────
 
+def _normalize_acceptance(raw):
+    """Return normalized decimal acceptance in [0.0, 1.0], or None if unknown/<=0."""
+    if raw is None:
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if val <= 0:
+        return None
+    if val > 1.0:
+        val = val / 100.0
+    return round(min(1.0, max(0.0, val)), 4)
+
+
 class Problem(db.Model):
     """A coding problem in the NexLab Practice Library."""
     __tablename__ = 'practice_problems'
 
     id              = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     slug            = db.Column(db.String(120), unique=True, nullable=False, index=True)
-    lc_id           = db.Column(db.String(10), index=True)          # LeetCode problem number e.g. "1"
+    lc_id           = db.Column(db.String(10), index=True)          # Community catalog problem number e.g. "1"
     title           = db.Column(db.String(300), nullable=False)
     difficulty      = db.Column(db.String(10), nullable=False)       # Easy | Medium | Hard
     nexlab_topic    = db.Column(db.String(60), nullable=False, index=True)  # primary NexLab group
-    topics          = db.Column(db.JSON, default=list)               # all LeetCode tags
+    topics          = db.Column(db.JSON, default=list)               # topic tags
     description     = db.Column(db.Text)                             # Markdown / HTML
     examples        = db.Column(db.JSON, default=list)               # [{input, output, explanation}]
     constraints     = db.Column(db.JSON, default=list)               # ["2 <= n <= 10^4", ...]
     hints           = db.Column(db.JSON, default=list)               # reveal one at a time
     starter_code    = db.Column(db.JSON, default=dict)               # {python: "...", java: "..."}
     acceptance      = db.Column(db.Float)                           # source acceptance, absent when unknown
-    source          = db.Column(db.String(30), default='leetcode')   # leetcode | custom | instructor
+    source          = db.Column(db.String(30), default='community')  # community | custom | instructor
 
     is_active       = db.Column(db.Boolean, default=True)
     is_daily        = db.Column(db.Boolean, default=False)
@@ -43,6 +58,7 @@ class Problem(db.Model):
     submissions     = db.relationship('PracticeSubmission', backref='problem', lazy='dynamic')
 
     def to_dict(self, include_description=False):
+        acceptance = _normalize_acceptance(self.acceptance)
         d = {
             'id':            self.id,
             'slug':          self.slug,
@@ -53,7 +69,9 @@ class Problem(db.Model):
             'topics':        self.topics or [],
             'constraints':   self.constraints or [],
             'hints':         self.hints or [],
-            'acceptance':    round(float(self.acceptance), 4) if self.acceptance is not None and float(self.acceptance) > 0 else None,
+            'acceptance':    acceptance,
+            'acceptance_pct': f"{min(100.0, max(0.0, round(acceptance * 100, 1)))}%" if acceptance is not None else None,
+            'xp_reward':     XP_TABLE.get(self.difficulty, 10),
             'source':        self.source,
             'is_daily':      self.is_daily,
             'daily_date':    self.daily_date.isoformat() if self.daily_date else None,
@@ -77,11 +95,7 @@ class Problem(db.Model):
             except Exception:
                 parsed_topics = [t.strip() for t in self.topics.split(',') if t.strip()]
 
-        acceptance = (
-            round(float(self.acceptance), 4)
-            if self.acceptance is not None and float(self.acceptance) > 0
-            else None
-        )
+        acceptance = _normalize_acceptance(self.acceptance)
         return {
             'id':              self.id,
             'slug':            self.slug,
@@ -91,7 +105,7 @@ class Problem(db.Model):
             'nexlab_topic':    self.nexlab_topic,
             'topics':          parsed_topics,
             'acceptance':      acceptance,
-            'acceptance_pct':  f"{round(acceptance * 100, 1)}%" if acceptance is not None else None,
+            'acceptance_pct':  f"{min(100.0, max(0.0, round(acceptance * 100, 1)))}%" if acceptance is not None else None,
             'solvers_display': None,
             'is_daily':        self.is_daily,
         }
@@ -203,6 +217,7 @@ class StudyPlan(db.Model):
             'difficulty_mix': diff_mix,
             'tag':            tag_map.get(self.slug, 'Curated'),
             'estimated_days': self.estimated_days,
+            'is_premium':     bool(self.is_premium),
             'badge_id':       self.badge_id,
         }
 
@@ -368,6 +383,7 @@ BADGE_CATALOG = {
     'centurion':        {'icon': '💯', 'title': 'Centurion',      'desc': 'Solve 100 problems'},
     'speed_demon':      {'icon': '⚡', 'title': 'Speed Demon',    'desc': 'Submit & accepted under 5 min'},
     'top_10':           {'icon': '🏆', 'title': 'Top 10',         'desc': 'Top 10 in institution leaderboard'},
+    'python_pro':       {'icon': 'code', 'title': 'Pythonist',    'desc': 'Completed Python Foundations exercises'},
 }
 
 

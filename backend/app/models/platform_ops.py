@@ -113,3 +113,68 @@ def seed_default_ai_pricing(commit: bool = True) -> int:
     if inserted and commit:
         db.session.commit()
     return inserted
+
+
+INCIDENT_SOURCES = (
+    'http_500', 'docker_runner', 'docker_daemon', 'ai_provider',
+    'ai_quota', 'exam_session', 'host_resource', 'job_failure',
+)
+INCIDENT_SEVERITIES = ('low', 'medium', 'high', 'critical')
+INCIDENT_STATUSES = ('open', 'acknowledged', 'resolved')
+
+
+class PlatformIncident(db.Model):
+    __tablename__ = 'platform_incidents'
+
+    id               = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    fingerprint      = db.Column(db.String(128), nullable=False, index=True)
+    source           = db.Column(db.String(40), nullable=False, index=True)
+    severity         = db.Column(db.String(20), nullable=False, default='high')
+    title            = db.Column(db.String(255), nullable=False)
+    detail           = db.Column(db.Text, nullable=True)
+    metadata_json    = db.Column(db.Text, nullable=True)
+    institution_id   = db.Column(db.String(36), nullable=True, index=True)
+    user_id          = db.Column(db.String(36), nullable=True, index=True)
+    occurrence_count = db.Column(db.Integer, nullable=False, default=1)
+    first_seen_at    = db.Column(db.DateTime, default=datetime.utcnow)
+    last_seen_at     = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    status           = db.Column(db.String(24), nullable=False, default='open', index=True)
+    acknowledged_by  = db.Column(db.String(36), nullable=True)
+    acknowledged_at  = db.Column(db.DateTime, nullable=True)
+    resolved_by      = db.Column(db.String(36), nullable=True)
+    resolved_at      = db.Column(db.DateTime, nullable=True)
+    resolution_note  = db.Column(db.Text, nullable=True)
+    linked_ticket_id = db.Column(db.String(36), db.ForeignKey('support_tickets.id'), nullable=True)
+
+    def get_metadata(self) -> dict:
+        if not self.metadata_json:
+            return {}
+        try:
+            parsed = json.loads(self.metadata_json)
+            return parsed if isinstance(parsed, dict) else {}
+        except (ValueError, TypeError):
+            return {}
+
+    def to_dict(self):
+        return {
+            'id':               self.id,
+            'fingerprint':      self.fingerprint,
+            'source':           self.source,
+            'severity':         self.severity or 'high',
+            'title':            self.title,
+            'detail':           self.detail or '',
+            'metadata':         self.get_metadata(),
+            'institution_id':   self.institution_id,
+            'user_id':          self.user_id,
+            'occurrence_count': int(self.occurrence_count or 1),
+            'first_seen_at':    self.first_seen_at.isoformat() + 'Z' if self.first_seen_at else None,
+            'last_seen_at':     self.last_seen_at.isoformat() + 'Z' if self.last_seen_at else None,
+            'status':           self.status or 'open',
+            'acknowledged_by':  self.acknowledged_by,
+            'acknowledged_at':  self.acknowledged_at.isoformat() + 'Z' if self.acknowledged_at else None,
+            'resolved_by':      self.resolved_by,
+            'resolved_at':      self.resolved_at.isoformat() + 'Z' if self.resolved_at else None,
+            'resolution_note':  self.resolution_note,
+            'linked_ticket_id': self.linked_ticket_id,
+        }
+

@@ -60,17 +60,57 @@ DUPLICATE_INDEXES = [
 
 
 def upgrade():
+    import sqlalchemy as sa
+    if op.get_context().as_sql:
+        for name, table, cols in NEW_INDEXES:
+            op.create_index(name, table, cols, unique=False)
+        for name, table in DUPLICATE_INDEXES:
+            op.drop_index(name, table_name=table)
+        return
+    bind = op.get_bind()
+    insp = sa.inspect(bind)
+    tables = set(insp.get_table_names())
     for name, table, cols in NEW_INDEXES:
+        if table not in tables:
+            continue
+        existing_cols = {c['name'] for c in insp.get_columns(table)}
+        if not all(c in existing_cols for c in cols):
+            continue
+        existing_idx = {i['name'] for i in insp.get_indexes(table)}
+        if name in existing_idx:
+            continue
         op.create_index(name, table, cols, unique=False)
     for name, table in DUPLICATE_INDEXES:
-        op.drop_index(name, table_name=table)
+        if table not in tables:
+            continue
+        existing_idx = {i['name'] for i in insp.get_indexes(table)}
+        if name in existing_idx:
+            op.drop_index(name, table_name=table)
 
 
 def downgrade():
+    import sqlalchemy as sa
+    if op.get_context().as_sql:
+        for name, table in DUPLICATE_INDEXES:
+            op.create_index(name, table, _cols_for(name), unique=False)
+        for name, table, cols in reversed(NEW_INDEXES):
+            op.drop_index(name, table_name=table)
+        return
+    bind = op.get_bind()
+    insp = sa.inspect(bind)
+    tables = set(insp.get_table_names())
     for name, table in DUPLICATE_INDEXES:
-        op.create_index(name, table, _cols_for(name), unique=False)
+        if table not in tables:
+            continue
+        existing_idx = {i['name'] for i in insp.get_indexes(table)}
+        if name not in existing_idx:
+            op.create_index(name, table, _cols_for(name), unique=False)
     for name, table, cols in reversed(NEW_INDEXES):
-        op.drop_index(name, table_name=table)
+        if table not in tables:
+            continue
+        existing_idx = {i['name'] for i in insp.get_indexes(table)}
+        if name in existing_idx:
+            op.drop_index(name, table_name=table)
 
 
 def _cols_for(name):

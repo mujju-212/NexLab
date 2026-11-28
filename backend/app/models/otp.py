@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import uuid
 import bcrypt
 from datetime import datetime, timedelta
@@ -31,6 +33,7 @@ class EmailOTP(db.Model):
     attempts       = db.Column(db.Integer, default=0)
     verified       = db.Column(db.Boolean, default=False)
     verified_at    = db.Column(db.DateTime)
+    receipt_hash   = db.Column(db.String(64), nullable=True, index=True)
 
     created_at     = db.Column(db.DateTime, default=datetime.utcnow)
     expires_at     = db.Column(db.DateTime, nullable=False)
@@ -38,6 +41,15 @@ class EmailOTP(db.Model):
     @staticmethod
     def hash_code(code: str) -> str:
         return bcrypt.hashpw(code.encode(), bcrypt.gensalt()).decode()
+
+    @staticmethod
+    def hash_receipt(token: str) -> str:
+        return hashlib.sha256(token.encode('utf-8')).hexdigest()
+
+    def check_receipt(self, token: str) -> bool:
+        if not self.receipt_hash or not isinstance(token, str) or not token.strip():
+            return False
+        return hmac.compare_digest(self.receipt_hash, self.hash_receipt(token.strip()))
 
     def check_code(self, code: str) -> bool:
         if not isinstance(code, str) or len(code.encode('utf-8')) > 72:

@@ -126,6 +126,7 @@ class LivePageState(db.Model):
     launched_page_ids       = db.Column(db.JSON, default=list)   # history of launched page ids
     page_timer_ends_at      = db.Column(db.DateTime, nullable=True)
     launched_quiz_module_id = db.Column(db.String(36), db.ForeignKey('content_modules.id'), nullable=True)
+    launched_exam_id        = db.Column(db.String(36), nullable=True)
     updated_by              = db.Column(db.String(36), db.ForeignKey('users.id'))
     updated_at              = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -137,6 +138,7 @@ class LivePageState(db.Model):
             'launched_page_ids': self.launched_page_ids or [],
             'page_timer_ends_at': self.page_timer_ends_at.isoformat() if self.page_timer_ends_at else None,
             'launched_quiz_module_id': self.launched_quiz_module_id,
+            'launched_exam_id': self.launched_exam_id,
         }
 
 

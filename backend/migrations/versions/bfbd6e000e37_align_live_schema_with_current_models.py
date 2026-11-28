@@ -32,7 +32,14 @@ Intentionally left untouched (present in the DB but not in the metadata):
 from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
-from pgvector.sqlalchemy import Vector
+try:
+    from pgvector.sqlalchemy import Vector
+except ImportError:
+    class Vector(sa.types.UserDefinedType):
+        def __init__(self, dim=None):
+            self.dim = dim
+        def get_col_spec(self, **kw):
+            return f'VECTOR({self.dim})' if self.dim else 'VECTOR'
 
 # revision identifiers, used by Alembic.
 revision = 'bfbd6e000e37'
@@ -42,6 +49,8 @@ depends_on = None
 
 
 def upgrade():
+    if op.get_bind().dialect.name != 'postgresql':
+        return
     op.execute('CREATE EXTENSION IF NOT EXISTS vector')
 
     # --- ai_document_chunks: JSON -> VECTOR(768) + ivfflat cosine index ---
@@ -258,6 +267,8 @@ def upgrade():
 
 
 def downgrade():
+    if op.get_bind().dialect.name != 'postgresql':
+        return
     # --- users ---
     with op.batch_alter_table('users', schema=None) as batch_op:
         batch_op.alter_column('must_change_password', existing_type=sa.BOOLEAN(), nullable=False,
