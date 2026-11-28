@@ -93,6 +93,7 @@ function RegisterPageInner() {
   const [otpSent,      setOtpSent]      = useState(false);
   const [otpValue,     setOtpValue]     = useState('');
   const [otpVerified,  setOtpVerified]  = useState(false);
+  const [otpReceipt,   setOtpReceipt]   = useState<string | null>(null);
   const [otpSending,   setOtpSending]   = useState(false);
   const [otpVerifying, setOtpVerifying] = useState(false);
   const [otpMessage,   setOtpMessage]   = useState<string | null>(null);
@@ -103,6 +104,7 @@ function RegisterPageInner() {
     setError(null);
     setOtpSent(false);
     setOtpVerified(false);
+    setOtpReceipt(null);
     setOtpValue('');
     setOtpError(null);
     setOtpMessage(null);
@@ -112,6 +114,7 @@ function RegisterPageInner() {
     setForm(f => ({ ...f, email: e.target.value }));
     setOtpSent(false);
     setOtpVerified(false);
+    setOtpReceipt(null);
     setOtpValue('');
     setOtpError(null);
     setOtpMessage(null);
@@ -148,7 +151,8 @@ function RegisterPageInner() {
     setOtpError(null);
     try {
       const res = await authService.verifyOtp(form.email, otpValue, otpPurpose);
-      setOtpVerified(res.verified);
+      setOtpReceipt(res.otp_receipt ?? null);
+      setOtpVerified(Boolean(res.verified && res.otp_receipt));
       setOtpMessage(res.message);
     } catch (err: unknown) {
       const msg =
@@ -195,7 +199,7 @@ function RegisterPageInner() {
         return;
       }
     }
-    if (!otpVerified) {
+    if (!otpVerified || !otpReceipt) {
       setError('Please verify your email with the code sent to it first.');
       return;
     }
@@ -206,6 +210,7 @@ function RegisterPageInner() {
         email: form.email,
         password: form.password,
         phone: form.phone || undefined,
+        otp_receipt: otpReceipt,
         ...(accountType === 'institution'
           ? {
               role: 'institution_admin',

@@ -19,33 +19,29 @@ export function formatHMS(ms: number): string {
 export interface Countdown {
   remainingMs: number;
   label: string;       // mm:ss or hh:mm:ss
-  /** True only once a valid target exists AND the time is up. A missing or
-   *  not-yet-loaded target is NOT "expired" — treating it as such caused the
-   *  exam page to auto-submit the moment it mounted, before `expires_at`
-   *  had arrived from the server. */
+  /** True only once a valid target exists AND the time (plus optional grace window) is up. */
   expired: boolean;
   warn: boolean;       // 0 < remaining < 5 min
+  /** True when the main timer hit 00:00 and the attempt is currently in its grace window. */
+  inGrace: boolean;
+  graceRemainingMs: number;
+  graceLabel: string;
   /** A usable target has been supplied. */
   ready: boolean;
 }
 
 /**
- * Live countdown to `targetIso` (an ISO-8601 string, e.g. a server `expires_at`).
- *
- * `serverNowIso` neutralizes client clock skew: we compute the offset between the
- * server's "now" and the browser clock once, then apply it on every tick. This is
- * critical for exam deadlines — the server is authoritative, and a student with a
- * wrong local clock must not gain or lose time.
- *
- * Ticks every second and stops at zero.
+ * Live countdown to `targetIso` (an ISO-8601 string, e.g. a server `expires_at`),
+ * with optional `graceSeconds` after `targetIso` before `expired` flips true.
  */
 export function useServerCountdown(
   targetIso: string | null | undefined,
   serverNowIso?: string | null,
+  graceSeconds = 0,
 ): Countdown {
   const offsetRef = useRef(0);
+  const graceMs = Math.max(0, Math.floor((graceSeconds || 0) * 1000));
 
-  // (Re)compute the server↔client clock offset whenever either timestamp changes.
   useEffect(() => {
     if (serverNowIso) {
       const serverMs = new Date(serverNowIso).getTime();
@@ -61,9 +57,6 @@ export function useServerCountdown(
   };
 
   const [remainingMs, setRemainingMs] = useState<number>(() => compute());
-  // Which target we have actually measured. Until the effect below has run for
-  // a target, `remainingMs` is meaningless (it starts at 0) — reporting
-  // "expired" in that window made the exam page auto-submit on mount.
   const [armedFor, setArmedFor] = useState<string | null>(null);
 
   useEffect(() => {
@@ -73,21 +66,27 @@ export function useServerCountdown(
     const timer = setInterval(() => {
       const r = compute();
       setRemainingMs(r);
-      if (r <= 0) clearInterval(timer);
+      if (r <= -graceMs) clearInterval(timer);
     }, 1000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [targetIso, serverNowIso]);
+  }, [targetIso, serverNowIso, graceMs]);
 
   const ready = !!targetIso
     && armedFor === targetIso
     && !Number.isNaN(new Date(targetIso).getTime());
 
+  const inGrace = ready && graceMs > 0 && remainingMs <= 0 && remainingMs > -graceMs;
+  const graceRemainingMs = inGrace ? Math.max(0, graceMs + remainingMs) : 0;
+
   return {
-    remainingMs,
+    remainingMs: Math.max(0, remainingMs),
     label: formatHMS(remainingMs),
-    expired: ready && remainingMs <= 0,
+    expired: ready && remainingMs <= -graceMs,
     warn: remainingMs > 0 && remainingMs < 5 * 60 * 1000,
+    inGrace,
+    graceRemainingMs,
+    graceLabel: formatHMS(graceRemainingMs),
     ready,
   };
 }

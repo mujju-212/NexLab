@@ -847,7 +847,7 @@ export const adminContentService = {
     await apiClient.delete(`/admin/content/exercises/${id}`);
   },
   async listProblems(filter: string, page = 1): Promise<{ filter: string; total: number; page: number; pages: number; summary: { no_test_cases: number; disabled: number; total: number }; problems: AdminProblemBankRow[] }> {
-    const { data } = await apiClient.get('/admin/content/problems', { params: { filter, page, per_page: 20 } });
+    const { data } = await apiClient.get('/admin/content/problems', { params: { filter, page, per_page: 25 } });
     return data;
   },
   async getProblem(id: string): Promise<{ problem: AdminProblemDetail }> {
@@ -1003,6 +1003,9 @@ export interface BillingSummary {
   overdue_invoices_count?: number;
   pending_requests_count?: number;
   plan_breakdown?: Record<string, number>;
+  individual_mrr?: number;
+  individual_active_count?: number;
+  individual_plan_distribution?: Record<string, number>;
   [key: string]: unknown;
 }
 
@@ -1052,6 +1055,25 @@ export interface PaymentGatewayConfig {
   [key: string]: unknown;
 }
 
+export interface UserSubscriptionRow {
+  user_id: string;
+  full_name: string;
+  email: string;
+  role: string;
+  institution_id?: string | null;
+  institution_name?: string | null;
+  account_type: 'direct' | 'institutional' | string;
+  plan_key: string;
+  status: string;
+  billing_cycle: string;
+  ai_limit_daily?: number;
+  started_at?: string | null;
+  expires_at?: string | null;
+  trial_ends_at?: string | null;
+  billing_notes?: string | null;
+  updated_at?: string | null;
+}
+
 export interface IndividualPlanRequest {
   id: string;
   user_id: string;
@@ -1092,6 +1114,7 @@ export interface CertificateTemplate {
   signatory_name?: string | null;
   signatory_title?: string | null;
   accent_color?: string | null;
+  layout_style?: string | null;
   layout_json?: Record<string, unknown> | null;
   is_default?: boolean;
   is_active?: boolean;
@@ -1121,7 +1144,14 @@ export interface UnitEconomicsResponse {
   window_days: number;
   currency_note: string;
   active_institutions: number;
+  billed_institutions?: number;
+  past_due_institutions?: number;
   plan_mix: Record<string, number>;
+  assigned_plan_mrr_inr?: number;
+  assigned_plan_arr_inr?: number;
+  invoiced_paid_inr_window?: number;
+  invoiced_pending_inr_window?: number;
+  collected_mrr_inr?: number;
   mrr_inr: number;
   arr_inr: number;
   mrr_usd: number;
@@ -1168,6 +1198,41 @@ export interface LiveSessionOpsRow {
   participant_count?: number;
   started_at?: string | null;
   scheduled_at?: string | null;
+}
+
+export interface PlatformIncident {
+  id: string;
+  fingerprint: string;
+  source: string;
+  severity: 'low' | 'medium' | 'high' | 'critical' | string;
+  title: string;
+  detail: string;
+  metadata?: Record<string, unknown>;
+  institution_id?: string | null;
+  user_id?: string | null;
+  occurrence_count: number;
+  first_seen_at: string | null;
+  last_seen_at: string | null;
+  status: 'open' | 'acknowledged' | 'resolved' | string;
+  acknowledged_by?: string | null;
+  acknowledged_at?: string | null;
+  resolved_by?: string | null;
+  resolved_at?: string | null;
+  resolution_note?: string | null;
+  linked_ticket_id?: string | null;
+}
+
+export interface PlatformIncidentsResponse {
+  incidents: PlatformIncident[];
+  total: number;
+  page: number;
+  per_page: number;
+  counts: {
+    open: number;
+    acknowledged: number;
+    resolved: number;
+    critical_open: number;
+  };
 }
 
 /**
@@ -1221,7 +1286,7 @@ export const adminOpsService = {
     await apiClient.delete(`/platform/billing/plans/${planId}`);
   },
 
-  async getGlobalInvoices(params?: { status?: string; institution_id?: string; q?: string; page?: number; per_page?: number }): Promise<{ invoices: GlobalInvoice[]; total?: number; summary?: Record<string, number> }> {
+  async getGlobalInvoices(params?: { status?: string; scope?: string; institution_id?: string; q?: string; search?: string; overdue_only?: boolean; page?: number; per_page?: number }): Promise<{ invoices: GlobalInvoice[]; total?: number; summary?: Record<string, number> }> {
     const { data } = await apiClient.get('/platform/billing/invoices', { params });
     return data;
   },
@@ -1247,17 +1312,106 @@ export const adminOpsService = {
     return data;
   },
 
-  async approveIndividualPlanRequest(reqId: string, payload?: { review_note?: string; duration_days?: number }): Promise<Record<string, unknown>> {
-    const { data } = await apiClient.post(`/admin/billing/individual-requests/${reqId}/approve`, payload || {});
+  async approveIndividualPlanRequest(reqId: string, payload?: { admin_note?: string; review_note?: string; amount_inr?: number | null; duration_days?: number }): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = {};
+    const note = payload?.admin_note ?? payload?.review_note;
+    if (note !== undefined) body.admin_note = note;
+    if (payload?.amount_inr !== undefined) body.amount_inr = payload.amount_inr;
+    if (payload?.duration_days !== undefined) body.duration_days = payload.duration_days;
+    const { data } = await apiClient.post(`/admin/billing/individual-requests/${reqId}/approve`, body);
     return data;
   },
 
-  async rejectIndividualPlanRequest(reqId: string, review_note = ''): Promise<Record<string, unknown>> {
-    const { data } = await apiClient.post(`/admin/billing/individual-requests/${reqId}/reject`, { review_note });
+  async rejectIndividualPlanRequest(reqId: string, admin_note = '', amount_inr?: number | null): Promise<Record<string, unknown>> {
+    const body: Record<string, unknown> = { admin_note };
+    if (amount_inr !== undefined) body.amount_inr = amount_inr;
+    const { data } = await apiClient.post(`/admin/billing/individual-requests/${reqId}/reject`, body);
     return data;
   },
 
-  async overrideUserSubscription(userId: string, payload: { plan: string; status?: string; expires_at?: string | null; reason?: string }): Promise<Record<string, unknown>> {
+  async getUserSubscriptions(params?: {
+    plan_key?: string;
+    plan?: string;
+    status?: string;
+    account_type?: 'all' | 'direct' | 'institutional';
+    q?: string;
+    search?: string;
+    page?: number;
+    per_page?: number;
+  }): Promise<{
+    subscriptions: UserSubscriptionRow[];
+    total: number;
+    page: number;
+    per_page: number;
+    pages: number;
+    summary?: {
+      total_users: number;
+      by_plan: Record<string, number>;
+      by_status: Record<string, number>;
+      direct_count: number;
+      institutional_count: number;
+    };
+  }> {
+    const queryParams = params ? {
+      plan_key: params.plan_key ?? params.plan,
+      status: params.status,
+      account_type: params.account_type,
+      q: params.q ?? params.search,
+      page: params.page,
+      per_page: params.per_page,
+    } : undefined;
+    const { data } = await apiClient.get('/admin/billing/user-subscriptions', { params: queryParams });
+    return data;
+  },
+
+  // ── Platform Incidents ─────────────────────────────────────────────────────
+  async listIncidents(params?: {
+    status?: string;
+    severity?: string;
+    source?: string;
+    q?: string;
+    page?: number;
+    per_page?: number;
+  }): Promise<PlatformIncidentsResponse> {
+    const { data } = await apiClient.get('/admin/incidents', { params });
+    return data;
+  },
+
+  async acknowledgeIncident(id: string): Promise<{ incident: PlatformIncident }> {
+    const { data } = await apiClient.post(`/admin/incidents/${id}/acknowledge`, {});
+    return data;
+  },
+
+  async resolveIncident(id: string, resolution_note?: string): Promise<{ incident: PlatformIncident }> {
+    const { data } = await apiClient.post(`/admin/incidents/${id}/resolve`, {
+      resolution_note: resolution_note ?? '',
+    });
+    return data;
+  },
+
+  async reopenIncident(id: string): Promise<{ incident: PlatformIncident }> {
+    const { data } = await apiClient.post(`/admin/incidents/${id}/reopen`, {});
+    return data;
+  },
+
+  async createTicketFromIncident(id: string): Promise<{ incident: PlatformIncident; ticket: AdminSupportTicket; already_linked?: boolean }> {
+    const { data } = await apiClient.post(`/admin/incidents/${id}/create-ticket`, {});
+    return data;
+  },
+
+  async overrideUserSubscription(
+    userId: string,
+    payload: {
+      plan?: string;
+      plan_key?: string;
+      status?: string;
+      billing_cycle?: string;
+      expires_at?: string | null;
+      trial_ends_at?: string | null;
+      billing_notes?: string | null;
+      reason?: string;
+    }
+  ): Promise<Record<string, unknown>> {
     const { data } = await apiClient.patch(`/admin/users/${userId}/subscription`, payload);
     return data;
   },

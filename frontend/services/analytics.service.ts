@@ -380,106 +380,205 @@ export const analyticsService = {
     return data;
   },
 
-  async getInstructorOverview(params?: {
-    section_subject_id?: string;
-    section?: string;
-    subject?: string;
-    experiment_id?: string;
-    days?: number;
-  }): Promise<InstructorOverviewData> {
-    const { data } = await apiClient.get<InstructorOverviewData>('/instructor/analytics/overview', { params });
+  async getInstructorOverview(
+    params?: {
+      section_subject_id?: string;
+      section?: string;
+      subject?: string;
+      experiment_id?: string;
+      academic_year?: string;
+      batch?: string;
+      department?: string;
+      start_date?: string;
+      end_date?: string;
+      days?: number;
+    },
+    options?: { signal?: AbortSignal },
+  ): Promise<InstructorOverviewData> {
+    const { data } = await apiClient.get<InstructorOverviewData>('/instructor/analytics/overview', {
+      params,
+      signal: options?.signal,
+    });
     return data;
   },
 
-  async getCohortMatrix(params?: {
-    section_subject_id?: string;
-    section?: string;
-    subject?: string;
-    experiment_id?: string;
-    days?: number;
-  }): Promise<CohortMatrixData> {
-    const { data } = await apiClient.get<CohortMatrixData>('/instructor/analytics/cohort-matrix', { params });
+  async getCohortMatrix(
+    params?: {
+      section_subject_id?: string;
+      section?: string;
+      subject?: string;
+      experiment_id?: string;
+      academic_year?: string;
+      batch?: string;
+      department?: string;
+      start_date?: string;
+      end_date?: string;
+      days?: number;
+    },
+    options?: { signal?: AbortSignal },
+  ): Promise<CohortMatrixData> {
+    const { data } = await apiClient.get<CohortMatrixData>('/instructor/analytics/cohort-matrix', {
+      params,
+      signal: options?.signal,
+    });
     return data;
   },
 
-  async getExperimentsOverview(params?: {
-    section_subject_id?: string;
-    section?: string;
-    subject?: string;
-    experiment_id?: string;
-    days?: number;
-  }): Promise<ExperimentsOverviewData> {
-    const { data } = await apiClient.get<ExperimentsOverviewData>('/instructor/analytics/experiments-overview', { params });
+  async getExperimentsOverview(
+    params?: {
+      section_subject_id?: string;
+      section?: string;
+      subject?: string;
+      experiment_id?: string;
+      academic_year?: string;
+      batch?: string;
+      department?: string;
+      start_date?: string;
+      end_date?: string;
+      days?: number;
+    },
+    options?: { signal?: AbortSignal },
+  ): Promise<ExperimentsOverviewData> {
+    const { data } = await apiClient.get<ExperimentsOverviewData>('/instructor/analytics/experiments-overview', {
+      params,
+      signal: options?.signal,
+    });
     return data;
   },
 
-  async getTrendsOverview(params?: {
-    section_subject_id?: string;
-    section?: string;
-    subject?: string;
-    experiment_id?: string;
-    days?: number;
-  }): Promise<TrendsOverviewData> {
-    const { data } = await apiClient.get<TrendsOverviewData>('/instructor/analytics/trends-overview', { params });
+  async getTrendsOverview(
+    params?: {
+      section_subject_id?: string;
+      section?: string;
+      subject?: string;
+      experiment_id?: string;
+      academic_year?: string;
+      batch?: string;
+      department?: string;
+      start_date?: string;
+      end_date?: string;
+      days?: number;
+    },
+    options?: { signal?: AbortSignal },
+  ): Promise<TrendsOverviewData> {
+    const { data } = await apiClient.get<TrendsOverviewData>('/instructor/analytics/trends-overview', {
+      params,
+      signal: options?.signal,
+    });
     return data;
   },
 
-  async getMasteryOverview(params?: {
-    section_subject_id?: string;
-    section?: string;
-    subject?: string;
-    subject_id?: string;
-    experiment_id?: string;
-    days?: number;
-  }): Promise<MasteryOverviewData> {
-    const { data } = await apiClient.get<MasteryOverviewData>('/instructor/analytics/mastery-overview', { params });
+  async getMasteryOverview(
+    params?: {
+      section_subject_id?: string;
+      section?: string;
+      subject?: string;
+      subject_id?: string;
+      experiment_id?: string;
+      academic_year?: string;
+      batch?: string;
+      department?: string;
+      start_date?: string;
+      end_date?: string;
+      days?: number;
+    },
+    options?: { signal?: AbortSignal },
+  ): Promise<MasteryOverviewData> {
+    const { data } = await apiClient.get<MasteryOverviewData>('/instructor/analytics/mastery-overview', {
+      params,
+      signal: options?.signal,
+    });
     return data;
   },
 
-  async getEngagementOverview(params?: {
-    section_subject_id?: string;
-    section?: string;
-    subject?: string;
-    experiment_id?: string;
-    days?: number;
-  }): Promise<EngagementOverviewData> {
-    const { data } = await apiClient.get<EngagementOverviewData>('/instructor/analytics/engagement-overview', { params });
+  async getEngagementOverview(
+    params?: {
+      section_subject_id?: string;
+      section?: string;
+      subject?: string;
+      experiment_id?: string;
+      academic_year?: string;
+      batch?: string;
+      department?: string;
+      start_date?: string;
+      end_date?: string;
+      days?: number;
+    },
+    options?: { signal?: AbortSignal },
+  ): Promise<EngagementOverviewData> {
+    const { data } = await apiClient.get<EngagementOverviewData>('/instructor/analytics/engagement-overview', {
+      params,
+      signal: options?.signal,
+    });
     return data;
   },
 
-  async getIntegrityOverview(params?: {
-    section_subject_id?: string;
-    section?: string;
-    subject?: string;
-    experiment_id?: string;
-    days?: number;
-    student_id?: string;
-  }): Promise<IntegrityOverviewData> {
-    const { data } = await apiClient.get<IntegrityOverviewData>('/instructor/analytics/integrity-overview', { params });
+  async getIntegrityOverview(
+    params?: {
+      section_subject_id?: string;
+      section?: string;
+      subject?: string;
+      experiment_id?: string;
+      academic_year?: string;
+      batch?: string;
+      department?: string;
+      start_date?: string;
+      end_date?: string;
+      days?: number;
+      student_id?: string;
+    },
+    options?: { signal?: AbortSignal },
+  ): Promise<IntegrityOverviewData> {
+    const { data } = await apiClient.get<IntegrityOverviewData>('/instructor/analytics/integrity-overview', {
+      params,
+      signal: options?.signal,
+    });
     return data;
   },
 
-  async getRankingsOverview(params?: {
-    scope?: string;
-    section_subject_id?: string;
-    section?: string;
-    subject?: string;
-    days?: number;
-    search?: string;
-  }): Promise<RankingsOverviewData> {
-    const { data } = await apiClient.get<RankingsOverviewData>('/instructor/analytics/rankings-overview', { params });
+  async getRankingsOverview(
+    params?: {
+      scope?: string;
+      section_subject_id?: string;
+      section?: string;
+      subject?: string;
+      academic_year?: string;
+      batch?: string;
+      department?: string;
+      start_date?: string;
+      end_date?: string;
+      days?: number;
+      search?: string;
+    },
+    options?: { signal?: AbortSignal },
+  ): Promise<RankingsOverviewData> {
+    const { data } = await apiClient.get<RankingsOverviewData>('/instructor/analytics/rankings-overview', {
+      params,
+      signal: options?.signal,
+    });
     return data;
   },
 
-  async getAiUsageOverview(params?: {
-    section_subject_id?: string;
-    section?: string;
-    subject?: string;
-    experiment_id?: string;
-    days?: number;
-    search?: string;
-  }): Promise<AiUsageOverviewResponse> {
-    const { data } = await apiClient.get<AiUsageOverviewResponse>('/instructor/analytics/ai-usage-overview', { params });
+  async getAiUsageOverview(
+    params?: {
+      section_subject_id?: string;
+      section?: string;
+      subject?: string;
+      experiment_id?: string;
+      academic_year?: string;
+      batch?: string;
+      department?: string;
+      start_date?: string;
+      end_date?: string;
+      days?: number;
+      search?: string;
+    },
+    options?: { signal?: AbortSignal },
+  ): Promise<AiUsageOverviewResponse> {
+    const { data } = await apiClient.get<AiUsageOverviewResponse>('/instructor/analytics/ai-usage-overview', {
+      params,
+      signal: options?.signal,
+    });
     return data;
   },
 };

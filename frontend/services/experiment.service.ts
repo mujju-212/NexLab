@@ -95,7 +95,7 @@ export const experimentService = {
         score: number | null;
         attempts: number | null;
         watch_pct: number | null;
-        answers: unknown;
+        answers?: Record<string, unknown> | null;
         updated_at: string | null;
       }>;
     }>;
@@ -202,11 +202,25 @@ export const experimentService = {
     return data.subject;
   },
 
-  // GET /api/instructor/subjects/<subject_id>/grade-summary?section_id=
-  async getSubjectGradeSummary(subjectId: string, sectionId?: string): Promise<SubjectGradeSummary> {
+  // GET /api/instructor/subjects/<subject_id>/grade-summary?section_id=&year_id=&batch_id=
+  async getSubjectGradeSummary(
+    subjectId: string,
+    sectionId?: string,
+    opts?: { year_id?: string; batch_id?: string }
+  ): Promise<SubjectGradeSummary> {
+    const params: Record<string, string> = {};
+    if (sectionId && sectionId !== 'all') {
+      params.section_id = sectionId;
+    }
+    if (opts?.year_id && opts.year_id !== 'all') {
+      params.year_id = opts.year_id;
+    }
+    if (opts?.batch_id && opts.batch_id !== 'all') {
+      params.batch_id = opts.batch_id;
+    }
     const { data } = await apiClient.get<SubjectGradeSummary>(
       `/instructor/subjects/${subjectId}/grade-summary`,
-      { params: sectionId ? { section_id: sectionId } : {} }
+      { params }
     );
     return data;
   },

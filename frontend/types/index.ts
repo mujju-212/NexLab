@@ -91,6 +91,15 @@ export interface ContentModule {
     attempts_used: number;
     last_attempt_at: string | null;
   };
+  attempts_used?: number;
+  last_submission?: {
+    code: string;
+    language: string;
+    weighted_score: number | null;
+    test_cases_passed: number | null;
+    test_cases_total: number | null;
+    submitted_at: string | null;
+  };
   viva_config?: {
     pass_threshold: number;
     count: number;
@@ -101,19 +110,39 @@ export interface ContentModule {
       difficulty: string | null;
     }[];
     attempts_used: number;
+    best_score?: number | null;
+    last_attempt?: {
+      score: number;
+      best_score: number;
+      passed: boolean;
+      threshold: number;
+      attempts_used: number;
+      answers: Record<string, string>;
+      per_question: { index: number; score: number; feedback: string }[];
+      submitted_at: string;
+    } | null;
   };
 }
 
 export interface QuizQuestion {
   id: string;
   question_text: string;
-  options: Record<string, string>;   // { A: '...', B: '...', C: '...', D: '...' }
+  options: string[] | Record<string, string>;   // 2–6 options (array or A–F map)
   points: number;
 }
 
 // ─── Session ──────────────────────────────────────────────────────────────────
 // Status values match backend LabSession model exactly
 export type SessionStatus = 'scheduled' | 'active' | 'ended';
+
+export interface SessionProctorPolicy {
+  lockdown_fullscreen: boolean;
+  block_copy_paste: boolean;
+  block_tab_switch: boolean;
+  plagiarism_scan: boolean;
+  focus_ml: boolean;
+  webcam_required: boolean;
+}
 
 export interface LabSession {
   id: string;
@@ -129,12 +158,30 @@ export interface LabSession {
   catchup_enabled: boolean;
   catchup_deadline: string | null;
   gate_score_threshold: number;
+  current_mode?: string;
+  proctor_policy?: SessionProctorPolicy;
+  attention_flags_count?: number;
 }
 
 // ─── Gate Check Response ───────────────────────────────────────────────────────
 // Returned by GET /student/sessions/<id>/check-gate
 export interface GateResult {
   gate_passed:      boolean;
+  prelab_progress?: {
+    completed_quizzes: number;
+    total_quizzes: number;
+    completed_modules: number;
+    total_modules: number;
+    percent: number;
+  };
+  live_page_state?: {
+    current_page_id: string | null;
+    launched_page_ids: string[];
+    page_timer_ends_at: string | null;
+    launched_quiz_module_id: string | null;
+  } | null;
+  removed?: boolean;
+  window_message?: string | null;
   feedback_submitted?: boolean;
   session:          LabSession;
   jitsi_room:       string | null;   // kept for backward compat
@@ -182,6 +229,7 @@ export interface Grade {
   manual_grade: number | null;
   manual_feedback: string | null;
   viva_grade: number | null;
+  quiz_grade?: number | null;
   code_quality_grade: number | null;
   hint_deduction: number;
   final_grade: number | null;

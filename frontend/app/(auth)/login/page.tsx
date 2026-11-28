@@ -70,19 +70,7 @@ export default function LoginPageClient() {
     }
   }, []);
 
-  // Speculative prefetch for fast redirects
-  const safePrefetch = (route: string) => {
-    try {
-      const p = router.prefetch(route) as unknown as Promise<void> | void;
-      if (p instanceof Promise) p.catch(() => {});
-    } catch {
-      /* noop */
-    }
-  };
-
-  useEffect(() => {
-    Object.values(ROLE_ROUTES).forEach(safePrefetch);
-  }, []);
+  // Route navigation occurs after authenticated role resolution without pre-auth prefetching.
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -107,8 +95,6 @@ export default function LoginPageClient() {
     } else if (typeof window !== 'undefined') {
       localStorage.removeItem('nexlab_remembered_email');
     }
-
-    Object.values(ROLE_ROUTES).forEach(safePrefetch);
 
     try {
       const cleanTotp = mfaRequired ? totpCode.replace(/\D/g, '').slice(0, 6) : undefined;
@@ -266,7 +252,7 @@ export default function LoginPageClient() {
               </div>
 
               <div className={styles.featureCard}>
-                <div className={styles.featureIconBox} style={{ background: '#eff6ff', color: '#2563eb' }}>
+                <div className={styles.featureIconBox} style={{ background: '#f5f3ff', color: '#7c3aed' }}>
                   <BarChart3 size={16} />
                 </div>
                 <span className={styles.featureTitle}>Track Your<br />Progress</span>
@@ -754,13 +740,13 @@ export default function LoginPageClient() {
                           onChange={(e) => setResetNewPw(e.target.value)}
                           placeholder="8+ chars, uppercase, lowercase, number"
                           required
-                          style={{ width: '100%', padding: '10px 38px 10px 13px', borderRadius: 10, border: '1px solid #ddd6ee', background: '#faf9fc', fontSize: 14, boxSizing: 'border-box' }}
+                          style={{ width: '100%', padding: '10px 48px 10px 13px', borderRadius: 10, border: '1px solid #ddd6ee', background: '#faf9fc', fontSize: 14, boxSizing: 'border-box' }}
                         />
                         <button
                           type="button"
                           onClick={() => setShowResetPw((s) => !s)}
                           aria-label={showResetPw ? 'Hide password' : 'Show password'}
-                          style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#645d78', cursor: 'pointer', padding: 4 }}
+                          style={{ position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#645d78', cursor: 'pointer', minWidth: 44, minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                         >
                           {showResetPw ? <EyeOff size={16} /> : <Eye size={16} />}
                         </button>
@@ -844,7 +830,7 @@ export default function LoginPageClient() {
             </div>
             <div>
               <h4 className={styles.trustTitle}>Secure · Reliable · Built for Learners</h4>
-              <p className={styles.trustDesc}>Your data and code submissions are safe with us.</p>
+              <p className={styles.trustDesc}>Authenticated access with role-scoped permissions and session controls.</p>
             </div>
           </div>
         </div>

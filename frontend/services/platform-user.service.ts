@@ -232,8 +232,8 @@ export const platformUserService = {
     return data;
   },
 
-  async getActivity(days: number = 365): Promise<PlatformActivityData> {
-    const { data } = await apiClient.get<PlatformActivityData>('/platform-user/analytics/activity', { params: { days } });
+  async getActivity(days: number = 365, year?: number): Promise<PlatformActivityData> {
+    const { data } = await apiClient.get<PlatformActivityData>('/platform-user/analytics/activity', { params: year ? { days, year } : { days } });
     return data;
   },
 
@@ -269,6 +269,11 @@ export const platformUserService = {
 
   async getShowcase(slug: string): Promise<PlatformShowcaseData> {
     const { data } = await apiClient.get<PlatformShowcaseData>(`/platform-user/analytics/showcase/${slug}`);
+    return data;
+  },
+
+  async getPublicShowcase(slug: string): Promise<PublicShowcaseProfile> {
+    const { data } = await apiClient.get<PublicShowcaseProfile>(`/platform-user/analytics/showcase/${slug}`);
     return data;
   },
 
@@ -313,6 +318,7 @@ export interface PlatformBadgeItem {
   badge_id: string;
   icon: string;
   title: string;
+  name?: string;
   desc: string;
   earned_at: string | null;
 }
@@ -325,9 +331,11 @@ export interface PlatformStanding {
   level: number;
   level_name: string;
   total_xp: number;
+  current_level_xp?: number;
   next_level_xp: number | null;
   global_rank: number | null;
-  global_percentile: number;
+  global_percentile: number | null;
+  cohort_size?: number;
   rank_movement: number;
   problems_solved: number;
   easy_solved: number;
@@ -349,6 +357,7 @@ export interface PlatformDifficultyMix {
 export interface PlatformTopicMasteryItem {
   topic: string;
   strength: number;
+  mastery_score?: number;
   band: 'Mastered' | 'Proficient' | 'Learning' | 'Needs Practice';
   solved_by_difficulty: {
     Easy: number;
@@ -470,6 +479,11 @@ export interface PlatformCoursesAnalytics {
     verification_slug: string;
     download_url?: string;
     type?: string;
+    layout_style?: string;
+    issuer_name?: string;
+    signatory_name?: string;
+    signatory_title?: string;
+    accent_color?: string;
   }>;
   courses: PlatformCourseItem[];
 }
@@ -542,12 +556,19 @@ export interface PlatformRecommendation {
 export interface PlatformShowcaseData {
   slug: string;
   display_name: string;
+  bio?: string | null;
+  location?: string | null;
+  joined_at?: string | null;
   standing: {
     rating: number;
     level: number;
     level_name: string;
     total_xp: number;
-    global_percentile: number;
+    current_level_xp?: number;
+    next_level_xp?: number | null;
+    global_rank?: number | null;
+    cohort_size?: number;
+    global_percentile: number | null;
     streak_days: number;
     problems_solved: number;
     easy_solved: number;
@@ -556,6 +577,15 @@ export interface PlatformShowcaseData {
   };
   badges: PlatformBadgeItem[];
   top_topics: PlatformTopicMasteryItem[];
+  certificates?: Array<{
+    certificate_id?: string;
+    certificate_code?: string;
+    course_title: string;
+    completed_at?: string | null;
+    issued_at?: string | null;
+    verify_url?: string | null;
+    layout_style?: string | null;
+  }>;
   recent_solves: Array<{
     title: string;
     difficulty: string;
@@ -563,4 +593,6 @@ export interface PlatformShowcaseData {
   }>;
   share_url: string;
 }
+
+export type PublicShowcaseProfile = PlatformShowcaseData;
 

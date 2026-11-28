@@ -23,6 +23,7 @@ export interface RegisterDto {
   institution_phone?: string;
   address?: string;
   website?: string;
+  otp_receipt?: string;
 }
 
 export type OtpPurpose = 'individual_register' | 'institution_register';
@@ -101,7 +102,7 @@ export const authService = {
     return data;
   },
 
-  async verifyOtp(email: string, otp: string, purpose: OtpPurpose): Promise<{ verified: boolean; message: string }> {
+  async verifyOtp(email: string, otp: string, purpose: OtpPurpose): Promise<{ verified: boolean; otp_receipt?: string; message: string }> {
     const { data } = await apiClient.post('/auth/otp/verify', { email, otp, purpose });
     return data;
   },

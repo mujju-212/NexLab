@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { CheckCircle2, ShieldAlert, SearchX, Copy, Check, Printer, Loader2 } from 'lucide-react';
+import CertificateCanvas from '@/components/certificates/CertificateCanvas';
 import styles from './page.module.css';
 
 interface VerifyPayload {
@@ -21,6 +22,7 @@ interface VerifyPayload {
   signatory_name?: string;
   signatory_title?: string;
   accent_color?: string;
+  layout_style?: string;
   error?: string;
 }
 
@@ -39,6 +41,7 @@ export default function VerifyCertificatePage() {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    document.title = 'Verify Certificate | NexLab';
     let cancelled = false;
     const rawCode = decodeURIComponent(code || '').trim();
     if (!rawCode) {
@@ -54,7 +57,12 @@ export default function VerifyCertificatePage() {
       .then(async (res) => {
         const body = (await res.json().catch(() => ({}))) as VerifyPayload;
         if (!cancelled) {
-          if (res.ok) setData(body);
+          if (res.ok) {
+          setData(body);
+          if (body?.course_title) {
+            document.title = `${body.course_title} Certificate | Verify | NexLab`;
+          }
+        }
           else setData({ valid: false, status: 'not_found', error: body.error || 'Certificate not found.' });
         }
       })
@@ -133,10 +141,21 @@ export default function VerifyCertificatePage() {
                 <span className={styles.codeChip}>{data.certificate_code}</span>
               </div>
 
-              <p className={styles.eyebrow} style={{ color: accent }}>Certificate of Achievement</p>
-              <h1 className={styles.recipient}>{data.recipient_name || 'Learner'}</h1>
-              <p className={styles.lead}>has successfully completed</p>
-              <p className={styles.courseTitle}>{data.course_title || 'Credential Track'}</p>
+              <h1 style={{ margin: '10px 0 4px', fontSize: 20, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
+                {data.course_title || 'Verified Credential'}
+              </h1>
+              <div style={{ margin: '12px 0 18px' }}>
+                <CertificateCanvas
+                  variant={data.layout_style || 'executive_parchment'}
+                  recipientName={data.recipient_name || 'Learner'}
+                  courseTitle={data.course_title || 'Credential Track'}
+                  certificateCode={data.certificate_code || 'NEXLAB-VERIFIED'}
+                  issuedAt={data.issued_at || undefined}
+                  issuerName={data.issuer_name || 'NexLab Academy'}
+                  signatoryName={data.signatory_name || 'NexLab Academic Team'}
+                  signatoryTitle={data.signatory_title || 'Director of Curriculum'}
+                />
+              </div>
 
               {!data.valid && (
                 <div className={styles.revokedBanner}>

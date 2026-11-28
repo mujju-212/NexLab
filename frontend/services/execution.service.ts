@@ -62,6 +62,12 @@ export interface PlaygroundResult {
 }
 
 /** Response from GET /api/execution/engine-health */
+export interface ExecutionCapabilityStatus {
+  enabled: boolean;
+  ready: boolean;
+  status: 'available' | 'unavailable';
+}
+
 export interface EngineHealth {
   enabled: boolean;
   daemon_ok: boolean;
@@ -168,6 +174,11 @@ export const executionService = {
   // ── Engine health (admin only) ───────────────────────────────────────────────
   // GET /api/execution/engine-health
   // Returns Docker engine status, image list, and per-language routing.
+  async getCapabilityStatus(): Promise<ExecutionCapabilityStatus> {
+    const res = await apiClient.get<ExecutionCapabilityStatus>('/execution/capability-status');
+    return res.data;
+  },
+
   async getEngineHealth(): Promise<EngineHealth> {
     const { data } = await apiClient.get<EngineHealth>('/execution/engine-health');
     return data;

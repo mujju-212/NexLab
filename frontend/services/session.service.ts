@@ -47,6 +47,14 @@ export const sessionService = {
     lockdown_enabled?: boolean;
     catchup_enabled?: boolean;
     catchup_deadline?: string;
+    proctor_policy?: {
+      lockdown_fullscreen?: boolean;
+      block_copy_paste?: boolean;
+      block_tab_switch?: boolean;
+      plagiarism_scan?: boolean;
+      focus_ml?: boolean;
+      webcam_required?: boolean;
+    };
   }) {
     const { data } = await apiClient.post('/instructor/sessions', payload);
     return data;

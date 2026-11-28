@@ -17,6 +17,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { practiceExtraService } from '@/services/practice-extra.service';
+import CodeEditor from '@/components/editor/code-editor';
 
 interface SharedSessionData {
   title: string;
@@ -25,6 +26,64 @@ interface SharedSessionData {
   stdin_data?: string;
   author_name?: string;
   updated_at?: string;
+}
+
+const LANG_EXTENSIONS: Record<string, string> = {
+  python: 'py',
+  python3: 'py',
+  javascript: 'js',
+  js: 'js',
+  typescript: 'ts',
+  ts: 'ts',
+  cpp: 'cpp',
+  'c++': 'cpp',
+  c: 'c',
+  java: 'java',
+  sql: 'sql',
+  go: 'go',
+  golang: 'go',
+  rust: 'rs',
+  csharp: 'cs',
+  cs: 'cs',
+  'c#': 'cs',
+  kotlin: 'kt',
+  ruby: 'rb',
+  php: 'php',
+  bash: 'sh',
+  shell: 'sh',
+  r: 'r',
+  html: 'html',
+  css: 'css',
+};
+
+function getFileExtension(language?: string): string {
+  const key = (language || 'python').toLowerCase().trim();
+  return LANG_EXTENSIONS[key] || 'txt';
+}
+
+function slugifyFilename(title?: string, language?: string): string {
+  const ext = getFileExtension(language);
+  const raw = (title || 'main').trim();
+  // Strip any existing trailing extension if it matches
+  const withoutExt = raw.replace(/\.[a-z0-9]{1,8}$/i, '');
+  const slug = withoutExt
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60) || 'main';
+  return `${slug}.${ext}`;
+}
+
+function getEditorMode(language?: string): string {
+  const key = (language || 'python').toLowerCase().trim();
+  if (key === 'python' || key === 'python3') return 'python';
+  if (key === 'javascript' || key === 'js' || key === 'typescript' || key === 'ts') return 'javascript';
+  if (key === 'sql') return 'sql';
+  if (key === 'bash' || key === 'shell') return 'shell';
+  if (key === 'ruby') return 'ruby';
+  if (key === 'php') return 'php';
+  if (key === 'r') return 'r';
+  return 'clike';
 }
 
 export default function SharedPlaygroundPage() {
@@ -86,13 +145,13 @@ export default function SharedPlaygroundPage() {
     if (!session) return;
     try {
       const lang = session.language || 'python';
-      localStorage.setItem(`playground_draft_${lang}`, session.code || '');
-      if (session.stdin_data) {
-        localStorage.setItem(`playground_stdin_${lang}`, session.stdin_data);
+      localStorage.setItem(`nexlab.compiler.draft.${lang}`, session.code || '');
+      if (session.stdin_data != null) {
+        localStorage.setItem(`nexlab.compiler.stdin.${lang}`, session.stdin_data);
       }
-      localStorage.setItem('playground_lang', lang);
+      localStorage.setItem('nexlab.compiler.lang', lang);
     } catch {}
-    router.push('/practice/playground');
+    router.push(slug ? `/practice/playground?fork=${encodeURIComponent(slug)}` : '/practice/playground');
   };
 
   if (loading) {
@@ -100,26 +159,83 @@ export default function SharedPlaygroundPage() {
       <main
         style={{
           minHeight: '100vh',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: 'linear-gradient(135deg, #0b0f19 0%, #1e1b4b 100%)',
-          color: '#c4b5fd',
+          background: '#090d16',
+          color: '#f8fafc',
           fontFamily: "'Inter', -apple-system, sans-serif",
+          display: 'flex',
+          flexDirection: 'column',
         }}
+        aria-busy="true"
+        aria-label="Loading shared playground session"
       >
-        <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
+        <style>{`
+          @keyframes nexlabShimmer {
+            0% { background-position: -200% 0; }
+            100% { background-position: 200% 0; }
+          }
+          .nexlab-skel {
+            background: linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(255,255,255,0.1) 50%, rgba(255,255,255,0.04) 75%);
+            background-size: 200% 100%;
+            animation: nexlabShimmer 1.4s ease-in-out infinite;
+            border-radius: 10px;
+          }
+        `}</style>
+        <header
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '14px 24px',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+            background: 'rgba(15, 23, 42, 0.8)',
+          }}
+        >
+          <div className="nexlab-skel" style={{ width: 160, height: 28 }} />
+          <div style={{ display: 'flex', gap: 10 }}>
+            <div className="nexlab-skel" style={{ width: 108, height: 34 }} />
+            <div className="nexlab-skel" style={{ width: 148, height: 34 }} />
+          </div>
+        </header>
+        <div style={{ flex: 1, maxWidth: 1100, width: '100%', margin: '0 auto', padding: '28px 24px', boxSizing: 'border-box' }}>
           <div
             style={{
-              width: 38,
-              height: 38,
-              borderRadius: '50%',
-              border: '3px solid rgba(124, 58, 237, 0.3)',
-              borderTopColor: '#7c3aed',
-              animation: 'spin 1s linear infinite',
+              background: 'rgba(30, 41, 59, 0.45)',
+              border: '1px solid rgba(255, 255, 255, 0.08)',
+              borderRadius: 16,
+              padding: '20px 24px',
+              marginBottom: 20,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
             }}
-          />
-          <span style={{ fontSize: '0.875rem', fontWeight: 600 }}>Loading shared code session…</span>
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="nexlab-skel" style={{ width: 240, height: 24 }} />
+              <div className="nexlab-skel" style={{ width: 180, height: 14 }} />
+            </div>
+            <div className="nexlab-skel" style={{ width: 110, height: 34 }} />
+          </div>
+          <div
+            style={{
+              background: '#0d1117',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              borderRadius: 16,
+              overflow: 'hidden',
+              padding: 20,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div className="nexlab-skel" style={{ width: '30%', height: 16, marginBottom: 8 }} />
+            <div className="nexlab-skel" style={{ width: '65%', height: 14 }} />
+            <div className="nexlab-skel" style={{ width: '52%', height: 14 }} />
+            <div className="nexlab-skel" style={{ width: '78%', height: 14 }} />
+            <div className="nexlab-skel" style={{ width: '44%', height: 14 }} />
+            <div className="nexlab-skel" style={{ width: '70%', height: 14 }} />
+            <div className="nexlab-skel" style={{ width: '38%', height: 14 }} />
+            <div className="nexlab-skel" style={{ width: '60%', height: 14 }} />
+          </div>
         </div>
       </main>
     );
@@ -380,54 +496,28 @@ export default function SharedPlaygroundPage() {
                 <div style={{ width: 10, height: 10, borderRadius: '50%', background: '#ffbd2e' }} />
                 <div style={{ width: 10, height: 10, borderRadius: '50%', background: '#27c93f' }} />
               </div>
-              <span style={{ fontSize: '0.8rem', color: '#8b949e', marginLeft: 8, fontFamily: 'monospace' }}>
-                {session.title || 'main'}.{session.language === 'python' ? 'py' : session.language === 'javascript' ? 'js' : session.language}
+              <span style={{ fontSize: '0.8rem', color: '#a6adc8', marginLeft: 8, fontFamily: 'monospace' }}>
+                {slugifyFilename(session.title, session.language)}
               </span>
             </div>
 
-            <span style={{ fontSize: '0.75rem', color: '#6e7681', fontWeight: 600 }}>READ-ONLY PREVIEW</span>
+            <span style={{ fontSize: '0.75rem', color: '#8b949e', fontWeight: 600 }}>READ-ONLY PREVIEW</span>
           </div>
 
-          {/* Code Lines with line numbers */}
+          {/* Syntax-highlighted read-only code display */}
           <div
             style={{
-              display: 'flex',
-              fontFamily: "'Fira Code', 'JetBrains Mono', Consolas, monospace",
-              fontSize: '13.5px',
-              lineHeight: '1.6',
-              overflowX: 'auto',
-              padding: '16px 0',
+              height: Math.max(240, Math.min(720, lines.length * 22 + 40)),
+              width: '100%',
             }}
           >
-            {/* Line numbers gutter */}
-            <div
-              style={{
-                userSelect: 'none',
-                textAlign: 'right',
-                paddingRight: '16px',
-                paddingLeft: '18px',
-                color: '#484f58',
-                borderRight: '1px solid rgba(255, 255, 255, 0.06)',
-              }}
-            >
-              {lines.map((_, i) => (
-                <div key={i}>{i + 1}</div>
-              ))}
-            </div>
-
-            {/* Code Body */}
-            <pre
-              style={{
-                margin: 0,
-                paddingLeft: '16px',
-                paddingRight: '18px',
-                flex: 1,
-                color: '#e6edf3',
-                overflowX: 'auto',
-              }}
-            >
-              <code>{session.code}</code>
-            </pre>
+            <CodeEditor
+              value={session.code || ''}
+              onChange={() => {}}
+              mode={getEditorMode(session.language)}
+              readOnly
+              ariaLabel={`Read-only preview of ${slugifyFilename(session.title, session.language)}`}
+            />
           </div>
         </div>
 

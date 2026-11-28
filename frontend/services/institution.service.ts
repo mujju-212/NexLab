@@ -211,6 +211,7 @@ export interface InstitutionDashboard {
     subjects_delta?: string;
     active_sessions?: number;
     live_sessions: number;
+    scheduled_sessions?: number;
   };
   growth_chart?: DashboardGrowthPoint[];
   session_activity?: DashboardSessionActivityPoint[];
@@ -336,6 +337,8 @@ export interface AttendanceDeptBar {
   name: string;
   rate: number;
   code: string;
+  present_count?: number;
+  total_records?: number;
 }
 
 export interface AttendanceHeatmapCell {
@@ -343,7 +346,7 @@ export interface AttendanceHeatmapCell {
   day_index: number;
   hour: number;
   hour_label: string;
-  attendance_rate: number;
+  attendance_rate: number | null;
   tier: string;
   session_count: number;
 }

@@ -68,6 +68,73 @@ export interface ExperimentDetail {
 }
 
 /** Full getPreLabContent response (new shape includes pages and experiment metadata). */
+export interface InlineCommentItem {
+  id: string;
+  grade_id: string;
+  file_name: string;
+  line_number: number;
+  comment: string;
+  created_at: string | null;
+}
+
+export interface RubricWeights {
+  test_cases: number;
+  lab_report: number;
+  code_quality: number;
+  viva: number;
+  quiz: number;
+}
+
+export interface StudentHistoryRow {
+  experiment_id: string;
+  experiment_title: string;
+  concept_tags: string[];
+  last_attempt: string | null;
+  total_attempts: number;
+  best_tests_passed: number | null;
+  tests_total: number | null;
+  grade: number | null;
+  auto_grade?: number | null;
+  manual_grade?: number | null;
+  manual_feedback?: string | null;
+  viva_grade?: number | null;
+  quiz_grade?: number | null;
+  code_quality_grade?: number | null;
+  hint_deduction?: number;
+  is_locked?: boolean;
+  inline_comment_count?: number;
+  has_feedback?: boolean;
+  rubric?: RubricWeights | null;
+}
+
+export interface StudentExperimentFeedback {
+  experiment: {
+    id: string;
+    title: string;
+    exp_number: number;
+    rubric: RubricWeights;
+  };
+  grade: (Grade & {
+    assessed_weight?: number;
+    total_weight?: number;
+    provisional?: boolean;
+    assessed_components?: Record<string, boolean>;
+  }) | null;
+  inline_comments: InlineCommentItem[];
+  latest_submission: {
+    id: string;
+    language: string;
+    files: Record<string, string>;
+    compile_status: string | null;
+    stdout: string | null;
+    stderr: string | null;
+    test_cases_passed: number | null;
+    test_cases_total: number | null;
+    weighted_score: number | null;
+    submitted_at: string | null;
+  } | null;
+}
+
 export interface PreLabContentResponse {
   modules: ContentModule[];
   pages: ContentPage[];
@@ -289,9 +356,15 @@ export const studentService = {
   },
 
   // GET /api/student/history
-  async getHistory() {
-    const { data } = await apiClient.get<{ history: unknown[] }>('/student/history');
+  async getHistory(): Promise<StudentHistoryRow[]> {
+    const { data } = await apiClient.get<{ history: StudentHistoryRow[] }>('/student/history');
     return data.history;
+  },
+
+  // GET /api/student/experiments/<experiment_id>/feedback
+  async getExperimentFeedback(experimentId: string): Promise<StudentExperimentFeedback> {
+    const { data } = await apiClient.get<StudentExperimentFeedback>(`/student/experiments/${experimentId}/feedback`);
+    return data;
   },
 
   // ── Notifications ───────────────────────────────────────────────────────────

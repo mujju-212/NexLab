@@ -1,489 +1,697 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import Link from 'next/link';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
+import Link from 'next/link';
+import Image from 'next/image';
 import {
-  Zap,
-  Flame,
-  Trophy,
-  Target,
-  CheckCircle2,
-  Copy,
-  Lock,
-  ExternalLink,
   Award,
-  Compass,
-  ArrowRight,
-  ShieldCheck,
+  BookOpen,
+  Calendar,
+  Check,
+  CheckCircle2,
   Code2,
+  Compass,
+  ExternalLink,
+  Flame,
+  GraduationCap,
+  Lock,
+  MapPin,
+  Printer,
+  Share2,
+  ShieldCheck,
+  User,
+  Sparkles,
+  Trophy,
+  Zap,
 } from 'lucide-react';
-import { platformUserService, type PlatformShowcaseData } from '@/services/platform-user.service';
+import { platformUserService, type PublicShowcaseProfile } from '@/services/platform-user.service';
+import styles from './profile-showcase.module.css';
 
-export default function PublicShowcasePage() {
-  const params = useParams<{ slug: string }>();
-  const slug = params?.slug;
+interface EnrichedShowcaseProfile extends Omit<PublicShowcaseProfile, 'standing' | 'top_topics' | 'badges' | 'recent_solves'> {
+  avatar_url?: string | null;
+  bio?: string | null;
+  location?: string | null;
+  website?: string | null;
+  activity_heatmap?: Array<{ date: string; count: number; level?: number }>;
+  activity_summary?: {
+    active_days?: number;
+    total_submissions?: number;
+    longest_streak?: number;
+  };
+  standing: PublicShowcaseProfile['standing'] & {
+    global_rank?: number | null;
+    cohort_size?: number | null;
+    current_level_xp?: number | null;
+    next_level_xp?: number | null;
+    longest_streak?: number | null;
+    courses_completed?: number | null;
+  };
+  top_topics?: Array<{
+    topic: string;
+    strength?: number;
+    mastery_score?: number;
+    accuracy_pct?: number;
+    band?: string;
+    total_solved?: number;
+    total_attempted?: number;
+  }>;
+  badges?: Array<{
+    badge_id?: string;
+    name?: string;
+    title?: string;
+    desc?: string;
+  }>;
+  recent_solves?: Array<{
+    title: string;
+    slug?: string | null;
+    difficulty?: string | null;
+    topic?: string | null;
+    time_ms?: number | null;
+    language?: string | null;
+    solved_at?: string | null;
+  }>;
+}
 
-  const [data, setData] = useState<PlatformShowcaseData | null>(null);
-  const [state, setState] = useState<'loading' | 'ok' | 'private'>('loading');
+function renderBadgeIcon(badgeId?: string) {
+  const id = (badgeId || '').toLowerCase();
+  if (id.includes('streak')) return <Flame size={16} color="#ea580c" />;
+  if (id.includes('speed') || id.includes('fast')) return <Zap size={16} color="#d97706" />;
+  if (id.includes('top') || id.includes('rank') || id.includes('contest')) return <Trophy size={16} color="#7c3aed" />;
+  if (id.includes('first') || id.includes('solve')) return <CheckCircle2 size={16} color="#16a34a" />;
+  return <Award size={16} color="#6d28d9" />;
+}
+
+function heatClass(count: number) {
+  if (count >= 4) return `${styles.heatCell} ${styles.heatL4}`;
+  if (count >= 3) return `${styles.heatCell} ${styles.heatL3}`;
+  if (count >= 2) return `${styles.heatCell} ${styles.heatL2}`;
+  if (count >= 1) return `${styles.heatCell} ${styles.heatL1}`;
+  return styles.heatCell;
+}
+
+export default function PublicProfileShowcasePage() {
+  const params = useParams();
+  const slug = typeof params?.slug === 'string' ? params.slug : '';
+
+  const [profile, setProfile] = useState<EnrichedShowcaseProfile | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [errorStatus, setErrorStatus] = useState<'none' | 'not_found' | 'private' | 'error'>('none');
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!slug) {
-      setState('private');
-      return;
-    }
+    if (!slug) return;
+    let active = true;
+    setLoading(true);
+    setErrorStatus('none');
 
     platformUserService
-      .getShowcase(slug)
-      .then((res) => {
-        setData(res);
-        setState('ok');
+      .getPublicShowcase(slug)
+      .then((data) => {
+        if (!active) return;
+        setProfile(data as EnrichedShowcaseProfile);
+        setLoading(false);
       })
-      .catch(() => {
-        setState('private');
+      .catch((err) => {
+        if (!active) return;
+        const status = err?.response?.status;
+        if (status === 403) setErrorStatus('private');
+        else if (status === 404) setErrorStatus('not_found');
+        else setErrorStatus('error');
+        setLoading(false);
       });
+
+    return () => {
+      active = false;
+    };
   }, [slug]);
 
-  const copyLink = async () => {
-    if (typeof window === 'undefined') return;
-    try {
-      await navigator.clipboard.writeText(window.location.href);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
-    } catch {
-      // clipboard fallback
+  // Build 16-week (112-day) column grid for the activity heatmap
+  const heatmapWeeks = useMemo(() => {
+    const raw = profile?.activity_heatmap || [];
+    const byDate = new Map<string, number>();
+    raw.forEach((entry) => {
+      if (entry?.date) byDate.set(entry.date, Number(entry.count || 0));
+    });
+    const today = new Date();
+    const cells: Array<{ date: string; count: number }> = [];
+    for (let i = 111; i >= 0; i--) {
+      const d = new Date(today);
+      d.setDate(today.getDate() - i);
+      const iso = d.toISOString().slice(0, 10);
+      cells.push({ date: iso, count: byDate.get(iso) || 0 });
     }
+    const weeks: Array<Array<{ date: string; count: number }>> = [];
+    for (let w = 0; w < 16; w++) {
+      weeks.push(cells.slice(w * 7, w * 7 + 7));
+    }
+    return weeks;
+  }, [profile]);
+
+  const handleCopy = () => {
+    if (typeof window === 'undefined') return;
+    navigator.clipboard?.writeText(window.location.href).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
   };
 
-  if (state === 'loading') {
+  const handlePrint = () => {
+    if (typeof window !== 'undefined') window.print();
+  };
+
+  if (loading) {
     return (
-      <main
-        style={{
-          minHeight: '100vh',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: 'linear-gradient(135deg, #0b0f19 0%, #1e1b4b 100%)',
-          color: '#c4b5fd',
-          fontFamily: "'Inter', -apple-system, sans-serif",
-        }}
-      >
-        <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem' }}>
-          <div
-            style={{
-              width: 38,
-              height: 38,
-              borderRadius: '50%',
-              border: '3px solid rgba(124, 58, 237, 0.3)',
-              borderTopColor: '#7c3aed',
-              animation: 'spin 1s linear infinite',
-            }}
-          />
-          <span style={{ fontSize: '0.875rem', fontWeight: 600 }}>Loading verified athlete profile…</span>
+      <div className={styles.pageShell}>
+        <header className={styles.topBar}>
+          <div className={styles.topBarInner}>
+            <Link href="/" className={styles.brandLink}>
+              <svg className={styles.brandLogo} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="nlBrandGrad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                  <stop stopColor="#6366f1" />
+                  <stop offset="1" stopColor="#7c3aed" />
+                </linearGradient>
+              </defs>
+              <rect width="32" height="32" rx="8" fill="url(#nlBrandGrad)" />
+              <path d="M9 22V10h2.8l7.4 8.6V10H22v12h-2.8l-7.4-8.6V22H9z" fill="#ffffff" />
+            </svg>
+              <span>NexLab</span>
+              <span className={styles.brandBadge}>Verified Portfolio</span>
+            </Link>
+          </div>
+        </header>
+        <div className={styles.stateWrap}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a', marginBottom: 6 }}>
+            Loading verified developer profile…
+          </div>
+          <div style={{ fontSize: 13, color: '#64748b' }}>Fetching standing, activity, and credentials</div>
         </div>
-      </main>
+      </div>
     );
   }
 
-  if (state === 'private' || !data) {
+  if (errorStatus !== 'none' || !profile) {
     return (
-      <main
-        style={{
-          minHeight: '100vh',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: 'linear-gradient(135deg, #0b0f19 0%, #1e1b4b 100%)',
-          color: '#fff',
-          fontFamily: "'Inter', -apple-system, sans-serif",
-          padding: 24,
-          textAlign: 'center',
-        }}
-      >
-        <div
-          style={{
-            maxWidth: 420,
-            background: 'rgba(255, 255, 255, 0.04)',
-            backdropFilter: 'blur(16px)',
-            border: '1px solid rgba(255, 255, 255, 0.1)',
-            borderRadius: 24,
-            padding: '2.5rem 2rem',
-          }}
-        >
+      <div className={styles.pageShell}>
+        <header className={styles.topBar}>
+          <div className={styles.topBarInner}>
+            <Link href="/" className={styles.brandLink}>
+              <svg className={styles.brandLogo} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="nlBrandGrad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                  <stop stopColor="#6366f1" />
+                  <stop offset="1" stopColor="#7c3aed" />
+                </linearGradient>
+              </defs>
+              <rect width="32" height="32" rx="8" fill="url(#nlBrandGrad)" />
+              <path d="M9 22V10h2.8l7.4 8.6V10H22v12h-2.8l-7.4-8.6V22H9z" fill="#ffffff" />
+            </svg>
+              <span>NexLab</span>
+            </Link>
+            <Link href="/register" className={styles.ctaBtn}>
+              Join NexLab Free
+            </Link>
+          </div>
+        </header>
+        <div className={styles.stateWrap}>
           <div
             style={{
-              width: 56,
-              height: 56,
-              borderRadius: '50%',
-              background: 'rgba(239, 68, 68, 0.1)',
-              color: '#ef4444',
-              display: 'flex',
+              width: 52,
+              height: 52,
+              borderRadius: 14,
+              background: errorStatus === 'private' ? '#fef2f2' : '#f5f3ff',
+              color: errorStatus === 'private' ? '#dc2626' : '#7c3aed',
+              display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              margin: '0 auto 1.25rem',
+              marginBottom: 14,
             }}
           >
-            <Lock size={28} />
+            {errorStatus === 'private' ? <Lock size={24} /> : <Compass size={24} />}
           </div>
-          <h1 style={{ fontSize: '1.25rem', fontWeight: 800, margin: '0 0 0.5rem' }}>This Profile is Private</h1>
-          <p style={{ fontSize: '0.875rem', color: '#94a3b8', lineHeight: 1.5, margin: '0 0 1.5rem' }}>
-            The athlete has made their statistics private, or this profile link is no longer active.
+          <h1 style={{ fontSize: 20, fontWeight: 800, margin: '0 0 8px' }}>
+            {errorStatus === 'private' ? 'Private Profile' : 'Profile Not Found'}
+          </h1>
+          <p style={{ fontSize: 13.5, color: '#64748b', lineHeight: 1.55, margin: '0 0 20px' }}>
+            {errorStatus === 'private'
+              ? 'This learner has set their showcase profile to private.'
+              : `No public NexLab developer profile matches "/u/${slug}".`}
           </p>
-          <Link
-            href="/practice/dashboard"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              background: '#7c3aed',
-              color: '#fff',
-              padding: '0.65rem 1.25rem',
-              borderRadius: '0.625rem',
-              fontWeight: 700,
-              fontSize: '0.85rem',
-              textDecoration: 'none',
-            }}
-          >
-            ← Explore NexLab Practice
-          </Link>
-        </div>
-      </main>
-    );
-  }
-
-  const { standing, badges, top_topics, recent_solves, display_name } = data;
-  const initials = display_name
-    .split(' ')
-    .map((n) => n[0])
-    .join('')
-    .toUpperCase()
-    .slice(0, 2) || 'NL';
-
-  return (
-    <main
-      style={{
-        minHeight: '100vh',
-        background: 'linear-gradient(135deg, #090d16 0%, #151128 50%, #1e1b4b 100%)',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '2rem 1rem',
-        fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
-      }}
-    >
-      <div style={{ maxWidth: 620, width: '100%' }}>
-        {/* Profile Card Container */}
-        <div
-          style={{
-            background: '#ffffff',
-            borderRadius: 24,
-            overflow: 'hidden',
-            boxShadow: '0 30px 90px -20px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.1)',
-          }}
-        >
-          {/* Header Banner */}
-          <div
-            style={{
-              background: 'linear-gradient(135deg, #6d28d9 0%, #7c3aed 50%, #9333ea 100%)',
-              padding: '2rem',
-              color: '#fff',
-              position: 'relative',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                <ShieldCheck size={16} color="#34d399" />
-                <span
-                  style={{
-                    fontSize: '0.72rem',
-                    fontWeight: 800,
-                    letterSpacing: '0.12em',
-                    textTransform: 'uppercase',
-                    color: '#a7f3d0',
-                  }}
-                >
-                  VERIFIED PLATFORM ATHLETE
-                </span>
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.35rem',
-                  background: 'rgba(0, 0, 0, 0.25)',
-                  padding: '0.3rem 0.65rem',
-                  borderRadius: 9999,
-                  fontSize: '0.75rem',
-                  fontWeight: 700,
-                }}
-              >
-                <Flame size={14} color="#f87171" />
-                <span>{standing.streak_days}d Streak</span>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem' }}>
-              <div
-                style={{
-                  width: 58,
-                  height: 58,
-                  borderRadius: '50%',
-                  background: '#fff',
-                  color: '#7c3aed',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '1.4rem',
-                  fontWeight: 900,
-                  boxShadow: '0 8px 24px rgba(0, 0, 0, 0.25)',
-                  flexShrink: 0,
-                }}
-              >
-                {initials}
-              </div>
-
-              <div>
-                <h1 style={{ margin: 0, fontSize: '1.65rem', fontWeight: 900, letterSpacing: '-0.02em', lineHeight: 1.2 }}>
-                  {display_name}
-                </h1>
-                <p style={{ margin: '0.2rem 0 0', fontSize: '0.85rem', color: '#e9d5ff', fontWeight: 600 }}>
-                  {standing.level_name} · Level {standing.level}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Body Section */}
-          <div style={{ padding: '1.75rem 2rem', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-            {/* Primary Metrics Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.85rem' }}>
-              <div style={{ background: '#faf8ff', borderRadius: 14, padding: '1rem', border: '1px solid #ede9fe' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#7c3aed', marginBottom: '0.3rem' }}>
-                  <Award size={15} />
-                  <span style={{ fontSize: '0.725rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    Platform Rating
-                  </span>
-                </div>
-                <div style={{ fontSize: '1.65rem', fontWeight: 900, color: '#0f172a', lineHeight: 1 }}>
-                  {Math.round(standing.rating).toLocaleString()}
-                </div>
-                <div style={{ fontSize: '0.725rem', color: '#059669', fontWeight: 700, marginTop: '0.35rem' }}>
-                  Top {Math.max(1, 100 - Math.round(standing.global_percentile))}% Globally
-                </div>
-              </div>
-
-              <div style={{ background: '#faf8ff', borderRadius: 14, padding: '1rem', border: '1px solid #ede9fe' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#d97706', marginBottom: '0.3rem' }}>
-                  <Zap size={15} />
-                  <span style={{ fontSize: '0.725rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                    Experience & Solves
-                  </span>
-                </div>
-                <div style={{ fontSize: '1.65rem', fontWeight: 900, color: '#0f172a', lineHeight: 1 }}>
-                  {standing.problems_solved} <span style={{ fontSize: '0.9rem', color: '#64748b', fontWeight: 600 }}>solved</span>
-                </div>
-                <div style={{ fontSize: '0.725rem', color: '#64748b', fontWeight: 600, marginTop: '0.35rem' }}>
-                  {standing.total_xp.toLocaleString()} XP Earned
-                </div>
-              </div>
-            </div>
-
-            {/* Solved Breakdown Chips */}
-            <div style={{ display: 'flex', gap: '0.65rem' }}>
-              <div style={{ flex: 1, textAlign: 'center', background: '#ecfdf5', borderRadius: 10, padding: '0.6rem 0', border: '1px solid #a7f3d0' }}>
-                <span style={{ display: 'block', fontSize: '1.15rem', fontWeight: 800, color: '#059669' }}>
-                  {standing.easy_solved}
-                </span>
-                <span style={{ fontSize: '0.675rem', fontWeight: 700, color: '#047857', textTransform: 'uppercase' }}>Easy</span>
-              </div>
-              <div style={{ flex: 1, textAlign: 'center', background: '#fffbeb', borderRadius: 10, padding: '0.6rem 0', border: '1px solid #fde68a' }}>
-                <span style={{ display: 'block', fontSize: '1.15rem', fontWeight: 800, color: '#d97706' }}>
-                  {standing.medium_solved}
-                </span>
-                <span style={{ fontSize: '0.675rem', fontWeight: 700, color: '#b45309', textTransform: 'uppercase' }}>Medium</span>
-              </div>
-              <div style={{ flex: 1, textAlign: 'center', background: '#fef2f2', borderRadius: 10, padding: '0.6rem 0', border: '1px solid #fecaca' }}>
-                <span style={{ display: 'block', fontSize: '1.15rem', fontWeight: 800, color: '#dc2626' }}>
-                  {standing.hard_solved}
-                </span>
-                <span style={{ fontSize: '0.675rem', fontWeight: 700, color: '#b91c1c', textTransform: 'uppercase' }}>Hard</span>
-              </div>
-            </div>
-
-            {/* Top Topic Mastery */}
-            {top_topics && top_topics.length > 0 && (
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.65rem' }}>
-                  <Compass size={15} color="#7c3aed" />
-                  <span style={{ fontSize: '0.775rem', fontWeight: 700, textTransform: 'uppercase', color: '#64748b' }}>
-                    Verified Topic Proficiencies
-                  </span>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                  {top_topics.slice(0, 4).map((t) => (
-                    <div key={t.topic} style={{ background: '#f8fafc', padding: '0.65rem 0.85rem', borderRadius: 8 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.25rem' }}>
-                        <span style={{ color: '#0f172a' }}>{t.topic}</span>
-                        <span style={{ color: '#7c3aed' }}>{Math.round(t.strength)}%</span>
-                      </div>
-                      <div style={{ height: 6, background: '#e2e8f0', borderRadius: 9999, overflow: 'hidden' }}>
-                        <div
-                          style={{
-                            height: '100%',
-                            background: 'linear-gradient(90deg, #7c3aed, #9333ea)',
-                            width: `${Math.min(100, t.strength)}%`,
-                            borderRadius: 9999,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Badges Shelf */}
-            {badges && badges.length > 0 && (
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.65rem' }}>
-                  <Trophy size={15} color="#d97706" />
-                  <span style={{ fontSize: '0.775rem', fontWeight: 700, textTransform: 'uppercase', color: '#64748b' }}>
-                    Earned Badges ({badges.length})
-                  </span>
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-                  {badges.map((b) => (
-                    <div
-                      key={b.badge_id}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.4rem',
-                        background: '#faf8ff',
-                        border: '1px solid #ede9fe',
-                        padding: '0.35rem 0.75rem',
-                        borderRadius: 9999,
-                        fontSize: '0.775rem',
-                        fontWeight: 700,
-                        color: '#6d28d9',
-                      }}
-                    >
-                      <span>🏅</span>
-                      <span>{b.title || b.badge_id.replace(/_/g, ' ')}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Recent Solves */}
-            {recent_solves && recent_solves.length > 0 && (
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.65rem' }}>
-                  <Code2 size={15} color="#059669" />
-                  <span style={{ fontSize: '0.775rem', fontWeight: 700, textTransform: 'uppercase', color: '#64748b' }}>
-                    Recent Solved Problems
-                  </span>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                  {recent_solves.slice(0, 4).map((s, idx) => (
-                    <div
-                      key={idx}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '0.55rem 0.75rem',
-                        background: '#f8fafc',
-                        borderRadius: 8,
-                        fontSize: '0.8rem',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <CheckCircle2 size={14} color="#10b981" />
-                        <span style={{ fontWeight: 600, color: '#0f172a' }}>{s.title}</span>
-                      </div>
-                      <span
-                        style={{
-                          fontSize: '0.7rem',
-                          fontWeight: 700,
-                          padding: '0.15rem 0.45rem',
-                          borderRadius: 4,
-                          background:
-                            s.difficulty === 'Easy'
-                              ? '#ecfdf5'
-                              : s.difficulty === 'Medium'
-                              ? '#fffbeb'
-                              : '#fef2f2',
-                          color:
-                            s.difficulty === 'Easy'
-                              ? '#059669'
-                              : s.difficulty === 'Medium'
-                              ? '#d97706'
-                              : '#dc2626',
-                        }}
-                      >
-                        {s.difficulty}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Footer Actions */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginTop: '1.5rem',
-            flexWrap: 'wrap',
-            gap: '1rem',
-          }}
-        >
-          <button
-            onClick={copyLink}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              padding: '0.65rem 1.15rem',
-              borderRadius: 12,
-              background: 'rgba(255, 255, 255, 0.1)',
-              border: '1px solid rgba(255, 255, 255, 0.2)',
-              color: '#fff',
-              fontSize: '0.85rem',
-              fontWeight: 700,
-              cursor: 'pointer',
-              transition: 'background 0.2s',
-            }}
-          >
-            <Copy size={15} />
-            <span>{copied ? 'Link Copied!' : 'Copy Share Link'}</span>
-          </button>
-
-          <Link
-            href="/practice/dashboard"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              color: '#c4b5fd',
-              fontSize: '0.85rem',
-              fontWeight: 700,
-              textDecoration: 'none',
-            }}
-          >
-            <span>Practice on NexLab</span>
-            <ArrowRight size={15} />
+          <Link href="/register" className={styles.ctaBtn}>
+            Explore NexLab
           </Link>
         </div>
       </div>
-    </main>
+    );
+  }
+
+  const standing = profile.standing;
+  const initials = (profile.display_name || 'NL')
+    .trim()
+    .split(/\s+/)
+    .map((w: string) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+  const totalSolved = Math.max(
+    standing.problems_solved || 0,
+    (standing.easy_solved || 0) + (standing.medium_solved || 0) + (standing.hard_solved || 0)
+  );
+  const easyPct = totalSolved > 0 ? Math.round(((standing.easy_solved || 0) / totalSolved) * 100) : 0;
+  const medPct = totalSolved > 0 ? Math.round(((standing.medium_solved || 0) / totalSolved) * 100) : 0;
+  const hardPct = totalSolved > 0 ? Math.max(0, 100 - easyPct - medPct) : 0;
+
+  const cohortSize = standing.cohort_size ?? 0;
+  const rankLabel =
+    standing.global_percentile != null && cohortSize >= 20
+      ? `Top ${Math.max(1, 100 - Math.round(standing.global_percentile))}% Globally`
+      : standing.global_rank
+        ? `Rank #${standing.global_rank}${cohortSize > 0 ? ` of ${cohortSize}` : ''}`
+        : 'Verified Coder';
+
+  const curBandStart = standing.current_level_xp ?? 0;
+  const nextBandEnd = standing.next_level_xp ?? Math.max(curBandStart + 100, (standing.total_xp || 0) + 100);
+  const xpInBand = Math.max(0, (standing.total_xp || 0) - curBandStart);
+  const xpBandSpan = Math.max(1, nextBandEnd - curBandStart);
+  const xpPct = Math.min(100, Math.max(4, Math.round((xpInBand / xpBandSpan) * 100)));
+  const xpRemaining = Math.max(0, nextBandEnd - (standing.total_xp || 0));
+
+  const topics = profile.top_topics || [];
+  const certs = profile.certificates || [];
+  const badges = profile.badges || [];
+  const recentSolves = profile.recent_solves || [];
+  const activeDays = profile.activity_summary?.active_days ?? heatmapWeeks.flat().filter((c) => c.count > 0).length;
+  const longestStreak = standing.longest_streak ?? profile.activity_summary?.longest_streak ?? standing.streak_days ?? 0;
+
+  return (
+    <div className={styles.pageShell}>
+      {/* Sticky Glass Header */}
+      <header className={styles.topBar}>
+        <div className={styles.topBarInner}>
+          <Link href="/" className={styles.brandLink}>
+            <Image
+              src="/logo.png"
+              alt="NexLab"
+              width={92}
+              height={32}
+              className={styles.brandLogoImg}
+              priority
+            />
+            <span className={styles.brandBadge}>Verified Portfolio</span>
+          </Link>
+          <div className={styles.topActions}>
+            <button type="button" onClick={handleCopy} className={styles.ghostBtn}>
+              {copied ? <Check size={14} color="#16a34a" /> : <Share2 size={14} />}
+              <span>{copied ? 'Copied' : 'Copy Link'}</span>
+            </button>
+            <button type="button" onClick={handlePrint} className={styles.ghostBtn} aria-label="Export PDF" title="Export PDF">
+              <Printer size={14} />
+              <span className={styles.hideMobileText}>Export PDF</span>
+            </button>
+            <Link href="/register" className={styles.ctaBtn}>
+              <Code2 size={14} />
+              <span>Join Free</span>
+            </Link>
+          </div>
+        </div>
+      </header>
+
+      {/* Bento Grid 2.0 Developer Portfolio */}
+      <main className={styles.mainContainer}>
+        {/* 1. Full-Width Hero Identity Bento */}
+        <section className={styles.heroCard}>
+          <div className={styles.heroAccentBar} />
+          <div className={styles.heroInner}>
+            <div className={styles.identityLeft}>
+              <div className={styles.avatarRing}>
+                {profile.avatar_url ? (
+                  <img
+                    src={profile.avatar_url}
+                    alt={profile.display_name}
+                    className={styles.avatarImg}
+                  />
+                ) : (
+                  <div className={styles.avatarIconWrap} aria-hidden="true">
+                    <User size={28} strokeWidth={2.1} />
+                    <span className={styles.avatarInitialsSub}>{initials}</span>
+                  </div>
+                )}
+                <span className={styles.verifiedDot} title="Verified NexLab Learner">
+                  <Check size={12} strokeWidth={3} />
+                </span>
+              </div>
+              <div className={styles.identityText}>
+                <div className={styles.nameRow}>
+                  <h1 className={styles.displayName}>{profile.display_name}</h1>
+                  <span className={styles.verifiedTag}>
+                    <ShieldCheck size={13} />
+                    Verified Developer
+                  </span>
+                </div>
+                <div className={styles.handleMeta}>
+                  <span className={styles.handleMono}>@{profile.slug}</span>
+                  <span>·</span>
+                  <span>
+                    {standing.level_name || 'Learner'} · Level {standing.level || 1}
+                  </span>
+                  {profile.location && (
+                    <>
+                      <span>·</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <MapPin size={12} />
+                        {profile.location}
+                      </span>
+                    </>
+                  )}
+                </div>
+                {profile.bio && <p className={styles.bioText}>{profile.bio}</p>}
+                <div className={styles.pillStrip}>
+                  <span className={styles.rankBadge}>
+                    <Trophy size={12} />
+                    {rankLabel}
+                  </span>
+                  {(standing.streak_days || 0) > 0 && (
+                    <span className={styles.streakBadge}>
+                      <Flame size={12} />
+                      {standing.streak_days}d streak {longestStreak > (standing.streak_days || 0) ? `(Best ${longestStreak}d)` : ''}
+                    </span>
+                  )}
+                  {(standing.courses_completed || 0) > 0 && (
+                    <span className={styles.courseBadge}>
+                      <GraduationCap size={13} />
+                      {standing.courses_completed} Course{standing.courses_completed === 1 ? '' : 's'} Completed
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className={styles.heroMetrics}>
+              <div className={styles.kpiTrio}>
+                <div className={styles.kpiTile}>
+                  <div className={styles.kpiLabel}>Rating</div>
+                  <div className={styles.kpiValue}>{Math.round(standing.rating || 0)}</div>
+                  <div className={styles.kpiSub}>Platform Score</div>
+                </div>
+                <div className={styles.kpiTile}>
+                  <div className={styles.kpiLabel}>Total XP</div>
+                  <div className={styles.kpiValue}>{(standing.total_xp || 0).toLocaleString()}</div>
+                  <div className={styles.kpiSub}>Level {standing.level || 1}</div>
+                </div>
+                <div className={styles.kpiTile}>
+                  <div className={styles.kpiLabel}>Solved</div>
+                  <div className={styles.kpiValue}>{totalSolved}</div>
+                  <div className={styles.kpiSub}>Verified</div>
+                </div>
+              </div>
+
+              <div className={styles.xpCard}>
+                <div className={styles.xpRow}>
+                  <span>
+                    Level {standing.level || 1} Progress ({xpPct}%)
+                  </span>
+                  <span style={{ color: '#64748b' }}>
+                    {xpInBand.toLocaleString()} / {xpBandSpan.toLocaleString()} XP in Lv.{standing.level || 1} · {xpRemaining.toLocaleString()} XP to Lv.{(standing.level || 1) + 1}
+                  </span>
+                </div>
+                <div className={styles.xpTrack}>
+                  <div className={styles.xpFill} style={{ width: `${xpPct}%` }} />
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 2. Full-Width 16-Week Coding Activity Heatmap */}
+        <section className={styles.bentoCard}>
+          <div className={styles.cardHeader}>
+            <h2 className={styles.cardTitle}>
+              <Calendar size={16} color="#7c3aed" />
+              Coding Activity
+            </h2>
+            <span className={styles.cardMeta}>
+              {activeDays} active {activeDays === 1 ? 'day' : 'days'} in the last 16 weeks · Best streak {longestStreak}d
+            </span>
+          </div>
+          <div className={styles.heatmapWrap}>
+            <div className={styles.heatmapLayout}>
+              <div className={styles.heatmapGrid} role="img" aria-label="16-week coding activity heatmap">
+                {heatmapWeeks.map((week, wIdx) => (
+                  <div key={wIdx} className={styles.heatmapWeek}>
+                    {week.map((cell) => (
+                      <div
+                        key={cell.date}
+                        className={heatClass(cell.count)}
+                        title={`${cell.date}: ${cell.count} submission${cell.count === 1 ? '' : 's'}`}
+                      />
+                    ))}
+                  </div>
+                ))}
+              </div>
+              <div className={styles.heatmapStatsRail}>
+                <div className={styles.heatmapStatBox}>
+                  <span className={styles.heatmapStatVal}>{activeDays}</span>
+                  <span className={styles.heatmapStatLbl}>Active Days</span>
+                </div>
+                <div className={styles.heatmapStatBox}>
+                  <span className={styles.heatmapStatVal}>{longestStreak}d</span>
+                  <span className={styles.heatmapStatLbl}>Best Streak</span>
+                </div>
+                <div className={styles.heatmapStatBox}>
+                  <span className={styles.heatmapStatVal}>{profile.activity_summary?.total_submissions ?? totalSolved}</span>
+                  <span className={styles.heatmapStatLbl}>Submissions</span>
+                </div>
+                <div className={styles.heatmapStatBox}>
+                  <span className={styles.heatmapStatVal}>{standing.courses_completed ?? certs.length}</span>
+                  <span className={styles.heatmapStatLbl}>{(standing.courses_completed ?? certs.length) === 1 ? 'Course Done' : 'Courses Done'}</span>
+                </div>
+              </div>
+            </div>
+            <div className={styles.heatmapFooter}>
+              <span>Last 16 weeks of verified NexLab submissions</span>
+              <span className={styles.legendRow}>
+                <span>Less</span>
+                <span className={styles.legendSwatch} style={{ background: '#f1f5f9' }} />
+                <span className={styles.legendSwatch} style={{ background: '#ddd6fe' }} />
+                <span className={styles.legendSwatch} style={{ background: '#a78bfa' }} />
+                <span className={styles.legendSwatch} style={{ background: '#7c3aed' }} />
+                <span className={styles.legendSwatch} style={{ background: '#4c1d95' }} />
+                <span>More</span>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* 3. Asymmetric Middle Bento: Problem Breakdown + Topic Proficiencies */}
+        <div className={styles.twoColBento}>
+          <section className={styles.bentoCard}>
+            <div className={styles.cardHeader}>
+              <h2 className={styles.cardTitle}>
+                <Sparkles size={16} color="#7c3aed" />
+                Problem Solving
+              </h2>
+              <span className={styles.cardMeta}>{totalSolved} verified</span>
+            </div>
+            <div className={styles.diffStrip}>
+              <div className={`${styles.diffTile} ${styles.diffEasy}`}>
+                <span className={styles.diffNum}>{standing.easy_solved || 0}</span>
+                <span className={styles.diffLbl}>Easy</span>
+              </div>
+              <div className={`${styles.diffTile} ${styles.diffMedium}`}>
+                <span className={styles.diffNum}>{standing.medium_solved || 0}</span>
+                <span className={styles.diffLbl}>Medium</span>
+              </div>
+              <div className={`${styles.diffTile} ${styles.diffHard}`}>
+                <span className={styles.diffNum}>{standing.hard_solved || 0}</span>
+                <span className={styles.diffLbl}>Hard</span>
+              </div>
+            </div>
+            <div className={styles.stackedBar}>
+              {easyPct > 0 && <div style={{ width: `${easyPct}%`, background: '#22c55e' }} />}
+              {medPct > 0 && <div style={{ width: `${medPct}%`, background: '#f59e0b' }} />}
+              {hardPct > 0 && <div style={{ width: `${hardPct}%`, background: '#ef4444' }} />}
+            </div>
+            <div className={styles.breakdownMeta}>
+              <span>Easy {easyPct}%</span>
+              <span>Medium {medPct}%</span>
+              <span>Hard {hardPct}%</span>
+            </div>
+            <div className={styles.psSummaryRow}>
+              <div className={styles.psSummaryItem}>
+                <span className={styles.psSummaryLbl}>Courses</span>
+                <span className={styles.psSummaryVal}>{standing.courses_completed ?? certs.length}</span>
+              </div>
+              <div className={styles.psSummaryItem}>
+                <span className={styles.psSummaryLbl}>Badges Earned</span>
+                <span className={styles.psSummaryVal}>{badges.length}</span>
+              </div>
+              <div className={styles.psSummaryItem}>
+                <span className={styles.psSummaryLbl}>Avg / Day</span>
+                <span className={styles.psSummaryVal}>
+                  {activeDays > 0 ? (totalSolved / activeDays).toFixed(1) : '0.0'}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          <section className={styles.bentoCard}>
+            <div className={styles.cardHeader}>
+              <h2 className={styles.cardTitle}>
+                <Compass size={16} color="#7c3aed" />
+                Verified Topic Proficiencies
+              </h2>
+              <span className={styles.cardMeta}>{topics.length} core topics</span>
+            </div>
+            {topics.length > 0 ? (
+              <div className={styles.topicsGrid}>
+                {topics.map((t, i) => {
+                  const pct = Math.round(t.mastery_score ?? t.strength ?? 0);
+                  const isOddLast = topics.length % 2 === 1 && i === topics.length - 1;
+                  return (
+                    <div
+                      key={`${t.topic}-${i}`}
+                      className={`${styles.topicCard} ${isOddLast ? styles.topicFullSpan : ''}`}
+                    >
+                      <div className={styles.topicTop}>
+                        <span className={styles.topicName}>{t.topic}</span>
+                        <span className={styles.topicBand}>{t.band || `${pct}%`}</span>
+                      </div>
+                      <div className={styles.topicTrack}>
+                        <div className={styles.topicFill} style={{ width: `${Math.min(100, Math.max(6, pct))}%` }} />
+                      </div>
+                      <div className={styles.topicSub}>
+                        <span>{pct}% mastery</span>
+                        <span>
+                          {t.accuracy_pct != null ? `${Math.round(t.accuracy_pct)}% accuracy` : `${t.total_solved ?? 0} solved`}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>Topic mastery unlocks after solving practice problems.</p>
+            )}
+          </section>
+        </div>
+
+        {/* 4. Verified Credentials (Full-Width Obsidian-Violet Executive Card when 1 cert) */}
+        {certs.length > 0 && (
+          <section className={styles.bentoCard}>
+            <div className={styles.cardHeader}>
+              <h2 className={styles.cardTitle}>
+                <Award size={16} color="#7c3aed" />
+                Verified Credentials
+              </h2>
+              <span className={styles.cardMeta}>
+                {certs.length} authentic certificate{certs.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            <div className={`${styles.certGrid} ${certs.length === 1 ? styles.certGridSingle : ''}`}>
+              {certs.map((cert, i) => (
+                <div key={`${cert.certificate_code}-${i}`} className={styles.certCard}>
+                  <div className={styles.certLeft}>
+                    <div className={styles.certSeal}>
+                      <ShieldCheck size={22} />
+                    </div>
+                    <div>
+                      <div className={styles.certEyebrow}>NexLab Academy · Verified Credential</div>
+                      <div className={styles.certTitle}>{cert.course_title}</div>
+                      <div className={styles.certCode}>{cert.certificate_code}</div>
+                    </div>
+                  </div>
+                  <div className={styles.certRight}>
+                    {cert.issued_at && (
+                      <span className={styles.certDate}>
+                        Issued{' '}
+                        {new Date(cert.issued_at).toLocaleDateString('en-US', {
+                          month: 'short',
+                          day: 'numeric',
+                          year: 'numeric',
+                        })}
+                      </span>
+                    )}
+                    <Link href={cert.verify_url || `/verify/${cert.certificate_code}`} className={styles.certVerifyBtn}>
+                      <span>Verify Credential</span>
+                      <ExternalLink size={12} />
+                    </Link>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* 5. Bottom Bento: Earned Achievements + Recent Verified Solves */}
+        <div className={styles.bottomBento}>
+          <section className={styles.bentoCard}>
+            <div className={styles.cardHeader}>
+              <h2 className={styles.cardTitle}>
+                <Trophy size={16} color="#d97706" />
+                Earned Achievements
+              </h2>
+              <span className={styles.cardMeta}>{badges.length} unlocked</span>
+            </div>
+            {badges.length > 0 ? (
+              <div className={styles.badgeList}>
+                {badges.map((b, i) => (
+                  <div key={`${b.badge_id || b.name}-${i}`} className={styles.badgeRow}>
+                    <div className={styles.badgeIconBox}>{renderBadgeIcon(b.badge_id || b.name)}</div>
+                    <div>
+                      <div className={styles.badgeName}>{b.title || b.name || b.badge_id}</div>
+                      {b.desc && <div className={styles.badgeDesc}>{b.desc}</div>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>No badges earned yet.</p>
+            )}
+          </section>
+
+          <section className={styles.bentoCard}>
+            <div className={styles.cardHeader}>
+              <h2 className={styles.cardTitle}>
+                <BookOpen size={16} color="#7c3aed" />
+                Recent Verified Solves
+              </h2>
+              <span className={styles.cardMeta}>Latest accepted submissions</span>
+            </div>
+            {recentSolves.length > 0 ? (
+              <div className={styles.solveList}>
+                {recentSolves.map((s, i) => {
+                  const d = (s.difficulty || 'Easy').toLowerCase();
+                  const pillCls = d === 'hard' ? styles.pillHard : d === 'medium' ? styles.pillMedium : styles.pillEasy;
+                  return (
+                    <div key={`${s.title}-${i}`} className={styles.solveRow}>
+                      <div className={styles.solveLeft}>
+                        <CheckCircle2 size={15} color="#16a34a" style={{ flexShrink: 0 }} />
+                        <span className={styles.solveTitle}>{s.title}</span>
+                        {s.topic && <span className={styles.solveTopic}>{s.topic}</span>}
+                      </div>
+                      <div className={styles.solveRight}>
+                        {s.time_ms != null && <span className={styles.solveTime}>{s.time_ms}ms</span>}
+                        <span className={`${styles.diffPill} ${pillCls}`}>{s.difficulty || 'Easy'}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>No recent public submissions yet.</p>
+            )}
+          </section>
+        </div>
+      </main>
+
+      <footer className={styles.footer}>
+        <span>Verified by NexLab · All problem solves and credentials are cryptographically recorded.</span>
+        <Link href="/register" className={styles.footerLink}>
+          Create your own verified developer portfolio →
+        </Link>
+      </footer>
+    </div>
   );
 }

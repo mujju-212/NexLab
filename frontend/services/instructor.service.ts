@@ -302,6 +302,7 @@ export const instructorService = {
     min_watch_pct?: number;
     page_id?: string | null;
     position?: number;
+    copy_questions_from?: string;
   }) {
     const { data } = await apiClient.post(`/instructor/experiments/${expId}/content`, payload);
     return data;
@@ -364,6 +365,37 @@ export const instructorService = {
   // DELETE /api/instructor/experiments/<exp_id>/pages/<page_id>
   async deletePage(expId: string, pageId: string) {
     await apiClient.delete(`/instructor/experiments/${expId}/pages/${pageId}`);
+  },
+
+  // POST /api/instructor/experiments/<exp_id>/pages/reorder
+  async reorderPages(expId: string, order: string[]) {
+    const { data } = await apiClient.post(`/instructor/experiments/${expId}/pages/reorder`, { order });
+    return data;
+  },
+
+  // POST /api/instructor/experiments/<exp_id>/content/upload
+  async uploadContentMedia(
+    expId: string,
+    file: File,
+    kind: 'image' | 'video' | 'pdf' | 'file'
+  ): Promise<{
+    url: string;
+    filename: string;
+    stored_name: string;
+    kind: string;
+    file_kind: string;
+    size_bytes: number;
+    content_type: string;
+  }> {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('kind', kind);
+    const { data } = await apiClient.post(
+      `/instructor/experiments/${expId}/content/upload`,
+      form,
+      { headers: { 'Content-Type': 'multipart/form-data' } }
+    );
+    return data;
   },
 
   // ── AI Viva Generation ───────────────────────────────────────────────────────
@@ -602,6 +634,64 @@ export const instructorService = {
   // GET /api/instructor/catchups
   async getCatchups(): Promise<CatchupOverview> {
     const { data } = await apiClient.get<CatchupOverview>('/instructor/catchups');
+    return data;
+  },
+
+  // ── Individual Student Report Dossier Export ──────────────────────────
+  async downloadStudentReport(
+    studentId: string,
+    format: 'pdf' | 'xlsx' | 'csv' = 'pdf',
+    sectionSubjectId?: string
+  ): Promise<Blob> {
+    const { data } = await apiClient.get<Blob>(`/instructor/reports/student/${studentId}/export`, {
+      params: {
+        format,
+        ...(sectionSubjectId ? { section_subject_id: sectionSubjectId } : {}),
+      },
+      responseType: 'blob',
+    });
+    return data;
+  },
+
+  // ── Instructor Profile / Report Preferences Persistence ───────────────
+  async getProfilePreferences(): Promise<{
+    profile_preferences: Record<string, any>;
+    professional_details: Record<string, any>;
+    report_settings: {
+      default_format: 'pdf' | 'xlsx' | 'csv' | 'both';
+      include_institution_header: boolean;
+      include_signature_block: boolean;
+      include_auto_tc: boolean;
+      include_viva: boolean;
+      include_manual: boolean;
+    };
+  }> {
+    const { data } = await apiClient.get('/instructor/profile-preferences');
+    return data;
+  },
+
+  async updateProfilePreferences(payload: {
+    profile_preferences?: Record<string, any>;
+    professional_details?: Record<string, any>;
+    report_settings?: Record<string, any>;
+  }): Promise<any> {
+    const { data } = await apiClient.patch('/instructor/profile-preferences', payload);
+    return data;
+  },
+
+  // ── Real 2FA Endpoints ────────────────────────────────────────────────
+  async setup2FA(): Promise<{ secret: string; otpauth_uri: string; two_factor_enabled: boolean }> {
+    const { data } = await apiClient.post('/auth/2fa/setup');
+    return data;
+  },
+
+  async verifySetup2FA(code: string): Promise<{ message: string; two_factor_enabled: boolean }> {
+    const { data } = await apiClient.post('/auth/2fa/verify-setup', { code });
+    return data;
+  },
+
+  async toggle2FA(payload: { enabled: boolean; code?: string; password?: string }): Promise<any> {
+    const { data } = await apiClient.post('/auth/2fa/toggle', payload);
     return data;
   },
 };

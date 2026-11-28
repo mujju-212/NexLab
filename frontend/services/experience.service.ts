@@ -158,6 +158,18 @@ export interface LiveState {
     event_type: string; severity: 'high' | 'medium' | 'low';
     payload: Record<string, unknown>; recorded_at: string | null;
   }[];
+  subject_exams?: {
+    id: string;
+    title: string;
+    duration_minutes?: number;
+    question_count?: number;
+    grace_seconds?: number;
+  }[];
+  launched_exam?: {
+    id: string;
+    title?: string;
+    duration_minutes?: number;
+  } | null;
 }
 
 export interface ChatMessage {
@@ -464,6 +476,13 @@ export const experienceService = {
   async launchQuiz(sessionId: string, moduleId: string) {
     const { data } = await apiClient.post(`/instructor/sessions/${sessionId}/launch-quiz`, {
       module_id: moduleId,
+    });
+    return data;
+  },
+
+  async launchExam(sessionId: string, examId: string) {
+    const { data } = await apiClient.post(`/instructor/sessions/${sessionId}/launch-exam`, {
+      exam_id: examId,
     });
     return data;
   },

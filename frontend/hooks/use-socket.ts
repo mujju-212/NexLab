@@ -104,6 +104,15 @@ export interface PageLaunchedPayload {
   timer_ends_at: string | null;
 }
 
+export interface ExamLaunchedPayload {
+  session_id: string;
+  exam_id: string;
+  title: string;
+  duration_minutes?: number;
+  grace_seconds?: number;
+  url?: string;
+}
+
 export interface QuizLaunchedPayload {
   module_id: string;
   module_title: string;
@@ -137,6 +146,7 @@ interface UseSocketOptions {
   onProctorPolicy?:    (data: ProctorPolicyPayload) => void;
   onPageLaunched?:     (data: PageLaunchedPayload) => void;
   onQuizLaunched?:     (data: QuizLaunchedPayload) => void;
+  onExamLaunched?:     (data: ExamLaunchedPayload) => void;
   onForceSubmit?:      (data: ForceSubmitPayload) => void;
   onMyCheckpoint?:     (data: DirectCheckpointPayload) => void;
   onTimerExpired?:     (data: { session_id: string; page_id: string | null; page_title: string; passed_count: number; total_count: number; timestamp: string }) => void;
@@ -186,6 +196,7 @@ export function useSocket({
   onProctorPolicy,
   onPageLaunched,
   onQuizLaunched,
+  onExamLaunched,
   onForceSubmit,
   onMyCheckpoint,
   onTimerExpired,
@@ -223,6 +234,7 @@ export function useSocket({
   const cbProctorPolicy     = useRef(onProctorPolicy);
   const cbPageLaunched      = useRef(onPageLaunched);
   const cbQuizLaunched      = useRef(onQuizLaunched);
+  const cbExamLaunched = useRef(onExamLaunched); cbExamLaunched.current = onExamLaunched;
   const cbForceSubmit       = useRef(onForceSubmit);
   const cbMyCheckpoint      = useRef(onMyCheckpoint);
   const cbTimerExpired      = useRef(onTimerExpired);
@@ -318,6 +330,8 @@ export function useSocket({
     socket.on('student_page_launched',     (d) => cbPageLaunched.current?.(d));
     socket.on('conductor_quiz_launched',   (d) => cbQuizLaunched.current?.(d));
     socket.on('student_quiz_launched',     (d) => cbQuizLaunched.current?.(d));
+    socket.on('conductor_exam_launched',   (d) => cbExamLaunched.current?.(d));
+    socket.on('student_exam_launched',     (d) => cbExamLaunched.current?.(d));
     socket.on('force_submission',          (d) => cbForceSubmit.current?.(d));
     socket.on('my_checkpoint_update',      (d) => cbMyCheckpoint.current?.(d));
     socket.on('timer_expired',             (d) => cbTimerExpired.current?.(d));

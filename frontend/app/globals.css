@@ -133,7 +133,7 @@ h1, h2, h3, h4 { font-family: var(--font-display); }
 }
 
 [data-portal="admin"] :is(button, a, input, select, textarea, [tabindex], [role="button"]):focus-visible {
-  outline: 2px solid var(--accent-indigo);
+  outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 

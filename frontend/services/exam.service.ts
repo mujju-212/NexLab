@@ -41,6 +41,7 @@ export interface Exam {
   available_from: string | null;
   due_at: string | null;
   duration_minutes: number;
+  grace_seconds?: number;
   max_attempts: number;
   pass_threshold: number;
   shuffle_questions: boolean;
@@ -90,6 +91,7 @@ export interface StudentExamItem {
   available_from: string | null;
   due_at: string | null;
   duration_minutes: number;
+  grace_seconds?: number;
   max_attempts: number;
   pass_threshold: number;
   question_count: number;
@@ -121,6 +123,7 @@ export interface StartExamResponse {
   answers: Record<string, unknown>;
   expires_at: string;
   server_now: string;
+  grace_seconds?: number;
   resumed: boolean;
   proctor?: ProctorConfig;
   violations?: ViolationSummary;
@@ -215,6 +218,7 @@ export interface ExamCreatePayload {
   available_from?: string | null;
   due_at?: string | null;
   duration_minutes?: number;
+  grace_seconds?: number;
   max_attempts?: number;
   pass_threshold?: number;
   shuffle_questions?: boolean;
@@ -237,6 +241,41 @@ export interface QuestionPayload {
   language?: string | null;
   starter_code?: string | null;
   test_cases?: ExamTestCase[];
+}
+
+export interface ExamLiveStudentRow {
+  student_id: string;
+  full_name: string;
+  email: string;
+  roll_number: string | null;
+  attempt_id: string | null;
+  status: 'in_progress' | 'submitted' | 'expired' | 'not_started';
+  started_at: string | null;
+  expires_at: string | null;
+  submitted_at: string | null;
+  remaining_seconds: number | null;
+  in_grace: boolean;
+  answered_count: number;
+  total_questions: number;
+  violations_count: number;
+  latest_violation: { event_type: string; severity: string | null; recorded_at: string | null } | null;
+  needs_attention: boolean;
+  score: number | null;
+  passed: boolean | null;
+}
+
+export interface ExamLiveMonitorResponse {
+  exam: Exam;
+  server_now: string;
+  summary: {
+    total_enrolled: number;
+    active_count: number;
+    submitted_count: number;
+    expired_count: number;
+    not_started_count: number;
+    flagged_count: number;
+  };
+  students: ExamLiveStudentRow[];
 }
 
 export interface SubjectOption {
@@ -346,6 +385,22 @@ export const examService = {
     return data.students ?? [];
   },
 
+  async getLiveMonitor(examId: string): Promise<ExamLiveMonitorResponse> {
+    const { data } = await apiClient.get<ExamLiveMonitorResponse>(
+      `/instructor/exams/${examId}/live`
+    );
+    return data;
+  },
+
+  async forceSubmit(examId: string, payload: { attempt_id?: string; student_id?: string; all?: boolean }): Promise<{
+    finalized_count: number;
+    finalized_attempt_ids: string[];
+    errors: Array<{ attempt_id: string; error: string }>;
+  }> {
+    const { data } = await apiClient.post(`/instructor/exams/${examId}/force-submit`, payload);
+    return data;
+  },
+
   // ══ Student ═════════════════════════════════════════════════════════════
   async listMyExams(): Promise<{ exams: StudentExamItem[]; server_now: string }> {
     const { data } = await apiClient.get<{ exams: StudentExamItem[]; server_now: string }>('/student/exams');
@@ -355,6 +410,8 @@ export const examService = {
   async getMyExam(id: string): Promise<{
     exam: Exam; server_now: string; attempts_used: number; attempts_remaining: number;
     can_start: boolean; code_execution_available?: boolean;
+    is_locked?: boolean; lock_reason?: 'upcoming' | 'closed' | 'max_attempts' | 'archived' | null;
+    lock_message?: string | null; grace_seconds?: number;
     in_progress_attempt: ExamAttempt | null; latest_attempt: ExamAttempt | null;
   }> {
     const { data } = await apiClient.get(`/student/exams/${id}`);

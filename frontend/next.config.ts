@@ -6,6 +6,7 @@ const API_URL = process.env.BACKEND_API_URL || `${BACKEND_URL}/api`;
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   async headers() {
     return [
       {
@@ -34,7 +35,7 @@ const nextConfig: NextConfig = {
               process.env.NODE_ENV === 'production' && process.env.NEXT_LOCAL_START !== '1'
                 ? "connect-src 'self' https: wss:"
                 : "connect-src 'self' http://localhost:5000 http://127.0.0.1:5000 ws://localhost:5000 ws://127.0.0.1:5000 https: wss:",
-              "frame-src 'self' blob: https://meet.jit.si",
+              "frame-src 'self' blob: https://meet.jit.si https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com",
               "worker-src 'self' blob:",
               "object-src 'none'",
               "base-uri 'self'",
