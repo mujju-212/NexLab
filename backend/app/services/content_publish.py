@@ -217,3 +217,41 @@ def snapshot_to_objects(snapshot):
     modules = [SnapshotModule(m) for m in
                sorted(snapshot.get('modules', []) or [], key=lambda x: (x.get('display_order') or 0))]
     return pages, modules
+
+
+def validate_experiment_publishable(experiment) -> str | None:
+    """Block publishing a completely blank graded experiment.
+
+    Returns an error message string if the experiment cannot be published, else None.
+    """
+    from app.models.experiment import ContentModule, QuizQuestion, TestCase
+
+    has_text = bool(
+        (getattr(experiment, 'problem_statement', None) or '').strip()
+        or (getattr(experiment, 'aim', None) or '').strip()
+        or (getattr(experiment, 'theory', None) or '').strip()
+    )
+    has_modules = ContentModule.query.filter_by(experiment_id=experiment.id).first() is not None
+    has_test_cases = TestCase.query.filter_by(experiment_id=experiment.id).first() is not None
+    has_quiz_qs = (
+        QuizQuestion.query.join(ContentModule, ContentModule.id == QuizQuestion.module_id)
+        .filter(ContentModule.experiment_id == experiment.id)
+        .first()
+        is not None
+    )
+    rubric_total = sum(
+        float(getattr(experiment, col, None) or 0)
+        for col in ('rubric_test_cases', 'rubric_lab_report', 'rubric_code_quality', 'rubric_viva', 'rubric_quiz')
+    )
+    delivery_mode = (getattr(experiment, 'delivery_mode', None) or 'lab').lower()
+    if delivery_mode != 'reading' and rubric_total > 0 and not (has_text or has_modules or has_test_cases or has_quiz_qs):
+        return (
+            'Cannot publish a blank graded experiment. Add a problem statement, '
+            'content module, test cases, or quiz questions first.'
+        )
+    if delivery_mode != 'reading':
+        if float(getattr(experiment, 'rubric_test_cases', None) or 0) > 0 and not has_test_cases:
+            return 'Cannot publish: rubric allocates weight to test cases, but no test cases are configured.'
+        if float(getattr(experiment, 'rubric_quiz', None) or 0) > 0 and not has_quiz_qs:
+            return 'Cannot publish: rubric allocates weight to quiz, but no quiz questions are configured.'
+    return None

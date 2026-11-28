@@ -280,6 +280,9 @@ def get_user_from_token(token):
             return None
         if decoded.get('must_change_password'):
             return None
+        # Block read-only impersonation tokens from connecting to stateful Socket.IO
+        if decoded.get('imp'):
+            return None
         # Honor admin force-logout: reject tokens issued before force_logout_at
         from app.auth.utils import _is_force_logged_out
         if _is_force_logged_out(decoded):
@@ -414,6 +417,12 @@ def handle_join_session(data):
             emit('session_error', {'error': 'You are not enrolled in this session.'})
             return
 
+        from app.services.session_utils import evaluate_student_session_admission
+        adm = evaluate_student_session_admission(sess, user['user_id'], mint_token=False)
+        if adm['was_removed'] or (sess.status == 'active' and not adm['allowed']):
+            emit('session_error', {'error': adm['error'] or 'Unable to join this session.'})
+            return
+
         attendance_status = 'present'
         if sess.status == 'active':
             # Update attendance record BEFORE registering socket or joining rooms
@@ -508,12 +517,15 @@ def handle_join_session(data):
                 chat.append(d)
 
             from app.instructor.conductor import _resolve_policy
+            from app.models.conductor import LivePageState as _LPS
+            _lps = _LPS.query.filter_by(session_id=session_id).first()
             emit('session_state', {
                 'session_id':        session_id,
                 'status':            sess.status,
                 'ended':             sess.status == 'ended',
                 'mode':              mode,
                 'rules':             rules,
+                'live_page_state':   _lps.to_dict() if _lps else None,
                 'proctor_policy':    _resolve_policy(sess),
                 'focus_ml_enabled':  bool(sess.focus_ml_enabled),
                 'lockdown_enabled':  bool(sess.lockdown_enabled),

@@ -468,6 +468,67 @@ def _dispatch_scheduled_announcements():
         except Exception as exc:
             scheduler.app.logger.warning('[jobs] dispatch_due_announcements failed: %s', exc)
 
+        # Dispatch due PlatformAnnouncement rows (status == 'scheduled', scheduled_for <= utcnow())
+        try:
+            from app.models.platform_ops import PlatformAnnouncement
+            from app.models.feedback import Notification
+            from app.models.institution import Institution
+            from app.admin.routes import _resolve_announcement_recipients
+            from app.notifications import emit_notifications
+
+            now_pa = _dt.utcnow()
+            due_pa = (
+                PlatformAnnouncement.query
+                .filter_by(status='scheduled')
+                .filter(PlatformAnnouncement.scheduled_for.isnot(None))
+                .filter(PlatformAnnouncement.scheduled_for <= now_pa)
+                .order_by(PlatformAnnouncement.scheduled_for.asc())
+                .limit(50)
+                .all()
+            )
+            for ann in due_pa:
+                try:
+                    raw_recipients = _resolve_announcement_recipients(
+                        ann.audience_type, ann.get_target_filter()
+                    ).all()
+                    inst_pref_cache = {}
+                    created_notifs = []
+                    for usr in raw_recipients:
+                        if usr.role == 'institution_admin' and usr.institution_id:
+                            if usr.institution_id not in inst_pref_cache:
+                                inst = Institution.query.get(usr.institution_id)
+                                inst_pref_cache[usr.institution_id] = (
+                                    inst.get_in_app_alert_prefs().get('announcements', True)
+                                    if inst else True
+                                )
+                            if not inst_pref_cache[usr.institution_id]:
+                                continue
+                        n = Notification(
+                            user_id=usr.id,
+                            type='announcement',
+                            title=ann.title,
+                            message=ann.body,
+                        )
+                        db.session.add(n)
+                        created_notifs.append((usr.id, n))
+                    ann.status = 'sent'
+                    ann.sent_at = _dt.utcnow()
+                    ann.recipient_count = len(created_notifs)
+                    ann.last_error = None
+                    db.session.commit()
+                    emit_notifications(created_notifs)
+                except Exception as pa_exc:
+                    db.session.rollback()
+                    ann.status = 'failed'
+                    ann.last_error = str(pa_exc)[:500]
+                    db.session.commit()
+                    scheduler.app.logger.warning(
+                        '[jobs] scheduled platform announcement %s failed: %s', ann.id, pa_exc
+                    )
+        except Exception as exc:
+            db.session.rollback()
+            scheduler.app.logger.warning('[jobs] platform announcement dispatch failed: %s', exc)
+
         due = (ScheduledAnnouncement.query
                .filter_by(status='pending')
                .filter(ScheduledAnnouncement.send_at <= _dt.utcnow())

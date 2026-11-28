@@ -221,3 +221,101 @@ def compute_institution_conflicts(institution_id, instructor_id=None):
                 })
 
     return conflicts, n
+
+
+def livekit_room_id(session) -> str:
+    """Return an immutable, tenant- and session-scoped LiveKit room identifier."""
+    inst_prefix = str(getattr(session, 'institution_id', '') or 'global')[:8]
+    return f"sess-{inst_prefix}-{session.id}"
+
+
+def evaluate_student_session_admission(session, student_id, now_utc=None,
+                                       mint_token=False, user_name='Student'):
+    """
+    Single source of truth for student admission into a live lab session,
+    shared by REST (/student/sessions/<id>/join) and Socket.IO (join_session).
+    """
+    from flask import current_app
+    from app.models.session import SessionAttendance
+
+    now_utc = now_utc or datetime.utcnow()
+    if session.status == 'active' and session.started_at:
+        starts_at = session.started_at
+    else:
+        starts_at = session.scheduled_at
+    ends_at = (starts_at + timedelta(minutes=session.duration_minutes or 60)) if starts_at else None
+
+    window_open = True
+    window_state = 'open'
+    if ends_at is not None:
+        if now_utc < starts_at:
+            window_open = False
+            window_state = 'upcoming'
+        elif now_utc > ends_at:
+            window_open = False
+            window_state = 'closed'
+
+    attendance = SessionAttendance.query.filter_by(
+        session_id=session.id, student_id=student_id
+    ).first()
+    was_removed = bool(attendance and attendance.status == 'removed')
+    can_join_live = session.status == 'active' and window_open and not was_removed
+    screen_share_required = bool(session.focus_ml_enabled or session.lockdown_enabled)
+
+    livekit_token = None
+    livekit_url = current_app.config.get('LIVEKIT_URL', '') or ''
+    room_id = livekit_room_id(session)
+    livekit_blocked = False
+
+    if can_join_live:
+        if mint_token:
+            if livekit_url:
+                from app.livekit_helper import make_token
+                livekit_token = make_token(
+                    room_name=room_id,
+                    identity=f"student-{student_id[:8]}",
+                    name=user_name or 'Student',
+                    can_publish=True,
+                    can_subscribe=True,
+                )
+            if screen_share_required and (not livekit_url or not livekit_token):
+                livekit_blocked = True
+        else:
+            if screen_share_required:
+                from app.livekit_helper import _configured
+                if not livekit_url or not _configured():
+                    livekit_blocked = True
+
+    allowed = can_join_live and not livekit_blocked
+    error = None
+    http_status = 200
+    if livekit_blocked:
+        error = 'Live video is unavailable; screen sharing is required to join this session.'
+        http_status = 503
+    elif was_removed:
+        error = 'You were removed from this session by the instructor.'
+        http_status = 403
+    elif session.status != 'active':
+        error = 'Session is not currently active.'
+        http_status = 403
+    elif not window_open:
+        error = 'The session join window is closed.' if window_state == 'closed' else 'The session has not started yet.'
+        http_status = 403
+
+    return {
+        'allowed': allowed,
+        'error': error,
+        'http_status': http_status,
+        'window_open': window_open,
+        'window_state': window_state,
+        'starts_at': starts_at,
+        'ends_at': ends_at,
+        'now_utc': now_utc,
+        'was_removed': was_removed,
+        'can_join_live': can_join_live,
+        'screen_share_required': screen_share_required,
+        'livekit_room': room_id,
+        'livekit_url': livekit_url,
+        'livekit_token': livekit_token,
+        'attendance': attendance,
+    }

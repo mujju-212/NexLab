@@ -32,22 +32,70 @@ NOTIF_ICONS = {
     'environment': 'cpu',
     'support': 'life-buoy',
     'security': 'shield',
+    'incident': 'alert-triangle',
 }
+
+
+def _notification_payload(notif: Notification) -> dict:
+    return {
+        'id': notif.id,
+        'type': notif.type or 'alert',
+        'title': notif.title,
+        'message': notif.message,
+        'is_read': bool(notif.is_read),
+        'created_at': notif.created_at.isoformat() + 'Z' if notif.created_at else None,
+    }
 
 
 def _emit_notification(user_id: str, notif: Notification) -> None:
     try:
         from app.extensions import socketio
-        socketio.emit('notification', {
-            'id': notif.id,
-            'type': notif.type or 'alert',
-            'title': notif.title,
-            'message': notif.message,
-            'is_read': bool(notif.is_read),
-            'created_at': notif.created_at.isoformat() + 'Z' if notif.created_at else None,
-        }, room=f'user_{user_id}')
+        payload = _notification_payload(notif)
+        room = f'user_{user_id}'
+        socketio.emit('notification', payload, room=room)
+        socketio.emit('new_notification', payload, room=room)
     except Exception:
         pass
+
+
+def emit_notifications(notifications) -> None:
+    """Safely emit Socket.IO events for a collection of Notification rows or (user_id, Notification) tuples."""
+    if not notifications:
+        return
+    for item in notifications:
+        try:
+            if isinstance(item, tuple) and len(item) == 2:
+                uid, notif = item
+            else:
+                notif = item
+                uid = getattr(notif, 'user_id', None)
+            if uid and notif is not None:
+                _emit_notification(uid, notif)
+        except Exception:
+            pass
+
+
+def emit_session_revoked(user_id: str | None = None, institution_id: str | None = None, reason: str = 'Account access revoked') -> None:
+    """Emit force_logout and session_revoked Socket.IO events to affected user or institution room."""
+    try:
+        from app.extensions import socketio
+        payload = {
+            'reason': reason or 'Account access revoked',
+            'user_id': user_id,
+            'institution_id': institution_id,
+            'revoked_at': datetime.utcnow().isoformat() + 'Z',
+        }
+        if user_id:
+            room = f'user_{user_id}'
+            socketio.emit('force_logout', payload, room=room)
+            socketio.emit('session_revoked', payload, room=room)
+        elif institution_id:
+            room = f'institution_{institution_id}'
+            socketio.emit('force_logout', payload, room=room)
+            socketio.emit('session_revoked', payload, room=room)
+    except Exception:
+        pass
+
 
 
 def notify_institution_admins(

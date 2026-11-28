@@ -100,7 +100,9 @@ def sync_student_experiment_grade(
     elif session_id and not grade.session_id:
         grade.session_id = session_id
 
-    # 1. Auto Grade and Code Quality from final CodeAttempt (respecting TestCase.points_weight)
+    overridden = set(grade.overridden_components or [])
+
+    # 1. Auto Grade and Code Quality bound to the SAME accepted final CodeAttempt
     attempts = CodeAttempt.query.filter_by(
         student_id=student_id,
         experiment_id=experiment_id,
@@ -114,22 +116,16 @@ def sync_student_experiment_grade(
         ]
         scored_attempts.sort(key=lambda item: (item[0] if item[0] is not None else -1.0, item[1]), reverse=True)
         best_pct, _, best_attempt = scored_attempts[0]
-        if best_pct is not None:
-            grade.auto_grade = round(best_pct, 2)
-        elif best_attempt.compile_status in ('success', 'graded'):
-            grade.auto_grade = 100.0
+        grade.source_attempt_id = best_attempt.id
+        if 'test_cases' not in overridden:
+            if best_pct is not None:
+                grade.auto_grade = round(best_pct, 2)
 
-        # Quality score map normalized to 0–100 scale (INS-02)
-        quality_map = {'A': 100.0, 'B': 80.0, 'C': 60.0, 'D': 40.0, 'E': 20.0, 'F': 0.0}
-        quality_scores = [
-            quality_map.get(a.quality_grade)
-            for a in attempts
-            if a.quality_grade and a.quality_grade in quality_map
-        ]
-        if quality_scores:
-            grade.code_quality_grade = max(quality_scores)
-        elif best_attempt.quality_grade in quality_map:
-            grade.code_quality_grade = quality_map[best_attempt.quality_grade]
+        # Bind code_quality_grade strictly to best_attempt (never cherry-pick max from another attempt)
+        if 'code_quality' not in overridden:
+            quality_map = {'A': 100.0, 'B': 80.0, 'C': 60.0, 'D': 40.0, 'E': 20.0, 'F': 0.0}
+            if best_attempt.quality_grade in quality_map:
+                grade.code_quality_grade = quality_map[best_attempt.quality_grade]
 
     # 2. Quiz Grade across all 'quiz' ContentModules for this experiment
     quiz_modules = ContentModule.query.filter_by(
@@ -143,9 +139,14 @@ def sync_student_experiment_grade(
             ContentProgress.module_id.in_(quiz_mod_ids),
             ContentProgress.completed == True,  # noqa: E712
         ).all()
-        q_scores = [p.score for p in q_progress if p.score is not None]
-        if q_scores:
-            grade.quiz_grade = round(sum(q_scores) / len(quiz_modules), 2)
+        q_by_mod = {p.module_id: float(p.score) for p in q_progress if p.score is not None}
+        if q_by_mod and 'quiz' not in overridden:
+            q_weights = [float((m.content_data or {}).get('weight') or 0) for m in quiz_modules]
+            if sum(q_weights) > 0:
+                weighted_sum = sum(q_by_mod.get(m.id, 0.0) * w for m, w in zip(quiz_modules, q_weights) if w > 0)
+                grade.quiz_grade = round(weighted_sum / sum(w for w in q_weights if w > 0), 2)
+            else:
+                grade.quiz_grade = round(sum(q_by_mod.values()) / len(quiz_modules), 2)
 
     # 3. Viva Grade across all 'viva' ContentModules for this experiment
     viva_modules = ContentModule.query.filter_by(
@@ -160,19 +161,28 @@ def sync_student_experiment_grade(
             ContentProgress.module_id.in_(viva_mod_ids),
             ContentProgress.completed == True,  # noqa: E712
         ).all()
-        v_scores = [p.score for p in v_progress if p.score is not None]
-
-    if v_scores:
-        grade.viva_grade = round(sum(v_scores) / len(viva_modules), 2)
+        v_by_mod = {p.module_id: float(p.score) for p in v_progress if p.score is not None}
+        v_scores = list(v_by_mod.values())
     else:
-        # Fallback to VivaSession if any live viva was conducted
-        from app.models.grading import VivaSession
-        vs = VivaSession.query.filter_by(
-            student_id=student_id,
-            experiment_id=experiment_id,
-        ).order_by(VivaSession.created_at.desc()).first()
-        if vs and vs.total_score is not None:
-            grade.viva_grade = round(float(vs.total_score), 2)
+        v_by_mod = {}
+
+    if 'viva' not in overridden:
+        if v_scores:
+            v_weights = [float((m.content_data or {}).get('weight') or 0) for m in viva_modules]
+            if sum(v_weights) > 0:
+                weighted_sum = sum(v_by_mod.get(m.id, 0.0) * w for m, w in zip(viva_modules, v_weights) if w > 0)
+                grade.viva_grade = round(weighted_sum / sum(w for w in v_weights if w > 0), 2)
+            else:
+                grade.viva_grade = round(sum(v_scores) / len(viva_modules), 2)
+        else:
+            # Fallback to VivaSession if any live viva was conducted
+            from app.models.grading import VivaSession
+            vs = VivaSession.query.filter_by(
+                student_id=student_id,
+                experiment_id=experiment_id,
+            ).order_by(VivaSession.created_at.desc()).first()
+            if vs and vs.total_score is not None:
+                grade.viva_grade = round(float(vs.total_score), 2)
 
     # 4. HintLog deduction (capped at 15.0%) — HintLog records 1 row per hint used
     hint_count = HintLog.query.filter_by(
@@ -209,6 +219,8 @@ def sync_student_experiment_grade(
             if not _math.isfinite(numeric) or numeric < 0 or numeric > 100:
                 raise TypeError(f'{key} must be a finite number between 0 and 100.')
             setattr(grade, attr, round(numeric, 2))
+            overridden.add(key)
+        grade.overridden_components = sorted(overridden)
 
     # 4c. "Graded" ticks. {component: bool}. Ticking a component includes its
     # weight in the mark; leaving it unticked removes that weight altogether, so
@@ -239,6 +251,8 @@ def sync_student_experiment_grade(
         if not _math.isfinite(mg_val) or mg_val < 0 or mg_val > 100:
             raise TypeError('manual_grade must be a finite number between 0 and 100.')
         grade.manual_grade = mg_val
+        overridden.add('lab_report')
+        grade.overridden_components = sorted(overridden)
     if manual_feedback is not None:
         grade.manual_feedback = manual_feedback
     if graded_by is not None:

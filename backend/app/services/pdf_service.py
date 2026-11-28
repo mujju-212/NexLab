@@ -108,31 +108,35 @@ def generate_lab_record_pdf(student_id: str, subject_id: str, institution_id: st
 
 
 def _render_pdf(html_string: str) -> bytes:
-    """Try pdfkit first (works on Windows), fall back to WeasyPrint on Linux"""
-    # Option 1: pdfkit (requires wkhtmltopdf installed)
-    try:
-        import pdfkit
-        options = {
-            'page-size': 'A4',
-            'margin-top': '15mm',
-            'margin-bottom': '15mm',
-            'margin-left': '15mm',
-            'margin-right': '15mm',
-            'encoding': 'UTF-8',
-            'quiet': '',
-        }
-        # pdfkit.from_string returns bytes
-        pdf = pdfkit.from_string(html_string, False, options=options)
-        return pdf
-    except Exception as pdfkit_err:
-        current_app.logger.warning(f"pdfkit failed: {pdfkit_err} — trying WeasyPrint")
-
-    # Option 2: WeasyPrint (requires GTK — works on Linux/Mac)
+    """Try WeasyPrint directly first; fall back to pdfkit only when wkhtmltopdf is installed."""
+    # Option 1: WeasyPrint (preferred — pure Python API, full CSS @page support)
     try:
         from weasyprint import HTML
-        return HTML(string=html_string).write_pdf()
+        pdf = HTML(string=html_string).write_pdf()
+        if pdf and pdf.startswith(b'%PDF'):
+            return pdf
     except Exception as wp_err:
-        current_app.logger.warning(f"WeasyPrint failed: {wp_err} — saving HTML as fallback")
+        current_app.logger.warning(f"WeasyPrint failed: {wp_err} — checking wkhtmltopdf fallback")
+
+    # Option 2: pdfkit (only if wkhtmltopdf binary is installed)
+    import shutil
+    if shutil.which('wkhtmltopdf'):
+        try:
+            import pdfkit
+            options = {
+                'page-size': 'A4',
+                'margin-top': '15mm',
+                'margin-bottom': '15mm',
+                'margin-left': '15mm',
+                'margin-right': '15mm',
+                'encoding': 'UTF-8',
+                'quiet': '',
+            }
+            pdf = pdfkit.from_string(html_string, False, options=options)
+            if pdf and pdf.startswith(b'%PDF'):
+                return pdf
+        except Exception as pdfkit_err:
+            current_app.logger.warning(f"pdfkit failed: {pdfkit_err} — saving HTML as fallback")
 
     # Option 3: Return HTML as bytes (dev-mode ultimate fallback)
     return html_string.encode('utf-8')
