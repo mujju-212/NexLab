@@ -18,15 +18,18 @@ import DOMPurify from 'dompurify';
 import {
   ArrowLeft, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, RotateCcw,
   Play, Send, Lightbulb, CheckCircle2, XCircle, Star, X,
-  AlertCircle, Zap
+  AlertCircle, Zap, Bookmark, Eye, Terminal
 } from 'lucide-react';
+import CodeEditor from '@/components/editor/code-editor';
+import CodeVisualizer from '@/components/student/CodeVisualizer';
+import { setCopilotScreenContext, clearCopilotScreenContext } from '@/lib/copilot-context';
 import styles from './ProblemSolver.module.css';
 import { apiClient } from '@/services/api-client';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 // The backend sends examples as { example_num, example_text, images } where
-// example_text is freeform LeetCode text ("Input: …\nOutput: …\nExplanation: …").
+// example_text is freeform problem text ("Input: …\nOutput: …\nExplanation: …").
 // Older / hand-authored data may already be structured. Support both shapes.
 interface Example {
   example_num?: number;
@@ -167,6 +170,66 @@ function parseExample(ex: Example): { input: string; output: string; explanation
   return { input, output, explanation, raw: '' };
 }
 
+function formatAcceptancePct(val?: number | null): string {
+  if (val == null || Number.isNaN(val)) return '—';
+  const pct = val > 1 ? val : val * 100;
+  return `${Math.min(100, Math.max(0, Math.round(pct * 10) / 10))}%`;
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function parseDescriptionMarkdown(raw: string): string {
+  if (!raw) return '';
+  // Normalize CRLF
+  let text = raw.replace(/\r\n/g, '\n');
+
+  // Protect fenced code blocks first
+  const codeBlocks: string[] = [];
+  text = text.replace(/```[a-zA-Z0-9_-]*\n([\s\S]*?)```/g, (_, code: string) => {
+    const idx = codeBlocks.length;
+    codeBlocks.push(`<pre><code>${escapeHtml(code.replace(/\n$/, ''))}</code></pre>`);
+    return `\u0000CODEBLOCK_${idx}\u0000`;
+  });
+
+  // Protect inline code
+  const inlineCodes: string[] = [];
+  text = text.replace(/`([^`\n]+)`/g, (_, code: string) => {
+    const idx = inlineCodes.length;
+    inlineCodes.push(`<code>${escapeHtml(code)}</code>`);
+    return `\u0000INLINECODE_${idx}\u0000`;
+  });
+
+  // Bold **...**
+  text = text.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+
+  // Split into blocks by blank lines and handle bullet lists + paragraphs
+  const blocks = text.split(/\n{2,}/);
+  const htmlBlocks = blocks.map((block) => {
+    const trimmed = block.trim();
+    if (!trimmed) return '';
+    if (/^\u0000CODEBLOCK_\d+\u0000$/.test(trimmed)) return trimmed;
+    if (/^<(p|pre|ul|ol|div|h[1-6]|blockquote)\b/i.test(trimmed)) return trimmed;
+
+    const lines = trimmed.split('\n');
+    const isList = lines.every((l) => /^\s*[-*]\s+/.test(l));
+    if (isList) {
+      const items = lines.map((l) => `<li>${l.replace(/^\s*[-*]\s+/, '').trim()}</li>`).join('');
+      return `<ul>${items}</ul>`;
+    }
+    return `<p>${trimmed.replace(/\n/g, '<br/>')}</p>`;
+  });
+
+  let result = htmlBlocks.filter(Boolean).join('\n');
+  result = result.replace(/\u0000CODEBLOCK_(\d+)\u0000/g, (_, idx) => codeBlocks[Number(idx)] || '');
+  result = result.replace(/\u0000INLINECODE_(\d+)\u0000/g, (_, idx) => inlineCodes[Number(idx)] || '');
+  return result;
+}
+
 // ── Main Component ────────────────────────────────────────────────────────────
 
 interface ProblemSolverPageProps {
@@ -191,10 +254,20 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
   const [codeByLang, setCodeByLang] = useState<Record<string, string>>({});
 
   // UI state
-  const [leftTab, setLeftTab] = useState<'description' | 'hints' | 'submissions'>('description');
+  const [leftTab, setLeftTab] = useState<'description' | 'hints' | 'submissions'>(() => {
+    if (typeof window !== 'undefined') {
+      const t = new URLSearchParams(window.location.search).get('tab');
+      if (t === 'hints' || t === 'editorial') return 'hints';
+      if (t === 'submissions') return 'submissions';
+    }
+    return 'description';
+  });
+  const [mobilePane, setMobilePane] = useState<'problem' | 'code' | 'results'>('problem');
+  const [isBookmarked, setIsBookmarked] = useState(false);
   // T3 — submission timeline diff: which submission is open for side-by-side
   const [diffSub, setDiffSub] = useState<Submission | null>(null);
-  const [rightTab, setRightTab] = useState<'testcases' | 'result'>('testcases');
+  const [rightTab, setRightTab] = useState<'testcases' | 'custom' | 'result' | 'visualize'>('testcases');
+  const [customInput, setCustomInput] = useState<string>('');
   const [hintShown, setHintShown] = useState(0);
   const [running, setRunning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -216,8 +289,37 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
   const rightPanelRef = useRef<HTMLDivElement>(null);
   const dragKind = useRef<null | 'col' | 'row'>(null);
 
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const openedAt = useRef<number>(Date.now());   // for speed_demon (elapsed since open)
+  const draftKey = (lang: string) => `nexlab:draft:${slug}:${lang}`;
+
+  // Keep AI Coach / Copilot synced with the active problem, code, and test output
+  useEffect(() => {
+    if (!problem) return;
+    const lastErr =
+      submitError ||
+      runError ||
+      (submitResult && submitResult.status !== 'Accepted'
+        ? `${submitResult.status}${submitResult.fail_case ? ` (expected ${submitResult.fail_case.expected}, got ${submitResult.fail_case.output})` : ''}`
+        : undefined);
+    const lastOut = submitResult
+      ? `${submitResult.status}: ${submitResult.passed}/${submitResult.total} cases (${submitResult.score}%)`
+      : runResults.length > 0
+      ? runResults.map((r, i) => `Case ${i + 1}: ${r.status}`).join(' | ')
+      : undefined;
+    setCopilotScreenContext({
+      route: `${baseRoute}/${problem.slug}`,
+      page_title: problem.title,
+      problem_slug: problem.slug,
+      problem_title: problem.title,
+      difficulty: problem.difficulty,
+      language,
+      editor_code: code.slice(0, 6000),
+      last_error: lastErr,
+      last_output: lastOut,
+    });
+  }, [problem, baseRoute, language, code, submitResult, submitError, runError, runResults]);
+
+  useEffect(() => () => clearCopilotScreenContext(), []);
 
   // Fetch problem on mount
   useEffect(() => {
@@ -235,13 +337,28 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
         setPrevSlug(res.data.prev_slug || null);
         setNextSlug(res.data.next_slug || null);
 
-        // Initialise code from starter or default
+        // Initialise code from saved draft, starter, or default
         const starters: Record<string, string> = {};
         LANGUAGES.forEach(l => {
-          starters[l.value] = (p.starter_code?.[l.value]) || DEFAULT_CODE[l.value] || '';
+          const fallback = (p.starter_code?.[l.value]) || DEFAULT_CODE[l.value] || '';
+          try {
+            const saved = typeof window !== 'undefined' ? window.localStorage.getItem(draftKey(l.value)) : null;
+            starters[l.value] = saved !== null ? saved : fallback;
+          } catch {
+            starters[l.value] = fallback;
+          }
         });
         setCodeByLang(starters);
         setCode(starters['python']);
+
+        // Fetch bookmark state for this problem
+        apiClient
+          .get('/practice/bookmarks/ids')
+          .then((bRes) => {
+            const starred: string[] = bRes.data?.starred ?? [];
+            setIsBookmarked(starred.includes(p.id));
+          })
+          .catch(() => {});
       } catch (e) {
         console.error('Problem fetch error:', e);
       } finally {
@@ -292,19 +409,49 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
     };
   }, []);
 
+  // Persist code edits to localStorage
+  const handleCodeChange = (next: string) => {
+    setCode(next);
+    setCodeByLang(prev => ({ ...prev, [language]: next }));
+    try {
+      window.localStorage.setItem(draftKey(language), next);
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  // Toggle bookmark
+  const toggleBookmark = async () => {
+    if (!problem) return;
+    try {
+      const res = await apiClient.post('/practice/bookmarks', { problem_id: problem.id });
+      setIsBookmarked(Boolean(res.data?.starred));
+    } catch {
+      // silent
+    }
+  };
+
   // Switch language
   const switchLang = (lang: string) => {
-    // Save current code
     setCodeByLang(prev => ({ ...prev, [language]: code }));
     setLanguage(lang);
     setCode(codeByLang[lang] || DEFAULT_CODE[lang] || '');
   };
 
-  // Reset code
+  // Reset code with confirmation when user has unsaved edits
   const resetCode = () => {
     const starter = problem?.starter_code?.[language] || DEFAULT_CODE[language] || '';
+    if (code !== starter && typeof window !== 'undefined') {
+      const ok = window.confirm('Reset your code to the starter template? Your current edits will be discarded.');
+      if (!ok) return;
+    }
     setCode(starter);
     setCodeByLang(prev => ({ ...prev, [language]: starter }));
+    try {
+      window.localStorage.removeItem(draftKey(language));
+    } catch {
+      // ignore
+    }
   };
 
   // Run against sample cases
@@ -312,14 +459,18 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
     if (!problem) return;
     setRunning(true);
     setRightTab('result');
+    setResultsCollapsed(false);
+    setMobilePane('results');
     setRunResults([]);
     setRunError(null);
     setSubmitResult(null);
     setSubmitError(null);
     try {
-      const res = await apiClient.post(`/practice/problems/${slug}/run`, {
-        code, language,
-      });
+      const payload: Record<string, string> = { code, language };
+      if (rightTab === 'custom' && customInput.trim()) {
+        payload.custom_input = customInput;
+      }
+      const res = await apiClient.post(`/practice/problems/${slug}/run`, payload);
       setRunResults(res.data.results || []);
     } catch (e: any) {
       const msg = e?.response?.data?.error || e?.message || 'Run failed. Check the backend logs.';
@@ -335,6 +486,8 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
     if (!problem) return;
     setSubmitting(true);
     setRightTab('result');
+    setResultsCollapsed(false);
+    setMobilePane('results');
     setRunResults([]);
     setRunError(null);
     setSubmitResult(null);
@@ -361,34 +514,73 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
   if (!problem) return <div className={styles.loadingWrap}>Problem not found.</div>;
 
   const accepted = mySubmissions.some(s => s.status === 'Accepted');
+  const activeStarter = problem.starter_code?.[language] || DEFAULT_CODE[language] || '';
+  const hasTemplateFn = /\bclass\s+Solution\b|\bdef\s+solve\b/.test(activeStarter);
 
   return (
     <>
       {/* ── Top bar ── */}
       <div className={styles.topBar}>
-        <button className={styles.backBtn} onClick={() => router.push(baseRoute)}>
+        <button type="button" className={styles.backBtn} onClick={() => router.push(baseRoute)}>
           <ArrowLeft size={15} /> Practice Library
         </button>
         <div className={styles.probNav}>
           <button
+            type="button"
+            className={`${styles.navBtn} ${styles.bookmarkNavBtn} ${isBookmarked ? styles.bookmarkNavBtnActive : ''}`}
+            onClick={toggleBookmark}
+            title={isBookmarked ? 'Remove bookmark' : 'Bookmark problem'}
+            aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark problem'}
+            aria-pressed={isBookmarked}
+          >
+            <Bookmark size={14} fill={isBookmarked ? '#7c3aed' : 'none'} />
+          </button>
+          <button
+            type="button"
             className={styles.navBtn}
             disabled={!prevSlug}
             onClick={() => prevSlug && router.push(`${baseRoute}/${prevSlug}`)}
             style={{ opacity: prevSlug ? 1 : 0.4, cursor: prevSlug ? 'pointer' : 'not-allowed' }}
             title={prevSlug ? `Go to previous problem` : 'No previous problem'}
+            aria-label="Previous problem"
           >
             <ChevronLeft size={14} /> Prev
           </button>
           <button
+            type="button"
             className={styles.navBtn}
             disabled={!nextSlug}
             onClick={() => nextSlug && router.push(`${baseRoute}/${nextSlug}`)}
             style={{ opacity: nextSlug ? 1 : 0.4, cursor: nextSlug ? 'pointer' : 'not-allowed' }}
             title={nextSlug ? `Go to next problem` : 'No next problem'}
+            aria-label="Next problem"
           >
             Next <ChevronRight size={14} />
           </button>
         </div>
+      </div>
+
+      {/* ── Mobile segmented tab switcher (<=900px) ── */}
+      <div className={styles.mobileTabs} role="tablist" aria-label="Workspace view">
+        {([
+          { id: 'problem', label: 'Problem' },
+          { id: 'code', label: 'Code' },
+          { id: 'results', label: running ? 'Running…' : submitting ? 'Submitting…' : 'Results' },
+        ] as const).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={mobilePane === tab.id}
+            className={`${styles.mobileTab} ${mobilePane === tab.id ? styles.mobileTabActive : ''}`}
+            onClick={() => {
+              setMobilePane(tab.id);
+              if (tab.id === 'results') setResultsCollapsed(false);
+            }}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
       {/* ── Split-screen ── */}
@@ -399,13 +591,14 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
       >
 
         {/* ════ LEFT PANEL ════ */}
-        <div className={styles.leftPanel}>
+        <div className={`${styles.leftPanel} ${mobilePane !== 'problem' ? styles.mobileHidden : ''}`}>
 
           {/* Left tabs */}
           <div className={styles.probTabs}>
             {(['description', 'hints', 'submissions'] as const).map(t => (
               <button
                 key={t}
+                type="button"
                 className={`${styles.probTab} ${leftTab === t ? styles.probTabActive : ''}`}
                 onClick={() => setLeftTab(t)}
               >
@@ -427,16 +620,20 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                       {problem.difficulty}
                     </span>
                     <span className={styles.topicTag}>{problem.nexlab_topic}</span>
-                    <span className={styles.xpReward}>{problem.xp_reward != null ? `+${problem.xp_reward} XP` : 'XP unavailable'}</span>
-                    {accepted && (
-                      <span style={{ color: '#15803d', fontSize: '.75rem', fontWeight: 800 }}>
-                        <CheckCircle2 size={13} style={{ verticalAlign: 'middle' }} /> Solved
+                    {accepted ? (
+                      <span className={styles.xpReward} style={{ background: 'rgba(22,163,74,.1)', color: '#15803d' }}>
+                        <CheckCircle2 size={12} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+                        Completed
+                      </span>
+                    ) : (
+                      <span className={styles.xpReward}>
+                        +{problem.xp_reward ?? 10} XP
                       </span>
                     )}
                   </div>
                   <h1 className={styles.probTitle}>{problem.title}</h1>
                   <div className={styles.acceptance}>
-                    Acceptance: {problem.acceptance != null ? `${Math.round(problem.acceptance * 100)}%` : 'unavailable'}
+                    Acceptance: {formatAcceptancePct(problem.acceptance)}
                   </div>
                 </div>
 
@@ -444,16 +641,28 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                 <div
                   className={styles.description}
                   dangerouslySetInnerHTML={{
-                    __html: typeof window === 'undefined' ? '' : DOMPurify.sanitize(problem.description || ''),
+                    __html:
+                      typeof window === 'undefined'
+                        ? ''
+                        : DOMPurify.sanitize(parseDescriptionMarkdown(problem.description || '')),
                   }}
                 />
 
-                {/* How this judge works — stdin/stdout contract */}
+                {/* How this judge works — smart stdin/stdout vs starter template note */}
                 <div className={styles.ioNote}>
-                  <strong>How this judge works:</strong> your program reads the test input from{' '}
-                  <code>stdin</code> and must <strong>print</strong> the answer to <code>stdout</code>.
-                  Returning a value from a function is not enough — use{' '}
-                  <code>print()</code> / <code>console.log()</code> / <code>cout</code>.
+                  {hasTemplateFn ? (
+                    <>
+                      <strong>How this judge works:</strong> keep the starter template signature (
+                      <code>class Solution</code> / <code>def solve</code>) intact and return or print the expected output as shown in the starter code. If your runner uses standard I/O, ensure your entrypoint prints the final result to <code>stdout</code>.
+                    </>
+                  ) : (
+                    <>
+                      <strong>How this judge works:</strong> your program reads the test input from{' '}
+                      <code>stdin</code> and must <strong>print</strong> the answer to <code>stdout</code>.
+                      Returning a value from a function is not enough — use{' '}
+                      <code>print()</code> / <code>console.log()</code> / <code>cout</code>.
+                    </>
+                  )}
                 </div>
 
                 {/* Examples */}
@@ -517,11 +726,11 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
             {/* ── Hints tab ── */}
             {leftTab === 'hints' && (
               <>
-                <div style={{ marginBottom: '.75rem', fontSize: '.85rem', color: '#9891a6', fontWeight: 600 }}>
+                <div style={{ marginBottom: '.75rem', fontSize: '.85rem', color: '#64748b', fontWeight: 600 }}>
                   Hints help you think — try solving without them first!
                 </div>
                 {hintShown === 0 ? (
-                  <button className={styles.hintBtn} onClick={() => setHintShown(1)}>
+                  <button type="button" className={styles.hintBtn} onClick={() => setHintShown(1)}>
                     <Lightbulb size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
                     Show Hint 1
                   </button>
@@ -533,13 +742,13 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                   ))
                 )}
                 {hintShown > 0 && hintShown < (problem.hints?.length || 0) && (
-                  <button className={styles.hintBtn} style={{ marginTop: '.5rem' }}
+                  <button type="button" className={styles.hintBtn} style={{ marginTop: '.5rem' }}
                     onClick={() => setHintShown(h => h + 1)}>
                     Show Hint {hintShown + 1}
                   </button>
                 )}
                 {!problem.hints?.length && (
-                  <div style={{ color: '#9891a6', fontWeight: 600, fontSize: '.85rem' }}>
+                  <div style={{ color: '#64748b', fontWeight: 600, fontSize: '.85rem' }}>
                     No hints available for this problem.
                   </div>
                 )}
@@ -550,7 +759,7 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
             {leftTab === 'submissions' && (
               <div className={styles.submissionList}>
                 {mySubmissions.length === 0 ? (
-                  <div style={{ color: '#9891a6', fontWeight: 600, fontSize: '.85rem' }}>
+                  <div style={{ color: '#64748b', fontWeight: 600, fontSize: '.85rem' }}>
                     No submissions yet. Write your solution and hit Submit!
                   </div>
                 ) : (
@@ -578,17 +787,24 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                         <div style={{ marginTop: 10, border: '1px solid #e9e4f7', borderRadius: 10, overflow: 'hidden' }}>
                           <div style={{ padding: '8px 12px', background: '#faf9ff', fontSize: 12, fontWeight: 700, color: '#7c3aed', display: 'flex', justifyContent: 'space-between' }}>
                             <span>Compare attempt {mySubmissions.length - idx}</span>
-                            {prev && <span style={{ color: '#9891a6', fontWeight: 600 }}>vs previous</span>}
-                            <button onClick={e => { e.stopPropagation(); setDiffSub(null); }} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#9891a6' }}><X size={13} /></button>
+                            {prev && <span style={{ color: '#64748b', fontWeight: 600 }}>vs previous</span>}
+                            <button
+                              type="button"
+                              aria-label="Close submission comparison"
+                              onClick={e => { e.stopPropagation(); setDiffSub(null); }}
+                              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+                            >
+                              <X size={13} />
+                            </button>
                           </div>
                           <div style={{ display: prev ? 'grid' : 'block', gridTemplateColumns: prev ? '1fr 1fr' : undefined }}>
                             <div style={{ padding: 10, borderRight: prev ? '1px solid #f1ecfb' : undefined }}>
-                              <p style={{ margin: '0 0 6px', fontSize: 11, fontWeight: 700, color: '#9891a6' }}>SELECTED ({diffSub.language})</p>
+                              <p style={{ margin: '0 0 6px', fontSize: 11, fontWeight: 700, color: '#64748b' }}>SELECTED ({diffSub.language})</p>
                               <pre style={{ margin: 0, fontSize: 11, lineHeight: 1.5, whiteSpace: 'pre-wrap', maxHeight: 220, overflowY: 'auto', color: '#374151' }}>{diffSub.code ?? '(code not available)'}</pre>
                             </div>
                             {prev && (
                               <div style={{ padding: 10, background: '#fcfbff' }}>
-                                <p style={{ margin: '0 0 6px', fontSize: 11, fontWeight: 700, color: '#9891a6' }}>PREVIOUS ({prev.language})</p>
+                                <p style={{ margin: '0 0 6px', fontSize: 11, fontWeight: 700, color: '#64748b' }}>PREVIOUS ({prev.language})</p>
                                 <pre style={{ margin: 0, fontSize: 11, lineHeight: 1.5, whiteSpace: 'pre-wrap', maxHeight: 220, overflowY: 'auto', color: '#374151' }}>{prev.code ?? '(code not available)'}</pre>
                               </div>
                             )}
@@ -614,14 +830,18 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
         />
 
         {/* ════ RIGHT PANEL ════ */}
-        <div className={styles.rightPanel} ref={rightPanelRef}>
+        <div
+          className={`${styles.rightPanel} ${mobilePane === 'problem' ? styles.mobileHidden : ''}`}
+          ref={rightPanelRef}
+        >
 
           {/* Editor toolbar */}
-          <div className={styles.editorToolbar}>
+          <div className={`${styles.editorToolbar} ${mobilePane === 'results' ? styles.mobileHidden : ''}`}>
             <select
               className={styles.langSelect}
               value={language}
               onChange={e => switchLang(e.target.value)}
+              aria-label="Programming language"
             >
               {LANGUAGES.map(l => (
                 <option key={l.value} value={l.value}>{l.label}</option>
@@ -629,22 +849,32 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
             </select>
 
             <div className={styles.toolbarRight}>
-              <button className={`${styles.editorBtn} ${styles.resetBtn}`} onClick={resetCode} title="Reset to starter">
+              <button
+                type="button"
+                className={`${styles.editorBtn} ${styles.resetBtn}`}
+                onClick={resetCode}
+                title="Reset to starter"
+                aria-label="Reset code to starter template"
+              >
                 <RotateCcw size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
                 Reset
               </button>
               <button
+                type="button"
                 className={`${styles.editorBtn} ${styles.runBtn}`}
                 onClick={handleRun}
                 disabled={running || submitting}
+                title="Run sample cases (Ctrl/Cmd + ')"
               >
                 <Play size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
                 {running ? 'Running…' : 'Run'}
               </button>
               <button
+                type="button"
                 className={`${styles.editorBtn} ${styles.submitBtn}`}
                 onClick={handleSubmit}
                 disabled={running || submitting}
+                title="Submit solution (Ctrl/Cmd + Enter)"
               >
                 <Send size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
                 {submitting ? 'Submitting…' : 'Submit'}
@@ -652,57 +882,34 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
             </div>
           </div>
 
-          {/* Code textarea (Monaco-ready) */}
-          <div className={styles.editorWrap}>
-            <textarea
-              ref={textareaRef}
+          {/* Code editor */}
+          <div
+            className={`${styles.editorWrap} ${mobilePane === 'results' ? styles.mobileHidden : ''}`}
+            onKeyDownCapture={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "'") {
+                e.preventDefault();
+                if (!running && !submitting) handleRun();
+              }
+            }}
+          >
+            <CodeEditor
               value={code}
-              onChange={e => setCode(e.target.value)}
-              spellCheck={false}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              wrap="off"
-              style={{
-                width: '100%',
-                height: '100%',
-                padding: '1rem',
-                fontFamily: "'JetBrains Mono', 'Fira Code', 'Courier New', monospace",
-                fontSize: '13px',
-                lineHeight: '1.65',
-                background: '#fafbfc',
-                border: 'none',
-                outline: 'none',
-                resize: 'none',
-                color: '#1e293b',
-                tabSize: 4,
-                whiteSpace: 'pre',
-                overflowX: 'auto',
-                overflowY: 'auto',
+              onChange={handleCodeChange}
+              mode={language}
+              lineComment={language === 'python' ? '#' : '//'}
+              onRun={() => {
+                if (!running && !submitting) handleSubmit();
               }}
-              onKeyDown={e => {
-                // Tab key inserts spaces
-                if (e.key === 'Tab') {
-                  e.preventDefault();
-                  const start = e.currentTarget.selectionStart;
-                  const end = e.currentTarget.selectionEnd;
-                  const newCode = code.substring(0, start) + '    ' + code.substring(end);
-                  setCode(newCode);
-                  setTimeout(() => {
-                    if (textareaRef.current) {
-                      textareaRef.current.selectionStart = start + 4;
-                      textareaRef.current.selectionEnd = start + 4;
-                    }
-                  }, 0);
-                }
-              }}
+              tabSize={4}
+              theme="dark"
+              ariaLabel={`${language} code editor`}
             />
           </div>
 
           {/* Results panel */}
           <div
-            className={styles.resultsPanel}
-            style={{ height: resultsCollapsed ? 'auto' : resultsHeight }}
+            className={`${styles.resultsPanel} ${mobilePane === 'code' ? styles.mobileHidden : ''} ${mobilePane === 'results' ? styles.mobileFullResults : ''}`}
+            style={{ height: resultsCollapsed && mobilePane !== 'results' ? 'auto' : mobilePane === 'results' ? '100%' : resultsHeight }}
           >
             {!resultsCollapsed && (
               <div
@@ -715,33 +922,53 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
             )}
             <div className={styles.resultsTabs}>
               <button
+                type="button"
                 className={`${styles.resultTab} ${rightTab === 'testcases' ? styles.resultTabActive : ''}`}
                 onClick={() => { setRightTab('testcases'); setResultsCollapsed(false); }}
               >
                 Test Cases ({samples.length})
               </button>
               <button
+                type="button"
+                className={`${styles.resultTab} ${rightTab === 'custom' ? styles.resultTabActive : ''}`}
+                onClick={() => { setRightTab('custom'); setResultsCollapsed(false); }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              >
+                <Terminal size={12} /> Custom Input
+              </button>
+              <button
+                type="button"
                 className={`${styles.resultTab} ${rightTab === 'result' ? styles.resultTabActive : ''}`}
                 onClick={() => { setRightTab('result'); setResultsCollapsed(false); }}
               >
                 {running ? 'Running…' : submitting ? 'Submitting…' : 'Result'}
               </button>
               <button
+                type="button"
+                className={`${styles.resultTab} ${rightTab === 'visualize' ? styles.resultTabActive : ''}`}
+                onClick={() => { setRightTab('visualize'); setResultsCollapsed(false); }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              >
+                <Eye size={12} /> Visualize
+              </button>
+              <button
+                type="button"
                 className={styles.collapseBtn}
                 onClick={() => setResultsCollapsed(c => !c)}
                 title={resultsCollapsed ? 'Expand results' : 'Collapse results'}
+                aria-label={resultsCollapsed ? 'Expand results panel' : 'Collapse results panel'}
               >
                 {resultsCollapsed ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
               </button>
             </div>
 
-            <div className={styles.resultsBody} style={{ display: resultsCollapsed ? 'none' : undefined }}>
+            <div className={styles.resultsBody} style={{ display: resultsCollapsed && mobilePane !== 'results' ? 'none' : undefined }}>
 
               {/* Sample test cases */}
               {rightTab === 'testcases' && (
                 <div className={styles.caseList}>
                   {samples.length === 0 ? (
-                    <div style={{ color: '#9891a6', fontSize: '.8rem', fontWeight: 600 }}>
+                    <div style={{ color: '#64748b', fontSize: '.8rem', fontWeight: 600 }}>
                       No sample test cases available.
                     </div>
                   ) : (
@@ -761,6 +988,53 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                       </div>
                     ))
                   )}
+                </div>
+              )}
+
+              {/* Custom Input (stdin) */}
+              {rightTab === 'custom' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>Custom Stdin Input</span>
+                    {samples[0]?.input_data && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomInput(samples[0].input_data)}
+                        style={{ fontSize: 11, fontWeight: 600, color: '#4f46e5', background: 'none', border: 'none', cursor: 'pointer' }}
+                      >
+                        Load Sample 1
+                      </button>
+                    )}
+                  </div>
+                  <textarea
+                    value={customInput}
+                    onChange={(e) => setCustomInput(e.target.value)}
+                    placeholder="Enter custom stdin input, then click Run…"
+                    rows={5}
+                    style={{
+                      width: '100%',
+                      fontFamily: "'JetBrains Mono', monospace",
+                      fontSize: 12.5,
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      border: '1px solid #cbd5e1',
+                      background: '#f8fafc',
+                      color: '#0f172a',
+                      resize: 'vertical',
+                    }}
+                  />
+                </div>
+              )}
+
+              {/* Execution Visualizer */}
+              {rightTab === 'visualize' && (
+                <div style={{ width: '100%', minHeight: 280 }}>
+                  <CodeVisualizer
+                    code={code}
+                    language={language}
+                    stdin={customInput || samples[0]?.input_data || ''}
+                    embedded
+                  />
                 </div>
               )}
 
@@ -806,6 +1080,31 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                         )}
                       </div>
 
+                      {/* Per-case verdict pills */}
+                      {Array.isArray((submitResult as any).case_results) && (submitResult as any).case_results.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+                          {((submitResult as any).case_results as Array<{ case_num: number; passed: boolean; hidden?: boolean; time_ms?: number | null }>).map((cr) => (
+                            <span
+                              key={cr.case_num}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                padding: '3px 8px',
+                                borderRadius: 999,
+                                fontSize: 11,
+                                fontWeight: 700,
+                                background: cr.passed ? '#dcfce7' : '#fee2e2',
+                                color: cr.passed ? '#15803d' : '#b91c1c',
+                                border: `1px solid ${cr.passed ? '#bbf7d0' : '#fecaca'}`,
+                              }}
+                            >
+                              {cr.passed ? '✓' : '✕'} Case {cr.case_num}{cr.hidden ? ' (Hidden)' : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
                       {/* First failing test case */}
                       {submitResult.fail_case && (
                         <div style={{ marginTop: '.65rem', background: 'rgba(0,0,0,.05)', borderRadius: '10px', padding: '.6rem .8rem', fontSize: '.78rem', fontFamily: "'JetBrains Mono', monospace" }}>
@@ -825,9 +1124,20 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                         <div key={i} className={styles.caseCard}>
                           <div className={styles.caseHeader}>
                             <span className={styles.caseNum}>Case {i + 1}</span>
-                            {r.passed === null ? (
-                              <span style={{ fontSize: '.75rem', fontWeight: 700, color: '#6b7280', background: 'rgba(107,114,128,.1)', borderRadius: '6px', padding: '2px 8px', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                <Zap size={11} color="#6b7280" /> Executed
+                            {((r as any).is_custom || r.passed === null) ? (
+                              <span style={{
+                                fontSize: '.75rem',
+                                fontWeight: 700,
+                                color: (r.status || '').toLowerCase().includes('error') ? '#dc2626' : '#6d28d9',
+                                background: (r.status || '').toLowerCase().includes('error') ? 'rgba(220,38,38,.1)' : 'rgba(124,58,237,.1)',
+                                borderRadius: '6px',
+                                padding: '2px 8px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                              }}>
+                                <Zap size={11} color={(r.status || '').toLowerCase().includes('error') ? '#dc2626' : '#6d28d9'} />
+                                {r.status || 'Executed (Custom Input)'}
                               </span>
                             ) : (
                               <span className={r.passed ? styles.casePassed : styles.caseFailed} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -864,8 +1174,8 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                               <span className={styles.caseVal}>{r.time_ms}ms</span>
                             </div>
                           )}
-                          {r.passed === null && (
-                            <div style={{ marginTop: '.4rem', fontSize: '.72rem', color: '#9891a6', fontWeight: 600 }}>
+                          {r.passed === null && !(r as any).is_custom && (
+                            <div style={{ marginTop: '.4rem', fontSize: '.72rem', color: '#64748b', fontWeight: 600 }}>
                               ℹ No test cases seeded for this problem yet. Submit to record your attempt.
                             </div>
                           )}
@@ -887,14 +1197,14 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                   )}
 
                   {!submitResult && !runError && !submitError && runResults.length === 0 && !running && !submitting && (
-                    <div style={{ color: '#9891a6', fontSize: '.8rem', fontWeight: 600, padding: '.25rem 0' }}>
+                    <div style={{ color: '#64748b', fontSize: '.8rem', fontWeight: 600, padding: '.25rem 0' }}>
                       Click Run to test against sample cases, or Submit to evaluate all cases.
                     </div>
                   )}
 
                   {(running || submitting) && (
                     <div style={{ color: '#7c3aed', fontSize: '.82rem', fontWeight: 700, padding: '.25rem 0' }}>
-                      {running ? 'Running against sample cases…' : 'Evaluating all test cases…'}
+                      {running ? (customInput.trim() ? 'Running custom input…' : 'Running against sample cases…') : 'Evaluating all test cases…'}
                     </div>
                   )}
                 </>

@@ -1,15 +1,15 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X, Sparkles, Save, BookOpen, Terminal, FileText, Code2, Mic2, Award, ShieldCheck
 } from 'lucide-react';
 import hub from '@/app/instructor/grading/hub.module.css';
 
 const AVATAR_PALETTE = [
-  { bg: '#ede9fe', text: '#7c3aed' },
-  { bg: '#e0e7ff', text: '#4f46e5' },
-  { bg: '#dbeafe', text: '#2563eb' },
+  { bg: 'var(--primary-soft, #ede9fe)', text: 'var(--primary, #7c3aed)' },
+  { bg: '#f3e8ff', text: '#6d28d9' },
+  { bg: '#faf5ff', text: '#9333ea' },
   { bg: '#fce7f3', text: '#db2777' },
   { bg: '#ccfbf1', text: '#0d9488' },
   { bg: '#ffedd5', text: '#ea580c' },
@@ -46,6 +46,16 @@ const fmt = (iso: string | null | undefined) =>
       })
     : 'Not available';
 
+type InspectorSubTab = 'overview' | 'tests' | 'report' | 'code' | 'viva' | 'quiz' | 'integrity';
+
+interface PlagiarismFlagSummary {
+  id: string;
+  student_a_id: string;
+  student_b_id: string;
+  similarity_pct: number;
+  status: string;
+}
+
 interface GradingInspectorDrawerProps {
   isOpen: boolean;
   onClose: () => void;
@@ -75,6 +85,9 @@ interface GradingInspectorDrawerProps {
   drafting: boolean;
   onSaveGrade: () => void;
   onGenerateAiDraft: () => void;
+  activeSubTab?: InspectorSubTab;
+  onSubTabChange?: (tab: InspectorSubTab) => void;
+  plagiarismFlags?: PlagiarismFlagSummary[];
 }
 
 export default function GradingInspectorDrawer({
@@ -101,14 +114,49 @@ export default function GradingInspectorDrawer({
   drafting,
   onSaveGrade,
   onGenerateAiDraft,
+  activeSubTab,
+  onSubTabChange,
+  plagiarismFlags = [],
 }: GradingInspectorDrawerProps) {
-  const [inspectorSubTab, setInspectorSubTab] = useState<'overview' | 'tests' | 'report' | 'code' | 'viva' | 'quiz' | 'integrity'>('overview');
+  const [internalSubTab, setInternalSubTab] = useState<InspectorSubTab>('overview');
+  const inspectorSubTab = activeSubTab ?? internalSubTab;
+  const setInspectorSubTab = (tab: InspectorSubTab) => {
+    if (onSubTabChange) onSubTabChange(tab);
+    else setInternalSubTab(tab);
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen || !activeStudent) return null;
 
+  const matchedPlagiarismFlags = plagiarismFlags.filter(
+    f => f.student_a_id === activeStudent.student_id || f.student_b_id === activeStudent.student_id
+  );
+  const flagCount = Math.max(
+    matchedPlagiarismFlags.length,
+    Number((activeSubmission as { plagiarism_flag_count?: number })?.plagiarism_flag_count ?? 0)
+  );
+  const isPlagiarismFlagged =
+    matchedPlagiarismFlags.length > 0 ||
+    flagCount > 0 ||
+    Boolean((activeSubmission as { plagiarism_flagged?: boolean })?.plagiarism_flagged);
+
   return (
     <div className={hub.drawerBackdrop} onClick={onClose}>
-      <div className={hub.drawerPanel} onClick={e => e.stopPropagation()}>
+      <div
+        className={hub.drawerPanel}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Submission Grading Inspector"
+        onClick={e => e.stopPropagation()}
+      >
         {/* Header: Student Info, Prev/Next, Assessment Selector, Close Button */}
         <div className={hub.inspectorHeader} style={{ padding: '16px 20px', borderBottom: '1px solid #e9ecf4' }}>
           <div className={hub.inspectorStudentInfo}>
@@ -130,6 +178,7 @@ export default function GradingInspectorDrawer({
               disabled={activeStudentIndex <= 0}
               onClick={onPrevStudent}
               title="Previous Student"
+              aria-label="Previous student"
             >
               ‹
             </button>
@@ -139,12 +188,14 @@ export default function GradingInspectorDrawer({
               disabled={activeStudentIndex >= totalFilteredStudents - 1}
               onClick={onNextStudent}
               title="Next Student"
+              aria-label="Next student"
             >
               ›
             </button>
             <div className={hub.assessmentSelectWrap}>
               <select
                 className={hub.assessmentSelect}
+                aria-label="Select assessment"
                 value={inspectorAssessmentId}
                 onChange={e => onSelectAssessment(e.target.value)}
               >
@@ -161,6 +212,7 @@ export default function GradingInspectorDrawer({
               style={{ width: 32, height: 32, padding: 0 }}
               onClick={onClose}
               title="Close Inspector"
+              aria-label="Close inspector"
             >
               <X size={16} />
             </button>
@@ -173,7 +225,7 @@ export default function GradingInspectorDrawer({
           <div className={hub.inspectorScoreBar}>
             <div className={hub.inspectorScoreLeft}>
               <span className={hub.inspectorScoreBig}>
-                {liveScore.score.toFixed(2)}
+                {((liveScore.score * (experimentMeta?.grade_scale || 100)) / 100).toFixed(2)}
               </span>
               <span className={hub.inspectorScoreScale}>
                 / {experimentMeta?.grade_scale || 100}
@@ -237,9 +289,10 @@ export default function GradingInspectorDrawer({
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <input
                         type="checkbox"
+                        aria-label={`Include ${item.label} in grade`}
                         checked={assessed[item.key] !== false}
                         onChange={e => setAssessed(prev => ({ ...prev, [item.key]: e.target.checked }))}
-                        style={{ accentColor: '#7c3aed' }}
+                        style={{ accentColor: 'var(--primary, #7c3aed)' }}
                       />
                       <div>
                         <div style={{ fontSize: 13, fontWeight: 650, color: '#0f172a' }}>{item.label}</div>
@@ -367,7 +420,7 @@ export default function GradingInspectorDrawer({
                   Student Submitted Code ({activeSubmission?.language || 'python'})
                 </span>
               </div>
-              <pre style={{ background: '#0f172a', color: '#f8fafc', padding: 14, borderRadius: 10, fontSize: 12, maxHeight: 380, overflow: 'auto', fontFamily: "'JetBrains Mono', monospace" }}>
+              <pre style={{ background: 'var(--editor-bg, #18181b)', color: 'var(--editor-text, #f4f4f5)', border: '1px solid var(--editor-border, #27272a)', padding: 14, borderRadius: 10, fontSize: 12, maxHeight: 380, overflow: 'auto', fontFamily: "'JetBrains Mono', monospace" }}>
                 <code>{activeSubmission?.code_text || '// No source code submitted yet for this assessment.'}</code>
               </pre>
             </div>
@@ -406,10 +459,22 @@ export default function GradingInspectorDrawer({
           {/* Tab: Integrity */}
           {inspectorSubTab === 'integrity' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Integrity & Plagiarism Analysis</span>
-              {(activeSubmission as any)?.plagiarism_flagged ? (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#fef2f2', color: '#dc2626', padding: '10px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 650 }}>
-                  <ShieldCheck size={16} /> Plagiarism flag detected — review details in the Integrity tab.
+              <span style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Integrity &amp; Plagiarism Analysis</span>
+              {isPlagiarismFlagged ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#fef2f2', color: '#dc2626', padding: '10px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 650, border: '1px solid #fecaca' }}>
+                    <ShieldCheck size={16} /> {flagCount > 0 ? `${flagCount} plagiarism flag${flagCount === 1 ? '' : 's'} detected for this student.` : 'Plagiarism flag detected — review details in the Integrity tab.'}
+                  </div>
+                  {matchedPlagiarismFlags.map(flag => (
+                    <div key={flag.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderRadius: 8, background: '#fff', border: '1px solid #fee2e2', fontSize: 12.5 }}>
+                      <span style={{ fontWeight: 650, color: '#0f172a' }}>
+                        Similarity match: {Math.round(flag.similarity_pct)}%
+                      </span>
+                      <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: '#fef2f2', color: '#dc2626', textTransform: 'capitalize' }}>
+                        {flag.status || 'flagged'}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               ) : (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#f8fafc', color: '#475569', padding: '10px 14px', borderRadius: 8, fontSize: 12.5, fontWeight: 600 }}>

@@ -43,7 +43,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1.5rem;
+  flex-wrap: wrap;
+  gap: 1.25rem;
   padding-bottom: 0.5rem;
 }
 
@@ -86,8 +87,9 @@
 .heroRight {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+  max-width: 100%;
 }
 
 /* Day Streak Badge */
@@ -219,7 +221,7 @@
    ────────────────────────────────────────────────────────────────────────── */
 .topGrid {
   display: grid;
-  grid-template-columns: 1fr 390px;
+  grid-template-columns: 1fr 428px;
   gap: 1.5rem;
   align-items: stretch;
 }
@@ -229,7 +231,7 @@
   background: #ffffff;
   border: 1px solid rgba(226, 232, 240, 0.85);
   border-radius: var(--radius-xl);
-  padding: 2rem 2.2rem;
+  padding: 1.75rem 2rem;
   box-shadow: 0 4px 20px -2px rgba(124, 58, 237, 0.05), 0 2px 8px -2px rgba(0, 0, 0, 0.03);
   position: relative;
   overflow: hidden;
@@ -238,10 +240,26 @@
   justify-content: space-between;
 }
 
+.challengeHeaderSplit {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1.25rem;
+}
+
+.challengeHeaderMain {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
 .challengeCardContent {
   position: relative;
   z-index: 2;
-  max-width: 62%;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 1.1rem;
@@ -379,6 +397,7 @@
   font-weight: 800;
   color: #0f172a;
   line-height: 1.15;
+  white-space: nowrap;
 }
 
 .metricLabel {
@@ -456,16 +475,23 @@
 
 /* 3D Illustration positioned at right */
 .heroIllustrationWrapper {
-  position: absolute;
-  right: -10px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 42%;
-  height: 90%;
+  position: relative;
+  flex: 0 0 152px;
+  width: 152px;
   pointer-events: none;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+@media (max-width: 960px) {
+  .challengeCard {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .heroIllustrationWrapper {
+    display: none;
+  }
 }
 
 .heroIllustrationImg {
@@ -481,7 +507,7 @@
   background: #ffffff;
   border: 1px solid rgba(226, 232, 240, 0.85);
   border-radius: var(--radius-xl);
-  padding: 1.75rem 1.6rem;
+  padding: 1.5rem 1.4rem;
   box-shadow: 0 4px 20px -2px rgba(124, 58, 237, 0.05), 0 2px 8px -2px rgba(0, 0, 0, 0.03);
   display: flex;
   flex-direction: column;
@@ -514,10 +540,11 @@
 }
 
 .calendarTitle {
-  font-size: 1.05rem;
+  font-size: 0.96rem;
   font-weight: 800;
   color: #0f172a;
   margin: 0;
+  white-space: nowrap;
 }
 
 .calendarNav {
@@ -546,10 +573,11 @@
 }
 
 .calendarNavMonth {
-  font-size: 0.88rem;
+  font-size: 0.82rem;
   font-weight: 700;
   color: #1e293b;
-  min-width: 105px;
+  min-width: 96px;
+  white-space: nowrap;
   text-align: center;
 }
 
@@ -564,7 +592,7 @@
 .calendarDayCol {
   font-size: 0.72rem;
   font-weight: 700;
-  color: #94a3b8;
+  color: #64748b;
   padding: 0.2rem 0;
 }
 
@@ -665,7 +693,7 @@
    ────────────────────────────────────────────────────────────────────────── */
 .middleGrid {
   display: grid;
-  grid-template-columns: 1.25fr 0.9fr 1.15fr;
+  grid-template-columns: 1.15fr 0.85fr 1.3fr;
   gap: 1.5rem;
   align-items: stretch;
 }
@@ -684,6 +712,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   margin-bottom: 1.2rem;
 }
 
@@ -710,10 +739,11 @@
 }
 
 .sectionTitle {
-  font-size: 1.05rem;
+  font-size: 0.96rem;
   font-weight: 800;
   color: #0f172a;
   margin: 0 0 2px;
+  white-space: nowrap;
 }
 
 .sectionDesc {
@@ -807,7 +837,7 @@
 .stepperCircleLocked {
   background: #f8fafc;
   border: 1.5px solid #cbd5e1;
-  color: #94a3b8;
+  color: #64748b;
   font-size: 13px;
 }
 
@@ -1017,7 +1047,7 @@
     grid-template-columns: 1fr;
   }
   .challengeCardContent {
-    max-width: 65%;
+    max-width: 100%;
   }
   .middleGrid {
     grid-template-columns: 1fr 1fr;
@@ -1043,4 +1073,18 @@
   .howStepsGrid {
     grid-template-columns: 1fr;
   }
+}
+
+/* SaaS Polish Overrides */
+.bottomGrid, .lowerGrid, .statsGrid {
+  align-items: start;
+}
+.viewAllBtn, .viewAllLink {
+  white-space: nowrap !important;
+  flex-shrink: 0;
+}
+@media (max-width: 680px) {
+  .container { padding: 1rem 1rem 2.5rem; }
+  .heroHeader { flex-direction: column; align-items: flex-start; }
+  .heroRight { width: 100%; justify-content: flex-start; }
 }

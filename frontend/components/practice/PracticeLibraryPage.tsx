@@ -40,6 +40,7 @@ import {
   Puzzle,
   Folder,
   FolderOpen,
+  Lock,
 } from 'lucide-react';
 import { LibrarySkeleton } from './PracticeSkeletons';
 import styles from './PracticeLibrary.module.css';
@@ -102,6 +103,7 @@ interface DailyChallenge {
   solvers_today?: string | null;
   success_rate?: string | null;
   prize_xp?: number;
+  reward_xp?: number;
   ends_in?: string;
 }
 
@@ -117,6 +119,19 @@ interface StudyPlan {
   enrolled: boolean;
   solved_count: number;
   completed: boolean;
+  is_premium?: boolean;
+  locked?: boolean;
+}
+
+function normalizeAcceptance(val?: number | null): number | null {
+  if (val == null || Number.isNaN(val)) return null;
+  return val > 1 ? val / 100 : val;
+}
+
+function formatAcceptancePct(val?: number | null): string {
+  if (val == null || Number.isNaN(val)) return '—';
+  const pct = val > 1 ? val : val * 100;
+  return `${Math.min(100, Math.max(0, Math.round(pct * 10) / 10))}%`;
 }
 
 // ── Tabs Definition ───────────────────────────────────────────────────────────
@@ -410,7 +425,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
     }
     const probParam = searchParams.get('problem');
     if (probParam) {
-      router.push(`/practice/library/${probParam}`);
+      router.push(`${baseRoute}/${probParam}`);
     }
   }, [searchParams, router]);
 
@@ -569,11 +584,20 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
 
     // Acceptance
     if (acceptanceFilter === 'high') {
-      p = p.filter((x) => x.acceptance != null && x.acceptance >= 0.6);
+      p = p.filter((x) => {
+        const acc = normalizeAcceptance(x.acceptance);
+        return acc != null && acc >= 0.6;
+      });
     } else if (acceptanceFilter === 'med') {
-      p = p.filter((x) => x.acceptance != null && x.acceptance >= 0.4 && x.acceptance < 0.6);
+      p = p.filter((x) => {
+        const acc = normalizeAcceptance(x.acceptance);
+        return acc != null && acc >= 0.4 && acc < 0.6;
+      });
     } else if (acceptanceFilter === 'low') {
-      p = p.filter((x) => x.acceptance != null && x.acceptance < 0.4);
+      p = p.filter((x) => {
+        const acc = normalizeAcceptance(x.acceptance);
+        return acc != null && acc < 0.4;
+      });
     }
 
     // Tab filter
@@ -586,9 +610,17 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
 
     // Sort
     if (sortBy === 'acc_desc') {
-      p.sort((a, b) => a.acceptance == null ? (b.acceptance == null ? 0 : 1) : b.acceptance == null ? -1 : b.acceptance - a.acceptance);
+      p.sort((a, b) => {
+        const aa = normalizeAcceptance(a.acceptance);
+        const bb = normalizeAcceptance(b.acceptance);
+        return aa == null ? (bb == null ? 0 : 1) : bb == null ? -1 : bb - aa;
+      });
     } else if (sortBy === 'acc_asc') {
-      p.sort((a, b) => a.acceptance == null ? (b.acceptance == null ? 0 : 1) : b.acceptance == null ? -1 : a.acceptance - b.acceptance);
+      p.sort((a, b) => {
+        const aa = normalizeAcceptance(a.acceptance);
+        const bb = normalizeAcceptance(b.acceptance);
+        return aa == null ? (bb == null ? 0 : 1) : bb == null ? -1 : aa - bb;
+      });
     } else if (sortBy === 'title') {
       p.sort((a, b) => a.title.localeCompare(b.title));
     } else if (sortBy === 'difficulty') {
@@ -615,10 +647,18 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
   };
 
   const totalPages = Math.max(1, Math.ceil(filteredProblems.length / pageSize));
+  const safePage = Math.min(page, Math.max(1, totalPages));
+
+  useEffect(() => {
+    if (page > totalPages) {
+      setPage(Math.max(1, totalPages));
+    }
+  }, [page, totalPages]);
+
   const paginatedProblems = useMemo(() => {
-    const start = (page - 1) * pageSize;
+    const start = (safePage - 1) * pageSize;
     return filteredProblems.slice(start, start + pageSize);
-  }, [filteredProblems, page, pageSize]);
+  }, [filteredProblems, safePage, pageSize]);
 
   const goToProblem = (slug: string) => router.push(`${baseRoute}/${slug}`);
   const goToStudyPlan = (slug: string) => router.push(`${baseRoute}/study-plans/${slug}`);
@@ -689,7 +729,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
       </div>
 
       {/* ── 2. Daily Challenge Banner ── */}
-      {daily && (
+      {daily && activeTab !== 'Study Plans' && (
         <div className={styles.dailyBanner}>
           <div className={styles.dailyLeft}>
             <div className={styles.dailyFlameWrap}>
@@ -734,7 +774,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                   <span>Today&apos;s Prize</span>
                 </div>
                 <div className={styles.dailyStatValue} style={{ color: '#ea580c' }}>
-                  +{daily.prize_xp ?? 0} XP
+                  +{daily.reward_xp ?? daily.prize_xp ?? 15} XP
                 </div>
               </div>
               <div className={styles.dailyStatItem}>
@@ -756,7 +796,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
             {dailySolved ? (
               <div className={styles.solvedTodayBadge}>
                 <CheckCircle2 size={16} />
-                <span>Solved Today{daily?.prize_xp ? ` · +${daily.prize_xp} XP` : ''}</span>
+                <span>Solved Today · +{daily.reward_xp ?? daily.prize_xp ?? 15} XP</span>
               </div>
             ) : (
               <button className={styles.solveCtaBtn} onClick={() => goToProblem(daily.slug)}>
@@ -823,7 +863,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
           <div className={styles.searchBox}>
             <Search size={15} color="#94a3b8" />
             <input
-              placeholder="Search problems, titles, or topics…"
+              placeholder="Search problems…"
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
@@ -895,6 +935,20 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
             <span>Reset</span>
           </button>
 
+          <button
+            type="button"
+            className={styles.resetBtn}
+            onClick={() => {
+              if (problems.length > 0) {
+                const pick = problems[Math.floor(Math.random() * problems.length)];
+                if (pick?.slug) goToProblem(pick.slug);
+              }
+            }}
+            title="Pick a random problem"
+          >
+            <span>Random</span>
+          </button>
+
           <select
             className={styles.sortSelect}
             value={sortBy}
@@ -953,15 +1007,31 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                   : '#6d28d9';
 
               const isPrimary = plan.slug === 'nexlab-75';
+              const isLockedPro = Boolean(plan.is_premium && plan.locked);
 
               return (
-                <div key={plan.id} className={styles.studyPlanCard} onClick={() => goToStudyPlan(plan.slug)}>
+                <div
+                  key={plan.id}
+                  className={`${styles.studyPlanCard} ${isLockedPro ? styles.studyPlanCardLocked : ''}`}
+                  onClick={() => isLockedPro ? router.push('/practice/profile?tab=billing') : goToStudyPlan(plan.slug)}
+                >
                   <div>
                     <div className={styles.studyPlanTop}>
                       <div className={styles.studyPlanIconBox}>{renderStudyPlanIcon(plan.slug)}</div>
-                      <span className={styles.studyPlanBadge} style={{ background: badgeBg, color: badgeColor }}>
-                        {plan.tag || 'Curated'}
-                      </span>
+                      {isLockedPro ? (
+                        <span className={`${styles.studyPlanBadge} ${styles.proBadge}`}>
+                          <Lock size={11} />
+                          <span>PRO</span>
+                        </span>
+                      ) : plan.is_premium ? (
+                        <span className={`${styles.studyPlanBadge} ${styles.proBadgeUnlocked}`}>
+                          <span>PRO</span>
+                        </span>
+                      ) : (
+                        <span className={styles.studyPlanBadge} style={{ background: badgeBg, color: badgeColor }}>
+                          {plan.tag || 'Curated'}
+                        </span>
+                      )}
                     </div>
 
                     <h4 className={styles.studyPlanTitle}>{plan.title}</h4>
@@ -977,14 +1047,27 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
 
                     <button
                       type="button"
-                      className={`${styles.studyPlanBtn} ${isPrimary ? styles.studyPlanBtnPrimary : ''}`}
+                      className={`${styles.studyPlanBtn} ${isLockedPro ? styles.studyPlanBtnPro : isPrimary ? styles.studyPlanBtnPrimary : ''}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        goToStudyPlan(plan.slug);
+                        if (isLockedPro) {
+                          router.push('/practice/profile?tab=billing');
+                        } else {
+                          goToStudyPlan(plan.slug);
+                        }
                       }}
                     >
-                      <span>{plan.completed ? 'Completed' : plan.enrolled ? 'Continue' : 'Start Plan'}</span>
-                      <ChevronRight size={13} />
+                      {isLockedPro ? (
+                        <>
+                          <Lock size={12} />
+                          <span>Upgrade to Pro</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>{plan.completed ? 'Completed' : (plan.enrolled || (plan.solved_count || 0) > 0) ? 'Continue Plan' : 'Start Plan'}</span>
+                          <ChevronRight size={13} />
+                        </>
+                      )}
                     </button>
                   </div>
                 </div>
@@ -1007,20 +1090,33 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
           </div>
 
           <div className={styles.plansGrid5}>
-            {plans.length === 0 ? (<div style={{ gridColumn: "1 / -1", padding: "36px 24px", borderRadius: 16, border: "1px dashed #cbd5e1", background: "#f8fafc", textAlign: "center", color: "#475569" }}><p style={{ margin: "0 0 6px", fontWeight: 700, color: "#1e293b", fontSize: 15 }}>No study plans published yet</p><p style={{ margin: 0, fontSize: 13 }}>Check back soon or browse the Practice Library problems directly.</p></div>) : plans.map((plan) => (
-              <div key={plan.id} className={styles.studyPlanCard} onClick={() => goToStudyPlan(plan.slug)}>
+            {plans.length === 0 ? (<div style={{ gridColumn: "1 / -1", padding: "36px 24px", borderRadius: 16, border: "1px dashed #cbd5e1", background: "#f8fafc", textAlign: "center", color: "#475569" }}><p style={{ margin: "0 0 6px", fontWeight: 700, color: "#1e293b", fontSize: 15 }}>No study plans published yet</p><p style={{ margin: 0, fontSize: 13 }}>Check back soon or browse the Practice Library problems directly.</p></div>) : plans.map((plan) => {
+              const isLockedPro = Boolean(plan.is_premium && plan.locked);
+              return (
+              <div
+                key={plan.id}
+                className={`${styles.studyPlanCard} ${isLockedPro ? styles.studyPlanCardLocked : ''}`}
+                onClick={() => isLockedPro ? router.push('/practice/profile?tab=billing') : goToStudyPlan(plan.slug)}
+              >
                 <div>
                   <div className={styles.studyPlanTop}>
                     <div className={styles.studyPlanIconBox}>{renderStudyPlanIcon(plan.slug)}</div>
-                    <span
-                      className={styles.studyPlanBadge}
-                      style={{
-                        background: plan.enrolled ? '#dcfce7' : '#f3e8ff',
-                        color: plan.enrolled ? '#15803d' : '#7c3aed',
-                      }}
-                    >
-                      {plan.completed ? 'Completed' : plan.enrolled ? 'Enrolled' : plan.tag || 'Curated'}
-                    </span>
+                    {isLockedPro ? (
+                      <span className={`${styles.studyPlanBadge} ${styles.proBadge}`}>
+                        <Lock size={11} />
+                        <span>PRO</span>
+                      </span>
+                    ) : (
+                      <span
+                        className={styles.studyPlanBadge}
+                        style={{
+                          background: plan.enrolled ? '#dcfce7' : '#f3e8ff',
+                          color: plan.enrolled ? '#15803d' : '#7c3aed',
+                        }}
+                      >
+                        {plan.completed ? 'Completed' : plan.enrolled ? 'Enrolled' : plan.tag || 'Curated'}
+                      </span>
+                    )}
                   </div>
 
                   <h4 className={styles.studyPlanTitle}>{plan.title}</h4>
@@ -1034,7 +1130,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                     <span>{plan.difficulty_mix}</span>
                   </div>
 
-                  {plan.enrolled && (
+                  {plan.enrolled && !isLockedPro && (
                     <div style={{ marginBottom: 10 }}>
                       <div className={styles.topicCardProgressTrack}>
                         <div
@@ -1052,18 +1148,32 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
 
                   <button
                     type="button"
-                    className={`${styles.studyPlanBtn} ${styles.studyPlanBtnPrimary}`}
+                    className={`${styles.studyPlanBtn} ${isLockedPro ? styles.studyPlanBtnPro : styles.studyPlanBtnPrimary}`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      goToStudyPlan(plan.slug);
+                      if (isLockedPro) {
+                        router.push('/practice/profile?tab=billing');
+                      } else {
+                        goToStudyPlan(plan.slug);
+                      }
                     }}
                   >
-                    <span>{plan.completed ? 'Review Plan' : plan.enrolled ? 'Continue Learning' : 'Start Plan'}</span>
-                    <ChevronRight size={13} />
+                    {isLockedPro ? (
+                      <>
+                        <Lock size={12} />
+                        <span>Upgrade to Pro</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>{plan.completed ? 'Review Plan' : (plan.enrolled || (plan.solved_count || 0) > 0) ? 'Continue Plan' : 'Start Plan'}</span>
+                        <ChevronRight size={13} />
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       ) : activeTab === 'Saved' ? (
@@ -1220,12 +1330,6 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                         <span className={styles.probTitleText} onClick={() => goToProblem(p.slug)}>
                           {p.title}
                         </span>
-                        <Bookmark
-                          size={14}
-                          className={`${styles.tableBookmarkIcon} ${styles.tableBookmarkActive}`}
-                          fill="#7c3aed"
-                          onClick={(e) => toggleStar(p.id, e)}
-                        />
                       </div>
                     </td>
                     <td className={styles.colDiff}>
@@ -1250,13 +1354,25 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                         ))}
                       </div>
                     </td>
-                    <td className={styles.colAccept}>{p.acceptance_pct ?? (p.acceptance != null ? `${Math.round(p.acceptance * 100)}%` : '—')}</td>
+                    <td className={styles.colAccept}>
+                      {p.acceptance != null ? formatAcceptancePct(p.acceptance) : (p.acceptance_pct ?? '—')}
+                    </td>
                     <td className={styles.colSolved}>
                       <Users size={12} color="#94a3b8" />
                       <span>{p.solvers_display ?? '—'}</span>
                     </td>
                     <td className={styles.colActions}>
                       <div className={styles.actionsFlex}>
+                        <button
+                          type="button"
+                          className={styles.bookmarkActionBtn}
+                          onClick={(e) => toggleStar(p.id, e)}
+                          title="Remove bookmark"
+                          aria-label="Remove bookmark"
+                          aria-pressed={true}
+                        >
+                          <Bookmark size={14} fill="#7c3aed" color="#7c3aed" />
+                        </button>
                         <button
                           type="button"
                           className={styles.solveActionBtn}
@@ -1301,7 +1417,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
           </div>
 
           <div className={styles.topicsGrid30}>
-            {topics.map((t) => {
+            {topics.filter((t) => !search.trim() || t.topic.toLowerCase().includes(search.trim().toLowerCase())).map((t) => {
               const pct = t.total > 0 ? Math.round((t.solved / t.total) * 100) : 0;
               const bg = getTopicCardBg(t.topic);
 
@@ -1422,7 +1538,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
               <tbody>
                 {paginatedProblems.map((p, idx) => {
                   const isStarred = bookmarkIds.has(p.id);
-                  const rowNumber = (page - 1) * pageSize + idx + 1;
+                  const rowNumber = (safePage - 1) * pageSize + idx + 1;
 
                   return (
                     <tr key={p.id}>
@@ -1432,18 +1548,6 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                           <span className={styles.probTitleText} onClick={() => goToProblem(p.slug)}>
                             {p.title}
                           </span>
-                          <span
-                            title={isStarred ? 'Remove bookmark' : 'Bookmark problem'}
-                            onClick={(e) => toggleStar(p.id, e)}
-                            style={{ display: 'inline-flex', cursor: 'pointer' }}
-                          >
-                            <Bookmark
-                              size={14}
-                              className={`${styles.tableBookmarkIcon} ${isStarred ? styles.tableBookmarkActive : ''}`}
-                              fill={isStarred ? '#7c3aed' : 'none'}
-                            />
-                          </span>
-
                         </div>
                       </td>
                       <td className={styles.colDiff}>
@@ -1469,7 +1573,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                         </div>
                       </td>
                       <td className={styles.colAccept}>
-                        {p.acceptance_pct ?? (p.acceptance != null ? `${Math.round(p.acceptance * 100)}%` : '—')}
+                        {p.acceptance != null ? formatAcceptancePct(p.acceptance) : (p.acceptance_pct ?? '—')}
                       </td>
                       <td className={styles.colSolved}>
                         <Users size={12} color="#94a3b8" />
@@ -1489,8 +1593,10 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                             className={styles.bookmarkActionBtn}
                             onClick={(e) => toggleStar(p.id, e)}
                             title={isStarred ? 'Remove bookmark' : 'Bookmark problem'}
+                            aria-label={isStarred ? 'Remove bookmark' : 'Bookmark problem'}
+                            aria-pressed={isStarred}
                           >
-                            <Bookmark size={14} fill={isStarred ? '#7c3aed' : 'none'} />
+                            <Bookmark size={14} fill={isStarred ? '#7c3aed' : 'none'} color={isStarred ? '#7c3aed' : undefined} />
                           </button>
 
                           <button
@@ -1509,7 +1615,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
 
                 {filteredProblems.length === 0 && (
                   <tr>
-                    <td colSpan={7} style={{ textAlign: 'center', padding: '3.5rem', color: '#94a3b8' }}>
+                    <td colSpan={7} style={{ textAlign: 'center', padding: '3.5rem', color: '#64748b' }}>
                       No problems match your selected filters. Try resetting the filters.
                     </td>
                   </tr>
@@ -1521,7 +1627,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
             {filteredProblems.length > 0 && (
               <div className={styles.paginationRow}>
                 <span>
-                  Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, filteredProblems.length)} of{' '}
+                  Showing {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filteredProblems.length)} of{' '}
                   {filteredProblems.length} problems
                 </span>
 
@@ -1529,24 +1635,26 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                   <button
                     type="button"
                     className={styles.pageBtn}
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    disabled={page === 1}
+                    onClick={() => setPage((p) => Math.max(1, Math.min(p, totalPages) - 1))}
+                    disabled={safePage === 1}
+                    aria-label="Previous page"
                   >
                     <ChevronLeft size={14} />
                   </button>
 
                   {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
                     let pageNum = i + 1;
-                    if (totalPages > 5 && page > 3) {
-                      pageNum = page - 2 + i;
+                    if (totalPages > 5 && safePage > 3) {
+                      pageNum = safePage - 2 + i;
                       if (pageNum > totalPages) pageNum = totalPages - (4 - i);
                     }
                     return (
                       <button
                         key={pageNum}
                         type="button"
-                        className={`${styles.pageBtn} ${page === pageNum ? styles.pageBtnActive : ''}`}
+                        className={`${styles.pageBtn} ${safePage === pageNum ? styles.pageBtnActive : ''}`}
                         onClick={() => setPage(pageNum)}
+                        aria-current={safePage === pageNum ? 'page' : undefined}
                       >
                         {pageNum}
                       </button>
@@ -1557,7 +1665,8 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                     type="button"
                     className={styles.pageBtn}
                     onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    disabled={page === totalPages}
+                    disabled={safePage === totalPages}
+                    aria-label="Next page"
                   >
                     <ChevronRight size={14} />
                   </button>
@@ -1580,7 +1689,7 @@ export default function PracticeLibraryPage({ baseRoute }: { baseRoute: string }
   return (
     <Suspense
       fallback={
-        <div style={{ padding: '2rem', color: '#9891a6', fontFamily: 'Space Grotesk, sans-serif' }}>
+        <div style={{ padding: '2rem', color: '#64748b', fontFamily: 'Space Grotesk, sans-serif' }}>
           Loading practice library…
         </div>
       }

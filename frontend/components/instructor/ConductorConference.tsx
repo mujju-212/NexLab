@@ -271,8 +271,8 @@ export default function ConductorConference({
         aspectRatio: fill ? undefined : '16/9',
         height: fill ? '100%' : undefined, minHeight: 0,
         cursor: t.studentId ? 'pointer' : 'default',
-        background: '#171226',
-        border: selectedStudentId && t.studentId === selectedStudentId ? '2px solid #7c3aed' : '1px solid #e5e7eb',
+        background: 'var(--editor-bg, #18181b)',
+        border: selectedStudentId && t.studentId === selectedStudentId ? '2px solid var(--primary, #7c3aed)' : '1px solid #e5e7eb',
         opacity: t.online ? 1 : .5,
       }}>
       {/* Default view is the ~30s screenshot; camera only if no screenshot yet */}
@@ -318,7 +318,7 @@ export default function ConductorConference({
   const glassCircle = (active: boolean, danger = false): React.CSSProperties => ({
     width: 42, height: 42, borderRadius: 999, display: 'flex', alignItems: 'center', justifyContent: 'center',
     border: 'none', cursor: 'pointer', color: '#fff',
-    background: danger ? '#ef4444' : active ? 'linear-gradient(135deg,#7c3aed,#9333ea)' : 'rgba(255,255,255,.18)',
+    background: danger ? '#ef4444' : active ? 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))' : 'rgba(255,255,255,.18)',
     backdropFilter: 'blur(6px)', transition: 'background .12s, transform .12s',
   });
 
@@ -395,7 +395,7 @@ export default function ConductorConference({
               minHeight: isFullscreen ? '100vh' : 200,
               maxHeight: isFullscreen ? '100vh' : 640,
               borderRadius: isFullscreen ? 0 : 16,
-              background: '#0f0a1e',
+              background: 'var(--editor-bg, #18181b)',
               overflow: 'hidden',
               resize: isFullscreen ? 'none' : 'vertical',
               zIndex: isFullscreen ? 99999 : undefined,
@@ -414,7 +414,7 @@ export default function ConductorConference({
               ) : spotlightFrame ? (
                 <img src={spotlightFrame} alt="student screen" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
               ) : (
-                <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, color: '#6b5f7a' }}>
+                <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, color: '#9ca3af' }}>
                   <VideoIcon size={40} style={{ opacity: .5 }} />
                   <p style={{ margin: 0, fontSize: 12.5 }}>
                     Waiting for {spotlightName || 'student'}'s screen…
@@ -430,7 +430,7 @@ export default function ConductorConference({
                 participant: localParticipant, publication: stageCamPub, source: Track.Source.Camera,
               }} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
             ) : (
-              <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, color: '#6b5f7a' }}>
+              <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, color: '#9ca3af' }}>
                 <VideoIcon size={40} style={{ opacity: .5 }} />
                 <p style={{ margin: 0, fontSize: 12.5 }}>Camera is off</p>
               </div>
@@ -476,7 +476,7 @@ export default function ConductorConference({
                 title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
                 style={{
                   width: 30, height: 30, borderRadius: 8, border: 'none', cursor: 'pointer',
-                  background: isFullscreen ? 'linear-gradient(135deg,#7c3aed,#9333ea)' : 'rgba(17,24,39,.75)',
+                  background: isFullscreen ? 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))' : 'rgba(17,24,39,.75)',
                   color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center',
                   boxShadow: isFullscreen ? '0 2px 8px rgba(124,58,237,.5)' : 'none',
                   transition: 'background .15s',
@@ -489,7 +489,7 @@ export default function ConductorConference({
             {/* Camera picture-in-picture — shown while sharing your screen so
                 students still see your face in the corner */}
             {!selectedStudentId && stageSharePub?.track && stageCamPub?.track && (
-              <div style={{ position: 'absolute', right: 12, bottom: 72, width: 150, aspectRatio: '16/9', borderRadius: 10, overflow: 'hidden', border: '2px solid rgba(255,255,255,.85)', boxShadow: '0 4px 14px rgba(0,0,0,.4)', background: '#0f0a1e' }}>
+              <div style={{ position: 'absolute', right: 12, bottom: 72, width: 150, aspectRatio: '16/9', borderRadius: 10, overflow: 'hidden', border: '2px solid rgba(255,255,255,.85)', boxShadow: '0 4px 14px rgba(0,0,0,.4)', background: 'var(--editor-bg, #18181b)' }}>
                 <VideoTrack trackRef={{
                   participant: localParticipant, publication: stageCamPub, source: Track.Source.Camera,
                 }} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -535,7 +535,7 @@ export default function ConductorConference({
               <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'stretch', gap: 6, padding: '10px 10px 12px' }}>
                 <button style={{ ...arrowBtn(safePage === 0), alignSelf: 'center' }} disabled={safePage === 0} onClick={() => setPage(p => Math.max(0, p - 1))}><ChevronLeft size={14} /></button>
                 <div style={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, alignContent: 'start' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, alignContent: 'start' }}>
                     {pageTiles.map(t => renderTile(t))}
                   </div>
                 </div>
@@ -547,10 +547,10 @@ export default function ConductorConference({
                   <div key={t.key} onClick={() => t.studentId && onSelectStudent(t.studentId)}
                     style={{
                       display: 'flex', alignItems: 'center', gap: 10, padding: '7px 10px', borderRadius: 10,
-                      border: selectedStudentId && t.studentId === selectedStudentId ? '1px solid #7c3aed' : '1px solid #e5e7eb',
+                      border: selectedStudentId && t.studentId === selectedStudentId ? '1px solid var(--primary, #7c3aed)' : '1px solid #e5e7eb',
                       background: '#fff', cursor: t.studentId ? 'pointer' : 'default', opacity: t.online ? 1 : .55,
                     }}>
-                    <div style={{ width: 30, height: 30, borderRadius: 99, background: 'linear-gradient(135deg,#c4b5fd,#a78bfa)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#fff', flexShrink: 0 }}>
+                    <div style={{ width: 30, height: 30, borderRadius: 99, background: 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#fff', flexShrink: 0 }}>
                       {initials(t.name)}
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
@@ -582,9 +582,9 @@ export default function ConductorConference({
                 style={{ border: 'none', background: 'transparent', outline: 'none', fontSize: 12, width: 120, color: '#111827' }} />
             </div>
           </div>
-          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 10, alignContent: 'start' }}>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10, alignContent: 'start' }}>
             {/* instructor tile */}
-            <div style={{ borderRadius: 10, overflow: 'hidden', aspectRatio: '16/9', position: 'relative', background: '#171226', border: '1px solid #e5e7eb' }}>
+            <div style={{ borderRadius: 10, overflow: 'hidden', aspectRatio: '16/9', position: 'relative', background: 'var(--editor-bg, #18181b)', border: '1px solid #e5e7eb' }}>
               {stageCamPub?.track ? (
                 <VideoTrack trackRef={{
                   participant: localParticipant, publication: stageCamPub, source: Track.Source.Camera,

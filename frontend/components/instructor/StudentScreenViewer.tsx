@@ -115,10 +115,13 @@ export default function StudentScreenViewer({
   // DOM at body level, where it is always visible.
   return createPortal(
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Viewing ${target.full_name}'s screen`}
       onClick={onClose}
       style={{
         position: 'fixed', inset: 0, zIndex: 95000,
-        background: 'rgba(10,7,20,.72)', backdropFilter: 'blur(3px)',
+        background: 'rgba(15,23,42,.72)', backdropFilter: 'blur(3px)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20,
       }}
     >
@@ -126,27 +129,28 @@ export default function StudentScreenViewer({
         onClick={e => e.stopPropagation()}
         style={{
           width: 'min(1080px, 96vw)', maxHeight: '92vh', display: 'flex', flexDirection: 'column',
-          background: '#0f0a1e', borderRadius: 16, overflow: 'hidden',
+          background: 'var(--editor-bg, #18181b)', border: '1px solid var(--editor-border, #27272a)',
+          borderRadius: 16, overflow: 'hidden',
           boxShadow: '0 24px 60px rgba(0,0,0,.45)',
         }}
       >
         {/* header */}
         <div style={{
           display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px',
-          background: 'rgba(255,255,255,.05)', borderBottom: '1px solid rgba(255,255,255,.08)',
+          background: 'rgba(255,255,255,.04)', borderBottom: '1px solid var(--editor-border, #27272a)',
         }}>
           <div style={{
             width: 34, height: 34, borderRadius: 10, flexShrink: 0,
-            background: 'linear-gradient(135deg,#c4b5fd,#a78bfa)', color: '#fff',
+            background: 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))', color: '#fff',
             fontSize: 12.5, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center',
           }}>
             {target.full_name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()}
           </div>
           <div style={{ minWidth: 0 }}>
-            <p style={{ margin: 0, fontSize: 14.5, fontWeight: 700, color: '#fff' }}>
+            <p style={{ margin: 0, fontSize: 14.5, fontWeight: 700, color: 'var(--editor-text, #f4f4f5)' }}>
               {target.full_name}
               {target.roll_number ? (
-                <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 500, color: '#a5a0b5' }}>
+                <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 500, color: '#a1a1aa' }}>
                   {target.roll_number}
                 </span>
               ) : null}
@@ -185,7 +189,7 @@ export default function StudentScreenViewer({
         </div>
 
         {/* stage */}
-        <div ref={stageRef} style={{ position: 'relative', flex: 1, minHeight: 360, background: '#080512', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div ref={stageRef} style={{ position: 'relative', flex: 1, minHeight: 360, background: '#09090b', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           {stalled && sharePub?.videoTrack ? (
             <div style={{ position: 'absolute', top: 10, right: 12, zIndex: 2, background: 'rgba(180,83,9,.92)',
                           color: '#fff', borderRadius: 8, padding: '5px 10px', fontSize: 11.5, fontWeight: 700 }}>
@@ -206,9 +210,9 @@ export default function StudentScreenViewer({
               style={{ width: '100%', height: '100%', objectFit: 'contain' }}
             />
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, color: '#6b5f7a', padding: 30, textAlign: 'center' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, color: '#9ca3af', padding: 30, textAlign: 'center' }}>
               <Monitor size={42} style={{ opacity: .5 }} />
-              <p style={{ margin: 0, fontSize: 13.5, fontWeight: 600, color: '#9d94ad' }}>
+              <p style={{ margin: 0, fontSize: 13.5, fontWeight: 600, color: '#d4d4d8' }}>
                 {participant ? 'This student has not shared a screen yet' : 'This student is not in the video room'}
               </p>
               <p style={{ margin: 0, fontSize: 12, maxWidth: 380, lineHeight: 1.55 }}>
@@ -225,8 +229,8 @@ export default function StudentScreenViewer({
         {/* footer: the 30s frame strip keeps flowing independently */}
         <div style={{
           display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px',
-          background: 'rgba(255,255,255,.05)', borderTop: '1px solid rgba(255,255,255,.08)',
-          fontSize: 11.5, color: '#a5a0b5',
+          background: 'rgba(255,255,255,.04)', borderTop: '1px solid var(--editor-border, #27272a)',
+          fontSize: 11.5, color: '#a1a1aa',
         }}>
           <ShieldCheck size={13} style={{ color: '#4ade80' }} />
           <span>
@@ -234,7 +238,7 @@ export default function StudentScreenViewer({
               ? `${frameCount} screenshot${frameCount === 1 ? '' : 's'} captured this session (auto, every 30s)`
               : 'no screenshot frames received yet'}
           </span>
-          <span style={{ marginLeft: 'auto', color: '#6b5f7a' }}>{localParticipant?.identity ? 'Instructor view' : ''}</span>
+          <span style={{ marginLeft: 'auto', color: '#71717a' }}>{localParticipant?.identity ? 'Instructor view' : ''}</span>
         </div>
       </div>
     </div>,

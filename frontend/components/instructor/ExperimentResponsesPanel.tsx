@@ -13,6 +13,22 @@ interface Props {
   experimentId: string;
 }
 
+function formatAnswerValue(val: unknown): string {
+  if (val == null) return '—';
+  if (typeof val === 'string') return val.length > 160 ? `${val.slice(0, 160)}…` : val;
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+  if (Array.isArray(val)) return val.map(v => formatAnswerValue(v)).join(', ');
+  if (typeof val === 'object') {
+    try {
+      const s = JSON.stringify(val);
+      return s.length > 180 ? `${s.slice(0, 180)}…` : s;
+    } catch {
+      return '[Object]';
+    }
+  }
+  return String(val);
+}
+
 export default function ExperimentResponsesPanel({ experimentId }: Props) {
   const router = useRouter();
   const [section, setSection] = useState<'modules' | 'checkpoints' | 'submissions'>('submissions');
@@ -51,7 +67,7 @@ export default function ExperimentResponsesPanel({ experimentId }: Props) {
   const gradedCount = data.submissions.filter(s => s.final_grade !== null).length;
 
   return (
-    <div style={{ maxWidth: 1100, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
+    <div style={{ maxWidth: 1100, margin: '0 auto', paddingBottom: 80, display: 'flex', flexDirection: 'column', gap: 18 }}>
       {/* Summary Header */}
       <div style={{ background: '#fff', border: '1px solid #ede8f5', borderRadius: 16, padding: '16px 20px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 14 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'center' }}>
@@ -222,22 +238,39 @@ export default function ExperimentResponsesPanel({ experimentId }: Props) {
                       <div style={{ fontSize: 12.5, color: '#64748b' }}>No student interactions recorded for this component yet.</div>
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        {m.responses.map(r => (
-                          <div key={r.student_id} style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '8px 12px', background: '#fff', borderRadius: 10, border: '1px solid #e2e8f0' }}>
-                            <div>
-                              <span style={{ fontWeight: 700, color: '#0f172a', fontSize: 13 }}>{r.student_name}</span>
-                              {r.student_email && <span style={{ marginLeft: 8, fontSize: 11.5, color: '#64748b' }}>{r.student_email}</span>}
+                        {[...m.responses].sort((a, b) => (a.student_name || '').localeCompare(b.student_name || '')).map(r => {
+                          const answerEntries = r.answers && typeof r.answers === 'object'
+                            ? Object.entries(r.answers).filter(([, v]) => v !== null && v !== undefined && v !== '')
+                            : [];
+                          return (
+                            <div key={r.student_id} style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px', background: '#fff', borderRadius: 10, border: '1px solid #e2e8f0' }}>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                <div>
+                                  <span style={{ fontWeight: 700, color: '#0f172a', fontSize: 13 }}>{r.student_name}</span>
+                                  {r.student_email && <span style={{ marginLeft: 8, fontSize: 11.5, color: '#64748b' }}>{r.student_email}</span>}
+                                </div>
+                                <div style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 12 }}>
+                                  <span style={{ fontWeight: 700, color: r.completed ? '#15803d' : '#b45309' }}>
+                                    {r.completed ? 'Completed' : 'In Progress'}
+                                  </span>
+                                  {r.score != null && <span style={{ fontWeight: 700, color: '#6d28d9' }}>Score: {Math.round(r.score)}%</span>}
+                                  {r.attempts != null && <span style={{ color: '#64748b' }}>{r.attempts} att.</span>}
+                                  {r.watch_pct != null && <span style={{ color: '#64748b' }}>{Math.round(r.watch_pct)}% watched</span>}
+                                </div>
+                              </div>
+                              {answerEntries.length > 0 && (
+                                <div style={{ padding: '8px 10px', borderRadius: 8, background: '#f8fafc', border: '1px solid #f1f5f9', display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 12 }}>
+                                  {answerEntries.map(([k, v]) => (
+                                    <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 6, background: '#ffffff', border: '1px solid #e2e8f0', color: '#334155' }}>
+                                      <strong style={{ color: '#6d28d9' }}>{k}:</strong>
+                                      <span>{formatAnswerValue(v)}</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                             </div>
-                            <div style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 12 }}>
-                              <span style={{ fontWeight: 700, color: r.completed ? '#15803d' : '#b45309' }}>
-                                {r.completed ? 'Completed' : 'In Progress'}
-                              </span>
-                              {r.score != null && <span style={{ fontWeight: 700, color: '#6d28d9' }}>Score: {Math.round(r.score)}%</span>}
-                              {r.attempts != null && <span style={{ color: '#64748b' }}>{r.attempts} att.</span>}
-                              {r.watch_pct != null && <span style={{ color: '#64748b' }}>{Math.round(r.watch_pct)}% watched</span>}
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -253,7 +286,7 @@ export default function ExperimentResponsesPanel({ experimentId }: Props) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {data.checkpoints.length === 0 ? (
             <div style={{ background: '#fff', border: '1px dashed #cbd5e1', borderRadius: 14, padding: 36, textAlign: 'center', color: '#64748b', fontSize: 13.5 }}>
-              No checkpoints configured for this experiment yet. Add checkpoints in Rubrics & Checkpoints.
+              No checkpoints configured for this experiment yet. Add checkpoints in Rubrics &amp; Checkpoints.
             </div>
           ) : data.checkpoints.map(cp => {
             const isOpen = expandedId === cp.id;
@@ -280,7 +313,7 @@ export default function ExperimentResponsesPanel({ experimentId }: Props) {
                       <div style={{ fontSize: 12.5, color: '#64748b' }}>No students have reached this checkpoint yet.</div>
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        {cp.responses.map(r => (
+                        {[...cp.responses].sort((a, b) => (a.student_name || '').localeCompare(b.student_name || '')).map(r => (
                           <div key={r.student_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: '#fff', borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 13 }}>
                             <span style={{ fontWeight: 700, color: '#0f172a' }}>{r.student_name}</span>
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 700, color: r.passed ? '#15803d' : '#64748b', fontSize: 12 }}>

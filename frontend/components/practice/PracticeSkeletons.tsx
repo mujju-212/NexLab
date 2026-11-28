@@ -36,6 +36,48 @@ const ShimmerStyles = () => (
       animation: practice-shimmer 1.5s infinite ease-in-out;
       pointer-events: none;
     }
+    .ps-dash-grid {
+      display: grid;
+      grid-template-columns: 1.6fr 1fr;
+      gap: 24px;
+    }
+    .ps-metrics-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+      margin-bottom: 24px;
+    }
+    .ps-metrics-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .ps-wrap-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    @media (max-width: 900px) {
+      .ps-dash-grid {
+        grid-template-columns: 1fr;
+      }
+      .ps-metrics-4 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+    @media (max-width: 640px) {
+      .ps-metrics-3,
+      .ps-metrics-4 {
+        grid-template-columns: 1fr;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ps-skel::after {
+        animation: none;
+        display: none;
+      }
+    }
   `}</style>
 );
 
@@ -100,7 +142,7 @@ export function DashboardSkeleton() {
       </div>
 
       {/* Main 2-Column Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 24 }}>
+      <div className="ps-dash-grid">
         {/* Left Column: Courses In Progress & Next Up */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           <div
@@ -397,14 +439,14 @@ export function ProgressSkeleton() {
       </div>
 
       {/* Tab Pills */}
-      <div style={{ display: 'flex', gap: 10, marginBottom: 24 }}>
+      <div className="ps-wrap-row" style={{ marginBottom: 24 }}>
         {[0, 1, 2, 3, 4].map((i) => (
           <div key={i} className="ps-skel" style={{ width: 110, height: 36, borderRadius: 20 }} />
         ))}
       </div>
 
       {/* 3 Metric Summary Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 18, marginBottom: 24 }}>
+      <div className="ps-metrics-3">
         {[0, 1, 2].map((i) => (
           <div
             key={i}
@@ -473,14 +515,7 @@ export function ProfileSkeleton() {
       </div>
 
       {/* Stats Summary Strip */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(4, 1fr)',
-          gap: 16,
-          marginBottom: 24,
-        }}
-      >
+      <div className="ps-metrics-4">
         {[0, 1, 2, 3].map((i) => (
           <div
             key={i}

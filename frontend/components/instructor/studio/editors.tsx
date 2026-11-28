@@ -10,8 +10,9 @@
  */
 import { useEffect, useState, useMemo } from 'react';
 import DOMPurify from 'dompurify';
-import { Play, Loader2, Plus, Trash2, ImageOff, Sparkles, Check as CheckIcon, Save, BookOpen } from 'lucide-react';
+import { Play, Loader2, Plus, Trash2, ImageOff, Sparkles, Check as CheckIcon, Save, BookOpen, Upload, Link2, X } from 'lucide-react';
 import { renderMarkdown } from '@/lib/markdown';
+import { parseVideoUrl, isSafeMediaUrl } from '@/lib/video-embed';
 import {
   executionService, type CompilerLanguage, type PlaygroundResult,
 } from '@/services/execution.service';
@@ -329,19 +330,136 @@ function RunOutput({ r }: { r: PlaygroundResult }) {
   );
 }
 
+// ── Shared Media Upload / URL Source Bar ─────────────────────────────────────
+const MEDIA_ACCEPT: Record<'image' | 'video' | 'pdf' | 'file', string> = {
+  image: '.png,.jpg,.jpeg,.gif,.webp,image/png,image/jpeg,image/gif,image/webp',
+  video: '.mp4,.webm,.ogg,video/mp4,video/webm,video/ogg',
+  pdf: '.pdf,application/pdf',
+  file: '.pdf,.csv,.xlsx,.xls,.zip,.txt,.json,.md,.py,.c,.cpp,.java,.png,.jpg,.jpeg,.gif,.webp',
+};
+
+function MediaSourceInput({
+  experimentId,
+  kind,
+  url,
+  urlLabel,
+  urlPlaceholder,
+  onUrlChange,
+  onUploaded,
+}: {
+  experimentId?: string;
+  kind: 'image' | 'video' | 'pdf' | 'file';
+  url: string;
+  urlLabel: string;
+  urlPlaceholder: string;
+  onUrlChange: (url: string) => void;
+  onUploaded?: (res: { url: string; filename: string; file_kind: string }) => void;
+}) {
+  const [sourceTab, setSourceTab] = useState<'url' | 'upload'>('url');
+  const [uploading, setUploading] = useState(false);
+  const [uploadErr, setUploadErr] = useState<string | null>(null);
+  const [uploadedName, setUploadedName] = useState<string | null>(null);
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !experimentId) return;
+    setUploading(true);
+    setUploadErr(null);
+    try {
+      const res = await instructorService.uploadContentMedia(experimentId, file, kind);
+      setUploadedName(res.filename);
+      onUrlChange(res.url);
+      onUploaded?.(res);
+    } catch (err: unknown) {
+      const x = err as { response?: { data?: { error?: string } }; message?: string };
+      setUploadErr(x?.response?.data?.error ?? x?.message ?? 'Upload failed.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div style={{ marginBottom: 10 }}>
+      <div className={s.mediaTabs} role="tablist" aria-label={`${kind} source`}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={sourceTab === 'url'}
+          className={`${s.mediaTab} ${sourceTab === 'url' ? s.mediaTabActive : ''}`}
+          onClick={() => setSourceTab('url')}
+        >
+          <Link2 size={13} /> Paste URL
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={sourceTab === 'upload'}
+          className={`${s.mediaTab} ${sourceTab === 'upload' ? s.mediaTabActive : ''}`}
+          onClick={() => setSourceTab('upload')}
+          disabled={!experimentId}
+        >
+          <Upload size={13} /> Upload File
+        </button>
+      </div>
+
+      {sourceTab === 'url' ? (
+        <div className={s.field}>
+          <span className={s.fieldLabel}>{urlLabel}</span>
+          <input
+            className={shared.input}
+            placeholder={urlPlaceholder}
+            value={url}
+            onChange={e => onUrlChange(e.target.value)}
+          />
+        </div>
+      ) : (
+        <div className={s.uploadDropRow}>
+          <label className={s.uploadBtn}>
+            {uploading ? <Loader2 size={14} className={s.spin} /> : <Upload size={14} />}
+            {uploading ? 'Uploading…' : `Choose ${kind === 'pdf' ? 'PDF' : kind} file`}
+            <input
+              type="file"
+              accept={MEDIA_ACCEPT[kind]}
+              onChange={handleFile}
+              disabled={uploading}
+              style={{ display: 'none' }}
+            />
+          </label>
+          <span className={s.fieldLabel} style={{ margin: 0 }}>
+            {uploadedName
+              ? `Uploaded: ${uploadedName}`
+              : url
+              ? `Current: ${url.split('/').pop()}`
+              : kind === 'video'
+              ? 'MP4, WebM, or OGG (max 25 MB)'
+              : 'Max 15 MB'}
+          </span>
+        </div>
+      )}
+      {uploadErr && (
+        <div style={{ color: '#dc2626', fontSize: 12, fontWeight: 600, marginTop: 6 }}>
+          {uploadErr}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Image ─────────────────────────────────────────────────────────────────────
-export function ImageEditor({ data, onData }: EditorProps) {
+export function ImageEditor({ data, onData, experimentId }: EditorProps) {
   const url = asString(data.url), alt = asString(data.alt), caption = asString(data.caption);
   const [broken, setBroken] = useState(false);
   return (
     <div>
-      <div className={s.row}>
-        <div className={s.field}>
-          <span className={s.fieldLabel}>Image URL</span>
-          <input className={shared.input} placeholder="https://…/diagram.png" value={url}
-            onChange={e => { setBroken(false); onData({ ...data, url: e.target.value }); }} />
-        </div>
-      </div>
+      <MediaSourceInput
+        experimentId={experimentId}
+        kind="image"
+        url={url}
+        urlLabel="Image URL"
+        urlPlaceholder="https://…/diagram.png"
+        onUrlChange={nextUrl => { setBroken(false); onData({ ...data, url: nextUrl }); }}
+      />
       <div className={s.row}>
         <div className={s.field}>
           <span className={s.fieldLabel}>Alt text (accessibility)</span>
@@ -369,35 +487,64 @@ export function ImageEditor({ data, onData }: EditorProps) {
   );
 }
 
-const safeUrl = (value: string): string => {
-  const url = (value || '').trim();
-  if (!url) return '';
-  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) return url;
-  return /^https?:\/\//i.test(url) ? url : '';
-};
-
-// ── URL-embed base (video / pdf) ───────────────────────────────────────────────
-function UrlEmbedEditor({ data, onData, kind }: EditorProps & { kind: 'video' | 'pdf' }) {
+// ── Video (YouTube / Vimeo / direct HTML5 / uploaded MP4) ────────────────────
+export function VideoEditor({ data, onData, experimentId }: EditorProps) {
   const url = asString(data.url);
-  const previewUrl = safeUrl(url);
+  const parsed = parseVideoUrl(url);
   return (
     <div>
-      <div className={s.field}>
-        <span className={s.fieldLabel}>{kind === 'video' ? 'Video embed URL' : 'PDF URL'}</span>
-        <input className={shared.input} placeholder="https://…" value={url}
-          onChange={e => onData({ ...data, url: e.target.value })} />
-      </div>
-      {previewUrl && (
+      <MediaSourceInput
+        experimentId={experimentId}
+        kind="video"
+        url={url}
+        urlLabel="Video URL (YouTube, Vimeo, or direct MP4/WebM)"
+        urlPlaceholder="https://youtube.com/watch?v=… or https://vimeo.com/…"
+        onUrlChange={nextUrl => onData({ ...data, url: nextUrl })}
+      />
+      {parsed.error && (
+        <div className={`${s.runStat} ${s.runStatBad}`} style={{ borderRadius: 10, marginTop: 8 }}>
+          {parsed.error}
+        </div>
+      )}
+      {parsed.kind === 'video' && (
         <div className={s.mediaPreview}>
-          <iframe className={s.embedFrame} src={previewUrl} title={kind}
-            allow="fullscreen" sandbox={kind === 'pdf' ? 'allow-downloads' : 'allow-scripts allow-popups allow-presentation'} />
+          <video className={s.embedFrame} src={parsed.src} controls style={{ background: '#000' }} />
+        </div>
+      )}
+      {parsed.kind === 'iframe' && (
+        <div className={s.mediaPreview}>
+          <iframe className={s.embedFrame} src={parsed.src} title="video"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+            allowFullScreen
+            sandbox="allow-scripts allow-same-origin allow-popups allow-presentation" />
         </div>
       )}
     </div>
   );
 }
-export const VideoEditor = (p: EditorProps) => <UrlEmbedEditor {...p} kind="video" />;
-export const PdfEditor = (p: EditorProps) => <UrlEmbedEditor {...p} kind="pdf" />;
+
+// ── PDF (Upload or URL) ───────────────────────────────────────────────────────
+export function PdfEditor({ data, onData, experimentId }: EditorProps) {
+  const url = asString(data.url);
+  const previewUrl = isSafeMediaUrl(url);
+  return (
+    <div>
+      <MediaSourceInput
+        experimentId={experimentId}
+        kind="pdf"
+        url={url}
+        urlLabel="PDF URL"
+        urlPlaceholder="https://…/lab-manual.pdf"
+        onUrlChange={nextUrl => onData({ ...data, url: nextUrl })}
+      />
+      {previewUrl && (
+        <div className={s.mediaPreview}>
+          <iframe className={s.embedFrame} src={previewUrl} title="pdf" allow="fullscreen" />
+        </div>
+      )}
+    </div>
+  );
+}
 
 // ── HTML embed (inline simulation) ─────────────────────────────────────────────
 export function HtmlEditor({ data, onData }: EditorProps) {
@@ -444,16 +591,25 @@ export function LinkEditor({ data, onData }: EditorProps) {
   );
 }
 
-// ── Download (file by URL) ──────────────────────────────────────────────────────
-export function FileEditor({ data, onData }: EditorProps) {
+// ── Download (Upload or URL) ───────────────────────────────────────────────────
+export function FileEditor({ data, onData, experimentId }: EditorProps) {
   const kind = asString(data.kind) || 'pdf';
   return (
     <div>
+      <MediaSourceInput
+        experimentId={experimentId}
+        kind="file"
+        url={asString(data.url)}
+        urlLabel="File URL"
+        urlPlaceholder="https://…/dataset.csv"
+        onUrlChange={nextUrl => onData({ ...data, url: nextUrl })}
+        onUploaded={res => onData({ ...data, url: res.url, filename: res.filename, kind: res.file_kind })}
+      />
       <div className={s.row}>
         <div className={s.field}>
-          <span className={s.fieldLabel}>File URL</span>
-          <input className={shared.input} placeholder="https://…/dataset.csv" value={asString(data.url)}
-            onChange={e => onData({ ...data, url: e.target.value })} />
+          <span className={s.fieldLabel}>Display filename</span>
+          <input className={shared.input} placeholder="dataset.csv" value={asString(data.filename)}
+            onChange={e => onData({ ...data, filename: e.target.value })} />
         </div>
         <div className={s.field} style={{ maxWidth: 150 }}>
           <span className={s.fieldLabel}>Kind</span>
@@ -463,23 +619,19 @@ export function FileEditor({ data, onData }: EditorProps) {
           </select>
         </div>
       </div>
-      <div className={s.field}>
-        <span className={s.fieldLabel}>Display filename</span>
-        <input className={shared.input} placeholder="dataset.csv" value={asString(data.filename)}
-          onChange={e => onData({ ...data, filename: e.target.value })} />
-      </div>
     </div>
   );
 }
 
-// ── Quiz (config + question CRUD) ────────────────────────────────────────────────
-interface QRow { id: string; question_text: string; options: string[]; correct_answer: string; points: number }
-const EMPTY_Q = { question_text: '', a: '', b: '', c: '', d: '', correct_answer: 'A' };
+// ── Quiz (config + question CRUD, 2–6 dynamic options) ───────────────────────
+interface QRow { id: string; question_text: string; options: string[]; correct_answer: string; points: number; explanation?: string }
+const QUIZ_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
+const makeEmptyQ = () => ({ question_text: '', options: ['', '', '', ''], correct_answer: 'A' });
 
 export function QuizEditor({ data, onData, moduleId }: EditorProps) {
   const [questions, setQuestions] = useState<QRow[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [nq, setNq] = useState(EMPTY_Q);
+  const [nq, setNq] = useState(makeEmptyQ);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -487,8 +639,6 @@ export function QuizEditor({ data, onData, moduleId }: EditorProps) {
     if (!moduleId) return;
     try {
       const d = await instructorService.listQuestions(moduleId);
-      // `options` is a JSON column — normalise to a real array whether the API
-      // hands it back as an array or a JSON-encoded string.
       const rows = ((d.questions ?? []) as QRow[]).map(q => ({
         ...q,
         options: Array.isArray(q.options)
@@ -499,19 +649,48 @@ export function QuizEditor({ data, onData, moduleId }: EditorProps) {
     } catch { setQuestions([]); }
     finally { setLoaded(true); }
   };
-  // Load this quiz's questions once when the cell mounts / its id resolves.
   useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [moduleId]);
+
+  const setOpt = (idx: number, val: string) => {
+    setNq(prev => {
+      const next = [...prev.options];
+      next[idx] = val;
+      return { ...prev, options: next };
+    });
+  };
+
+  const addOptionSlot = () => {
+    setNq(prev => prev.options.length < 6 ? { ...prev, options: [...prev.options, ''] } : prev);
+  };
+
+  const removeOptionSlot = (idx: number) => {
+    setNq(prev => {
+      if (prev.options.length <= 2) return prev;
+      const next = prev.options.filter((_, i) => i !== idx);
+      const validLetters = QUIZ_LETTERS.slice(0, next.length);
+      const nextCorr = validLetters.includes(prev.correct_answer as typeof QUIZ_LETTERS[number])
+        ? prev.correct_answer
+        : 'A';
+      return { ...prev, options: next, correct_answer: nextCorr };
+    });
+  };
 
   const addQ = async () => {
     if (!moduleId) return;
-    if (!nq.question_text || !nq.a || !nq.b || !nq.c || !nq.d) { setErr('Fill the question and all 4 options.'); return; }
+    const trimmedOpts = nq.options.map(o => o.trim());
+    if (!nq.question_text.trim() || trimmedOpts.length < 2 || trimmedOpts.some(o => !o)) {
+      setErr(`Fill the question and all ${nq.options.length} options.`);
+      return;
+    }
     setBusy(true); setErr(null);
     try {
       await instructorService.addQuestions(moduleId, {
-        question_text: nq.question_text, options: [nq.a, nq.b, nq.c, nq.d],
-        correct_answer: nq.correct_answer, points: 1,
+        question_text: nq.question_text.trim(),
+        options: trimmedOpts,
+        correct_answer: nq.correct_answer,
+        points: 1,
       });
-      setNq(EMPTY_Q);
+      setNq(makeEmptyQ());
       await load();
     } catch (e: unknown) {
       const x = e as { response?: { data?: { error?: string } } };
@@ -520,17 +699,18 @@ export function QuizEditor({ data, onData, moduleId }: EditorProps) {
   };
 
   const delQ = async (id: string, index?: number) => {
+    setErr(null);
     try {
       if (id) {
-        await instructorService.deleteQuestion(id).catch(() => {});
-      }
-      setQuestions(qs => qs.filter((q, idx) => (q.id ? q.id !== id : idx !== index)));
-      if (data.inline_questions && Array.isArray(data.inline_questions)) {
-        const nextInline = (data.inline_questions as any[]).filter((_: any, idx: number) => idx !== index);
+        await instructorService.deleteQuestion(id);
+        setQuestions(qs => qs.filter(q => q.id !== id));
+      } else if (data.inline_questions && Array.isArray(data.inline_questions)) {
+        const nextInline = (data.inline_questions as unknown[]).filter((_, idx) => idx !== index);
         onData({ ...data, inline_questions: nextInline });
       }
-    } catch {
-      setErr('Failed to delete question.');
+    } catch (e: unknown) {
+      const x = e as { response?: { data?: { error?: string } } };
+      setErr(x?.response?.data?.error ?? 'Failed to delete question.');
     }
   };
 
@@ -550,16 +730,17 @@ export function QuizEditor({ data, onData, moduleId }: EditorProps) {
   };
 
   const saveDraftToBank = async () => {
-    if (!nq.question_text || !nq.a || !nq.b || !nq.c || !nq.d) {
+    const trimmedOpts = nq.options.map(o => o.trim());
+    if (!nq.question_text.trim() || trimmedOpts.some(o => !o)) {
       setErr('Fill the question and options first to bank it.'); return;
     }
     try {
       await experienceService.addToBank({
-        question_text: nq.question_text, options: [nq.a, nq.b, nq.c, nq.d],
+        question_text: nq.question_text.trim(),
+        options: trimmedOpts,
         correct_answer: nq.correct_answer,
       });
       setErr(null);
-      // feedback via bank list refresh
       setBankLoading(true);
       setBank((await experienceService.listBankQuestions()).questions);
       setBankLoading(false);
@@ -579,7 +760,6 @@ export function QuizEditor({ data, onData, moduleId }: EditorProps) {
     finally { setBusy(false); }
   };
 
-  // Combine database questions AND inline_questions (from AI generation)
   const displayQuestions = useMemo(() => {
     const list: { id?: string; question_text: string; options: string[]; correct_answer: string; explanation?: string }[] = [];
 
@@ -590,25 +770,22 @@ export function QuizEditor({ data, onData, moduleId }: EditorProps) {
           question_text: q.question_text,
           options: Array.isArray(q.options) ? q.options : [],
           correct_answer: q.correct_answer || 'A',
+          explanation: q.explanation,
         });
       });
     } else if (Array.isArray(data.inline_questions) && data.inline_questions.length > 0) {
       (data.inline_questions as any[]).forEach((iq, idx) => {
-        const letters = ['A', 'B', 'C', 'D'];
+        const opts = Array.isArray(iq.options) ? iq.options.map(String) : [];
         let corr = 'A';
-        if (typeof iq.correct_index === 'number' && iq.correct_index >= 0 && iq.correct_index < 4) {
-          corr = letters[iq.correct_index];
-        } else if (typeof iq.correct_answer === 'string') {
-          corr = iq.correct_answer;
+        if (typeof iq.correct_index === 'number' && iq.correct_index >= 0 && iq.correct_index < QUIZ_LETTERS.length) {
+          corr = QUIZ_LETTERS[iq.correct_index];
+        } else if (typeof iq.correct_answer === 'string' && iq.correct_answer.trim()) {
+          corr = iq.correct_answer.trim().toUpperCase().slice(0, 1);
         }
-
-        const opts = Array.isArray(iq.options) ? [...iq.options] : [];
-        while (opts.length < 4) opts.push(`Option ${opts.length + 1}`);
-
         list.push({
           id: iq.id,
           question_text: iq.question || iq.question_text || `Question ${idx + 1}`,
-          options: opts.map(String),
+          options: opts,
           correct_answer: corr,
           explanation: iq.explanation,
         });
@@ -677,8 +854,8 @@ export function QuizEditor({ data, onData, moduleId }: EditorProps) {
             </div>
 
             <div className={s.quizOptionsGrid}>
-              {['A', 'B', 'C', 'D'].map((letter, optIdx) => {
-                const optionText = q.options[optIdx] || '';
+              {q.options.map((optionText, optIdx) => {
+                const letter = QUIZ_LETTERS[optIdx] ?? String(optIdx + 1);
                 const isCorrect = q.correct_answer === letter;
                 return (
                   <div
@@ -713,19 +890,45 @@ export function QuizEditor({ data, onData, moduleId }: EditorProps) {
           onChange={e => setNq(q => ({ ...q, question_text: e.target.value }))} />
       </div>
       <div className={s.row} style={{ marginTop: 8 }}>
-        {(['a', 'b', 'c', 'd'] as const).map(k => (
-          <div key={k} className={s.field} style={{ minWidth: 140 }}>
-            <span className={s.fieldLabel}>Option {k.toUpperCase()}</span>
-            <input className={shared.input} value={nq[k]}
-              onChange={e => setNq(q => ({ ...q, [k]: e.target.value }))} />
-          </div>
-        ))}
+        {nq.options.map((optVal, optIdx) => {
+          const letter = QUIZ_LETTERS[optIdx];
+          return (
+            <div key={letter} className={s.field} style={{ minWidth: 150 }}>
+              <span className={s.fieldLabel} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>Option {letter}</span>
+                {nq.options.length > 2 && (
+                  <button
+                    type="button"
+                    className={s.iconBtn}
+                    style={{ width: 20, height: 20 }}
+                    onClick={() => removeOptionSlot(optIdx)}
+                    title={`Remove Option ${letter}`}
+                    aria-label={`Remove Option ${letter}`}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </span>
+              <input
+                className={shared.input}
+                placeholder={`Option ${letter}`}
+                value={optVal}
+                onChange={e => setOpt(optIdx, e.target.value)}
+              />
+            </div>
+          );
+        })}
       </div>
       <div className={s.runBar}>
         <select className={shared.select} style={{ maxWidth: 150 }} value={nq.correct_answer}
           onChange={e => setNq(q => ({ ...q, correct_answer: e.target.value }))}>
-          {['A', 'B', 'C', 'D'].map(x => <option key={x} value={x}>Correct: {x}</option>)}
+          {QUIZ_LETTERS.slice(0, nq.options.length).map(x => <option key={x} value={x}>Correct: {x}</option>)}
         </select>
+        {nq.options.length < 6 && (
+          <button type="button" className={shared.secondaryBtn} onClick={addOptionSlot}>
+            <Plus size={13} /> Option
+          </button>
+        )}
         <button className={shared.primaryBtn} onClick={addQ} disabled={busy}>
           <Plus size={13} /> Add question
         </button>
@@ -756,7 +959,7 @@ export function QuizEditor({ data, onData, moduleId }: EditorProps) {
               <div>
                 <p className={s.qText}>{q.question_text}</p>
                 <p className={s.qOpts}>
-                  {q.options.map((o, oi) => `${'ABCD'[oi]}: ${o}`).join('  ·  ')} — answer <b>{q.correct_answer}</b>
+                  {q.options.map((o, oi) => `${QUIZ_LETTERS[oi] ?? oi + 1}: ${o}`).join('  ·  ')} — answer <b>{q.correct_answer}</b>
                 </p>
               </div>
               <button className={shared.primaryBtn} style={{ padding: '4px 10px', minHeight: 0 }}
@@ -1123,29 +1326,112 @@ export function VivaEditor({ data, onData, moduleId, experimentId }: EditorProps
         </div>
       )}
 
-      {/* Already saved questions (read-only display) */}
-      {questions.length > 0 && !showPreview && (
+      {/* Editable stored viva questions + manual Add Question */}
+      {!showPreview && (
         <div style={{ marginTop: 12, padding: 12, border: '1px solid #e5e7eb', borderRadius: 10, background: '#fafafa' }}>
-          <span className={s.typeTag} style={{ fontSize: 13, fontWeight: 600 }}>
-            Stored ({questions.length} questions)
-          </span>
-          <div className={s.qList} style={{ marginTop: 8 }}>
-            {questions.map((q, i) => (
-              <div key={i} className={s.qRow} style={{ borderBottom: '1px solid #e5e7eb', paddingBottom: 8, marginBottom: 8 }}>
-                <p className={s.qText} style={{ fontSize: 13.5 }}><b>{i + 1}.</b> {q.question}</p>
-                <p className={s.qOpts} style={{ fontSize: 12.5 }}>
-                  <b>Answer:</b> {q.expected_answer} &nbsp;|&nbsp;
-                  <b>Topics:</b> {q.topics?.length ? q.topics.join(', ') : '—'} &nbsp;|&nbsp;
-                  <b>Difficulty:</b> {q.difficulty ?? '—'}
-                </p>
-              </div>
-            ))}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+            <span className={s.typeTag} style={{ fontSize: 13, fontWeight: 600 }}>
+              Viva Questions ({questions.length})
+            </span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className={shared.secondaryBtn}
+                onClick={() => {
+                  const next = [
+                    ...questions,
+                    { question: '', expected_answer: '', topics: [], difficulty: difficulty ?? 2 },
+                  ];
+                  onData({ ...data, questions: next });
+                }}
+              >
+                <Plus size={13} /> Add Question
+              </button>
+              {questions.length > 0 && (
+                <button type="button" className={shared.secondaryBtn} onClick={handleGenerate} disabled={busy}>
+                  <Sparkles size={13} /> Regenerate
+                </button>
+              )}
+            </div>
           </div>
-          <div className={s.runBar}>
-            <button className={shared.secondaryBtn} onClick={handleGenerate}>
-              <Sparkles size={13} /> Regenerate
-            </button>
-          </div>
+
+          {questions.length === 0 ? (
+            <p className={shared.sectionSub} style={{ margin: '4px 0 0' }}>
+              No viva questions yet — generate with AI above or click “Add Question” to author manually.
+            </p>
+          ) : (
+            <div className={s.qList} style={{ marginTop: 8 }}>
+              {questions.map((q, i) => {
+                const updateVivaQ = (patchObj: Partial<typeof q>) => {
+                  const next = questions.map((item, idx) => idx === i ? { ...item, ...patchObj } : item);
+                  onData({ ...data, questions: next });
+                };
+                const deleteVivaQ = () => {
+                  const next = questions.filter((_, idx) => idx !== i);
+                  onData({ ...data, questions: next });
+                };
+                return (
+                  <div key={i} className={s.quizCardItem} style={{ gap: 8 }}>
+                    <div className={s.quizCardHeader} style={{ alignItems: 'center' }}>
+                      <span className={s.quizCardNum}>V{i + 1}</span>
+                      <input
+                        className={shared.input}
+                        style={{ flex: 1 }}
+                        placeholder="Viva question prompt"
+                        value={q.question}
+                        onChange={e => updateVivaQ({ question: e.target.value })}
+                      />
+                      <button
+                        type="button"
+                        className={`${s.iconBtn} ${s.iconBtnDanger}`}
+                        onClick={deleteVivaQ}
+                        title="Delete viva question"
+                        aria-label={`Delete viva question ${i + 1}`}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                    <div className={s.field}>
+                      <span className={s.fieldLabel}>Expected Answer / Rubric Key Points</span>
+                      <textarea
+                        className={shared.input}
+                        rows={2}
+                        placeholder="Key concepts expected in the student's oral/written answer"
+                        value={q.expected_answer}
+                        onChange={e => updateVivaQ({ expected_answer: e.target.value })}
+                      />
+                    </div>
+                    <div className={s.row}>
+                      <div className={s.field}>
+                        <span className={s.fieldLabel}>Topics (comma-separated)</span>
+                        <input
+                          className={shared.input}
+                          placeholder="e.g. recursion, complexity"
+                          value={(q.topics ?? []).join(', ')}
+                          onChange={e => updateVivaQ({
+                            topics: e.target.value.split(',').map(t => t.trim()).filter(Boolean),
+                          })}
+                        />
+                      </div>
+                      <div className={s.field} style={{ maxWidth: 130 }}>
+                        <span className={s.fieldLabel}>Difficulty (1–4)</span>
+                        <input
+                          className={shared.input}
+                          type="number"
+                          min={1}
+                          max={4}
+                          value={q.difficulty ?? ''}
+                          onChange={e => updateVivaQ({
+                            difficulty: e.target.value ? Math.max(1, Math.min(4, Number(e.target.value))) : null,
+                          })}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>

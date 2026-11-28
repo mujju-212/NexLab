@@ -23,6 +23,13 @@
   transition: color .15s;
 }
 .backBtn:hover { color: #6d28d9; }
+.backBtn:focus-visible,
+.enrollBtn:focus-visible,
+.sectionHeader:focus-visible,
+.probRow:focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: 2px;
+}
 
 /* Plan hero */
 .planHero {
@@ -50,7 +57,7 @@
 }
 .planHeroDesc {
   font-size: .83rem;
-  color: #9891a6;
+  color: #475569;
   font-weight: 600;
   margin: 0 0 .75rem;
   line-height: 1.55;
@@ -86,7 +93,7 @@
 .overallTitle {
   font-size: .72rem;
   font-weight: 800;
-  color: #9891a6;
+  color: #475569;
   text-transform: uppercase;
   letter-spacing: .06em;
   margin-bottom: .5rem;
@@ -98,7 +105,7 @@
   font-family: var(--font-display);
   margin-bottom: .4rem;
 }
-.overallNumbers span { color: #9891a6; font-size: 1rem; }
+.overallNumbers span { color: #475569; font-size: 1rem; }
 .progressBar {
   height: 8px;
   background: rgba(124,58,237,.1);
@@ -115,7 +122,7 @@
 .progressPct {
   font-size: .75rem;
   font-weight: 700;
-  color: #9891a6;
+  color: #475569;
 }
 .enrollBtn {
   width: 100%;
@@ -169,7 +176,7 @@
 .sectionCount {
   font-size: .75rem;
   font-weight: 700;
-  color: #9891a6;
+  color: #475569;
 }
 .sectionDone {
   font-size: .75rem;
@@ -177,7 +184,7 @@
   color: #15803d;
 }
 .chevron {
-  color: #9891a6;
+  color: #475569;
   transition: transform .18s;
   flex-shrink: 0;
 }
@@ -196,7 +203,7 @@
 }
 .probRow:last-child { border-bottom: none; }
 .probRow:hover { background: rgba(124,58,237,.04); }
-.probRowNum { color: #9891a6; font-size: .75rem; font-weight: 700; min-width: 30px; }
+.probRowNum { color: #475569; font-size: .75rem; font-weight: 700; min-width: 30px; }
 .probRowTitle {
   font-size: .84rem;
   font-weight: 700;
@@ -235,7 +242,7 @@
   font-family: var(--font-display);
   margin: 0 0 .25rem;
 }
-.questHeader p { color: #9891a6; font-size: .83rem; font-weight: 600; margin: 0; }
+.questHeader p { color: #475569; font-size: .83rem; font-weight: 600; margin: 0; }
 
 /* Level card */
 .levelCard {
@@ -271,7 +278,7 @@
   border-radius: 99px;
   transition: width .5s ease;
 }
-.xpToNext { font-size: .75rem; font-weight: 700; color: #9891a6; margin-top: .35rem; }
+.xpToNext { font-size: .75rem; font-weight: 700; color: #475569; margin-top: .35rem; }
 
 .statsGrid {
   display: grid;
@@ -294,14 +301,14 @@
   font-family: var(--font-display);
   display: block;
 }
-.statLabel { font-size: .72rem; font-weight: 700; color: #9891a6; }
+.statLabel { font-size: .72rem; font-weight: 700; color: #475569; }
 
 /* Badges */
 .badgesSection { margin-top: 1.5rem; }
 .sectionHeading {
   font-size: .82rem;
   font-weight: 800;
-  color: #9891a6;
+  color: #475569;
   text-transform: uppercase;
   letter-spacing: .07em;
   margin-bottom: .85rem;
@@ -331,7 +338,7 @@
   font-family: var(--font-display);
   margin-bottom: .2rem;
 }
-.badgeDesc { font-size: .7rem; color: #9891a6; font-weight: 600; }
+.badgeDesc { font-size: .7rem; color: #475569; font-weight: 600; }
 .badgeEarned { color: #15803d; font-size: .68rem; font-weight: 800; margin-top: .3rem; }
 
 /* ── Daily Challenge Page ── */
@@ -348,7 +355,7 @@
   font-family: var(--font-display);
   margin: 0 0 .25rem;
 }
-.dailyHeader p { color: #9891a6; font-size: .83rem; font-weight: 600; margin: 0; }
+.dailyHeader p { color: #475569; font-size: .83rem; font-weight: 600; margin: 0; }
 .dailyDate {
   display: inline-block;
   background: rgba(220,38,38,.08);
@@ -368,7 +375,7 @@
   align-items: center;
   justify-content: center;
   padding: 4rem;
-  color: #9891a6;
+  color: #475569;
   font-size: .9rem;
   font-weight: 600;
 }

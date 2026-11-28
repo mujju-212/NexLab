@@ -51,6 +51,7 @@ interface HeroQuest {
   progress: number;
   total: number;
   is_completed: boolean;
+  is_claimed?: boolean;
   action_label: string;
   action_url: string;
 }
@@ -95,6 +96,7 @@ interface AchievementItem {
   progress: number;
   total: number;
   is_earned: boolean;
+  is_claimed?: boolean;
 }
 
 interface LbEntry {
@@ -246,7 +248,8 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
 
   const handleHeroAction = () => {
     if (!heroQuest) return;
-    if (heroQuest.is_completed) {
+    if (heroQuest.is_claimed) return;
+    if (heroQuest.is_completed && !heroQuest.is_claimed) {
       handleClaim(heroQuest.id, heroQuest.xp_reward);
       return;
     }
@@ -318,7 +321,7 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
             <Zap size={28} strokeWidth={2.4} fill="#f97316" color="#ea580c" />
           </div>
           <div className={styles.titleArea}>
-            <h1>Quest &amp; XP</h1>
+            <h1>Quests &amp; XP</h1>
             <p>Complete quests, earn XP, maintain your streak, and unlock amazing badges.</p>
           </div>
         </div>
@@ -358,7 +361,7 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
             </div>
           </div>
 
-          {/* Global Rank */}
+          {/* Global XP Rank */}
           <div
             className={styles.statPillCard}
             style={{ cursor: 'pointer' }}
@@ -370,7 +373,7 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
             </div>
             <div className={styles.statPillInfo}>
               <span className={styles.statPillVal}>{stats?.global_rank != null ? `#${stats.global_rank}` : '—'}</span>
-              <span className={styles.statPillLabel}>Global Rank</span>
+              <span className={styles.statPillLabel}>Global XP Rank</span>
             </div>
           </div>
         </div>
@@ -420,8 +423,19 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
                 </div>
               </div>
 
-              <button className={styles.heroCtaBtn} onClick={handleHeroAction} disabled={!heroQuest}>
-                {heroQuest?.action_label ?? 'No active quest'} <ArrowRight size={15} />
+              <button
+                className={heroQuest?.is_claimed ? styles.btnCompleted : styles.heroCtaBtn}
+                onClick={handleHeroAction}
+                disabled={!heroQuest || !!heroQuest.is_claimed}
+              >
+                {!heroQuest
+                  ? 'No active quest'
+                  : heroQuest.is_claimed
+                  ? 'Claimed'
+                  : heroQuest.is_completed
+                  ? `Claim +${heroQuest.xp_reward} XP`
+                  : (heroQuest.action_label || 'Start Quest')}
+                {heroQuest && !heroQuest.is_claimed && <ArrowRight size={15} />}
               </button>
             </div>
           </div>
@@ -511,9 +525,7 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
           { key: 'all', label: 'All Quests' },
           { key: 'daily', label: 'Daily Quests' },
           { key: 'weekly', label: 'Weekly Quests' },
-          { key: 'skill', label: 'Skill Quests' },
-          { key: 'badge', label: 'Badge Quests' },
-          { key: 'achievement', label: 'Achievement Quests' },
+          { key: 'skill', label: 'Skills & Milestones' },
         ].map((tab) => (
           <button
             key={tab.key}
@@ -616,9 +628,13 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
                       <Zap size={13} fill="#ea580c" /> +{item.xp_reward} XP
                     </span>
 
-                    {isFull ? (
+                    {item.is_claimed ? (
                       <button className={styles.btnCompleted} disabled>
-                        Completed
+                        Claimed
+                      </button>
+                    ) : item.is_completed && !item.is_claimed ? (
+                      <button className={styles.btnPrimary} onClick={() => handleClaim(item.id, item.xp_reward)}>
+                        Claim
                       </button>
                     ) : item.progress > 0 ? (
                       <button className={styles.btnPrimary} onClick={() => handleActionClick(item)}>
@@ -626,7 +642,7 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
                       </button>
                     ) : (
                       <button className={styles.btnOutline} onClick={() => handleActionClick(item)}>
-                        {item.action_label || 'Solve Now'}
+                        {(item.action_label || 'Solve').replace('Explore Problems', 'Explore').replace('Solve Now', 'Solve')}
                       </button>
                     )}
                   </div>
@@ -725,9 +741,31 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
                     <span className={styles.questCardProgressText}>
                       {item.progress} / {item.total}
                     </span>
-                    <span className={styles.questRewardXp}>
-                      <Zap size={13} fill="#ea580c" /> +{item.xp_reward} XP
-                    </span>
+                    {item.is_claimed ? (
+                      <button
+                        type="button"
+                        className={styles.btnCompleted}
+                        disabled
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        Claimed
+                      </button>
+                    ) : item.is_completed && !item.is_claimed ? (
+                      <button
+                        type="button"
+                        className={styles.btnPrimary}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleClaim(item.id, item.xp_reward);
+                        }}
+                      >
+                        Claim +{item.xp_reward} XP
+                      </button>
+                    ) : (
+                      <span className={styles.questRewardXp}>
+                        <Zap size={13} fill="#ea580c" /> +{item.xp_reward} XP
+                      </span>
+                    )}
                   </div>
                 </div>
               );
@@ -759,7 +797,7 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
 
           {/* 5 Milestone Cards */}
           <div className={styles.achievementGrid}>
-            {achievementQuests.slice(0, 5).map((item) => {
+            {achievementQuests.map((item) => {
               const fillPct = Math.min(100, Math.round((item.progress / item.total) * 100));
 
               let IconComponent = Target;
@@ -801,10 +839,20 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
                   </div>
 
                   {item.is_earned ? (
-                    <div style={{ paddingTop: 6 }}>
-                      <span className={styles.badgeEarnedPill}>
-                        <Check size={12} strokeWidth={3} /> Earned
-                      </span>
+                    <div className={styles.questCardFooter} style={{ paddingTop: 6 }}>
+                      {item.is_claimed ? (
+                        <button type="button" className={styles.btnCompleted} disabled>
+                          Claimed
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className={styles.btnPrimary}
+                          onClick={() => handleClaim(item.id, item.xp_reward)}
+                        >
+                          Claim +{item.xp_reward} XP
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <>
@@ -845,7 +893,7 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
               <X size={18} />
             </button>
 
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, flexWrap: 'wrap', gap: 12, paddingRight: 42 }}>
               <div>
                 <h2 style={{ fontSize: 20, fontWeight: 800, color: '#111827', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
                   <Trophy size={20} color="#7c3aed" /> Platform Leaderboard

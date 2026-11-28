@@ -13,13 +13,17 @@ const safeUrl = (value: string): string => {
  */
 import DOMPurify from 'dompurify';
 import { renderMarkdown } from '@/lib/markdown';
-import { Download, ExternalLink, Play, Loader2, Terminal, Lock, Eye, RotateCcw } from 'lucide-react';
+import { parseVideoUrl } from '@/lib/video-embed';
+import {
+  Download, ExternalLink, Play, Loader2, Terminal, Lock, Eye, RotateCcw,
+  Bot, AlertTriangle, BarChart3, Globe, FileText, Code2, CheckCircle2, XCircle, Check, X,
+} from 'lucide-react';
 import { metaFor, asString, type ContentBlock } from './blocks';
 import s from './studio.module.css';
 
 import { useState, useEffect } from 'react';
 import { executionService, type PlaygroundResult } from '@/services/execution.service';
-import { studentService, type AssignmentSubmitResult } from '@/services/student.service';
+import type { AssignmentSubmitResult } from '@/services/student.service';
 
 export default function CellPreview({ block }: { block: ContentBlock }) {
   const meta = metaFor(block.module_type);
@@ -54,7 +58,7 @@ function InteractiveQuizBlock({ d, block }: { d: Record<string, unknown>; block?
   let correctCount = 0;
   if (submitted) {
     qs.forEach((q, i) => {
-      const corr = q.correct_answer || ('ABCD'[q.correct_index] ?? '');
+      const corr = q.correct_answer || ('ABCDEF'[q.correct_index] ?? '');
       if (selected[i] === corr) {
         correctCount++;
       }
@@ -72,11 +76,13 @@ function InteractiveQuizBlock({ d, block }: { d: Record<string, unknown>; block?
         </p>
         {submitted && (
           <span style={{
+            display: 'inline-flex', alignItems: 'center', gap: 5,
             fontSize: 12, fontWeight: 700, padding: '4px 10px', borderRadius: 20,
             background: passed ? '#dcfce7' : '#fee2e2',
             color: passed ? '#15803d' : '#b91c1c'
           }}>
-            {passed ? `Passed ✓ ${scorePct}%` : `Failed ✗ ${scorePct}%`} ({correctCount}/{qs.length})
+            {passed ? <Check size={13} /> : <X size={13} />}
+            {passed ? `Passed ${scorePct}%` : `Failed ${scorePct}%`} ({correctCount}/{qs.length})
           </span>
         )}
       </div>
@@ -90,7 +96,7 @@ function InteractiveQuizBlock({ d, block }: { d: Record<string, unknown>; block?
             : typeof rawOpts === 'object' && rawOpts !== null
             ? Object.values(rawOpts)
             : [];
-          const corr = q.correct_answer || ('ABCD'[q.correct_index] ?? '');
+          const corr = q.correct_answer || ('ABCDEF'[q.correct_index] ?? '');
           const userSel = selected[i];
 
           return (
@@ -101,7 +107,7 @@ function InteractiveQuizBlock({ d, block }: { d: Record<string, unknown>; block?
               {optsList.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }}>
                   {optsList.map((opt: string, oi: number) => {
-                    const letter = 'ABCD'[oi] || '';
+                    const letter = 'ABCDEF'[oi] || '';
                     const isSelected = userSel === letter;
                     const isCorrect = corr === letter;
 
@@ -120,9 +126,9 @@ function InteractiveQuizBlock({ d, block }: { d: Record<string, unknown>; block?
                         color = '#b91c1c';
                       }
                     } else if (isSelected) {
-                      bg = '#f0f5ff';
-                      border = '#93c5fd';
-                      color = '#1d4ed8';
+                      bg = 'var(--primary-soft, #ede9fe)';
+                      border = 'var(--primary, #7c3aed)';
+                      color = 'var(--primary-hover, #6d28d9)';
                     }
 
                     return (
@@ -143,8 +149,16 @@ function InteractiveQuizBlock({ d, block }: { d: Record<string, unknown>; block?
                           <span style={{ fontWeight: 700, marginRight: 8, display: 'inline-block', width: 20 }}>{letter}.</span>
                           {opt}
                         </div>
-                        {submitted && isCorrect && <span style={{ fontWeight: 700, color: '#16a34a' }}>✓ Correct</span>}
-                        {submitted && isSelected && !isCorrect && <span style={{ fontWeight: 700, color: '#dc2626' }}>✗ Incorrect</span>}
+                        {submitted && isCorrect && (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 700, color: '#16a34a' }}>
+                            <Check size={13} /> Correct
+                          </span>
+                        )}
+                        {submitted && isSelected && !isCorrect && (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 700, color: '#dc2626' }}>
+                            <X size={13} /> Incorrect
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -167,7 +181,7 @@ function InteractiveQuizBlock({ d, block }: { d: Record<string, unknown>; block?
             onClick={() => setSubmitted(true)}
             disabled={Object.keys(selected).length === 0}
             style={{
-              padding: '7px 16px', borderRadius: 8, background: '#7c3aed', color: '#ffffff',
+              padding: '7px 16px', borderRadius: 8, background: 'var(--primary, #7c3aed)', color: '#ffffff',
               fontWeight: 600, fontSize: 13, border: 'none', cursor: 'pointer',
               opacity: Object.keys(selected).length === 0 ? 0.5 : 1
             }}
@@ -261,11 +275,13 @@ function InteractiveVivaBlock({ d, block }: { d: Record<string, unknown>; block?
         </p>
         {submitted && (
           <span style={{
+            display: 'inline-flex', alignItems: 'center', gap: 5,
             fontSize: 12, fontWeight: 700, padding: '4px 10px', borderRadius: 20,
             background: passed ? '#dcfce7' : '#fee2e2',
             color: passed ? '#15803d' : '#b91c1c'
           }}>
-            {passed ? `Passed Viva ✓ ${scorePct}%` : `Failed Viva ✗ ${scorePct}%`}
+            {passed ? <Check size={13} /> : <X size={13} />}
+            {passed ? `Passed Viva ${scorePct}%` : `Failed Viva ${scorePct}%`}
           </span>
         )}
       </div>
@@ -275,8 +291,11 @@ function InteractiveVivaBlock({ d, block }: { d: Record<string, unknown>; block?
           const evalRes = evaluations[i];
           return (
             <div key={i} style={{ padding: '12px 14px', background: '#ffffff', borderRadius: 10, border: '1px solid #e5e7eb', boxShadow: '0 1px 2px rgba(0,0,0,0.03)' }}>
-              <p style={{ margin: '0 0 6px 0', fontSize: 13.5, fontWeight: 600, color: '#111827' }}>
-                <span style={{ color: '#7c3aed', marginRight: 6 }}>🤖 AI Q{i + 1}:</span> {q.question || `Question ${i + 1}`}
+              <p style={{ margin: '0 0 6px 0', fontSize: 13.5, fontWeight: 600, color: '#111827', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ color: 'var(--primary, #7c3aed)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <Bot size={14} /> AI Q{i + 1}:
+                </span>
+                <span>{q.question || `Question ${i + 1}`}</span>
               </p>
 
               <textarea
@@ -375,11 +394,11 @@ function InteractiveCodeBlock({ d }: { d: Record<string, unknown> }) {
   };
 
   return (
-    <div style={{ borderRadius: 10, border: '1px solid #e5e0ec', overflow: 'hidden', background: '#faf8fc', marginTop: 8 }}>
+    <div style={{ borderRadius: 10, border: '1px solid #e5e7eb', overflow: 'hidden', background: '#f9fafb', marginTop: 8 }}>
       {/* IDE Header Bar */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 14px', background: '#f3effc', borderBottom: '1px solid #e5e0ec' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 14px', background: '#f3f4f6', borderBottom: '1px solid #e5e7eb' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px', color: '#7c3aed', background: '#ede9fe', padding: '2px 8px', borderRadius: 6, border: '1px solid #ddd6fe' }}>
+          <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--primary, #7c3aed)', background: 'var(--primary-soft, #ede9fe)', padding: '2px 8px', borderRadius: 6, border: '1px solid #ddd6fe' }}>
             {lang}
           </span>
           <span style={{ fontSize: 12, color: '#6b7280', fontWeight: 500 }}>
@@ -393,7 +412,7 @@ function InteractiveCodeBlock({ d }: { d: Record<string, unknown> }) {
             disabled={running}
             style={{
               display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 14px', borderRadius: 6,
-              background: '#7c3aed', color: '#fff', fontSize: 12, fontWeight: 600, border: 'none', cursor: running ? 'not-allowed' : 'pointer',
+              background: 'var(--primary, #7c3aed)', color: '#fff', fontSize: 12, fontWeight: 600, border: 'none', cursor: running ? 'not-allowed' : 'pointer',
               boxShadow: '0 1px 3px rgba(124, 58, 237, 0.3)', opacity: running ? 0.7 : 1, transition: 'all 0.15s ease'
             }}
           >
@@ -411,21 +430,22 @@ function InteractiveCodeBlock({ d }: { d: Record<string, unknown> }) {
         placeholder={`# Enter ${lang} code here`}
         style={{
           width: '100%', minHeight: 130, padding: '14px 16px', margin: 0,
-          background: '#1e1b2e', color: '#f3f0ff', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+          background: 'var(--editor-bg, #18181b)', color: 'var(--editor-text, #f4f4f5)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
           fontSize: 13, lineHeight: 1.5, border: 'none', resize: 'vertical', outline: 'none', boxSizing: 'border-box'
         }}
       />
 
       {error && (
-        <div style={{ padding: '8px 14px', background: '#fef2f2', borderTop: '1px solid #fee2e2', color: '#b91c1c', fontSize: 12.5, fontWeight: 500 }}>
-          ⚠️ {error}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', background: '#fef2f2', borderTop: '1px solid #fee2e2', color: '#b91c1c', fontSize: 12.5, fontWeight: 500 }}>
+          <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+          <span>{error}</span>
         </div>
       )}
 
       {/* Execution Output Console */}
       {result && (
-        <div style={{ borderTop: '1px solid #e5e0ec', background: '#13111c' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 14px', background: '#1a1726', borderBottom: '1px solid #282438', fontSize: 12, fontWeight: 600, color: result.status_id === 3 ? '#4ade80' : '#f87171' }}>
+        <div style={{ borderTop: '1px solid var(--editor-border, #27272a)', background: 'var(--editor-bg, #18181b)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 14px', background: '#1f1f23', borderBottom: '1px solid var(--editor-border, #27272a)', fontSize: 12, fontWeight: 600, color: result.status_id === 3 ? '#4ade80' : '#f87171' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <Terminal size={13} />
               <span>{result.status_id === 3 ? 'Execution Succeeded' : (result.status || 'Execution Failed')}</span>
@@ -436,13 +456,14 @@ function InteractiveCodeBlock({ d }: { d: Record<string, unknown> }) {
               </span>
             )}
           </div>
-          <pre style={{ margin: 0, padding: '12px 14px', fontSize: 12.5, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#e5e7eb', whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 220, overflow: 'auto' }}>
+          <pre style={{ margin: 0, padding: '12px 14px', fontSize: 12.5, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: 'var(--editor-text, #f4f4f5)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 220, overflow: 'auto' }}>
             {result.compile_output || result.stderr || result.stdout || '(No output produced)'}
           </pre>
           {result.images && result.images.length > 0 && (
-            <div style={{ padding: '12px 14px', background: '#0d0b14', borderTop: '1px solid #282438' }}>
-              <div style={{ fontSize: 11, fontWeight: 600, color: '#a78bfa', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                📊 Generated Visual Output ({result.images.length} plot{result.images.length > 1 ? 's' : ''})
+            <div style={{ padding: '12px 14px', background: '#121215', borderTop: '1px solid var(--editor-border, #27272a)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 600, color: '#c4b5fd', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                <BarChart3 size={13} />
+                <span>Generated Visual Output ({result.images.length} plot{result.images.length > 1 ? 's' : ''})</span>
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
                 {result.images.map((img, idx) => (
@@ -485,32 +506,68 @@ function InteractiveAssignBlock({ d, block }: { d: Record<string, unknown>; bloc
     setSubmitting(true);
     setError('');
     try {
-      if (block?.id && !block.id.startsWith('temp-')) {
-        const res = await studentService.submitAssignment(block.id, {
-          code,
-          language: lang,
-          packages: asString(d.packages) || undefined,
-        });
-        setResult(res);
-      } else {
-        const simulatedResults = tests.map((t, idx) => ({
-          index: idx,
-          passed: true,
-          hidden: !!t.hidden,
-          input: t.hidden ? undefined : (t.input || ''),
-          expected: t.hidden ? undefined : (t.expected || ''),
-          actual: t.hidden ? undefined : (t.expected || ''),
-          status: 'Accepted',
-        }));
+      if (tests.length === 0) {
+        const run = await executionService.runPlayground({ code, language: lang, stdin: '' });
+        const ok = (run.exit_code ?? 0) === 0 && !run.stderr;
         setResult({
-          score: 100,
-          best_score: 100,
-          passed: true,
+          score: ok ? 100 : 0,
+          best_score: ok ? 100 : 0,
+          passed: ok,
           threshold: pass,
-          passed_tests: tests.length,
+          passed_tests: ok ? 1 : 0,
+          total_tests: 1,
+          attempts_used: 1,
+          results: [{
+            index: 0,
+            passed: ok,
+            hidden: false,
+            input: '',
+            expected: '(program exits cleanly)',
+            actual: (run.stdout || '').trim(),
+            stderr: run.stderr || undefined,
+            status: ok ? 'Accepted' : (run.status || 'Error'),
+          }],
+        });
+      } else {
+        // Preview mode runs as instructor: evaluate each test via /execution/playground
+        // rather than calling student-only /student/prelab/<id>/assignment/submit (403).
+        const evalResults = [];
+        let totalWeight = 0;
+        let earnedWeight = 0;
+        let passedTests = 0;
+        for (let idx = 0; idx < tests.length; idx++) {
+          const t = tests[idx];
+          const w = Number(t.weight ?? 1) || 1;
+          totalWeight += w;
+          const run = await executionService.runPlayground({ code, language: lang, stdin: t.input || '' });
+          const actual = (run.stdout || '').trim();
+          const expected = (t.expected || '').trim();
+          const ok = (run.exit_code ?? 0) === 0 && actual === expected;
+          if (ok) {
+            earnedWeight += w;
+            passedTests += 1;
+          }
+          evalResults.push({
+            index: idx,
+            passed: ok,
+            hidden: !!t.hidden,
+            input: t.hidden ? undefined : (t.input || ''),
+            expected: t.hidden ? undefined : expected,
+            actual: t.hidden ? undefined : actual,
+            stderr: t.hidden ? undefined : (run.stderr || undefined),
+            status: ok ? 'Accepted' : (run.status || 'Wrong Answer'),
+          });
+        }
+        const score = totalWeight > 0 ? Math.round((earnedWeight / totalWeight) * 100) : 0;
+        setResult({
+          score,
+          best_score: score,
+          passed: score >= pass,
+          threshold: pass,
+          passed_tests: passedTests,
           total_tests: tests.length,
           attempts_used: 1,
-          results: simulatedResults,
+          results: evalResults,
         });
       }
     } catch (e) {
@@ -533,11 +590,11 @@ function InteractiveAssignBlock({ d, block }: { d: Record<string, unknown>; bloc
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, fontWeight: 600 }}>
-          <span style={{ color: '#2563eb', background: '#eff6ff', padding: '2px 8px', borderRadius: 6, border: '1px solid #bfdbfe' }}>
-            🌐 {publicTests.length} Public Test{publicTests.length === 1 ? '' : 's'}
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--primary, #7c3aed)', background: 'var(--primary-soft, #ede9fe)', padding: '2px 8px', borderRadius: 6, border: '1px solid #ddd6fe' }}>
+            <Globe size={12} /> {publicTests.length} Public Test{publicTests.length === 1 ? '' : 's'}
           </span>
-          <span style={{ color: '#d97706', background: '#fffbeb', padding: '2px 8px', borderRadius: 6, border: '1px solid #fde68a' }}>
-            🔒 {hiddenTests.length} Private Hidden
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#d97706', background: '#fffbeb', padding: '2px 8px', borderRadius: 6, border: '1px solid #fde68a' }}>
+            <Lock size={12} /> {hiddenTests.length} Private Hidden
           </span>
         </div>
       </div>
@@ -546,7 +603,7 @@ function InteractiveAssignBlock({ d, block }: { d: Record<string, unknown>; bloc
       {instructions ? (
         <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '16px 18px', boxShadow: '0 1px 2px rgba(0,0,0,0.03)' }}>
           <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: '#64748b', letterSpacing: '0.05em', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
-            📝 Task Instructions &amp; Requirements
+            <FileText size={14} /> Task Instructions &amp; Requirements
           </div>
           <div
             className={s.preview}
@@ -602,20 +659,20 @@ function InteractiveAssignBlock({ d, block }: { d: Record<string, unknown>; bloc
       )}
 
       {/* 5. Code IDE Terminal */}
-      <div style={{ borderRadius: 10, border: '1px solid #334155', overflow: 'hidden', background: '#0f172a', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}>
+      <div style={{ borderRadius: 10, border: '1px solid var(--editor-border, #27272a)', overflow: 'hidden', background: 'var(--editor-bg, #18181b)', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}>
         {/* Terminal Header Bar */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 14px', background: '#1e293b', borderBottom: '1px solid #334155' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 14px', background: '#1f1f23', borderBottom: '1px solid var(--editor-border, #27272a)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <div style={{ display: 'flex', gap: 6 }}>
               <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#ef4444' }} />
               <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#eab308' }} />
               <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#22c55e' }} />
             </div>
-            <span style={{ fontSize: 12, fontWeight: 700, color: '#f8fafc', marginLeft: 6, letterSpacing: '0.02em' }}>
-              💻 {lang.toUpperCase()} IDE Code Terminal
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: 'var(--editor-text, #f4f4f5)', marginLeft: 6, letterSpacing: '0.02em' }}>
+              <Code2 size={14} /> {lang.toUpperCase()} IDE Code Terminal
             </span>
           </div>
-          <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>
+          <span style={{ fontSize: 11, color: '#9ca3af', fontWeight: 600 }}>
             {code.split('\n').length} Lines
           </span>
         </div>
@@ -628,15 +685,16 @@ function InteractiveAssignBlock({ d, block }: { d: Record<string, unknown>; bloc
           placeholder={`# Write your ${lang} solution code here`}
           style={{
             width: '100%', minHeight: 180, padding: '14px 16px', margin: 0,
-            background: '#0f172a', color: '#f1f5f9', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+            background: 'var(--editor-bg, #18181b)', color: 'var(--editor-text, #f4f4f5)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
             fontSize: 13, lineHeight: 1.5, border: 'none', resize: 'vertical', outline: 'none', boxSizing: 'border-box'
           }}
         />
       </div>
 
       {error && (
-        <div style={{ padding: '10px 14px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: 12.5, fontWeight: 600 }}>
-          ⚠️ {error}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '10px 14px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#991b1b', fontSize: 12.5, fontWeight: 600 }}>
+          <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+          <span>{error}</span>
         </div>
       )}
 
@@ -647,7 +705,7 @@ function InteractiveAssignBlock({ d, block }: { d: Record<string, unknown>; bloc
           disabled={submitting}
           style={{
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '11px 22px', borderRadius: 8,
-            background: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%)', color: '#ffffff', fontSize: 14, fontWeight: 700, border: 'none', cursor: submitting ? 'not-allowed' : 'pointer',
+            background: 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))', color: '#ffffff', fontSize: 14, fontWeight: 700, border: 'none', cursor: submitting ? 'not-allowed' : 'pointer',
             boxShadow: '0 4px 12px rgba(124, 58, 237, 0.3)', opacity: submitting ? 0.7 : 1
           }}
         >
@@ -662,8 +720,9 @@ function InteractiveAssignBlock({ d, block }: { d: Record<string, unknown>; bloc
             background: result.passed ? '#f0fdf4' : '#fef2f2', border: `1.5px solid ${result.passed ? '#86efac' : '#fca5a5'}`
           }}>
             <div>
-              <h4 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: result.passed ? '#15803d' : '#b91c1c' }}>
-                {result.passed ? '🎉 Assignment Passed!' : '😕 Task Not Passed Yet'}
+              <h4 style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 15, fontWeight: 800, color: result.passed ? '#15803d' : '#b91c1c' }}>
+                {result.passed ? <CheckCircle2 size={17} /> : <XCircle size={17} />}
+                {result.passed ? 'Assignment Passed!' : 'Task Not Passed Yet'}
               </h4>
               <p style={{ margin: '4px 0 0', fontSize: 13, color: result.passed ? '#166534' : '#991b1b' }}>
                 Score: <b>{result.score}%</b> (Pass threshold: {result.threshold}%) · Passed {result.passed_tests} of {result.total_tests} tests
@@ -689,14 +748,19 @@ function InteractiveAssignBlock({ d, block }: { d: Record<string, unknown>; bloc
                   background: r.passed ? '#f0fdf4' : '#fef2f2', color: r.passed ? '#15803d' : '#b91c1c'
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span>{r.passed ? '✓' : '✕'}</span>
-                    <span>Test Case #{r.index + 1} {r.hidden ? '(🔒 Hidden Private)' : '(🌐 Public Sample)'}</span>
+                    {r.passed ? <Check size={14} /> : <X size={14} />}
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      Test Case #{r.index + 1}
+                      {r.hidden
+                        ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>(<Lock size={12} /> Hidden Private)</span>
+                        : <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>(<Globe size={12} /> Public Sample)</span>}
+                    </span>
                   </div>
                   <span style={{ fontSize: 12, fontWeight: 800 }}>{r.passed ? 'PASSED' : r.status || 'FAILED'}</span>
                 </div>
 
                 {!r.hidden && (
-                  <div style={{ padding: '12px 14px', background: '#0f172a', color: '#f8fafc', fontSize: 12, display: 'grid', gap: 8, fontFamily: 'monospace' }}>
+                  <div style={{ padding: '12px 14px', background: 'var(--editor-bg, #18181b)', color: 'var(--editor-text, #f4f4f5)', fontSize: 12, display: 'grid', gap: 8, fontFamily: 'monospace' }}>
                     {r.input ? <div><span style={{ color: '#94a3b8' }}>stdin:</span><pre style={{ margin: '2px 0 0', color: '#38bdf8', whiteSpace: 'pre-wrap' }}>{r.input}</pre></div> : null}
                     <div><span style={{ color: '#94a3b8' }}>expected output:</span><pre style={{ margin: '2px 0 0', color: '#4ade80', whiteSpace: 'pre-wrap' }}>{r.expected}</pre></div>
                     <div><span style={{ color: '#94a3b8' }}>actual output:</span><pre style={{ margin: '2px 0 0', color: r.passed ? '#4ade80' : '#f87171', whiteSpace: 'pre-wrap' }}>{r.actual || '(no output)'}</pre></div>
@@ -715,8 +779,9 @@ function InteractiveAssignBlock({ d, block }: { d: Record<string, unknown>; bloc
 function renderBody(type: string, d: Record<string, unknown>, block?: ContentBlock) {
   switch (type) {
     case 'markdown':
+    case 'reading':
       return <div className={s.preview} style={{ minHeight: 0, border: 'none', padding: 0 }}
-        dangerouslySetInnerHTML={{ __html: renderMarkdown(asString(d.md || d.text || d.content)) }} />;
+        dangerouslySetInnerHTML={{ __html: renderMarkdown(asString(d.markdown || d.md || d.text || d.content || d.body)) }} />;
 
     case 'text': {
       const html = asString(d.html);
@@ -726,6 +791,7 @@ function renderBody(type: string, d: Record<string, unknown>, block?: ContentBlo
     }
 
     case 'code':
+    case 'code_example':
       return <InteractiveCodeBlock d={d} />;
 
     case 'image': {
@@ -742,14 +808,34 @@ function renderBody(type: string, d: Record<string, unknown>, block?: ContentBlo
       );
     }
 
-    case 'video':
+    case 'video': {
+      const parsed = parseVideoUrl(asString(d.url));
+      if (parsed.kind === 'invalid') return <p className={s.qOpts}>{parsed.error || 'No valid video URL set.'}</p>;
+      if (parsed.kind === 'video') {
+        return (
+          <div className={s.mediaPreview} style={{ marginTop: 0 }}>
+            <video className={s.embedFrame} src={parsed.src} controls style={{ background: '#000' }} />
+          </div>
+        );
+      }
+      return (
+        <div className={s.mediaPreview} style={{ marginTop: 0 }}>
+          <iframe className={s.embedFrame} src={parsed.src} title="video"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+            allowFullScreen
+            sandbox="allow-scripts allow-same-origin allow-popups allow-presentation" />
+        </div>
+      );
+    }
+
     case 'pdf': {
       const url = safeUrl(asString(d.url));
-      if (!url) return <p className={s.qOpts}>No valid URL set.</p>;
-      return <div className={s.mediaPreview} style={{ marginTop: 0 }}>
-        <iframe className={s.embedFrame} src={url} title={type}
-          sandbox={type === 'pdf' ? 'allow-downloads' : 'allow-scripts allow-popups allow-presentation'} allow="fullscreen" />
-      </div>;
+      if (!url) return <p className={s.qOpts}>No valid PDF URL set.</p>;
+      return (
+        <div className={s.mediaPreview} style={{ marginTop: 0 }}>
+          <iframe className={s.embedFrame} src={url} title="pdf" allow="fullscreen" />
+        </div>
+      );
     }
 
     case 'html': {
@@ -758,7 +844,7 @@ function renderBody(type: string, d: Record<string, unknown>, block?: ContentBlo
         <div style={{ borderRadius: 10, border: '1px solid #cbd5e1', overflow: 'hidden', background: '#ffffff', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 14px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
             <span style={{ fontSize: 12, fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6 }}>
-              🌐 Live HTML/CSS Interactive Simulation
+              <Globe size={14} color="var(--primary, #7c3aed)" /> Live HTML/CSS Interactive Simulation
             </span>
             <span style={{ fontSize: 10.5, fontWeight: 600, color: '#2563eb', background: '#eff6ff', padding: '2px 8px', borderRadius: 4, border: '1px solid #bfdbfe' }}>
               Sandboxed Iframe

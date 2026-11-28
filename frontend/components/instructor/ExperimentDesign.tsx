@@ -3,16 +3,19 @@
 import { confirmDialog } from '@/components/ui/confirm';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Plus, Trash2, Save, GripVertical, Loader2, Flag, Lock, ShieldCheck,
+  Plus, Trash2, Save, Loader2, Flag, Lock, ShieldCheck,
   Layers, PieChart, Check, Sparkles, Monitor, Maximize2, FileText,
-  BrainCircuit, Camera, Copy, Trophy, CheckCircle2, AlertCircle, RefreshCw
+  BrainCircuit, Camera, Copy, Trophy, ChevronUp, ChevronDown,
+  Code2, Zap, HelpCircle, BookOpen, FlaskConical, MessageSquare, Globe
 } from 'lucide-react';
 import { experienceService, type Checkpoint } from '@/services/experience.service';
 import { experimentService } from '@/services/experiment.service';
+import { instructorService } from '@/services/instructor.service';
 
 interface Props {
   experimentId: string;
   onToast: (msg: string) => void;
+  onSaved?: () => void;
 }
 
 interface ExpExtras {
@@ -22,6 +25,11 @@ interface ExpExtras {
   ranking_visible?: boolean;
   weightage: number;
   grade_scale: number;
+}
+
+interface ContentPageOption {
+  id: string;
+  title: string;
 }
 
 const PROCTOR_FIELDS = [
@@ -34,19 +42,29 @@ const PROCTOR_FIELDS = [
 ];
 
 const TYPES = [
-  { value: 'coding',    label: 'Coding',    desc: 'Test cases, checkpoints, IDE editor & automated execution engine.', icon: '💻', color: '#6366f1' },
-  { value: 'mixed',     label: 'Mixed',     desc: 'Code solution + required MCQ quiz; all rubric dimensions active.', icon: '⚡', color: '#8b5cf6' },
-  { value: 'quiz_only', label: 'Quiz Only', desc: 'Theoretical assessment; quiz scores drive student evaluation.', icon: '❓', color: '#06b6d4' },
-  { value: 'reading',   label: 'Reading',   desc: 'Content pre-read only; completion-based, no exec engine needed.', icon: '📖', color: '#10b981' },
+  { value: 'coding',    label: 'Coding',    desc: 'Test cases, checkpoints, IDE editor & automated execution engine.', icon: Code2, color: '#6366f1' },
+  { value: 'mixed',     label: 'Mixed',     desc: 'Code solution + required MCQ quiz; all rubric dimensions active.', icon: Zap, color: '#8b5cf6' },
+  { value: 'quiz_only', label: 'Quiz Only', desc: 'Theoretical assessment; quiz scores drive student evaluation.', icon: HelpCircle, color: '#06b6d4' },
+  { value: 'reading',   label: 'Reading',   desc: 'Content pre-read only; completion-based, no exec engine needed.', icon: BookOpen, color: '#10b981' },
 ];
 
-export default function ExperimentDesign({ experimentId, onToast }: Props) {
+const RUBRIC_FIELDS = [
+  { key: 'test_cases',   label: 'Code (Test Cases)', icon: FlaskConical, color: '#7c3aed' },
+  { key: 'quiz',         label: 'MCQ Quiz',          icon: HelpCircle,   color: '#0891b2' },
+  { key: 'viva',         label: 'Oral Viva',         icon: MessageSquare, color: '#059669' },
+  { key: 'code_quality', label: 'Code Quality',      icon: Sparkles,     color: '#d97706' },
+  { key: 'lab_report',   label: 'Lab Report',        icon: FileText,     color: '#4f46e5' },
+] as const;
+
+export default function ExperimentDesign({ experimentId, onToast, onSaved }: Props) {
   const [subtab, setSubtab] = useState<'all' | 'checkpoints' | 'rubric' | 'proctor' | 'type'>('all');
 
   // ── Checkpoints state ─────────────────────────────────────────────────────
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
   const [cpLoading, setCpLoading] = useState(true);
+  const [reorderingId, setReorderingId] = useState<string | null>(null);
   const [testCases, setTestCases] = useState<{ id: string; description: string | null; is_hidden: boolean }[]>([]);
+  const [pages, setPages] = useState<ContentPageOption[]>([]);
   const [editing, setEditing] = useState<Partial<Checkpoint> | null>(null);
 
   // ── Extras state ──────────────────────────────────────────────────────────
@@ -58,41 +76,121 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
   const loadAll = useCallback(async () => {
     setCpLoading(true); setExLoading(true);
     try {
-      const [cps, tcs, mine] = await Promise.all([
+      const [cps, tcs, expDetail, contentRes] = await Promise.all([
         experienceService.listCheckpoints(experimentId),
         experimentService.getTestCases(experimentId),
-        experimentService.listMine(),
+        experimentService.getById(experimentId),
+        instructorService.listContent(experimentId).catch(() => ({ pages: [] })),
       ]);
-      setCheckpoints(cps);
+      const sorted = [...(cps ?? [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      setCheckpoints(sorted);
       setTestCases((tcs as { id: string; description: string | null; is_hidden: boolean }[]) ?? []);
-      const found = (mine as (ExpExtras & { id: string })[]).find(e => e.id === experimentId);
-      if (found) setExtras(found as unknown as ExpExtras);
+      const rawPages = ((contentRes as { pages?: Array<{ id?: string | null; title?: string }> })?.pages ?? [])
+        .filter((p): p is { id: string; title: string } => typeof p.id === 'string' && p.id.length > 0 && typeof p.title === 'string');
+      setPages(rawPages);
+      if (expDetail) {
+        const d = expDetail as unknown as ExpExtras & {
+          rubric_test_cases?: number;
+          rubric_lab_report?: number;
+          rubric_code_quality?: number;
+          rubric_viva?: number;
+          rubric_quiz?: number;
+        };
+        const rubric = d.rubric ?? {
+          test_cases: d.rubric_test_cases ?? 60,
+          lab_report: d.rubric_lab_report ?? 20,
+          code_quality: d.rubric_code_quality ?? 10,
+          viva: d.rubric_viva ?? 10,
+          quiz: d.rubric_quiz ?? 0,
+          sum: (d.rubric_test_cases ?? 60) + (d.rubric_lab_report ?? 20) + (d.rubric_code_quality ?? 10) + (d.rubric_viva ?? 10) + (d.rubric_quiz ?? 0),
+        };
+        setExtras({
+          experiment_type: d.experiment_type || 'coding',
+          rubric,
+          proctor_defaults: d.proctor_defaults || {},
+          ranking_visible: d.ranking_visible ?? true,
+          weightage: d.weightage ?? 100,
+          grade_scale: d.grade_scale ?? 100,
+        });
+      }
     } catch { /* ignore */ }
     finally { setCpLoading(false); setExLoading(false); }
   }, [experimentId]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
+  const pageTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of pages) map.set(p.id, p.title);
+    return map;
+  }, [pages]);
+
   // ── Checkpoint CRUD ───────────────────────────────────────────────────────
   const saveCheckpoint = async () => {
     if (!editing?.title?.trim()) { onToast('Checkpoint title required.'); return; }
     try {
+      const payload = {
+        ...editing,
+        page_id: editing.page_id || null,
+      };
       if (editing.id) {
-        await experienceService.updateCheckpoint(experimentId, editing.id, editing);
+        await experienceService.updateCheckpoint(experimentId, editing.id, payload);
         onToast('Checkpoint updated.');
       } else {
-        await experienceService.createCheckpoint(experimentId, editing);
+        await experienceService.createCheckpoint(experimentId, payload);
         onToast('Checkpoint created.');
       }
       setEditing(null);
-      loadAll();
-    } catch (e: any) { onToast(e?.response?.data?.error || 'Failed to save checkpoint.'); }
+      await loadAll();
+      onSaved?.();
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { error?: string } } };
+      onToast(err?.response?.data?.error || 'Failed to save checkpoint.');
+    }
   };
 
   const removeCheckpoint = async (cp: Checkpoint) => {
     if (!(await confirmDialog({ title: 'Delete checkpoint?', message: `Delete checkpoint "${cp.title}"?`, confirmLabel: 'Delete', danger: true }))) return;
-    try { await experienceService.deleteCheckpoint(experimentId, cp.id); loadAll(); }
-    catch { onToast('Failed to delete.'); }
+    try {
+      await experienceService.deleteCheckpoint(experimentId, cp.id);
+      await loadAll();
+      onSaved?.();
+    } catch {
+      onToast('Failed to delete.');
+    }
+  };
+
+  const moveCheckpoint = async (index: number, delta: -1 | 1) => {
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= checkpoints.length) return;
+    const current = checkpoints[index];
+    const neighbor = checkpoints[targetIdx];
+    const nextOrderCurrent = neighbor.order === current.order ? targetIdx + 1 : neighbor.order;
+    const nextOrderNeighbor = neighbor.order === current.order ? index + 1 : current.order;
+    setReorderingId(current.id);
+    try {
+      await Promise.all([
+        experienceService.updateCheckpoint(experimentId, current.id, { order: nextOrderCurrent }),
+        experienceService.updateCheckpoint(experimentId, neighbor.id, { order: nextOrderNeighbor }),
+      ]);
+      await loadAll();
+      onSaved?.();
+    } catch {
+      onToast('Could not reorder checkpoints.');
+    } finally {
+      setReorderingId(null);
+    }
+  };
+
+  const toggleEditingTestCase = (tcId: string) => {
+    setEditing(prev => {
+      if (!prev) return prev;
+      const current = prev.test_case_ids ?? [];
+      const next = current.includes(tcId)
+        ? current.filter(id => id !== tcId)
+        : [...current, tcId];
+      return { ...prev, test_case_ids: next };
+    });
   };
 
   // ── Extras (rubric/type/proctor) ──────────────────────────────────────────
@@ -102,14 +200,18 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
       const warn = (res as { warnings?: string[] }).warnings?.[0];
       if (warn) onToast(warn);
       else onToast('Saved successfully.');
-      loadAll();
-    } catch (e: any) { onToast(e?.response?.data?.error || 'Failed to save settings.'); }
+      await loadAll();
+      onSaved?.();
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { error?: string } } };
+      onToast(err?.response?.data?.error || 'Failed to save settings.');
+    }
   };
 
   const setRubric = (key: string, val: number) =>
     setExtras(prev => prev ? {
       ...prev,
-      rubric: { ...prev.rubric, [key]: val, sum: 0 },
+      rubric: { ...prev.rubric, [key]: Math.min(100, Math.max(0, val)), sum: 0 },
     } : prev);
 
   const rubricSum = useMemo(() => extras ? Object.entries(extras.rubric)
@@ -158,25 +260,28 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
           return (
             <button
               key={t.key}
+              type="button"
               onClick={() => setSubtab(subtab === t.key ? 'all' : (t.key as typeof subtab))}
               style={{
-                display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px', borderRadius: 12, textAlign: 'left',
+                display: 'flex', flexDirection: 'column', gap: 10, padding: '14px 16px', borderRadius: 12, textAlign: 'left',
                 background: isActive ? '#ffffff' : '#f8fafc',
                 border: subtab === t.key ? '2px solid #7c3aed' : '1px solid #e2e8f0',
                 boxShadow: subtab === t.key ? '0 4px 14px rgba(124, 58, 237, 0.12)' : '0 1px 3px rgba(0,0,0,0.03)',
-                cursor: 'pointer', transition: 'all 0.2s ease', position: 'relative', overflow: 'hidden'
+                cursor: 'pointer', transition: 'all 0.2s ease', minWidth: 0
               }}
             >
-              <div style={{ width: 40, height: 40, borderRadius: 10, background: subtab === t.key ? '#ede9fe' : '#f1f5f9', color: subtab === t.key ? '#7c3aed' : '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <Icon size={20} />
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, width: '100%' }}>
+                <div style={{ width: 36, height: 36, borderRadius: 10, background: subtab === t.key ? '#ede9fe' : '#f1f5f9', color: subtab === t.key ? '#7c3aed' : '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <Icon size={18} />
+                </div>
+                <span style={{ fontSize: 11, fontWeight: 700, color: subtab === t.key ? '#7c3aed' : '#475569', background: subtab === t.key ? '#f3e8ff' : '#e2e8f0', padding: '3px 8px', borderRadius: 6, flexShrink: 0, whiteSpace: 'nowrap' }}>
+                  {t.count}
+                </span>
               </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.label}</div>
-                <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>{t.sub}</div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a', lineHeight: 1.25 }}>{t.label}</div>
+                <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>{t.sub}</div>
               </div>
-              <span style={{ fontSize: 10.5, fontWeight: 700, color: subtab === t.key ? '#7c3aed' : '#64748b', background: subtab === t.key ? '#f3e8ff' : '#e2e8f0', padding: '2px 8px', borderRadius: 6 }}>
-                {t.count}
-              </span>
             </button>
           );
         })}
@@ -193,15 +298,15 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <h3 style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', margin: 0 }}>Checkpoints (SPARK)</h3>
-                  <span style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', color: '#7c3aed', background: '#f3e8ff', padding: '2px 6px', borderRadius: 4 }}>BETA</span>
                 </div>
                 <p style={{ fontSize: 12.5, color: '#64748b', margin: '2px 0 0' }}>
-                  Milestones students must pass during the live lab. Verified by test cases or manual review; gate locks the next page.
+                  Milestones students complete during the live lab. Verified by test cases or manual review; gated steps unlock the linked page once passed.
                 </p>
               </div>
             </div>
             <button
-              onClick={() => setEditing({ order: checkpoints.length + 1, weight: 10, is_gated: false, test_case_ids: [] })}
+              type="button"
+              onClick={() => setEditing({ order: checkpoints.length + 1, weight: 10, is_gated: false, test_case_ids: [], page_id: null })}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8, background: '#7c3aed', color: '#ffffff', fontSize: 13, fontWeight: 700, border: 'none', cursor: 'pointer', boxShadow: '0 2px 6px rgba(124,58,237,0.25)' }}
             >
               <Plus size={15} /> New Checkpoint
@@ -217,20 +322,50 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
               </div>
             )}
 
-            {checkpoints.map(cp => (
+            {checkpoints.map((cp, idx) => (
               <div
                 key={cp.id}
                 style={{
-                  display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px', background: '#ffffff', borderRadius: 10,
+                  display: 'flex', alignItems: 'center', gap: 12, padding: '14px 16px', background: '#ffffff', borderRadius: 10,
                   border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.02)', transition: 'all 0.15s ease'
                 }}
               >
-                <GripVertical size={16} color="#cbd5e1" style={{ cursor: 'grab' }} />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <button
+                    type="button"
+                    aria-label={`Move checkpoint ${cp.title} up`}
+                    disabled={idx === 0 || reorderingId !== null}
+                    onClick={() => moveCheckpoint(idx, -1)}
+                    style={{
+                      width: 24, height: 20, borderRadius: 5, border: '1px solid #e2e8f0',
+                      background: idx === 0 ? '#f8fafc' : '#ffffff', color: idx === 0 ? '#cbd5e1' : '#475569',
+                      display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                      cursor: idx === 0 ? 'not-allowed' : 'pointer', padding: 0,
+                    }}
+                  >
+                    <ChevronUp size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Move checkpoint ${cp.title} down`}
+                    disabled={idx === checkpoints.length - 1 || reorderingId !== null}
+                    onClick={() => moveCheckpoint(idx, 1)}
+                    style={{
+                      width: 24, height: 20, borderRadius: 5, border: '1px solid #e2e8f0',
+                      background: idx === checkpoints.length - 1 ? '#f8fafc' : '#ffffff', color: idx === checkpoints.length - 1 ? '#cbd5e1' : '#475569',
+                      display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                      cursor: idx === checkpoints.length - 1 ? 'not-allowed' : 'pointer', padding: 0,
+                    }}
+                  >
+                    <ChevronDown size={13} />
+                  </button>
+                </div>
+
                 <div style={{ width: 28, height: 28, borderRadius: '50%', background: '#7c3aed', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 800, flexShrink: 0 }}>
                   {cp.order}
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>{cp.title}</span>
                     {cp.is_gated && (
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 700, color: '#b45309', background: '#fffbeb', padding: '2px 8px', borderRadius: 6, border: '1px solid #fde68a' }}>
@@ -239,21 +374,24 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
                     )}
                   </div>
                   {cp.description && <div style={{ fontSize: 12, color: '#64748b', marginTop: 3 }}>{cp.description}</div>}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 11.5, color: '#64748b', marginTop: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 11.5, color: '#64748b', marginTop: 6, flexWrap: 'wrap' }}>
                     <span style={{ background: '#f1f5f9', padding: '2px 8px', borderRadius: 4, fontWeight: 600 }}>Weight: {cp.weight}%</span>
                     <span>{cp.test_case_ids?.length ?? 0} test case(s) verify</span>
-                    <span>Page: {cp.page_id ? 'Linked' : 'None'}</span>
+                    <span>Page: {cp.page_id ? (pageTitleById.get(cp.page_id) || 'Linked') : 'Global'}</span>
                   </div>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <button
+                    type="button"
                     onClick={() => setEditing(cp)}
                     style={{ padding: '6px 12px', borderRadius: 6, background: '#f1f5f9', border: '1px solid #cbd5e1', color: '#334155', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
                   >
                     Edit
                   </button>
                   <button
+                    type="button"
+                    aria-label={`Delete checkpoint ${cp.title}`}
                     onClick={() => removeCheckpoint(cp)}
                     style={{ padding: '6px 10px', borderRadius: 6, background: '#fef2f2', border: '1px solid #fecaca', color: '#ef4444', cursor: 'pointer' }}
                     title="Delete checkpoint"
@@ -279,7 +417,7 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
                     value={editing.title || ''}
                     placeholder="e.g. Implement push and pop correctly"
                     onChange={e => setEditing(p => ({ ...p, title: e.target.value }))}
-                    style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 13, boxSizing: 'border-box' }}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, boxSizing: 'border-box', background: '#ffffff' }}
                   />
                 </div>
 
@@ -289,48 +427,88 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
                     value={editing.description || ''}
                     placeholder="Brief description of what is evaluated..."
                     onChange={e => setEditing(p => ({ ...p, description: e.target.value }))}
-                    style={{ width: '100%', minHeight: 60, padding: '8px 12px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 13, boxSizing: 'border-box' }}
+                    style={{ width: '100%', minHeight: 60, padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, boxSizing: 'border-box', background: '#ffffff' }}
                   />
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 14 }}>
                   <div>
                     <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4 }}>Step Order #</label>
                     <input
                       type="number"
+                      min={0}
                       value={editing.order ?? 0}
-                      onChange={e => setEditing(p => ({ ...p, order: parseInt(e.target.value) || 0 }))}
-                      style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 13, boxSizing: 'border-box' }}
+                      onChange={e => {
+                        const v = parseInt(e.target.value, 10);
+                        setEditing(p => ({ ...p, order: Number.isNaN(v) ? 0 : Math.max(0, v) }));
+                      }}
+                      style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, boxSizing: 'border-box', background: '#ffffff' }}
                     />
                   </div>
                   <div>
                     <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4 }}>Weight (% of code score)</label>
                     <input
                       type="number"
+                      min={0}
+                      max={100}
                       value={editing.weight ?? 10}
-                      onChange={e => setEditing(p => ({ ...p, weight: parseInt(e.target.value) || 0 }))}
-                      style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 13, boxSizing: 'border-box' }}
+                      onChange={e => {
+                        const v = parseInt(e.target.value, 10);
+                        setEditing(p => ({ ...p, weight: Number.isNaN(v) ? 0 : Math.min(100, Math.max(0, v)) }));
+                      }}
+                      style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, boxSizing: 'border-box', background: '#ffffff' }}
                     />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4 }}>Linked Content Page</label>
+                    <select
+                      value={editing.page_id || ''}
+                      onChange={e => setEditing(p => ({ ...p, page_id: e.target.value || null }))}
+                      style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, boxSizing: 'border-box', background: '#ffffff' }}
+                    >
+                      <option value="">None (Global)</option>
+                      {pages.map(pg => (
+                        <option key={pg.id} value={pg.id}>{pg.title}</option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 4 }}>Verification Test Cases</label>
-                  <select
-                    multiple
-                    value={editing.test_case_ids || []}
-                    onChange={e => setEditing(p => ({
-                      ...p,
-                      test_case_ids: Array.from(e.target.selectedOptions).map(o => o.value),
-                    }))}
-                    style={{ width: '100%', minHeight: 80, padding: '8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 12, background: '#ffffff' }}
-                  >
-                    {testCases.map(tc => (
-                      <option key={tc.id} value={tc.id}>
-                        {tc.description || tc.id.slice(0, 8)}{tc.is_hidden ? ' (🔒 hidden)' : ' (🌐 public)'}
-                      </option>
-                    ))}
-                  </select>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 6 }}>
+                    Verification Test Cases ({editing.test_case_ids?.length ?? 0} selected)
+                  </label>
+                  {testCases.length === 0 ? (
+                    <div style={{ padding: '10px 12px', borderRadius: 8, border: '1px dashed #cbd5e1', background: '#ffffff', fontSize: 12, color: '#64748b' }}>
+                      No test cases exist for this experiment yet. Add test cases inside a Code Assignment block or verify this checkpoint manually during the live session.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      {testCases.map(tc => {
+                        const checked = (editing.test_case_ids ?? []).includes(tc.id);
+                        return (
+                          <button
+                            key={tc.id}
+                            type="button"
+                            onClick={() => toggleEditingTestCase(tc.id)}
+                            aria-pressed={checked}
+                            style={{
+                              display: 'inline-flex', alignItems: 'center', gap: 6,
+                              padding: '6px 11px', borderRadius: 8, fontSize: 12, fontWeight: 600,
+                              cursor: 'pointer', transition: 'all 0.15s ease',
+                              border: checked ? '1.5px solid #7c3aed' : '1px solid #cbd5e1',
+                              background: checked ? '#ede9fe' : '#ffffff',
+                              color: checked ? '#5b21b6' : '#334155',
+                            }}
+                          >
+                            {checked ? <Check size={13} /> : (tc.is_hidden ? <Lock size={12} color="#64748b" /> : <Globe size={12} color="#64748b" />)}
+                            <span>{tc.description || `Case ${tc.id.slice(0, 8)}`}</span>
+                            <span style={{ fontSize: 10.5, opacity: 0.75 }}>({tc.is_hidden ? 'Hidden' : 'Public'})</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 600, color: '#374151', cursor: 'pointer', marginTop: 4 }}>
@@ -344,14 +522,16 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
 
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
                   <button
+                    type="button"
                     onClick={() => setEditing(null)}
-                    style={{ padding: '8px 16px', borderRadius: 6, background: '#ffffff', border: '1px solid #cbd5e1', color: '#374151', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                    style={{ padding: '8px 16px', borderRadius: 8, background: '#ffffff', border: '1px solid #cbd5e1', color: '#374151', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
                   >
                     Cancel
                   </button>
                   <button
+                    type="button"
                     onClick={saveCheckpoint}
-                    style={{ padding: '8px 18px', borderRadius: 6, background: '#7c3aed', color: '#ffffff', fontSize: 12.5, fontWeight: 700, border: 'none', cursor: 'pointer' }}
+                    style={{ padding: '8px 18px', borderRadius: 8, background: '#7c3aed', color: '#ffffff', fontSize: 12.5, fontWeight: 700, border: 'none', cursor: 'pointer' }}
                   >
                     {editing.id ? 'Update Checkpoint' : 'Create Checkpoint'}
                   </button>
@@ -373,16 +553,17 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
               <div>
                 <h3 style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', margin: 0 }}>Rubric Scoring Distribution</h3>
                 <p style={{ fontSize: 12.5, color: '#64748b', margin: '2px 0 0' }}>
-                  Define how marks are distributed across different evaluation components. Total must sum to 100%.
+                  Define how marks are distributed across evaluation components. Total must sum to 100%.
                 </p>
               </div>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <span style={{ fontSize: 13, fontWeight: 800, color: rubricSum === 100 ? '#15803d' : '#b91c1c', background: rubricSum === 100 ? '#f0fdf4' : '#fef2f2', padding: '4px 12px', borderRadius: 6, border: `1px solid ${rubricSum === 100 ? '#bbf7d0' : '#fecaca'}` }}>
-                {rubricSum === 100 ? '✓ Total: 100/100%' : `⚠️ Total: ${rubricSum}/100%`}
+                {rubricSum === 100 ? 'Total: 100/100%' : `Total: ${rubricSum}/100%`}
               </span>
               <button
+                type="button"
                 onClick={saveRubric}
                 disabled={rubricSum !== 100 || savingRubric}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8, background: rubricSum === 100 ? '#16a34a' : '#94a3b8', color: '#ffffff', fontSize: 13, fontWeight: 700, border: 'none', cursor: rubricSum === 100 ? 'pointer' : 'not-allowed' }}
@@ -394,30 +575,30 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 14, marginTop: 14 }}>
-            {[
-              { key: 'test_cases', label: 'Code (test cases)', icon: '🧪' },
-              { key: 'quiz',       label: 'MCQ Quiz',          icon: '❓' },
-              { key: 'viva',       label: 'Oral Viva',         icon: '🗣️' },
-              { key: 'code_quality', label: 'Code Quality',   icon: '✨' },
-              { key: 'lab_report', label: 'Lab Report',       icon: '📄' },
-            ].map(f => (
-              <div key={f.key} style={{ background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0', padding: '12px 14px' }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span>{f.icon}</span> {f.label}
+            {RUBRIC_FIELDS.map(f => {
+              const IconComp = f.icon;
+              return (
+                <div key={f.key} style={{ background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0', padding: '12px 14px' }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <IconComp size={14} color={f.color} /> {f.label}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={extras.rubric?.[f.key] ?? 0}
+                      onChange={e => {
+                        const v = parseInt(e.target.value, 10);
+                        setRubric(f.key, Number.isNaN(v) ? 0 : v);
+                      }}
+                      style={{ width: '100%', padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700, textAlign: 'center', background: '#ffffff' }}
+                    />
+                    <span style={{ fontSize: 13, fontWeight: 700, color: '#64748b' }}>%</span>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={extras.rubric?.[f.key as keyof typeof extras.rubric] ?? 0}
-                    onChange={e => setRubric(f.key, parseInt(e.target.value) || 0)}
-                    style={{ width: '100%', padding: '6px 10px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 14, fontWeight: 700, textAlign: 'center', background: '#ffffff' }}
-                  />
-                  <span style={{ fontSize: 13, fontWeight: 700, color: '#64748b' }}>%</span>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -438,6 +619,7 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
               </div>
             </div>
             <button
+              type="button"
               onClick={saveProctor}
               disabled={savingProctor}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8, background: '#2563eb', color: '#ffffff', fontSize: 13, fontWeight: 700, border: 'none', cursor: 'pointer' }}
@@ -455,6 +637,10 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
                 <div
                   key={f.key}
                   onClick={() => setProctor(f.key, !isEnabled)}
+                  role="switch"
+                  aria-checked={isEnabled}
+                  tabIndex={0}
+                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setProctor(f.key, !isEnabled); } }}
                   style={{
                     display: 'flex', alignItems: 'flex-start', gap: 12, padding: '14px 16px', borderRadius: 10,
                     background: isEnabled ? '#f8fafc' : '#ffffff', border: isEnabled ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
@@ -505,10 +691,12 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginTop: 14 }}>
             {TYPES.map(t => {
+              const IconComp = t.icon;
               const isSelected = extras.experiment_type === t.value;
               return (
                 <button
                   key={t.value}
+                  type="button"
                   onClick={() => saveExtras({ experiment_type: t.value })}
                   style={{
                     display: 'flex', flexDirection: 'column', gap: 8, padding: '16px 18px', borderRadius: 12, textAlign: 'left',
@@ -517,7 +705,9 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ fontSize: 22 }}>{t.icon}</span>
+                    <div style={{ width: 34, height: 34, borderRadius: 9, background: isSelected ? '#f3e8ff' : '#e2e8f0', color: isSelected ? t.color : '#475569', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <IconComp size={18} />
+                    </div>
                     {isSelected && (
                       <span style={{ fontSize: 11, fontWeight: 800, color: '#9333ea', background: '#f3e8ff', padding: '2px 8px', borderRadius: 6 }}>
                         Active Mode
@@ -534,6 +724,10 @@ export default function ExperimentDesign({ experimentId, onToast }: Props) {
           {/* Public Rankings Toggle Card */}
           <div
             onClick={() => saveExtras({ ranking_visible: !(extras.ranking_visible ?? true) })}
+            role="switch"
+            aria-checked={extras.ranking_visible ?? true}
+            tabIndex={0}
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); saveExtras({ ranking_visible: !(extras.ranking_visible ?? true) }); } }}
             style={{
               display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, padding: '14px 18px', borderRadius: 10,
               background: '#f8fafc', border: '1px solid #e2e8f0', marginTop: 16, cursor: 'pointer'

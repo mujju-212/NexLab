@@ -20,7 +20,7 @@ import s from './studio.module.css';
 
 export type SaveState = 'idle' | 'saving' | 'saved';
 
-interface OtherPage { id: string; title: string; }
+interface OtherPage { id: string | null; title: string; }
 
 interface Props {
   block: ContentBlock;
@@ -36,7 +36,7 @@ interface Props {
   // Cross-page move (optional; shown when >1 page exists)
   canMoveToPage?: boolean;
   otherPages?: OtherPage[];
-  onMoveToPage?: (toPageId: string) => void;
+  onMoveToPage?: (toPageId: string | null) => void;
   // Required for viva generation (POST /experiments/<exp_id>/viva/generate)
   experimentId: string;
 }
@@ -107,15 +107,18 @@ export default function StudioCell(p: Props) {
                 className={s.moveToPageSelect}
                 defaultValue=""
                 onChange={e => {
-                  if (e.target.value) p.onMoveToPage!(e.target.value);
+                  if (e.target.value) {
+                    p.onMoveToPage!(e.target.value === '__default__' ? null : e.target.value);
+                  }
                   e.target.value = '';
                 }}
                 title="Move to another page"
               >
                 <option value="" disabled>Move to page…</option>
-                {p.otherPages.map(op => (
-                  <option key={op.id} value={op.id}>{op.title}</option>
-                ))}
+                {p.otherPages.map(op => {
+                  const val = op.id ?? '__default__';
+                  return <option key={val} value={val}>{op.title}</option>;
+                })}
               </select>
             </div>
           )}

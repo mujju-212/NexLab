@@ -151,14 +151,15 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
     fetchDailyData();
   }, [fetchDailyData]);
 
-  // Live countdown timer
+  // Live countdown timer (single stable interval while countdown > 0)
+  const countdownActive = secondsRemaining > 0;
   useEffect(() => {
-    if (secondsRemaining <= 0) return;
+    if (!countdownActive) return;
     const timer = setInterval(() => {
       setSecondsRemaining((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => clearInterval(timer);
-  }, [secondsRemaining]);
+  }, [countdownActive]);
 
   const formatCountdown = (totalSec: number) => {
     const hours = Math.floor(totalSec / 3600);
@@ -302,7 +303,7 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
             </div>
             <div className={styles.streakPillText}>
               <span className={styles.streakPillCount}>{currentStreak}</span>
-              <span className={styles.streakPillLabel}>Day Streak</span>
+              <span className={styles.streakPillLabel}>Challenge Streak</span>
             </div>
           </div>
 
@@ -330,8 +331,8 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
           <div className={styles.bestStreakPill}>
             <span className={styles.bestStreakIcon}><Trophy size={16} color="#d97706" /></span>
             <div className={styles.bestStreakText}>
-              <span className={styles.bestStreakLabel}>Best Streak</span>
-              <span className={styles.bestStreakValue}>{bestStreak} days</span>
+              <span className={styles.bestStreakLabel}>Best Challenge Streak</span>
+              <span className={styles.bestStreakValue}>{bestStreak === 1 ? '1 day' : `${bestStreak} days`}</span>
             </div>
           </div>
         </div>
@@ -344,43 +345,112 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
         {/* Today's Challenge Main Card */}
         <div className={styles.challengeCard}>
           <div className={styles.challengeCardContent}>
-            {/* Eyebrow Pill + Countdown */}
-            <div className={styles.eyebrowRow}>
-              <span className={styles.eyebrowBadge}>
-                <Sun size={13} strokeWidth={2.5} />
-                TODAY'S CHALLENGE
-              </span>
-              <span className={styles.countdownBadge}>
-                <Clock size={15} color="#475569" />
-                {secondsRemaining > 0
-                  ? formatCountdown(secondsRemaining)
-                  : daily?.ends_in ?? '—'}
-              </span>
+            <div className={styles.challengeHeaderSplit}>
+              <div className={styles.challengeHeaderMain}>
+                {/* Eyebrow Pill + Countdown */}
+                <div className={styles.eyebrowRow}>
+                  <span className={styles.eyebrowBadge}>
+                    <Sun size={13} strokeWidth={2.5} />
+                    TODAY'S CHALLENGE
+                  </span>
+                  <span className={styles.countdownBadge}>
+                    <Clock size={15} color="#475569" />
+                    {secondsRemaining > 0
+                      ? formatCountdown(secondsRemaining)
+                      : daily?.ends_in ?? '—'}
+                  </span>
+                </div>
+
+                {/* Problem Title & Hook */}
+                {daily && (
+                  <>
+                    <h2 className={styles.problemTitle}>{daily.title}</h2>
+                    <p className={styles.problemHook}>
+                      {daily.description_hook ||
+                        'You have 24 hours to solve today’s challenge. Compete with other learners and keep your streak alive!'}
+                    </p>
+
+                    {/* Difficulty & Topic Tags */}
+                    <div className={styles.tagsRow}>
+                      <span className={`${styles.diffPill} ${diffClass(daily.difficulty)}`}>
+                        {daily.difficulty}
+                      </span>
+                      {(daily.tags && daily.tags.length > 0
+                        ? daily.tags.filter((t) => t !== daily.difficulty)
+                        : [daily.nexlab_topic]
+                      ).map((tag) => (
+                        <span key={tag} className={styles.topicPill}>
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Dynamic Calendar Artwork (live current date, cleanly separated from metricsGrid) */}
+              <div className={styles.heroIllustrationWrapper} aria-hidden="true">
+                <div
+                  style={{
+                    width: 148,
+                    background: '#ffffff',
+                    borderRadius: 20,
+                    boxShadow: '0 14px 32px -10px rgba(124, 58, 237, 0.22), 0 0 0 1px rgba(124, 58, 237, 0.12)',
+                    overflow: 'hidden',
+                    textAlign: 'center',
+                  }}
+                >
+                  <div
+                    style={{
+                      background: 'linear-gradient(135deg, #7c3aed 0%, #6366f1 100%)',
+                      color: '#ffffff',
+                      padding: '10px 12px',
+                      fontSize: '0.76rem',
+                      fontWeight: 800,
+                      letterSpacing: '0.1em',
+                      textTransform: 'uppercase',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <Calendar size={14} />
+                    <span>{MONTH_NAMES[new Date().getMonth()]}</span>
+                  </div>
+                  <div style={{ padding: '14px 12px 14px', background: 'linear-gradient(180deg, #faf5ff 0%, #ffffff 100%)' }}>
+                    <div style={{ fontSize: '2.6rem', fontWeight: 900, lineHeight: 1, color: '#1e1b4b', letterSpacing: '-0.03em' }}>
+                      {new Date().getDate()}
+                    </div>
+                    <div style={{ marginTop: 6, fontSize: '0.7rem', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                      {new Date().toLocaleDateString(undefined, { weekday: 'long' })}
+                    </div>
+                    {daily?.reward_xp ? (
+                      <div
+                        style={{
+                          marginTop: 8,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          padding: '3px 8px',
+                          borderRadius: 999,
+                          background: 'rgba(234, 179, 8, 0.14)',
+                          color: '#b45309',
+                          fontSize: '0.68rem',
+                          fontWeight: 800,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        <Zap size={11} fill="#ca8a04" /> +{daily.reward_xp} XP Today
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
             </div>
 
-            {/* Problem Title & Hook */}
             {daily ? (
               <>
-                <h2 className={styles.problemTitle}>{daily.title}</h2>
-                <p className={styles.problemHook}>
-                  {daily.description_hook ||
-                    'You have 24 hours to solve today’s challenge. Compete with other learners and keep your streak alive!'}
-                </p>
-
-                {/* Difficulty & Topic Tags */}
-                <div className={styles.tagsRow}>
-                  <span className={`${styles.diffPill} ${diffClass(daily.difficulty)}`}>
-                    {daily.difficulty}
-                  </span>
-                  {(daily.tags && daily.tags.length > 0
-                    ? daily.tags.filter((t) => t !== daily.difficulty)
-                    : [daily.nexlab_topic]
-                  ).map((tag) => (
-                    <span key={tag} className={styles.topicPill}>
-                      {tag}
-                    </span>
-                  ))}
-                </div>
 
                 {/* 3 Stat Metrics */}
                 <div className={styles.metricsGrid}>
@@ -462,18 +532,6 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
                 No active challenge found today. Check back tomorrow!
               </div>
             )}
-          </div>
-
-          {/* 3D Isometric Calendar Artwork */}
-          <div className={styles.heroIllustrationWrapper}>
-            <Image
-              src="/images/daily_challenge_hero.jpg"
-              alt="Daily Challenge 3D Calendar"
-              width={340}
-              height={260}
-              priority
-              className={styles.heroIllustrationImg}
-            />
           </div>
         </div>
 

@@ -58,7 +58,7 @@
   padding: .65rem .85rem;
   font-size: .8rem;
   font-weight: 700;
-  color: #9891a6;
+  color: #64748b;
   border: none;
   background: transparent;
   border-bottom: 2px solid transparent;
@@ -88,7 +88,7 @@
   flex-wrap: wrap;
   margin-bottom: .6rem;
 }
-.probNum { color: #9891a6; font-size: .78rem; font-weight: 700; }
+.probNum { color: #64748b; font-size: .78rem; font-weight: 700; }
 .probTitle {
   font-size: 1.1rem;
   font-weight: 800;
@@ -116,7 +116,7 @@
   padding: .2rem .6rem;
   border-radius: 7px;
 }
-.acceptance { color: #9891a6; font-size: .75rem; font-weight: 600; }
+.acceptance { color: #64748b; font-size: .75rem; font-weight: 600; }
 .xpReward {
   background: rgba(234,179,8,.1);
   color: #a16207;
@@ -195,7 +195,7 @@
   font-size: .8rem;
   align-items: flex-start;
 }
-.exampleKey { color: #9891a6; font-weight: 600; min-width: 72px; flex-shrink: 0; }
+.exampleKey { color: #64748b; font-weight: 600; min-width: 72px; flex-shrink: 0; }
 .exampleVal {
   color: #201b2e;
   font-weight: 700;
@@ -288,7 +288,7 @@
 }
 .subAccepted { color: #15803d; }
 .subWrong    { color: #b91c1c; }
-.subTime     { color: #9891a6; font-size: .75rem; font-weight: 600; }
+.subTime     { color: #64748b; font-size: .75rem; font-weight: 600; }
 .subLang     {
   background: rgba(0,0,0,.05);
   color: #6b7280;
@@ -371,10 +371,11 @@
 
 /* Monaco editor wrapper */
 .editorWrap {
-  flex: 1;
-  min-height: 0;
+  flex: 1 1 280px;
+  min-height: 260px;
   overflow: hidden;
-  background: #fafafa;
+  background: #0f172a;
+  color: #f8fafc;
 }
 
 /* Test results panel */
@@ -423,7 +424,7 @@
   margin-left: auto;
   background: transparent;
   border: none;
-  color: #9891a6;
+  color: #64748b;
   cursor: pointer;
   padding: .18rem .35rem;
   border-radius: var(--radius-xs);
@@ -437,7 +438,7 @@
   border-radius: 7px;
   font-size: .75rem;
   font-weight: 700;
-  color: #9891a6;
+  color: #64748b;
   background: transparent;
   border: 1px solid transparent;
   cursor: pointer;
@@ -486,7 +487,7 @@
   font-size: .76rem;
   align-items: flex-start;
 }
-.caseKey { color: #9891a6; font-weight: 600; min-width: 72px; flex-shrink: 0; }
+.caseKey { color: #64748b; font-weight: 600; min-width: 72px; flex-shrink: 0; }
 .caseVal {
   color: #201b2e;
   font-weight: 700;
@@ -549,7 +550,7 @@
   align-items: center;
   justify-content: center;
   height: 300px;
-  color: #9891a6;
+  color: #64748b;
   font-size: .9rem;
   font-weight: 600;
 }
@@ -595,20 +596,94 @@
   transition: all .15s;
 }
 .navBtn:hover { border-color: rgba(124,58,237,.3); color: var(--primary); }
+.bookmarkNavBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: .32rem .55rem;
+}
+.bookmarkNavBtnActive {
+  color: #7c3aed;
+  border-color: rgba(124,58,237,.35);
+  background: rgba(124,58,237,.08);
+}
+
+/* ── Mobile segmented tab switcher ── */
+.mobileTabs {
+  display: none;
+  gap: .35rem;
+  padding: .3rem;
+  margin-bottom: .75rem;
+  background: rgba(248,246,255,.9);
+  border: 1px solid rgba(124,58,237,.16);
+  border-radius: 12px;
+}
+.mobileTab {
+  flex: 1;
+  padding: .5rem .75rem;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: #64748b;
+  font-size: .8rem;
+  font-weight: 700;
+  font-family: var(--font-sans);
+  cursor: pointer;
+  transition: all .15s;
+}
+.mobileTabActive {
+  background: #6d28d9;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(109,40,217,.22);
+}
+
+/* ── Focus-visible rings ── */
+.probTab:focus-visible,
+.hintBtn:focus-visible,
+.langSelect:focus-visible,
+.editorBtn:focus-visible,
+.collapseBtn:focus-visible,
+.resultTab:focus-visible,
+.backBtn:focus-visible,
+.navBtn:focus-visible,
+.mobileTab:focus-visible {
+  outline: 2px solid #7c3aed;
+  outline-offset: 2px;
+}
 
 /* ── Responsive ── */
 @media (max-width: 900px) {
+  .mobileTabs {
+    display: flex;
+  }
+  .mobileHidden {
+    display: none !important;
+  }
   .solver {
     flex-direction: column;
-    height: auto;
+    height: calc(100dvh - 185px);
+    min-height: 460px;
   }
   .leftPanel {
     width: 100%;
     max-width: 100%;
-    height: 420px;
+    flex: 1;
+    height: auto;
+    min-height: 0;
     margin-right: 0;
-    margin-bottom: .75rem;
+    margin-bottom: 0;
   }
   .splitter { display: none; }
-  .rightPanel { height: 480px; }
+  .rightPanel {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+  }
+  .mobileFullResults {
+    flex: 1;
+    border-top: none;
+  }
+  .resultsResizer {
+    display: none;
+  }
 }
