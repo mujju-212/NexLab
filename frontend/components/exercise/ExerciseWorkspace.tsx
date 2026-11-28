@@ -19,13 +19,156 @@ import {
 } from '@/services/platform-user.service';
 import { useAuthStore } from '@/store/auth-store';
 import PlatformLessonBlocks from '@/components/exercise/PlatformLessonBlocks';
+import CodeEditor from '@/components/editor/code-editor';
+import CodeVisualizer from '@/components/student/CodeVisualizer';
+import { setCopilotScreenContext, clearCopilotScreenContext } from '@/lib/copilot-context';
 import styles from './ExerciseWorkspace.module.css';
 import {
   Code2, Zap, Play, Send, ChevronLeft, ChevronRight,
   RotateCcw, Wand2, Copy, Check, Settings, Terminal,
-  Maximize2, Trash2, CheckCircle2, XCircle, Lightbulb,
-  FlaskConical, RefreshCw, AlertCircle, FileCode
+  Maximize2, Eye, Trash2, CheckCircle2, XCircle, Lightbulb,
+  FlaskConical, RefreshCw, AlertCircle, FileCode, Lock
 } from 'lucide-react';
+
+type ExerciseWithDraft = PlatformExercise & {
+  last_code?: string | null;
+  language_used?: string | null;
+};
+
+const DEFAULT_LANGUAGES = ['python', 'javascript', 'cpp', 'java'];
+
+const LANG_LABELS: Record<string, string> = {
+  python: 'Python 3',
+  python3: 'Python 3',
+  javascript: 'JavaScript',
+  js: 'JavaScript',
+  typescript: 'TypeScript',
+  ts: 'TypeScript',
+  cpp: 'C++',
+  c: 'C',
+  java: 'Java',
+  csharp: 'C#',
+  go: 'Go',
+  rust: 'Rust',
+  sql: 'SQL',
+  kotlin: 'Kotlin',
+  ruby: 'Ruby',
+  php: 'PHP',
+  bash: 'Bash',
+  shell: 'Shell',
+  r: 'R',
+};
+
+function getLangLabel(id: string): string {
+  return LANG_LABELS[id.toLowerCase()] || id.toUpperCase();
+}
+
+function getEditorMode(id: string): string {
+  const key = id.toLowerCase();
+  if (key === 'python' || key === 'python3') return 'python';
+  if (key === 'javascript' || key === 'js' || key === 'typescript' || key === 'ts') return 'javascript';
+  if (key === 'sql') return 'sql';
+  if (key === 'bash' || key === 'shell') return 'shell';
+  if (key === 'ruby') return 'ruby';
+  if (key === 'php') return 'php';
+  if (key === 'r') return 'r';
+  return 'clike';
+}
+
+function getLineComment(id: string): string {
+  const key = id.toLowerCase();
+  if (key === 'python' || key === 'python3' || key === 'bash' || key === 'shell' || key === 'ruby' || key === 'r') return '#';
+  if (key === 'sql') return '--';
+  return '//';
+}
+
+function getStarterFallback(id: string): string {
+  const key = id.toLowerCase();
+  if (key === 'python' || key === 'python3') return '# Write your solution here\n';
+  if (key === 'sql') return '-- Write your SQL query here\n';
+  return '// Write your solution here\n';
+}
+
+function draftStorageKey(exerciseId: string, lang: string): string {
+  return `nexlab.exercise.draft.${exerciseId}.${lang}`;
+}
+
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  const regex = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let keyIdx = 0;
+
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('`') && token.endsWith('`')) {
+      nodes.push(
+        <code key={`c-${keyIdx++}`} className={styles.inlineCode}>
+          {token.slice(1, -1)}
+        </code>
+      );
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      nodes.push(
+        <strong key={`b-${keyIdx++}`}>
+          {token.slice(2, -2)}
+        </strong>
+      );
+    }
+    lastIndex = regex.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex));
+  }
+  return nodes;
+}
+
+function renderDescriptionMarkdown(text: string): React.ReactNode[] {
+  const blocks: React.ReactNode[] = [];
+  const fenceRegex = /```([\w+-]*)\n?([\s\S]*?)```/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let blockIdx = 0;
+
+  const pushParagraphs = (chunk: string) => {
+    chunk
+      .split('\n')
+      .filter((line) => line.trim().length > 0)
+      .forEach((line, idx) => {
+        blocks.push(
+          <p
+            key={`p-${blockIdx++}`}
+            style={{ margin: 0, color: blockIdx === 1 && idx === 0 ? '#1e293b' : '#475569' }}
+          >
+            {renderInlineMarkdown(line)}
+          </p>
+        );
+      });
+  };
+
+  while ((match = fenceRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      pushParagraphs(text.slice(lastIndex, match.index));
+    }
+    const codeText = match[2].replace(/\n$/, '');
+    blocks.push(
+      <pre key={`pre-${blockIdx++}`} className={styles.descCodeBlock}>
+        <code>{codeText}</code>
+      </pre>
+    );
+    lastIndex = fenceRegex.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    pushParagraphs(text.slice(lastIndex));
+  }
+
+  return blocks;
+}
 
 interface ExerciseWorkspaceProps {
   courseId: string;
@@ -46,6 +189,15 @@ export default function ExerciseWorkspace({
   const [exercises, setExercises] = useState<PlatformExercise[]>([]);
   const [courseProgress, setCourseProgress] = useState<CourseUserProgress | null>(null);
   const [loading, setLoading] = useState(true);
+  const [upgradeRequired, setUpgradeRequired] = useState<string | null>(null);
+  const [draftToast, setDraftToast] = useState<string | null>(null);
+  const draftToastTimer = useRef<number | null>(null);
+
+  const showDraftToast = useCallback((msg: string) => {
+    setDraftToast(msg);
+    if (draftToastTimer.current) window.clearTimeout(draftToastTimer.current);
+    draftToastTimer.current = window.setTimeout(() => setDraftToast(null), 2200);
+  }, []);
 
   // Editor state
   const [lang, setLang] = useState('python');
@@ -60,8 +212,37 @@ export default function ExerciseWorkspace({
   const [completionMessage, setCompletionMessage] = useState<string | null>(null);
   const [mcqAnswer, setMcqAnswer] = useState<string | null>(null);
   const [mcqResult, setMcqResult] = useState<McqSubmitResult | null>(null);
-  const [consoleTab, setConsoleTab] = useState<'output' | 'tests' | 'console'>('output');
+  const [consoleTab, setConsoleTab] = useState<'output' | 'tests' | 'console' | 'visualize'>('output');
+  const [vizSnapshot, setVizSnapshot] = useState<{ code: string; language: string; stdin: string } | null>(null);
+  const [vizModalOpen, setVizModalOpen] = useState(false);
   const [consoleExpanded, setConsoleExpanded] = useState(false);
+
+  const canVisualize = !['html', 'css', 'sql', 'sqlite', 'mysql', 'postgresql'].includes((lang || '').toLowerCase());
+
+  const handleOpenVisualize = () => {
+    if (!canVisualize) return;
+    setVizSnapshot({
+      code,
+      language: lang || 'python',
+      stdin: publicExamples[0]?.input || '',
+    });
+    setConsoleTab('visualize');
+    setConsoleExpanded(true);
+  };
+
+  useEffect(() => {
+    if (!exercise) return;
+    setCopilotScreenContext({
+      page: 'Course Exercise',
+      exercise_title: exercise.title,
+      difficulty: exercise.difficulty,
+      language: lang,
+      code: code.slice(0, 4000),
+      last_error: executionError || undefined,
+      last_output: runResult?.results?.[0]?.output?.slice(0, 800) || undefined,
+    });
+    return () => { clearCopilotScreenContext(); };
+  }, [exercise?.id, exercise?.title, exercise?.difficulty, lang, code, executionError, runResult?.results?.[0]?.output]);
 
   // View tabs (Problem / Test Cases / Hints / Simulation)
   const [activeTab, setActiveTab] = useState<'problem' | 'testcases' | 'hints' | 'simulation'>('problem');
@@ -72,18 +253,28 @@ export default function ExerciseWorkspace({
 
   // Load course and exercises
   const loadData = useCallback(async () => {
+    setUpgradeRequired(null);
     try {
       const data = await platformUserService.getCourse(courseId);
       setCourse(data.course);
       setExercises(data.exercises || []);
       setCourseProgress(data.user_progress ?? null);
 
-      let current = (data.exercises || []).find(e => e.id === exerciseId);
+      let current: ExerciseWithDraft | undefined = (data.exercises || []).find(e => e.id === exerciseId);
       try {
         // Fetch the full lesson only when opened; course outlines intentionally omit HTML/content blocks.
         current = await platformUserService.getExercise(exerciseId);
-      } catch {
-        if (!current) throw new Error('Exercise content is unavailable.');
+      } catch (exErr: unknown) {
+        const status = (exErr as { response?: { status?: number } })?.response?.status;
+        const respData = (exErr as { response?: { data?: { error?: string; message?: string; upgrade_required?: boolean } } })?.response?.data;
+        if (status === 403 || respData?.upgrade_required) {
+          setUpgradeRequired(
+            respData?.error || respData?.message || 'Upgrade to NexLab Pro to unlock this exercise.'
+          );
+          setExercise(null);
+          return;
+        }
+        if (!current) throw exErr;
       }
       if (!current) throw new Error('Exercise content is unavailable.');
       setExercise(current);
@@ -100,12 +291,39 @@ export default function ExerciseWorkspace({
         setActiveTab('problem');
       }
 
-      // Default language and starter code
-      const defaultLang = (current.allowed_languages && current.allowed_languages[0]) || 'python';
-      setLang(defaultLang);
-      setCode(current.starter_code?.[defaultLang] || current.starter_code?.['python'] || '');
-    } catch (err) {
-      console.error('Failed to load exercise:', err);
+      // Allowed languages and initial language/code hydration
+      const allowed = current.allowed_languages && current.allowed_languages.length > 0
+        ? current.allowed_languages
+        : DEFAULT_LANGUAGES;
+      const hydratedLang = current.language_used && allowed.includes(current.language_used)
+        ? current.language_used
+        : allowed[0] || 'python';
+      setLang(hydratedLang);
+
+      let savedDraft: string | null = null;
+      try {
+        savedDraft = window.localStorage.getItem(draftStorageKey(current.id, hydratedLang));
+      } catch {
+        savedDraft = null;
+      }
+
+      const initialCode =
+        (typeof current.last_code === 'string' && current.last_code.trim() ? current.last_code : null) ||
+        (savedDraft && savedDraft.trim() ? savedDraft : null) ||
+        current.starter_code?.[hydratedLang] ||
+        current.starter_code?.['python'] ||
+        getStarterFallback(hydratedLang);
+      setCode(initialCode);
+    } catch (err: unknown) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      const respData = (err as { response?: { data?: { error?: string; message?: string; upgrade_required?: boolean } } })?.response?.data;
+      if (status === 403 || respData?.upgrade_required) {
+        setUpgradeRequired(
+          respData?.error || respData?.message || 'Upgrade to NexLab Pro to unlock this exercise.'
+        );
+      } else {
+        console.error('Failed to load exercise:', err);
+      }
     } finally {
       setLoading(false);
     }
@@ -142,21 +360,53 @@ export default function ExerciseWorkspace({
     ? Math.round((completedLessons / totalLessons) * 100)
     : null;
 
+  const availableLanguages = useMemo(() => {
+    if (exercise?.allowed_languages && exercise.allowed_languages.length > 0) {
+      return exercise.allowed_languages;
+    }
+    return DEFAULT_LANGUAGES;
+  }, [exercise?.allowed_languages]);
+
   // Examples come only from the exercise's published public test cases.
   const publicExamples = exercise?.test_cases ?? [];
+
+  // Save draft locally
+  const handleSaveDraft = useCallback(() => {
+    if (!exercise) return;
+    try {
+      window.localStorage.setItem(draftStorageKey(exercise.id, lang), code);
+      showDraftToast('Draft saved');
+    } catch {
+      showDraftToast('Could not save draft');
+    }
+  }, [code, exercise, lang, showDraftToast]);
 
   // Language change
   const handleLangChange = (newLang: string) => {
     setLang(newLang);
-    if (exercise?.starter_code?.[newLang]) {
+    if (!exercise) return;
+    let savedDraft: string | null = null;
+    try {
+      savedDraft = window.localStorage.getItem(draftStorageKey(exercise.id, newLang));
+    } catch {
+      savedDraft = null;
+    }
+    if (savedDraft && savedDraft.trim()) {
+      setCode(savedDraft);
+    } else if (exercise.starter_code?.[newLang]) {
       setCode(exercise.starter_code[newLang]);
+    } else {
+      setCode(getStarterFallback(newLang));
     }
   };
 
   // Reset starter code
   const handleReset = () => {
     if (!exercise) return;
-    const initial = exercise.starter_code?.[lang] || exercise.starter_code?.['python'] || '';
+    const initial =
+      exercise.starter_code?.[lang] ||
+      exercise.starter_code?.['python'] ||
+      getStarterFallback(lang);
     setCode(initial);
   };
 
@@ -266,44 +516,26 @@ export default function ExerciseWorkspace({
     router.push(`${basePath}/${courseId}/${targetEx.id}`);
   };
 
-  // Keyboard shortcuts listener
+  // Keyboard shortcuts listener (capture phase so Ctrl+Shift+Enter intercepts before CodeEditor's Ctrl+Enter)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.shiftKey && e.key === 'Enter') {
         e.preventDefault();
-        handleRun();
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+        e.stopPropagation();
+        void handleSubmit();
+      } else if (mod && e.key === 'Enter') {
         e.preventDefault();
-        handleSubmit();
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === '/')) {
+        e.stopPropagation();
+        void handleRun();
+      } else if (mod && (e.key === 's' || e.key === 'S')) {
         e.preventDefault();
-        const ta = (document.activeElement as HTMLTextAreaElement | null);
-        if (!ta || ta.tagName !== 'TEXTAREA' || ta.value !== code) return;
-        const before = ta.value.slice(0, ta.selectionStart);
-        const after = ta.value.slice(ta.selectionEnd);
-        const lineStart = before.lastIndexOf('\n') + 1;
-        const lineEnd = after.indexOf('\n') === -1 ? ta.value.length : ta.selectionStart + after.indexOf('\n');
-        const line = ta.value.slice(lineStart, lineEnd);
-        const commented = line.trimStart().startsWith('#');
-        const next = commented
-          ? ta.value.slice(lineStart, lineEnd).replace(/^(\s*)#\s?/, '$1')
-          : ta.value.slice(lineStart, lineEnd).replace(/^(\s*)/, '$1# ');
-        const nextValue = ta.value.slice(0, lineStart) + next + ta.value.slice(lineEnd);
-        setCode(nextValue);
-        requestAnimationFrame(() => {
-          ta.selectionStart = ta.selectionEnd = lineStart + next.length;
-        });
+        handleSaveDraft();
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [code, exercise, lang]);
-
-  // Line numbers generation
-  const lineNumbers = useMemo(() => {
-    const lines = code.split('\n').length;
-    return Array.from({ length: Math.max(lines, 17) }, (_, i) => i + 1);
-  }, [code]);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [code, exercise, lang, handleSaveDraft]);
 
   // A simulation can be an existing static file or inline HTML authored in the lesson studio.
   const inlineSimulationHtml = exercise?.content_blocks?.find((block) => block.module_type === 'html')?.content_data?.html;
@@ -320,6 +552,34 @@ export default function ExerciseWorkspace({
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 400, gap: 12, color: '#64748b' }}>
         <RefreshCw size={24} style={{ animation: 'spin 1s linear infinite' }} />
         <span style={{ fontSize: 15, fontWeight: 600 }}>Loading lesson…</span>
+      </div>
+    );
+  }
+
+  if (upgradeRequired) {
+    return (
+      <div className={styles.upgradeCard} role="region" aria-label="Pro upgrade required">
+        <div className={styles.upgradeIconWrap}>
+          <Lock size={28} />
+        </div>
+        <h2 className={styles.upgradeTitle}>Pro Exercise Locked</h2>
+        <p className={styles.upgradeText}>{upgradeRequired}</p>
+        <div className={styles.upgradeActions}>
+          <button
+            type="button"
+            className={styles.btnSubmit}
+            onClick={() => router.push('/pricing')}
+          >
+            Upgrade to Pro
+          </button>
+          <button
+            type="button"
+            className={styles.navBtnPrev}
+            onClick={() => router.push(`${basePath}/${courseId}`)}
+          >
+            Return to Course
+          </button>
+        </div>
       </div>
     );
   }
@@ -518,11 +778,7 @@ export default function ExerciseWorkspace({
                 {/* Problem Description */}
                 <div className={styles.problemDescArea}>
                   {exercise.description ? (
-                    exercise.description.split('\n').filter(Boolean).map((p, i) => (
-                      <p key={i} style={{ margin: 0, color: i === 0 ? '#1e293b' : '#475569' }}>
-                        {p}
-                      </p>
-                    ))
+                    renderDescriptionMarkdown(exercise.description)
                   ) : (
                     <p style={{ margin: 0, color: '#64748b' }}>No problem statement has been provided for this exercise yet.</p>
                   )}
@@ -574,6 +830,7 @@ export default function ExerciseWorkspace({
                           className={styles.copyBtn}
                           onClick={() => handleCopy(example.input, `ex-${index}-in`)}
                           title="Copy"
+                          aria-label={`Copy example ${index + 1} input`}
                         >
                           {copiedId === `ex-${index}-in` ? <Check size={14} color="#10b981" /> : <Copy size={14} />}
                         </button>
@@ -587,6 +844,7 @@ export default function ExerciseWorkspace({
                           className={styles.copyBtn}
                           onClick={() => handleCopy(example.expected, `ex-${index}-out`)}
                           title="Copy"
+                          aria-label={`Copy example ${index + 1} expected output`}
                         >
                           {copiedId === `ex-${index}-out` ? <Check size={14} color="#10b981" /> : <Copy size={14} />}
                         </button>
@@ -598,7 +856,7 @@ export default function ExerciseWorkspace({
                 )}
                 <div className={styles.exampleCard} style={{ marginTop: 12 }}>
                   <span className={styles.exampleTitle}>Constraints</span>
-                  <p style={{ margin: 0, color: '#64748b' }}>No structured constraints supplied for this exercise.</p>
+                  <p style={{ margin: 0, color: '#64748b' }}>Standard time and memory limits apply.</p>
                 </div>
                   </>
                 )}
@@ -674,28 +932,42 @@ export default function ExerciseWorkspace({
                 value={lang}
                 onChange={(e) => handleLangChange(e.target.value)}
                 className={styles.langSelector}
+                aria-label="Select programming language"
               >
-                <option value="python">Python 3</option>
-                <option value="javascript">JavaScript</option>
-                <option value="cpp">C++</option>
-                <option value="java">Java</option>
+                {availableLanguages.map((langOption) => (
+                  <option key={langOption} value={langOption}>
+                    {getLangLabel(langOption)}
+                  </option>
+                ))}
               </select>
 
               {/* Action buttons */}
               <div className={styles.toolbarRight}>
-                <button className={styles.toolBtn} onClick={handleFormat} title="Format Code">
-                  <Wand2 size={13} /> Format
+                <button className={styles.toolBtn} onClick={handleFormat} title="Format Code" aria-label="Format Code">
+                  <Wand2 size={13} />
                 </button>
-                <button className={styles.toolBtn} onClick={handleReset} title="Reset to Starter Code">
-                  <RotateCcw size={13} /> Reset
+                <button className={styles.toolBtn} onClick={handleReset} title="Reset to Starter Code" aria-label="Reset Code">
+                  <RotateCcw size={13} />
                 </button>
+                {canVisualize && (
+                  <button
+                    type="button"
+                    className={styles.toolBtn}
+                    onClick={handleOpenVisualize}
+                    disabled={running || submitting}
+                    title="Step-by-step execution visualization"
+                    aria-label="Visualize Execution"
+                  >
+                    <Eye size={13} />
+                  </button>
+                )}
                 <button
                   className={styles.btnRunCode}
                   onClick={handleRun}
                   disabled={running || submitting}
                 >
                   {running ? <RefreshCw size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Play size={14} />}
-                  Run Code
+                  Run
                 </button>
                 <button
                   className={styles.btnSubmit}
@@ -703,33 +975,25 @@ export default function ExerciseWorkspace({
                   disabled={running || submitting}
                 >
                   {submitting ? <RefreshCw size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={14} />}
-                  Submit Solution
+                  Submit
                 </button>
               </div>
             </div>
 
-            {/* Code Textarea with Line Numbers */}
+            {/* Code Editor */}
             <div className={styles.codeAreaWrapper}>
-              <div className={styles.lineNumbers}>
-                {lineNumbers.map(n => (
-                  <div key={n}>{n}</div>
-                ))}
-              </div>
-              <textarea
+              <CodeEditor
                 value={code}
-                onChange={(e) => setCode(e.target.value)}
-                className={styles.codeTextarea}
-                spellCheck={false}
-                rows={17}
-                onScroll={(e) => {
-                  const ta = e.target as HTMLTextAreaElement;
-                  const gutter = ta.previousElementSibling as HTMLDivElement | null;
-                  if (gutter) gutter.scrollTop = ta.scrollTop;
-                }}
+                onChange={setCode}
+                mode={getEditorMode(lang)}
+                lineComment={getLineComment(lang)}
+                onRun={handleRun}
+                ariaLabel="Exercise code editor"
               />
               <button
                 className={styles.editorCornerBtn}
                 title="Fullscreen"
+                aria-label="Toggle fullscreen"
                 onClick={() => {
                   const el = document.documentElement;
                   if (!document.fullscreenElement) {
@@ -764,8 +1028,17 @@ export default function ExerciseWorkspace({
                   className={`${styles.consoleTabBtn} ${consoleTab === 'console' ? styles.consoleTabBtnActive : ''}`}
                   onClick={() => setConsoleTab('console')}
                 >
-                  <Terminal size={14} /> Console
+                  <Terminal size={14} /> Custom Input
                 </button>
+                {canVisualize && (
+                  <button
+                    type="button"
+                    className={`${styles.consoleTabBtn} ${consoleTab === 'visualize' ? styles.consoleTabBtnActive : ''}`}
+                    onClick={handleOpenVisualize}
+                  >
+                    <Eye size={14} /> Visualize
+                  </button>
+                )}
               </div>
 
               <div className={styles.consoleRightBtns}>
@@ -791,8 +1064,18 @@ export default function ExerciseWorkspace({
             </div>
 
             {/* Console Output Body */}
-            <div className={styles.consoleBody} style={consoleExpanded ? { maxHeight: 420, height: 420 } : undefined}>
-              {executionError ? (
+            <div className={styles.consoleBody} style={consoleExpanded ? { maxHeight: 460, height: 460 } : undefined}>
+              {consoleTab === 'visualize' && vizSnapshot ? (
+                <div style={{ width: '100%', height: '100%', minHeight: 360 }}>
+                  <CodeVisualizer
+                    code={vizSnapshot.code}
+                    language={vizSnapshot.language}
+                    stdin={vizSnapshot.stdin}
+                    embedded
+                    onExpand={() => setVizModalOpen(true)}
+                  />
+                </div>
+              ) : executionError ? (
                 <div role="alert" style={{ width: '100%', padding: 14, borderRadius: 10, background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', fontSize: 13, fontWeight: 600 }}>
                   <AlertCircle size={16} style={{ verticalAlign: 'middle', marginRight: 8 }} />{executionError}
                 </div>
@@ -850,7 +1133,7 @@ export default function ExerciseWorkspace({
                   </div>
                   <h4 className={styles.terminalEmptyTitle}>Run your code to see the output</h4>
                   <p className={styles.terminalEmptySub}>
-                    Click the &quot;Run Code&quot; button or press Ctrl + Enter
+                    Click the &quot;Run&quot; button or press Ctrl + Enter
                   </p>
                 </div>
               )}
@@ -860,27 +1143,49 @@ export default function ExerciseWorkspace({
             <div className={styles.consoleStatusFooter}>
               <div className={styles.statusReady}>
                 <span className={styles.statusDot} />
-                <span>{running ? 'Executing...' : 'Ready to run'}</span>
+                <span>
+                  {running
+                    ? 'Executing...'
+                    : runResult
+                      ? (runResult.total > 0 && runResult.passed < runResult.total ? 'Last run: Failed' : 'Last run: Passed')
+                      : 'Ready to run'}
+                </span>
               </div>
 
               <div className={styles.shortcutHints}>
                 <div className={styles.shortcutItem}>
-                  <kbd className={styles.shortcutKbd}>Ctrl + Enter</kbd>
-                  <span>Run Code</span>
+                  <kbd className={styles.shortcutKbd}>Ctrl+↵</kbd>
+                  <span>Run</span>
                 </div>
                 <div className={styles.shortcutItem}>
-                  <kbd className={styles.shortcutKbd}>Ctrl + S</kbd>
+                  <kbd className={styles.shortcutKbd}>Ctrl+⇧+↵</kbd>
                   <span>Submit</span>
                 </div>
                 <div className={styles.shortcutItem}>
-                  <kbd className={styles.shortcutKbd}>Ctrl + /</kbd>
-                  <span>Toggle Comment</span>
+                  <kbd className={styles.shortcutKbd}>Ctrl+S</kbd>
+                  <span>Save</span>
                 </div>
               </div>
             </div>
           </div>
         </div>
       </div>
+    )}
+
+    {draftToast && (
+      <div className={styles.draftToast} role="status" aria-live="polite">
+        <CheckCircle2 size={15} />
+        <span>{draftToast}</span>
+  
+      {vizModalOpen && vizSnapshot && (
+        <CodeVisualizer
+          code={vizSnapshot.code}
+          language={vizSnapshot.language}
+          stdin={vizSnapshot.stdin}
+          onExit={() => setVizModalOpen(false)}
+        />
+      )}
+    </div>
     )}
   </div>
 );

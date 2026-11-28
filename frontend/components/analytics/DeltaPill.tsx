@@ -52,16 +52,7 @@ export default function DeltaPill({
   };
 
   if (!isAvailable || delta === null || delta === undefined) {
-    return (
-      <span
-        className={className}
-        style={{ ...base, background: '#f3f4f6', color: '#6b7280' }}
-        title="No comparable previous period"
-      >
-        <Minus size={11} strokeWidth={2.6} />
-        <span>—</span>
-      </span>
-    );
+    return null;
   }
 
   const dir = direction || (delta > 0.05 ? 'up' : delta < -0.05 ? 'down' : 'flat');

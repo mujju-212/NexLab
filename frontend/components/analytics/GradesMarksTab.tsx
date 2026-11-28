@@ -799,13 +799,15 @@ export default function GradesMarksTab({
               <GraduationCap size={18} strokeWidth={2.2} />
             </div>
             <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#64748b' }}>
-              Average Grade (GPA)
+              Mean Recorded Score (4.0 equiv.)
             </span>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
             <div style={{ fontSize: '1.65rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
-              {kpis?.avg_gpa || '—'}
+              {kpis?.avg_gpa == null || kpis.avg_gpa === '' || (Number(kpis.avg_gpa) === 0 && (kpis?.total_submissions ?? data?.rows?.length ?? 0) === 0)
+                ? '—'
+                : kpis.avg_gpa}
             </div>
             <div
               style={{
@@ -825,7 +827,13 @@ export default function GradesMarksTab({
           </div>
 
           <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 4, marginBottom: 12 }}>
-            {kpis?.gpa_delta_value != null ? `${Number(kpis.gpa_delta_value) >= 0 ? '+' : ''}${kpis.gpa_delta_value} vs previous period` : 'No previous-period comparison'}
+            {(() => {
+              const n = kpis?.total_submissions ?? data?.rows?.length ?? 0;
+              const denom = `${n} recorded grade${n === 1 ? '' : 's'}`;
+              return kpis?.gpa_delta_value != null
+                ? `${denom} · ${Number(kpis.gpa_delta_value) >= 0 ? '+' : ''}${kpis.gpa_delta_value} vs previous period`
+                : `${denom} · No previous-period comparison`;
+            })()}
           </div>
 
           {/* Smooth purple wave */}
@@ -1368,22 +1376,35 @@ export default function GradesMarksTab({
                             boxShadow: '0 6px 18px rgba(0,0,0,0.2)',
                           }}
                         >
-                          <div style={{ color: '#cbd5e1', marginBottom: 6, fontWeight: 700 }}>{label}</div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981' }} />
-                            <span>Top Performers: </span>
-                            <span style={{ color: '#34d399', fontWeight: 800 }}>{payload.find(p => p.dataKey === 'top_performers')?.value} GPA</span>
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#06b6d4' }} />
-                            <span>Department Avg: </span>
-                            <span style={{ color: '#38bdf8', fontWeight: 800 }}>{payload.find(p => p.dataKey === 'department_avg')?.value} GPA</span>
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#a855f7' }} />
-                            <span>Institution Avg: </span>
-                            <span style={{ color: '#c084fc', fontWeight: 800 }}>{payload.find(p => p.dataKey === 'institution_avg')?.value} GPA</span>
-                          </div>
+                          {(() => {
+                            const fmtGpa = (v: unknown) => (v != null && v !== '' ? `${v} GPA` : 'No data');
+                            const topVal = payload.find(p => p.dataKey === 'top_performers')?.value;
+                            const deptVal = payload.find(p => p.dataKey === 'department_avg')?.value;
+                            const instVal = payload.find(p => p.dataKey === 'institution_avg')?.value;
+                            const sampleSize = (payload[0]?.payload as { sample_size?: number } | undefined)?.sample_size;
+                            return (
+                              <>
+                                <div style={{ color: '#cbd5e1', marginBottom: 6, fontWeight: 700 }}>
+                                  {label}{typeof sampleSize === 'number' ? ` · ${sampleSize} graded` : ''}
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981' }} />
+                                  <span>Top Performers: </span>
+                                  <span style={{ color: '#34d399', fontWeight: 800 }}>{fmtGpa(topVal)}</span>
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#06b6d4' }} />
+                                  <span>Department Avg: </span>
+                                  <span style={{ color: '#38bdf8', fontWeight: 800 }}>{fmtGpa(deptVal)}</span>
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#a855f7' }} />
+                                  <span>Institution Avg: </span>
+                                  <span style={{ color: '#c084fc', fontWeight: 800 }}>{fmtGpa(instVal)}</span>
+                                </div>
+                              </>
+                            );
+                          })()}
                         </div>
                       );
                     }

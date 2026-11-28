@@ -11,12 +11,14 @@ import {
   type TopicSummaryItem,
   type PlatformCourseLeaderboardItem,
 } from '@/services/platform-user.service';
+import { apiClient } from '@/services/api-client';
 import styles from './CourseDetailPage.module.css';
+import { CourseIcon } from './CourseIcon';
 import {
   Code2, Zap, Clock, ArrowRight, Bookmark, Search,
   CheckCircle2, PlayCircle, Lock, Trophy, BarChart2,
   Crown, ChevronRight, BookOpen, FileText, MessageSquare,
-  BookMarked, HelpCircle, FlaskConical, Sparkles, RefreshCw
+  BookMarked, HelpCircle, FlaskConical, Sparkles, RefreshCw, Trash2, ThumbsUp, Send, Plus
 } from 'lucide-react';
 
 interface CourseDetailPageProps {
@@ -33,7 +35,40 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
   const [topicsSummary, setTopicsSummary] = useState<TopicSummaryItem[]>([]);
   const [courseLeaderboard, setCourseLeaderboard] = useState<PlatformCourseLeaderboardItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'problems' | 'topics' | 'discussion' | 'editorials' | 'leaderboard' | 'notes'>('problems');
+  const [activeTab, setActiveTab] = useState<'problems' | 'topics' | 'discussion' | 'editorials' | 'leaderboard' | 'notes'>(() => {
+    if (typeof window !== 'undefined') {
+      const t = new URLSearchParams(window.location.search).get('tab');
+      if (t && ['problems', 'topics', 'discussion', 'editorials', 'leaderboard', 'notes'].includes(t)) {
+        return t as 'problems' | 'topics' | 'discussion' | 'editorials' | 'leaderboard' | 'notes';
+      }
+    }
+    return 'problems';
+  });
+
+  // Real DB-backed Course Notes, Editorials & Discussions state
+  const [notes, setNotes] = useState<Array<{ id: string; title: string; content: string; updated_at?: string }>>([]);
+  const [noteTitle, setNoteTitle] = useState('');
+  const [noteContent, setNoteContent] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
+
+  const [editorials, setEditorials] = useState<Array<{ id: string; order_index: number; exercise_id: string; title: string; difficulty: string; summary: string; approach: string; solution_code?: string | null; language: string }>>([]);
+  const [expandedEditorial, setExpandedEditorial] = useState<string | null>(null);
+
+  const [threads, setThreads] = useState<Array<{ id: string; title?: string; body: string; tag: string; author_name: string; upvotes: number; created_at?: string; replies?: Array<{ id: string; body: string; author_name: string; upvotes: number; created_at?: string }> }>>([]);
+  const [newThreadTitle, setNewThreadTitle] = useState('');
+  const [newThreadBody, setNewThreadBody] = useState('');
+  const [newThreadTag, setNewThreadTag] = useState('Question');
+  const [postingThread, setPostingThread] = useState(false);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+
+  const switchTab = (tab: 'problems' | 'topics' | 'discussion' | 'editorials' | 'leaderboard' | 'notes') => {
+    setActiveTab(tab);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', tab);
+      window.history.replaceState({}, '', url.toString());
+    }
+  };
   const [isSaved, setIsSaved] = useState(false);
 
   // Filters state
@@ -51,6 +86,14 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
       if (data.topics_summary) setTopicsSummary(data.topics_summary);
       const leaderboardData = await platformUserService.getLeaderboard(data.course.id).catch(() => ({ leaderboard: [] }));
       setCourseLeaderboard(leaderboardData.leaderboard || []);
+      const [notesRes, edRes, discRes] = await Promise.all([
+        apiClient.get(`/platform-user/courses/${data.course.id}/notes`).then((r) => r.data).catch(() => ({ notes: [] })),
+        apiClient.get(`/platform-user/courses/${data.course.id}/editorials`).then((r) => r.data).catch(() => ({ editorials: [] })),
+        apiClient.get(`/platform-user/courses/${data.course.id}/discussions`).then((r) => r.data).catch(() => ({ threads: [] })),
+      ]);
+      setNotes(notesRes.notes || []);
+      setEditorials(edRes.editorials || []);
+      setThreads(discRes.threads || []);
     } catch (err) {
       console.error('Failed to load course details:', err);
     } finally {
@@ -61,6 +104,103 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const handleSaveNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!course || !noteTitle.trim() || !noteContent.trim()) return;
+    setSavingNote(true);
+    try {
+      const res = await apiClient.post(`/platform-user/courses/${course.id}/notes`, {
+        title: noteTitle.trim(),
+        content: noteContent.trim(),
+      });
+      if (res.data?.note) {
+        setNotes((prev) => [res.data.note, ...prev]);
+        setNoteTitle('');
+        setNoteContent('');
+      }
+    } catch (err) {
+      console.error('Failed to save note:', err);
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  const handleDeleteNote = async (noteId: string) => {
+    if (!course) return;
+    try {
+      await apiClient.delete(`/platform-user/courses/${course.id}/notes/${noteId}`);
+      setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    } catch (err) {
+      console.error('Failed to delete note:', err);
+    }
+  };
+
+  const handleCreateThread = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!course || !newThreadTitle.trim() || !newThreadBody.trim()) return;
+    setPostingThread(true);
+    try {
+      const res = await apiClient.post(`/platform-user/courses/${course.id}/discussions`, {
+        title: newThreadTitle.trim(),
+        body: newThreadBody.trim(),
+        tag: newThreadTag,
+      });
+      if (res.data?.post) {
+        setThreads((prev) => [res.data.post, ...prev]);
+        setNewThreadTitle('');
+        setNewThreadBody('');
+      }
+    } catch (err) {
+      console.error('Failed to create discussion:', err);
+    } finally {
+      setPostingThread(false);
+    }
+  };
+
+  const handlePostReply = async (parentId: string) => {
+    if (!course) return;
+    const body = (replyDrafts[parentId] || '').trim();
+    if (!body) return;
+    try {
+      const res = await apiClient.post(`/platform-user/courses/${course.id}/discussions`, {
+        parent_id: parentId,
+        body,
+      });
+      if (res.data?.post) {
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === parentId ? { ...t, replies: [...(t.replies || []), res.data.post] } : t
+          )
+        );
+        setReplyDrafts((prev) => ({ ...prev, [parentId]: '' }));
+      }
+    } catch (err) {
+      console.error('Failed to post reply:', err);
+    }
+  };
+
+  const handleUpvote = async (discId: string) => {
+    if (!course) return;
+    try {
+      const res = await apiClient.post(`/platform-user/courses/${course.id}/discussions/${discId}/upvote`);
+      const nextVotes = res.data?.upvotes;
+      if (typeof nextVotes === 'number') {
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === discId
+              ? { ...t, upvotes: nextVotes }
+              : {
+                  ...t,
+                  replies: (t.replies || []).map((r) => (r.id === discId ? { ...r, upvotes: nextVotes } : r)),
+                }
+          )
+        );
+      }
+    } catch (err) {
+      console.error('Failed to upvote:', err);
+    }
+  };
 
   // Derived progress values (guaranteed 100% from real API payload)
   const totalExercisesCount = exercises.length;
@@ -158,6 +298,10 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference - (pctSolved / 100) * circumference;
 
+  useEffect(() => {
+    if (course?.title) document.title = `${course.title} | NexLab`;
+  }, [course?.title]);
+
   if (loading) {
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 400, gap: 12, color: '#64748b' }}>
@@ -215,10 +359,10 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
                 <Zap size={16} strokeWidth={2.5} color="#d97706" />
                 {totalXP} XP Total
               </span>
-              {(topicsSummary.length > 0 || course.topic_count !== undefined) && (
+              {((course.topic_count && course.topic_count > 0) || topicsSummary.length > 0 || (course.tags && course.tags.length > 0)) && (
                 <span className={styles.metaItem}>
                   <BookMarked size={16} strokeWidth={2.2} color="#6366f1" />
-                  {course.topic_count ?? topicsSummary.length} Topics
+                  {(course.topic_count && course.topic_count > 0) ? course.topic_count : (topicsSummary.length || course.tags?.length || 0)} Topics
                 </span>
               )}
               {course.estimated_hours && (
@@ -231,25 +375,37 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
 
             {/* Action buttons */}
             <div className={styles.heroActions}>
-              <button className={styles.primaryBtn} onClick={handleContinue}>
-                Continue Learning <ArrowRight size={16} />
-              </button>
+              {totalExercisesCount > 0 && solvedCount >= totalExercisesCount ? (
+                <button className={styles.primaryBtn} onClick={() => router.push('/practice/progress?tab=courses')}>
+                  View Certificate <ArrowRight size={16} />
+                </button>
+              ) : (
+                <button className={styles.primaryBtn} onClick={handleContinue}>
+                  Continue Learning <ArrowRight size={16} />
+                </button>
+              )}
               <button className={styles.secondaryBtn} onClick={handleViewStudyPlan}>
                 <BookOpen size={16} /> View Study Plan
               </button>
             </div>
           </div>
 
-          {/* Right 3D Isometric illustration */}
+          {/* Right visual emblem */}
           <div className={styles.heroArtWrap}>
-            <Image
-              src={course.thumbnail_url || '/dsa-course-hero.jpg'}
-              alt={course.title}
-              width={260}
-              height={260}
-              className={styles.heroArtImg}
-              priority
-            />
+            {course.thumbnail_url ? (
+              <Image
+                src={course.thumbnail_url}
+                alt={course.title}
+                width={260}
+                height={260}
+                className={styles.heroArtImg}
+                priority
+              />
+            ) : (
+              <div className={styles.heroEmblem} aria-hidden="true">
+                <CourseIcon slug={course.slug || course.title} language={course.language} size={104} />
+              </div>
+            )}
           </div>
         </div>
 
@@ -320,7 +476,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
             </div>
             <div className={styles.statChip}>
               <BarChart2 size={16} color="#8b5cf6" className={styles.statChipIcon} />
-              <span className={styles.statChipVal}>{userProgress?.global_rank ?? '—'}</span>
+              <span className={styles.statChipVal}>{userProgress?.global_rank != null ? `#${userProgress.global_rank}` : '—'}</span>
               <span className={styles.statChipSub}>Global Rank</span>
             </div>
             <div className={styles.statChip}>
@@ -336,34 +492,75 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
           TABS ROW
           ══════════════════════════════════════════════════════════════════════ */}
       <div className={styles.tabsBar}>
-        <div className={styles.tabGroup}>
+        <div className={styles.tabGroup} role="tablist" aria-label="Course sections">
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'problems'}
+            tabIndex={activeTab === 'problems' ? 0 : -1}
             className={`${styles.tabBtn} ${activeTab === 'problems' ? styles.tabBtnActive : ''}`}
-            onClick={() => setActiveTab('problems')}
+            onClick={() => switchTab('problems')}
           >
-            <Code2 size={15} /> Problems
+            <Code2 size={15} /> Problems ({exercises.length})
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'topics'}
+            tabIndex={activeTab === 'topics' ? 0 : -1}
             className={`${styles.tabBtn} ${activeTab === 'topics' ? styles.tabBtnActive : ''}`}
-            onClick={() => setActiveTab('topics')}
+            onClick={() => switchTab('topics')}
           >
             <BookMarked size={15} /> Topics
           </button>
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'notes'}
+            tabIndex={activeTab === 'notes' ? 0 : -1}
+            className={`${styles.tabBtn} ${activeTab === 'notes' ? styles.tabBtnActive : ''}`}
+            onClick={() => switchTab('notes')}
+          >
+            <BookOpen size={15} /> Notes ({notes.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'editorials'}
+            tabIndex={activeTab === 'editorials' ? 0 : -1}
+            className={`${styles.tabBtn} ${activeTab === 'editorials' ? styles.tabBtnActive : ''}`}
+            onClick={() => switchTab('editorials')}
+          >
+            <FileText size={15} /> Editorials ({editorials.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'discussion'}
+            tabIndex={activeTab === 'discussion' ? 0 : -1}
+            className={`${styles.tabBtn} ${activeTab === 'discussion' ? styles.tabBtnActive : ''}`}
+            onClick={() => switchTab('discussion')}
+          >
+            <MessageSquare size={15} /> Discuss ({threads.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'leaderboard'}
+            tabIndex={activeTab === 'leaderboard' ? 0 : -1}
             className={`${styles.tabBtn} ${activeTab === 'leaderboard' ? styles.tabBtnActive : ''}`}
-            onClick={() => setActiveTab('leaderboard')}
+            onClick={() => switchTab('leaderboard')}
           >
             <Trophy size={15} /> Leaderboard
           </button>
         </div>
-
       </div>
 
       {/* ══════════════════════════════════════════════════════════════════════
           MAIN TWO-COLUMN CONTENT
           ══════════════════════════════════════════════════════════════════════ */}
       {activeTab === 'problems' && (
-        <div className={styles.mainLayout}>
+        <div role="tabpanel" className={styles.mainLayout}>
           {/* Left Column: Problems List */}
           <div className={styles.leftColumn}>
             <div className={styles.sectionBox}>
@@ -389,7 +586,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
                   <Search size={15} className={styles.searchIcon} />
                   <input
                     type="text"
-                    placeholder="Search problems in this course..."
+                    placeholder="Search problems..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className={styles.searchInput}
@@ -460,9 +657,13 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
                             ))}
                           </div>
                           <div className={styles.problemStatsRow}>
-                            <span>{ex.acceptance_rate != null ? `${ex.acceptance_rate}% acceptance` : 'Acceptance unavailable'}</span>
-                            <span className={styles.problemStatSep}>•</span>
-                            <span>{ex.solves_display ?? (ex.solves_count != null ? `${ex.solves_count} solves` : 'Solve count unavailable')}</span>
+                            {ex.acceptance_rate != null ? (
+                              <>
+                                <span>{ex.acceptance_rate}% acceptance</span>
+                                <span className={styles.problemStatSep}>•</span>
+                              </>
+                            ) : null}
+                            <span>{ex.solves_display ? ex.solves_display.replace(/^1 solves$/, '1 solve') : (ex.solves_count != null ? `${ex.solves_count} ${ex.solves_count === 1 ? 'solve' : 'solves'}` : 'New exercise')}</span>
                           </div>
                         </div>
                       </div>
@@ -615,7 +816,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
                     <div className={styles.resourceInfo}>
                       <span className={styles.resourceTitle}>Discuss</span>
                       <span className={styles.resourceDesc}>
-                        Ask questions and learn with the community
+                        Ask questions and learn with peers
                       </span>
                     </div>
                   </div>
@@ -629,7 +830,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
 
       {/* Alternate Tabs: Topics, Discussion, Editorials, Leaderboard, Notes */}
       {activeTab === 'topics' && (
-        <div className={styles.sectionBox}>
+        <div role="tabpanel" className={styles.sectionBox}>
           <h2 className={styles.sectionTitle}>Course Syllabus &amp; Topics</h2>
           <p className={styles.sectionSubtitle}>
             Full curriculum breakdown across every module.
@@ -666,39 +867,195 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
       )}
 
       {activeTab === 'discussion' && (
-        <div className={styles.sectionBox}>
+        <div role="tabpanel" className={styles.sectionBox}>
           <h2 className={styles.sectionTitle}>Community Discussion</h2>
           <p className={styles.sectionSubtitle}>
-            Join discussion threads, compare approaches, and get help from fellow engineers.
+            Ask questions, share approaches, and help other learners in {course.title}.
           </p>
-          <div className={styles.emptyState}>
-            No discussion threads have been added for this course yet.
-          </div>
+
+          <form onSubmit={handleCreateThread} style={{ marginTop: 16, padding: 16, borderRadius: 12, border: '1px solid #e2e8f0', background: '#f8fafc', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                placeholder="Start a discussion thread (e.g., How to optimize time or space complexity on an exercise?)"
+                value={newThreadTitle}
+                onChange={(e) => setNewThreadTitle(e.target.value)}
+                style={{ flex: 1, minWidth: 220, padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13.5, background: '#fff' }}
+              />
+              <select
+                value={newThreadTag}
+                onChange={(e) => setNewThreadTag(e.target.value)}
+                aria-label="Discussion tag"
+                style={{ padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff', fontWeight: 600 }}
+              >
+                <option value="Question">Question</option>
+                <option value="Approach">Approach</option>
+                <option value="Tip">Study Tip</option>
+                <option value="Bug">Feedback</option>
+              </select>
+            </div>
+            <textarea
+              rows={3}
+              placeholder="Write your question, code idea, or explanation…"
+              value={newThreadBody}
+              onChange={(e) => setNewThreadBody(e.target.value)}
+              style={{ width: '100%', padding: '10px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13.5, resize: 'vertical', fontFamily: 'inherit', background: '#fff' }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="submit"
+                disabled={postingThread || !newThreadTitle.trim() || !newThreadBody.trim()}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}
+              >
+                <Send size={13} /> {postingThread ? 'Posting…' : 'Post Thread'}
+              </button>
+            </div>
+          </form>
+
+          {threads.length > 0 ? (
+            <div style={{ marginTop: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {threads.map((t) => (
+                <div key={t.id} style={{ padding: 16, borderRadius: 12, border: '1px solid #e2e8f0', background: '#ffffff' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+                    <div>
+                      <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: '#eef2ff', color: '#4338ca', marginRight: 8 }}>{t.tag}</span>
+                      <strong style={{ fontSize: 15, color: '#0f172a' }}>{t.title}</strong>
+                      <div style={{ fontSize: 12, color: '#64748b', marginTop: 3 }}>
+                        by {t.author_name} {t.created_at ? `· ${new Date(t.created_at).toLocaleDateString()}` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleUpvote(t.id)}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 10px', borderRadius: 8, border: '1px solid #e2e8f0', background: '#f8fafc', color: '#334155', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      <ThumbsUp size={12} /> {t.upvotes}
+                    </button>
+                  </div>
+                  <p style={{ margin: '10px 0 12px', fontSize: 13.5, lineHeight: 1.6, color: '#334155', whiteSpace: 'pre-wrap' }}>{t.body}</p>
+
+                  {(t.replies || []).length > 0 && (
+                    <div style={{ borderLeft: '2px solid #e2e8f0', paddingLeft: 12, marginBottom: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {(t.replies || []).map((r) => (
+                        <div key={r.id} style={{ padding: '8px 12px', borderRadius: 8, background: '#f8fafc', fontSize: 13 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: 11.5, marginBottom: 3 }}>
+                            <strong>{r.author_name}</strong>
+                            <button type="button" onClick={() => handleUpvote(r.id)} style={{ border: 'none', background: 'transparent', color: '#4f46e5', cursor: 'pointer', fontSize: 11.5, fontWeight: 700 }}>
+                              ▲ {r.upvotes}
+                            </button>
+                          </div>
+                          <div style={{ color: '#334155', whiteSpace: 'pre-wrap' }}>{r.body}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      type="text"
+                      placeholder="Write a reply…"
+                      value={replyDrafts[t.id] || ''}
+                      onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handlePostReply(t.id); } }}
+                      style={{ flex: 1, padding: '7px 11px', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 13 }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handlePostReply(t.id)}
+                      disabled={!(replyDrafts[t.id] || '').trim()}
+                      style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid #c7d2fe', background: '#eef2ff', color: '#4338ca', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
+                    >
+                      Reply
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className={styles.emptyState} style={{ marginTop: 16 }}>
+              No discussions yet. Start the first thread above to collaborate with other learners!
+            </div>
+          )}
         </div>
       )}
 
       {activeTab === 'editorials' && (
-        <div className={styles.sectionBox}>
-          <h2 className={styles.sectionTitle}>Solution Editorials</h2>
+        <div role="tabpanel" className={styles.sectionBox}>
+          <h2 className={styles.sectionTitle}>Solution Editorials &amp; Approaches</h2>
           <p className={styles.sectionSubtitle}>
-            Official visual editorials and complexity breakdowns for all problems.
+            Step-by-step problem breakdowns, guided hints, and reference solutions for {course.title}.
           </p>
-          <div className={styles.emptyState}>
-            No official editorials have been added for this course yet.
-          </div>
+          {editorials.length > 0 ? (
+            <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {editorials.map((ed) => {
+                const isOpen = expandedEditorial === ed.id;
+                return (
+                  <div key={ed.id} style={{ border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden', background: '#ffffff' }}>
+                    <button
+                      type="button"
+                      onClick={() => setExpandedEditorial(isOpen ? null : ed.id)}
+                      style={{ width: '100%', padding: '14px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: 'none', background: isOpen ? '#f8fafc' : '#ffffff', cursor: 'pointer', textAlign: 'left' }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <span style={{ fontSize: 12, fontWeight: 800, color: '#64748b' }}>#{ed.order_index}</span>
+                        <strong style={{ fontSize: 14.5, color: '#0f172a' }}>{ed.title}</strong>
+                        <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: ed.difficulty === 'Hard' ? '#fef2f2' : ed.difficulty === 'Medium' ? '#fffbeb' : '#ecfdf5', color: ed.difficulty === 'Hard' ? '#b91c1c' : ed.difficulty === 'Medium' ? '#b45309' : '#047857' }}>
+                          {ed.difficulty}
+                        </span>
+                      </div>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: '#4f46e5' }}>{isOpen ? 'Hide Editorial' : 'Read Approach →'}</span>
+                    </button>
+                    {isOpen && (
+                      <div style={{ padding: '14px 16px 16px', borderTop: '1px solid #f1f5f9', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <div>
+                          <div style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b', marginBottom: 4 }}>Problem Overview</div>
+                          <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.6, color: '#334155' }}>{ed.summary}</p>
+                        </div>
+                        <div style={{ padding: 12, borderRadius: 10, background: '#eef2ff', border: '1px solid #c7d2fe' }}>
+                          <div style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#4338ca', marginBottom: 4 }}>Key Approach &amp; Intuition</div>
+                          <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.6, color: '#1e1b4b', whiteSpace: 'pre-wrap' }}>{ed.approach}</p>
+                        </div>
+                        {ed.solution_code && (
+                          <div>
+                            <div style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b', marginBottom: 6 }}>Reference Implementation ({ed.language})</div>
+                            <pre style={{ margin: 0, padding: 14, borderRadius: 10, background: '#0f172a', color: '#e2e8f0', fontSize: 12.5, overflowX: 'auto', lineHeight: 1.5 }}>
+                              <code>{ed.solution_code}</code>
+                            </pre>
+                          </div>
+                        )}
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => router.push(`${basePath}/${course.slug || course.id}/${ed.exercise_id}`)}
+                            style={{ padding: '7px 14px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#fff', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
+                          >
+                            Open in Exercise Workspace →
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className={styles.emptyState} style={{ marginTop: 16 }}>
+              No editorials available for this course yet.
+            </div>
+          )}
         </div>
       )}
 
       {activeTab === 'leaderboard' && (
-        <div className={styles.sectionBox}>
+        <div role="tabpanel" className={styles.sectionBox}>
           <h2 className={styles.sectionTitle}>Course Leaderboard</h2>
           <p className={styles.sectionSubtitle}>
-            Top learners in Data Structures &amp; Algorithms by XP and solved problems.
+            Top learners in {course.title} by XP and solved exercises.
           </p>
           {courseLeaderboard.length ? (
             <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
               {courseLeaderboard.map((entry) => (
-                <div key={entry.user_id} style={{ display: 'flex', justifyContent: 'space-between', padding: '12px 16px', background: entry.rank === 1 ? '#f5f3ff' : '#f8fafc', borderRadius: 10, fontWeight: entry.rank === 1 ? 700 : 500, color: entry.rank === 1 ? '#7c3aed' : '#475569' }}>
+                <div key={entry.user_id} style={{ display: 'flex', justifyContent: 'space-between', padding: '12px 16px', background: entry.rank === 1 ? '#eef2ff' : '#f8fafc', border: entry.rank === 1 ? '1px solid #c7d2fe' : '1px solid #e2e8f0', borderRadius: 10, fontWeight: entry.rank === 1 ? 700 : 500, color: entry.rank === 1 ? '#312e81' : '#334155' }}>
                   <span>#{entry.rank} {entry.name}</span>
                   <span>⚡ {entry.xp} XP • {entry.solved} solved</span>
                 </div>
@@ -706,21 +1063,74 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
             </div>
           ) : (
             <div className={styles.emptyState} style={{ marginTop: 16 }}>
-              No learners have completed an exercise in this course yet.
+              No learners have completed an exercise in this course yet. Solve the first exercise to claim #1!
             </div>
           )}
         </div>
       )}
 
       {activeTab === 'notes' && (
-        <div className={styles.sectionBox}>
+        <div role="tabpanel" className={styles.sectionBox}>
           <h2 className={styles.sectionTitle}>Course Revision Notes</h2>
           <p className={styles.sectionSubtitle}>
-            Curated cheat sheets on Big-O complexity, Two Pointers, Sliding Window, and Tree Traversals.
+            Save your personal cheat sheets, formulas, and key takeaways for {course.title}.
           </p>
-          <div className={styles.emptyState}>
-            No revision notes have been added for this course yet.
-          </div>
+
+          <form onSubmit={handleSaveNote} style={{ marginTop: 16, padding: 16, borderRadius: 12, border: '1px solid #e2e8f0', background: '#f8fafc', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <input
+              type="text"
+              placeholder="Note title (e.g., Sliding Window Pattern, SQL Join Cheat Sheet)"
+              value={noteTitle}
+              onChange={(e) => setNoteTitle(e.target.value)}
+              style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13.5, background: '#fff' }}
+            />
+            <textarea
+              rows={4}
+              placeholder="Write your revision notes, Big-O complexity reminders, or code snippets…"
+              value={noteContent}
+              onChange={(e) => setNoteContent(e.target.value)}
+              style={{ width: '100%', padding: '10px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13.5, resize: 'vertical', fontFamily: 'inherit', background: '#fff' }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="submit"
+                disabled={savingNote || !noteTitle.trim() || !noteContent.trim()}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}
+              >
+                <Plus size={14} /> {savingNote ? 'Saving…' : 'Save Note'}
+              </button>
+            </div>
+          </form>
+
+          {notes.length > 0 ? (
+            <div style={{ marginTop: 18, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 14 }}>
+              {notes.map((n) => (
+                <div key={n.id} style={{ padding: 16, borderRadius: 12, border: '1px solid #e2e8f0', background: '#ffffff', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                    <strong style={{ fontSize: 14.5, color: '#0f172a' }}>{n.title}</strong>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteNote(n.id)}
+                      aria-label="Delete note"
+                      style={{ border: 'none', background: 'transparent', color: '#94a3b8', cursor: 'pointer', padding: 4 }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                  <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, color: '#475569', whiteSpace: 'pre-wrap' }}>{n.content}</p>
+                  {n.updated_at && (
+                    <span style={{ fontSize: 11, color: '#94a3b8', marginTop: 'auto' }}>
+                      Saved {new Date(n.updated_at).toLocaleDateString()}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className={styles.emptyState} style={{ marginTop: 16 }}>
+              You haven&apos;t saved any revision notes for this course yet. Add your first note above!
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -61,12 +61,12 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
 
   // Query real leaderboard from platform API
   const { data: boardData, isLoading: boardLoading } = useQuery({
-    queryKey: ['free-leaderboard', scope, topic, period],
+    queryKey: ['free-leaderboard', scope, topic, period, timeframe],
     queryFn: () =>
       platformUserService.getPlatformLeaderboard({
         scope,
         scope_id: scope === 'topic' ? topic : undefined,
-        period,
+        period: timeframe === 'Last 90 days' ? '90d' : period,
         limit: 25,
       }),
     staleTime: 60 * 1000,
@@ -121,10 +121,10 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
   const catalogBadges = [
     { badge_id: 'first_solve', title: 'First Steps', sub: 'First solve', icon: '⭐' },
     { badge_id: 'speed_demon', title: 'Speed Demon', sub: 'Solve in < 5 min', icon: '⚡' },
-    { badge_id: 'beginner_path', title: 'Beginner Badge', sub: 'Path completed', icon: '🎯' },
-    { badge_id: 'streak_master', title: 'Streak Master', sub: '7-day streak', icon: '🔥' },
-    { badge_id: '100_solves', title: '100 Solves', sub: 'Century milestone', icon: '🏆' },
-    { badge_id: 'hard_hitter', title: 'Hard Hitter', sub: 'Solve 20 Hard', icon: '💎' },
+    { badge_id: 'easy_10', title: 'Beginner Badge', sub: 'Path completed', icon: '🎯' },
+    { badge_id: 'streak_7', title: 'Streak Master', sub: '7-day streak', icon: '🔥' },
+    { badge_id: 'centurion', title: '100 Solves', sub: 'Century milestone', icon: '🏆' },
+    { badge_id: 'hard_5', title: 'Hard Hitter', sub: 'Solve 20 Hard', icon: '💎' },
   ];
 
 
@@ -137,9 +137,9 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
   const hardUnlocked = Boolean(unlocks?.hard_unlocked);
   const contestsUnlocked = Boolean(unlocks?.contests_unlocked);
 
-  const medProgressPct = Math.min(100, Math.round((Math.min(10, easySolved) / 10) * 100));
+  const medProgressPct = Math.min(100, Math.round((Math.min(15, easySolved) / 15) * 100));
   const hardProgressPct = Math.min(100, Math.round((Math.min(20, mediumSolved) / 20) * 100));
-  const contestProgressPct = contestsUnlocked ? 100 : Math.min(100, Math.round((rating / 1200) * 100));
+  const contestProgressPct = contestsUnlocked ? 100 : Math.min(100, Math.round((rating / 500) * 100));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '22px', paddingBottom: '36px' }}>
@@ -241,7 +241,7 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
                 )}
               </div>
               <div className={styles.ladderSubHead}>
-                {isRanked && percentile ? `Top ${percentile}% worldwide` : 'Unranked · Solve 1 problem to rank'}
+                {isRanked && percentile ? `Top ${percentile}% worldwide` : standing?.global_rank ? `Global Rank #${standing.global_rank}` : 'Unranked · Solve 1 problem to rank'}
               </div>
               <div className={styles.ladderFootnote}>
                 {cohortSize > 0 ? `Out of ${cohortSize.toLocaleString()} active platform coders` : 'Across all NexLab coders'}
@@ -706,7 +706,9 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
             <span>
               {hardUnlocked
                 ? 'All Core Problem Tiers Unlocked'
-                : `Next: Hard Difficulty (${hardProgressPct}% unlocked)`}
+                : !medUnlocked
+                  ? `Next: Medium Difficulty (${Math.min(100, Math.round((easySolved / 15) * 100))}% unlocked)`
+                  : `Next: Hard Difficulty (${hardProgressPct}% unlocked)`}
             </span>
             <ChevronRight size={13} />
           </div>
@@ -753,8 +755,8 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
             </p>
             <div className={styles.tierProgressBlock}>
               <div className={styles.tierReqText}>
-                <span>10 easy solves OR Rating ≥ 300</span>
-                <span style={{ fontWeight: 800 }}>{Math.min(10, easySolved)} / 10</span>
+                <span>15 easy solves OR Rating ≥ 300</span>
+                <span style={{ fontWeight: 800 }}>{Math.min(15, easySolved)} / 15</span>
               </div>
               <div className={styles.tierTrack}>
                 <div
@@ -774,7 +776,7 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
             ) : (
               <div className={styles.tierLockedNotice}>
                 <Lock size={12} />
-                <span>Solve {Math.max(0, 10 - easySolved)} more Easy to unlock</span>
+                <span>Solve {Math.max(0, 15 - easySolved)} more Easy to unlock</span>
               </div>
             )}
           </div>
@@ -837,8 +839,8 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
             </p>
             <div className={styles.tierProgressBlock}>
               <div className={styles.tierReqText}>
-                <span>Level 5 OR Rating ≥ 1,200</span>
-                <span style={{ fontWeight: 800 }}>{rating} / 1,200</span>
+                <span>Level 3 OR Rating ≥ 500</span>
+                <span style={{ fontWeight: 800 }}>{rating} / 500</span>
               </div>
               <div className={styles.tierTrack}>
                 <div
@@ -1021,7 +1023,7 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
                                   : 'linear-gradient(135deg, #6366f1, #4f46e5)',
                             }}
                           >
-                            {(row.student_name || 'CO').slice(0, 2).toUpperCase()}
+                            {(row.student_name || 'NL').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || 'NL'}
                           </div>
                           <span style={{ fontWeight: 700, color: '#0f172a', fontFamily: "'Space Grotesk', sans-serif" }}>
                             {row.student_name}

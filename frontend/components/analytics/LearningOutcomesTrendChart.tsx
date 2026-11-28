@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useId } from 'react';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -25,25 +25,34 @@ interface LearningOutcomesTrendChartProps {
   onDaysChange?: (days: number) => void;
 }
 
+const rangeLabelForDays = (d: number) => {
+  if (d === 7) return 'Last 7 Days';
+  if (d === 14) return 'Last 14 Days';
+  if (d === 30) return 'Last 30 Days';
+  if (d === 60) return 'Last 60 Days';
+  if (d === 90) return 'Last 90 Days';
+  if (d >= 3650) return 'All Time';
+  return `Last ${d} Days`;
+};
+
 export function LearningOutcomesTrendChart({
   data,
   days = 30,
   onDaysChange,
 }: LearningOutcomesTrendChartProps) {
-  const [selectedRange, setSelectedRange] = useState<string>('Last 30 Days');
+  const uid = useId().replace(/:/g, '');
+  const gradeGradId = `gradeGradient-${uid}`;
+  const masteryGradId = `masteryGradient-${uid}`;
+  const completionGradId = `completionGradient-${uid}`;
+
+  const [selectedRange, setSelectedRange] = useState<string>(() => rangeLabelForDays(days));
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const fallbackData: TrendDataPoint[] = [
-    { date: 'Sep 15', avg_grade: 60.5, mastery_rate: 38.2, completion_rate: 22.8 },
-    { date: 'Sep 20', avg_grade: 63.8, mastery_rate: 41.5, completion_rate: 25.4 },
-    { date: 'Sep 25', avg_grade: 62.1, mastery_rate: 40.0, completion_rate: 24.1 },
-    { date: 'Sep 30', avg_grade: 65.4, mastery_rate: 43.6, completion_rate: 27.3 },
-    { date: 'Oct 05', avg_grade: 66.8, mastery_rate: 45.2, completion_rate: 26.8 },
-    { date: 'Oct 10', avg_grade: 71.2, mastery_rate: 48.9, completion_rate: 28.5 },
-    { date: 'Oct 15', avg_grade: 74.6, mastery_rate: 52.4, completion_rate: 32.1 },
-  ];
+  useEffect(() => {
+    setSelectedRange(rangeLabelForDays(days));
+  }, [days]);
 
-  const chartData = (data && data.length > 0) ? data : fallbackData;
+  const chartData = data && data.length > 0 ? data : [];
 
   const handleSelectRange = (label: string, d: number) => {
     setSelectedRange(label);
@@ -224,19 +233,24 @@ export function LearningOutcomesTrendChart({
       </div>
 
       {/* Chart */}
-      <div style={{ flex: 1, width: '100%', minHeight: 280 }}>
+      <div style={{ flex: 1, width: '100%', minHeight: 280, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        {chartData.length === 0 ? (
+          <div style={{ color: '#94a3b8', fontSize: '0.85rem', textAlign: 'center', padding: '24px 0' }}>
+            No learning outcome trend data available for the selected range.
+          </div>
+        ) : (
         <ResponsiveContainer width="100%" height={280}>
-          <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -15, bottom: 0 }}>
+          <AreaChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
             <defs>
-              <linearGradient id="gradeGradient" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.25} />
-                <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0.0} />
+              <linearGradient id={gradeGradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#7c3aed" stopOpacity={0.25} />
+                <stop offset="95%" stopColor="#7c3aed" stopOpacity={0.0} />
               </linearGradient>
-              <linearGradient id="masteryGradient" x1="0" y1="0" x2="0" y2="1">
+              <linearGradient id={masteryGradId} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="5%" stopColor="#10b981" stopOpacity={0.2} />
                 <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
               </linearGradient>
-              <linearGradient id="completionGradient" x1="0" y1="0" x2="0" y2="1">
+              <linearGradient id={completionGradId} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.18} />
                 <stop offset="95%" stopColor="#06b6d4" stopOpacity={0.0} />
               </linearGradient>
@@ -312,12 +326,12 @@ export function LearningOutcomesTrendChart({
               type="monotone"
               dataKey="avg_grade"
               name="Average Grade"
-              stroke="#8b5cf6"
+              stroke="#7c3aed"
               strokeWidth={2.5}
               fillOpacity={1}
-              fill="url(#gradeGradient)"
-              activeDot={{ r: 5, fill: '#8b5cf6', stroke: '#ffffff', strokeWidth: 2 }}
-              dot={{ r: 3.5, fill: '#8b5cf6', stroke: '#ffffff', strokeWidth: 1.5 }}
+              fill={`url(#${gradeGradId})`}
+              activeDot={{ r: 5, fill: '#7c3aed', stroke: '#ffffff', strokeWidth: 2 }}
+              dot={{ r: 3.5, fill: '#7c3aed', stroke: '#ffffff', strokeWidth: 1.5 }}
             />
             <Area
               type="monotone"
@@ -326,7 +340,7 @@ export function LearningOutcomesTrendChart({
               stroke="#10b981"
               strokeWidth={2.5}
               fillOpacity={1}
-              fill="url(#masteryGradient)"
+              fill={`url(#${masteryGradId})`}
               activeDot={{ r: 5, fill: '#10b981', stroke: '#ffffff', strokeWidth: 2 }}
               dot={{ r: 3.5, fill: '#10b981', stroke: '#ffffff', strokeWidth: 1.5 }}
             />
@@ -337,12 +351,13 @@ export function LearningOutcomesTrendChart({
               stroke="#06b6d4"
               strokeWidth={2.5}
               fillOpacity={1}
-              fill="url(#completionGradient)"
+              fill={`url(#${completionGradId})`}
               activeDot={{ r: 5, fill: '#06b6d4', stroke: '#ffffff', strokeWidth: 2 }}
               dot={{ r: 3.5, fill: '#06b6d4', stroke: '#ffffff', strokeWidth: 1.5 }}
             />
           </AreaChart>
         </ResponsiveContainer>
+        )}
       </div>
     </div>
   );

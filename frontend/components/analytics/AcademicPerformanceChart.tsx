@@ -157,7 +157,7 @@ export function AcademicPerformanceChart({
           </div>
         ) : (
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartData} margin={{ top: 20, right: 16, left: -18, bottom: 0 }}>
+            <BarChart data={chartData} margin={{ top: 20, right: 16, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
               <XAxis
                 dataKey="name"
@@ -204,7 +204,13 @@ export function AcademicPerformanceChart({
                   dataKey="sectionAverage"
                   position="insideTop"
                   offset={10}
-                  formatter={(v: any) => (v == null ? '' : metric === 'risk' ? `${Number(v).toFixed(1)}` : `${Number(v).toFixed(1)}%`)}
+                  formatter={(v: any) =>
+                    v == null || Number(v) < 15
+                      ? ''
+                      : metric === 'risk'
+                        ? `${Number(v).toFixed(1)}`
+                        : `${Number(v).toFixed(1)}%`
+                  }
                   style={{ fontSize: 10.5, fill: '#ffffff', fontWeight: 700 }}
                 />
               </Bar>

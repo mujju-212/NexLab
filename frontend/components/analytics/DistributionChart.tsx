@@ -92,7 +92,7 @@ export function DistributionChart({
                 fontSize: 12,
               }}
               formatter={(val: any, name: any, item: any) => [
-                `${val} (${item.payload.pct ?? 0}%)`,
+                item?.payload?.pct !== undefined ? `${val} (${item.payload.pct}%)` : `${val}`,
                 'Students',
               ]}
               labelStyle={{ fontWeight: 700, color: '#111827' }}

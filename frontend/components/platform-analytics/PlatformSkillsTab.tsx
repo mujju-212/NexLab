@@ -243,7 +243,7 @@ export const PlatformSkillsTab: React.FC<PlatformSkillsTabProps> = ({
                 ? styles.reinforceBadgeMed
                 : styles.reinforceBadgeEasy;
 
-              const acc = prob.acceptance != null ? Math.round(prob.acceptance * 100) : null;
+              const acc = prob.acceptance != null ? Math.round(prob.acceptance > 1 ? prob.acceptance : prob.acceptance * 100) : null;
 
               return (
                 <div

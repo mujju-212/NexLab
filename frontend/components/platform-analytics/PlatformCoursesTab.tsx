@@ -31,6 +31,14 @@ import {
   type PlatformCoursesAnalytics,
   type PlatformCourseItem,
 } from '@/services/platform-user.service';
+import { apiClient } from '@/services/api-client';
+import { useAuthStore } from '@/store/auth-store';
+import CertificateCanvas from '@/components/certificates/CertificateCanvas';
+import {
+  CERTIFICATE_VARIANT_LIST,
+  resolveCertificateVariant,
+  type CertificateVariantKey,
+} from '@/lib/certificate-variants';
 import styles from './platform-analytics.module.css';
 
 /**
@@ -66,12 +74,43 @@ export const PlatformCoursesTab: React.FC<PlatformCoursesTabProps> = ({
   const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(new Set());
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const { user } = useAuthStore();
+  const [downloadingCert, setDownloadingCert] = useState(false);
+  const handleDownloadCertBlob = async (downloadUrl: string, slugOrId: string, variant?: CertificateVariantKey) => {
+    setDownloadingCert(true);
+    try {
+      let apiPath = downloadUrl.replace(/^\/api/, '');
+      if (variant) {
+        apiPath += (apiPath.includes('?') ? '&' : '?') + `variant=${encodeURIComponent(variant)}`;
+      }
+      const resp = await apiClient.get(apiPath, { responseType: 'blob' });
+      const blob = new Blob([resp.data], { type: String(resp.headers['content-type'] || 'application/pdf') });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      const isHtml = String(resp.headers['content-type'] || '').includes('text/html');
+      a.download = `nexlab_certificate_${slugOrId}.${isHtml ? 'html' : 'pdf'}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(blobUrl);
+    } catch {
+      showToast('Could not download certificate. Please try again.');
+    } finally {
+      setDownloadingCert(false);
+    }
+  };
+  const [selectedCertVariant, setSelectedCertVariant] = useState<CertificateVariantKey>('executive_parchment');
   const [viewingCert, setViewingCert] = useState<{
     certId: string | null;
     courseTitle: string;
     courseId?: string;
     completedAt?: string;
     downloadUrl?: string;
+    issuerName?: string;
+    signatoryName?: string;
+    signatoryTitle?: string;
+    layoutStyle?: string;
   } | null>(null);
 
   // Load persistent bookmarks from localStorage
@@ -200,12 +239,18 @@ export const PlatformCoursesTab: React.FC<PlatformCoursesTabProps> = ({
     e.stopPropagation();
     setActiveMenuId(null);
     const cert = (coursesData?.certificates || []).find((ct) => ct.course_id === course.id);
+    const initialVariant = (cert?.layout_style as CertificateVariantKey) || 'executive_parchment';
+    setSelectedCertVariant(initialVariant);
     setViewingCert({
       certId: cert?.certificate_id || null,
       courseTitle: course.title,
       courseId: course.id,
       completedAt: cert?.completed_at || course.completed_at || undefined,
       downloadUrl: cert?.download_url || `/api/platform-user/courses/${course.id}/certificate`,
+      issuerName: cert?.issuer_name || 'NexLab Academy',
+      signatoryName: cert?.signatory_name || 'NexLab Academic Team',
+      signatoryTitle: cert?.signatory_title || 'Director of Curriculum',
+      layoutStyle: cert?.layout_style,
     });
   };
 
@@ -682,7 +727,7 @@ export const PlatformCoursesTab: React.FC<PlatformCoursesTabProps> = ({
           <Search size={16} className={styles.coursesSearchIcon} />
           <input
             type="text"
-            placeholder="Search courses, topics, or technologies..."
+            placeholder="Search courses or topics…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className={styles.coursesSearchInput}
@@ -773,7 +818,7 @@ export const PlatformCoursesTab: React.FC<PlatformCoursesTabProps> = ({
             </div>
             <div>
               <h3 className={styles.catalogSectionTitle}>
-                My Enrolled Courses ({filteredCourses.length})
+                {statusFilter === 'all' ? 'Course Catalog' : statusFilter === 'completed' ? 'Completed Courses' : statusFilter === 'in_progress' ? 'In-Progress Courses' : 'Not Started Courses'} ({filteredCourses.length})
               </h3>
               <p className={styles.catalogSectionSubtitle}>
                 Continue learning and complete your courses to earn certificates.
@@ -1053,64 +1098,134 @@ export const PlatformCoursesTab: React.FC<PlatformCoursesTabProps> = ({
          ═════════════════════════════════════════════════════════════════════ */}
       {viewingCert && (
         <div className={styles.certModalOverlay} onClick={() => setViewingCert(null)}>
-          <div className={styles.certModalBox} onClick={(e) => e.stopPropagation()}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cert-modal-title"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: 'min(800px, 95vw)',
+              background: '#ffffff',
+              borderRadius: 18,
+              padding: 20,
+              boxShadow: '0 28px 70px rgba(15, 23, 42, 0.28)',
+              position: 'relative',
+              maxHeight: '92vh',
+              overflowY: 'auto',
+            }}
+          >
             <button
               type="button"
               className={styles.certModalCloseBtn}
               onClick={() => setViewingCert(null)}
               title="Close"
+              aria-label="Close certificate preview"
+              style={{ top: 14, right: 14 }}
             >
               <X size={16} />
             </button>
 
-            <div className={styles.certEmblemBox}>
-              <Trophy size={32} />
-            </div>
-
-            <h3 className={styles.certModalHeading}>Certificate of Completion</h3>
-            <p className={styles.certModalSub}>
-              Officially verified by NexLab Academic Engineering
-            </p>
-
-            <div className={styles.certCourseBadge}>
-              <h4 className={styles.certCourseTitle}>{viewingCert.courseTitle}</h4>
-              <div className={styles.certMetaRow}>
-                <span>ID: <strong>{viewingCert.certId}</strong></span>
-                <span>•</span>
-                <span>Verified: <strong>100% Curriculum Mastered</strong></span>
+            {/* Variant Selector Strip */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 14, paddingRight: 36 }}>
+              <div>
+                <div id="cert-modal-title" style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Certificate Style</div>
+                <div style={{ fontSize: 11.5, color: '#64748b' }}>Choose an executive design — your downloaded PDF matches the selected style.</div>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {CERTIFICATE_VARIANT_LIST.map((v) => {
+                  const active = selectedCertVariant === v.key;
+                  return (
+                    <button
+                      key={v.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setSelectedCertVariant(v.key)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '6px 11px',
+                        borderRadius: 999,
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        border: active ? `1.5px solid ${v.accent}` : '1px solid #e2e8f0',
+                        background: active ? '#f8fafc' : '#ffffff',
+                        color: active ? '#0f172a' : '#475569',
+                        boxShadow: active ? '0 2px 8px rgba(15,23,42,0.08)' : 'none',
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 12,
+                          height: 12,
+                          borderRadius: '50%',
+                          background: `linear-gradient(135deg, ${v.sheetBg} 50%, ${v.accent} 50%)`,
+                          border: '1px solid rgba(15,23,42,0.18)',
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span>{v.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <div className={styles.certActionsRow}>
+            <CertificateCanvas
+              variant={selectedCertVariant}
+              recipientName={user?.full_name || 'Verified Learner'}
+              courseTitle={viewingCert.courseTitle}
+              certificateCode={viewingCert.certId || 'NEXLAB-VERIFIED'}
+              issuedAt={viewingCert.completedAt}
+              issuerName={viewingCert.issuerName || 'NexLab Academy'}
+              signatoryName={viewingCert.signatoryName || 'NexLab Academic Team'}
+              signatoryTitle={viewingCert.signatoryTitle || 'Director of Curriculum'}
+            />
+
+            <div className={styles.certActionsRow} style={{ marginTop: 16, justifyContent: 'flex-end' }}>
               <button
                 type="button"
                 className={styles.certPrimaryBtn}
-                onClick={() => {
-                  const url = safeUrl(viewingCert.downloadUrl || `/api/platform-user/courses/${viewingCert.courseId}/certificate`);
-                  if (url) window.open(url, '_blank', 'noopener,noreferrer');
-                }}
-                style={{ background: '#7c3aed', color: '#ffffff', display: 'flex', alignItems: 'center', gap: '6px' }}
+                disabled={downloadingCert}
+                onClick={() => handleDownloadCertBlob(
+                  viewingCert.downloadUrl || `/api/platform-user/courses/${viewingCert.courseId}/certificate`,
+                  `${viewingCert.courseId || viewingCert.certId || 'cert'}_${selectedCertVariant}`,
+                  selectedCertVariant
+                )}
+                style={{ background: '#6d28d9', color: '#ffffff', display: 'inline-flex', alignItems: 'center', gap: 6 }}
               >
                 <Download size={14} />
-                <span>Download PDF</span>
+                <span>{downloadingCert ? 'Generating PDF…' : 'Download Official PDF'}</span>
               </button>
               <button
                 type="button"
                 className={styles.certSecondaryBtn}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
                 onClick={() => {
                   navigator.clipboard.writeText(`${window.location.origin}/verify/${viewingCert.certId}`);
                   showToast('Verification URL copied!');
                 }}
               >
                 <Share2 size={14} />
-                <span>Share Link</span>
+                <span>Copy Verify Link</span>
               </button>
+              <a
+                href={`/verify/${viewingCert.certId}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={styles.certSecondaryBtn}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, textDecoration: 'none' }}
+              >
+                <ExternalLink size={14} />
+                <span>Open Verify Page</span>
+              </a>
               <button
                 type="button"
                 className={styles.certSecondaryBtn}
                 onClick={() => setViewingCert(null)}
               >
-                Done
+                Close
               </button>
             </div>
           </div>

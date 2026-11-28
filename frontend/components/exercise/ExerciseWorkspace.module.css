@@ -96,6 +96,8 @@
 }
 
 .badgeXp {
+  white-space: nowrap;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -250,9 +252,13 @@
    ══════════════════════════════════════════════════════════════════════════ */
 .workspaceGrid {
   display: grid;
-  grid-template-columns: 1fr 1.05fr;
-  gap: 18px;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  gap: 16px;
   align-items: start;
+}
+
+.workspaceGrid > * {
+  min-width: 0;
 }
 
 @media (max-width: 1080px) {
@@ -433,11 +439,15 @@
 .editorToolbar {
   background: #1e1e2e;
   border-bottom: 1px solid #313244;
-  padding: 10px 16px;
+  padding: 8px 10px;
+  gap: 6px;
+  overflow-x: auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
 }
 
 .langSelector {
@@ -453,12 +463,16 @@
   font-weight: 600;
   cursor: pointer;
   outline: none;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .toolbarRight {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .toolBtn {
@@ -473,6 +487,8 @@
   padding: 6px 12px;
   border-radius: var(--radius-sm);
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.15s ease;
 }
 
@@ -493,6 +509,8 @@
   padding: 6px 14px;
   border-radius: var(--radius-sm);
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.15s ease;
 }
 
@@ -513,6 +531,8 @@
   padding: 6px 16px;
   border-radius: var(--radius-sm);
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   box-shadow: 0 2px 8px rgba(124, 58, 237, 0.35);
   transition: all 0.15s ease;
 }
@@ -524,8 +544,16 @@
 .codeAreaWrapper {
   position: relative;
   display: flex;
-  min-height: 280px;
+  flex-direction: column;
+  height: 300px;
+  min-height: 240px;
   background: #181825;
+}
+
+.codeAreaWrapper > div {
+  border-radius: 0 !important;
+  border: none !important;
+  flex: 1;
 }
 
 .lineNumbers {
@@ -561,8 +589,9 @@
   position: absolute;
   top: 12px;
   right: 12px;
-  color: #6c7086;
-  background: rgba(49, 50, 68, 0.6);
+  z-index: 5;
+  color: #a6adc8;
+  background: rgba(49, 50, 68, 0.8);
   border: none;
   border-radius: var(--radius-xs);
   padding: 4px;
@@ -588,30 +617,33 @@
 .consoleHead {
   background: #ffffff;
   border-bottom: 1px solid #f1f5f9;
-  padding: 0 16px;
+  padding: 0 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
 }
 
 .consoleTabs {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 10px;
+  min-width: 0;
 }
 
 .consoleTabBtn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 10px 4px;
-  font-size: 13px;
+  gap: 5px;
+  padding: 10px 3px;
+  font-size: 12.5px;
   font-weight: 600;
   color: #64748b;
   background: none;
   border: none;
   border-bottom: 2px solid transparent;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .consoleTabBtnActive {
@@ -623,6 +655,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-shrink: 0;
 }
 
 .consoleClearBtn {
@@ -716,13 +749,18 @@
 .shortcutHints {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
 }
 
 .shortcutItem {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-size: 11px;
 }
 
 .shortcutKbd {
@@ -730,6 +768,7 @@
   border: 1px solid #cbd5e1;
   border-radius: 4px;
   padding: 1px 5px;
+  white-space: nowrap;
   font-size: 10.5px;
   font-weight: 700;
   color: #334155;
@@ -870,3 +909,142 @@
   display: block;
 }
 
+/* ── Inline Markdown & Code Blocks ── */
+.inlineCode {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: #f1f5f9;
+  color: #6d28d9;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid #e2e8f0;
+}
+
+.descCodeBlock {
+  margin: 4px 0;
+  padding: 12px 14px;
+  background: #0f172a;
+  color: #e2e8f0;
+  border-radius: 10px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-x: auto;
+  border: 1px solid #1e293b;
+}
+
+/* ── Pro Upgrade Prompt Card ── */
+.upgradeCard {
+  max-width: 480px;
+  margin: 48px auto;
+  padding: 36px 28px;
+  background: #ffffff;
+  border: 1px solid #ede9fe;
+  border-radius: 20px;
+  box-shadow: 0 10px 30px rgba(124, 58, 237, 0.08);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.upgradeIconWrap {
+  width: 60px;
+  height: 60px;
+  border-radius: 16px;
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  color: var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.upgradeTitle {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.upgradeText {
+  margin: 0;
+  font-size: 14px;
+  color: #475569;
+  line-height: 1.55;
+}
+
+.upgradeActions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+/* ── Draft Saved Toast ── */
+.draftToast {
+  position: fixed;
+  bottom: 24px;
+  left: 28px;
+  z-index: 1000;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: #ecfdf5;
+  border: 1.5px solid #a7f3d0;
+  color: #047857;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
+}
+
+/* ── Focus-Visible Accessibility Rings ── */
+.navBtnPrev:focus-visible,
+.navBtnNext:focus-visible,
+.tabItem:focus-visible,
+.copyBtn:focus-visible,
+.langSelector:focus-visible,
+.toolBtn:focus-visible,
+.btnRunCode:focus-visible,
+.btnSubmit:focus-visible,
+.editorCornerBtn:focus-visible,
+.consoleTabBtn:focus-visible,
+.consoleClearBtn:focus-visible,
+.openExternalBtn:focus-visible,
+.markCompleteBtn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+
+
+/* Wave 8: Zero clipping with AI Coach open + crisp single-row footer/shortcuts */
+.lessonCountCenter {
+  white-space: nowrap !important;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.navBtnPrev, .navBtnNext {
+  white-space: nowrap !important;
+  flex-shrink: 0;
+  padding: 6px 10px !important;
+  font-size: 12px !important;
+}
+.statusReady {
+  white-space: nowrap !important;
+  flex-shrink: 0;
+}
+.consoleStatusFooter {
+  gap: 8px !important;
+  flex-wrap: nowrap !important;
+  overflow: hidden;
+}
+.btnTool, .btnRun, .btnSubmit {
+  padding: 6px 9px !important;
+  font-size: 12px !important;
+}

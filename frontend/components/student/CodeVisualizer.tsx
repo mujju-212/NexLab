@@ -186,6 +186,7 @@ interface CodeVisualizerProps {
   onExit?: () => void;
   embedded?: boolean;
   onExpand?: () => void;
+  runnerEnabled?: boolean | null;
 }
 
 function CodeVisualizer({
@@ -196,8 +197,9 @@ function CodeVisualizer({
   onExit,
   embedded = false,
   onExpand,
+  runnerEnabled = true,
 }: CodeVisualizerProps) {
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(runnerEnabled === true);
   const [error, setError] = useState('');
   const [runError, setRunError] = useState('');
   const [trace, setTrace] = useState<VizTrace | null>(null);
@@ -207,6 +209,17 @@ function CodeVisualizer({
   const playTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const run = useCallback(async () => {
+    if (runnerEnabled !== true) {
+      setLoading(false);
+      setTrace(null);
+      setRunError('');
+      setError(
+        runnerEnabled === false
+          ? 'Step-through tracing is unavailable while server-side execution is disabled.'
+          : ''
+      );
+      return;
+    }
     setLoading(true); setError(''); setRunError(''); setTrace(null); setIdx(0); setPlaying(false);
     const langKey = (language || 'python').toLowerCase();
     try {
@@ -225,8 +238,14 @@ function CodeVisualizer({
             }
             return;
           }
-        } catch {
-          // Native tracer failed or sandbox unavailable; gracefully proceed to universal tracer
+        } catch (err) {
+          const status = (err as { status?: number })?.status;
+          const msg = err instanceof Error ? err.message : '';
+          if (status === 503 || /runner.*disabled|execution.*disabled|unavailable/i.test(msg)) {
+            setError('Step-through tracing is unavailable while server-side execution is disabled.');
+            return;
+          }
+          // Native tracer failed; gracefully proceed to universal tracer
         }
       }
 
@@ -256,14 +275,25 @@ function CodeVisualizer({
     } finally {
       setLoading(false);
     }
-  }, [code, language, stdin]);
+  }, [code, language, stdin, runnerEnabled]);
 
   useEffect(() => {
+    if (runnerEnabled !== true) {
+      setLoading(false);
+      setTrace(null);
+      setRunError('');
+      setError(
+        runnerEnabled === false
+          ? 'Step-through tracing is unavailable while server-side execution is disabled.'
+          : ''
+      );
+      return;
+    }
     const timer = setTimeout(() => {
       void run();
     }, embedded ? 600 : 0);
     return () => clearTimeout(timer);
-  }, [run, embedded]);
+  }, [run, embedded, runnerEnabled]);
 
   // Auto-play stepping
   useEffect(() => {
@@ -305,55 +335,59 @@ function CodeVisualizer({
     <div style={embedded ? { borderRadius: 14, border: '1px solid #313244', background: '#0f0d17', overflow: 'hidden' } : { marginTop: 16, borderRadius: 16, border: '1px solid #e5e0ec', background: '#fff', overflow: 'hidden' }}>
       {/* ── Toolbar ── */}
       <div style={{
-        display: 'flex', alignItems: 'center', gap: 8, padding: embedded ? '8px 10px' : '10px 14px',
+        display: 'flex', alignItems: 'center', gap: embedded ? 4 : 8, padding: embedded ? '6px 8px' : '10px 14px',
         background: embedded ? '#181825' : '#faf8fc', borderBottom: embedded ? '1px solid #313244' : '1px solid #e5e0ec',
-        flexWrap: 'wrap',
+        flexWrap: embedded ? 'nowrap' : 'wrap',
       }}>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: embedded ? 12 : 13, fontWeight: 700, color: embedded ? '#c084fc' : '#5b21b6' }}>
-          <Eye size={embedded ? 14 : 16} /> Visualizer
+        <span title="Visualizer" style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: embedded ? 12 : 13, fontWeight: 700, color: embedded ? '#c084fc' : '#5b21b6', flexShrink: 0 }}>
+          <Eye size={embedded ? 14 : 16} />{!embedded && ' Visualizer'}
         </span>
         {!embedded && <span style={{ fontSize: 11.5, color: '#9891a6' }}>step-through execution · {(language || 'python').toUpperCase()}</span>}
         <div style={{ flex: 1 }} />
         {/* step controls */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <button title="First step" onClick={() => { setPlaying(false); setIdx(0); }} disabled={!steps.length}
+          <button type="button" title="First step" aria-label="First step" onClick={() => { setPlaying(false); setIdx(0); }} disabled={!steps.length}
             style={ctlBtn}><SkipBack size={13} /></button>
-          <button title="Previous" onClick={() => { setPlaying(false); setIdx(i => Math.max(0, i - 1)); }} disabled={!idx}
+          <button type="button" title="Previous" aria-label="Previous step" onClick={() => { setPlaying(false); setIdx(i => Math.max(0, i - 1)); }} disabled={!idx}
             style={ctlBtn}><ChevronLeft size={13} /></button>
-          <button title={playing ? 'Pause' : 'Auto-play'} onClick={() => setPlaying(p => !p)} disabled={!steps.length}
+          <button type="button" title={playing ? 'Pause' : 'Auto-play'} aria-label={playing ? 'Pause auto-play' : 'Auto-play steps'} onClick={() => setPlaying(p => !p)} disabled={!steps.length}
             style={{ ...ctlBtn, background: '#7c3aed', color: '#fff', border: 'none' }}>
             {playing ? <Pause size={13} /> : <Play size={13} />}
           </button>
-          <button title="Next" onClick={() => { setPlaying(false); setIdx(i => Math.min(steps.length - 1, i + 1)); }} disabled={idx >= steps.length - 1}
+          <button type="button" title="Next" aria-label="Next step" onClick={() => { setPlaying(false); setIdx(i => Math.min(steps.length - 1, i + 1)); }} disabled={idx >= steps.length - 1}
             style={ctlBtn}><ChevronRight size={13} /></button>
-          <button title="Last step" onClick={() => { setPlaying(false); setIdx(steps.length - 1); }} disabled={!steps.length}
+          <button type="button" title="Last step" aria-label="Last step" onClick={() => { setPlaying(false); setIdx(steps.length - 1); }} disabled={!steps.length}
             style={ctlBtn}><SkipForward size={13} /></button>
         </div>
-        <span style={{ fontSize: 11.5, fontWeight: 700, color: embedded ? '#cdd6f4' : '#374151', minWidth: 80, textAlign: 'center' }}>
-          {steps.length ? `${idx + 1} / ${steps.length}` : '—'}
+        <span style={{ fontSize: 11, fontWeight: 700, color: embedded ? '#cdd6f4' : '#374151', minWidth: embedded ? 42 : 80, textAlign: 'center', whiteSpace: 'nowrap' }}>
+          {steps.length ? `${idx + 1}/${steps.length}` : '—'}
         </span>
         {/* progress */}
-        <div style={{ width: embedded ? 60 : 120, height: 5, borderRadius: 99, background: embedded ? '#313244' : '#e5e0ec', overflow: 'hidden' }}>
-          <div style={{ width: `${steps.length ? ((idx + 1) / steps.length) * 100 : 0}%`, height: '100%', background: 'linear-gradient(90deg,#22d3ee,#7c3aed)', transition: 'width .2s' }} />
-        </div>
+        {!embedded && (
+          <div style={{ width: 120, height: 5, borderRadius: 99, background: '#e5e0ec', overflow: 'hidden' }}>
+            <div style={{ width: `${steps.length ? ((idx + 1) / steps.length) * 100 : 0}%`, height: '100%', background: 'linear-gradient(90deg,#22d3ee,#7c3aed)', transition: 'width .2s' }} />
+          </div>
+        )}
         {/* zoom (full mode only) */}
         {!embedded && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <button title="Zoom out" onClick={() => setZoom(z => Math.max(70, z - 10))} style={ctlBtn}><ZoomOut size={13} /></button>
+            <button type="button" title="Zoom out" aria-label="Zoom out" onClick={() => setZoom(z => Math.max(70, z - 10))} style={ctlBtn}><ZoomOut size={13} /></button>
             <span style={{ fontSize: 11.5, color: '#6b7280', minWidth: 36, textAlign: 'center' }}>{zoom}%</span>
-            <button title="Zoom in" onClick={() => setZoom(z => Math.min(150, z + 10))} style={ctlBtn}><ZoomIn size={13} /></button>
+            <button type="button" title="Zoom in" aria-label="Zoom in" onClick={() => setZoom(z => Math.min(150, z + 10))} style={ctlBtn}><ZoomIn size={13} /></button>
           </div>
         )}
-        <button title="Re-run trace" onClick={() => void run()} disabled={loading} style={ctlBtn}>
-          {loading ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
-        </button>
+        {!embedded && (
+          <button type="button" title="Re-run trace" aria-label="Re-run trace" onClick={() => void run()} disabled={loading || runnerEnabled !== true} style={ctlBtn}>
+            {loading ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
+          </button>
+        )}
         {onExpand && (
-          <button title="Expand to fullscreen modal" onClick={onExpand} style={{ ...ctlBtn, color: '#7c3aed' }}>
+          <button type="button" title="Expand to fullscreen modal" aria-label="Expand visualizer to fullscreen" onClick={onExpand} style={{ ...ctlBtn, color: '#7c3aed' }}>
             <Maximize2 size={13} />
           </button>
         )}
         {onExit && !embedded && (
-          <button title="Close visualizer" onClick={onExit} style={{ ...ctlBtn, color: '#dc2626' }}><X size={14} /></button>
+          <button type="button" title="Close visualizer" aria-label="Close visualizer" onClick={onExit} style={{ ...ctlBtn, color: '#dc2626' }}><X size={14} /></button>
         )}
       </div>
 
@@ -385,7 +419,7 @@ function CodeVisualizer({
             {/* ── Code with active-line highlight ── */}
             <div style={panel}>
               <div style={head}><Terminal size={13} /> {filename || (language === 'python' ? 'main.py' : `main.${language || 'code'}`)}</div>
-              <div style={{ maxHeight: embedded ? 200 : 340, overflow: 'auto', padding: '8px 0' }}>
+              <div tabIndex={0} role="region" aria-label="Traced code" style={{ maxHeight: embedded ? 132 : 340, overflow: 'auto', padding: '6px 0', colorScheme: 'dark', scrollbarColor: '#475569 #11131f', scrollbarWidth: 'thin' }}>
                 {codeLines.map((ln, i) => {
                   const n = i + 1;
                   const active = n === step.line;
@@ -396,7 +430,7 @@ function CodeVisualizer({
                       borderLeft: active ? '3px solid #22c55e' : '3px solid transparent',
                     }}>
                       <span style={{ width: 34, textAlign: 'right', color: active ? '#22c55e' : '#4b465e', fontSize: fs(11.5), fontFamily: mono, flexShrink: 0, userSelect: 'none' }}>{n}</span>
-                      <pre style={{ margin: 0, color: active ? '#e8ffe8' : '#c9c3da', fontSize: fs(12.5), fontFamily: mono, whiteSpace: 'pre', flex: 1 }}>{ln || ' '}</pre>
+                      <pre style={{ margin: 0, color: active ? '#e8ffe8' : '#c9c3da', fontSize: fs(embedded ? 11 : 12.5), fontFamily: mono, whiteSpace: embedded ? 'pre-wrap' : 'pre', wordBreak: embedded ? 'break-word' : 'normal', flex: 1 }}>{ln || ' '}</pre>
                       {active && <span style={{ color: '#22c55e', fontSize: fs(12), alignSelf: 'center' }}>◀</span>}
                     </div>
                   );
@@ -408,14 +442,14 @@ function CodeVisualizer({
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
               <div style={panel}>
                 <div style={head}><Terminal size={13} /> Output</div>
-                <pre style={{ margin: 0, padding: 12, minHeight: 64, maxHeight: 120, overflow: 'auto', color: '#e7e3f0', fontSize: fs(12.5), fontFamily: mono, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                <pre tabIndex={0} role="region" aria-label="Visualizer output" style={{ margin: 0, padding: embedded ? 8 : 12, minHeight: embedded ? 40 : 64, maxHeight: embedded ? 80 : 120, overflow: 'auto', colorScheme: 'dark', scrollbarColor: '#475569 #11131f', scrollbarWidth: 'thin', color: '#e7e3f0', fontSize: fs(embedded ? 11.5 : 12.5), fontFamily: mono, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
                   {stdoutSoFar || <span style={{ color: '#4b465e' }}>(no output yet)</span>}
                 </pre>
               </div>
 
               <div style={panel}>
                 <div style={head}><Boxes size={13} /> Variables &amp; Scopes</div>
-                <div style={{ padding: 12, display: 'flex', flexWrap: 'wrap', gap: 10, maxHeight: 180, overflow: 'auto' }}>
+                <div tabIndex={0} role="region" aria-label="Variables and scopes" style={{ padding: embedded ? 8 : 12, display: 'flex', flexWrap: 'wrap', gap: 8, maxHeight: embedded ? 110 : 180, overflow: 'auto', colorScheme: 'dark', scrollbarColor: '#475569 #11131f', scrollbarWidth: 'thin' }}>
                   {step.scopes.map((sc, si) => (
                     <div key={si} style={{ border: '1px dashed #3a3550', borderRadius: 8, padding: 8, minWidth: 150, background: '#171423' }}>
                       <div style={{ fontSize: fs(11), fontWeight: 700, color: sc.name === '<module>' ? '#e7e3f0' : '#22d3ee', marginBottom: 6, fontFamily: mono }}>

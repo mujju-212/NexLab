@@ -25,8 +25,6 @@ interface BenchmarkDualAxisChartProps {
 }
 
 export function BenchmarkDualAxisChart({ data }: BenchmarkDualAxisChartProps) {
-  const [metric, setMetric] = useState<'grade' | 'attendance' | 'focus' | 'risk'>('grade');
-
   const chartData = (data && data.length > 0) ? data : [];
 
   return (
@@ -61,8 +59,8 @@ export function BenchmarkDualAxisChart({ data }: BenchmarkDualAxisChartProps) {
               width: 32,
               height: 32,
               borderRadius: 8,
-              background: '#f3e8ff',
-              color: '#7c3aed',
+              background: 'var(--primary-soft, #ede9fe)',
+              color: 'var(--primary, #7c3aed)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -88,44 +86,22 @@ export function BenchmarkDualAxisChart({ data }: BenchmarkDualAxisChartProps) {
           </div>
         </div>
 
-        {/* Legend + Metric Selector */}
+        {/* Legend */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: '0.75rem' }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#475569', fontWeight: 600 }}>
-              <span style={{ width: 10, height: 10, borderRadius: 2, background: '#8b5cf6' }} />
+              <span style={{ width: 10, height: 10, borderRadius: 2, background: 'var(--primary-light, #9333ea)' }} />
               Section Average
             </span>
             <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#64748b', fontWeight: 500 }}>
               <span style={{ width: 10, height: 10, borderRadius: 2, background: '#ddd6fe' }} />
               Campus Mean
             </span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#7c3aed', fontWeight: 600 }}>
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#7c3aed' }} />
+            <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: 'var(--primary, #7c3aed)', fontWeight: 600 }}>
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--primary, #7c3aed)' }} />
               Z-Score
             </span>
           </div>
-
-          <select
-            value={metric}
-            onChange={e => setMetric(e.target.value as any)}
-            style={{
-              height: 32,
-              padding: '0 8px',
-              borderRadius: 8,
-              border: '1px solid #e2e8f0',
-              background: '#ffffff',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              color: '#334155',
-              cursor: 'pointer',
-              outline: 'none',
-            }}
-          >
-            <option value="grade">Average Grade</option>
-            <option value="attendance">Attendance Rate</option>
-            <option value="focus">Focus Score</option>
-            <option value="risk">Risk Score</option>
-          </select>
         </div>
       </div>
 
@@ -139,8 +115,8 @@ export function BenchmarkDualAxisChart({ data }: BenchmarkDualAxisChartProps) {
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart
               data={chartData}
-              margin={{ top: 20, right: 25, left: -15, bottom: 0 }}
-              barGap={3}
+              margin={{ top: 20, right: 25, left: 0, bottom: 0 }}
+              barGap={4}
             >
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
             <XAxis
@@ -166,14 +142,14 @@ export function BenchmarkDualAxisChart({ data }: BenchmarkDualAxisChartProps) {
               ticks={[-2.0, -1.0, 0.0, 1.0, 2.0]}
               tickLine={false}
               axisLine={false}
-              tick={{ fill: '#7c3aed', fontSize: 11, fontWeight: 600 }}
+              tick={{ fill: 'var(--primary, #7c3aed)', fontSize: 11, fontWeight: 600 }}
               tickFormatter={val => `${val > 0 ? '+' : ''}${val.toFixed(1)}`}
             />
             <Tooltip
               contentStyle={{
                 background: '#ffffff',
                 borderRadius: 10,
-                border: '1px solid #ede9fe',
+                border: '1px solid var(--primary-soft, #ede9fe)',
                 boxShadow: '0 6px 20px rgba(0,0,0,0.06)',
                 fontSize: 12,
               }}
@@ -191,39 +167,34 @@ export function BenchmarkDualAxisChart({ data }: BenchmarkDualAxisChartProps) {
             <Bar
               yAxisId="left"
               dataKey="sectionAverage"
-              fill="#8b5cf6"
+              fill="#7c3aed"
               radius={[4, 4, 0, 0]}
               maxBarSize={24}
             >
               <LabelList
                 dataKey="sectionAverage"
                 position="top"
+                offset={6}
                 style={{ fontSize: 10, fill: '#1e293b', fontWeight: 700 }}
               />
             </Bar>
-            {/* Campus Mean Bar with Label on Top */}
+            {/* Campus Mean Bar (omit LabelList to avoid adjacent label overlap; shown in tooltip) */}
             <Bar
               yAxisId="left"
               dataKey="campusMean"
               fill="#ddd6fe"
               radius={[4, 4, 0, 0]}
               maxBarSize={24}
-            >
-              <LabelList
-                dataKey="campusMean"
-                position="top"
-                style={{ fontSize: 10, fill: '#64748b', fontWeight: 600 }}
-              />
-            </Bar>
+            />
             {/* Z-Score Line Overlay */}
             <Line
               yAxisId="right"
               type="monotone"
               dataKey="zScore"
-              stroke="#7c3aed"
+              stroke="#6d28d9"
               strokeWidth={2.5}
-              dot={{ r: 4.5, fill: '#7c3aed', stroke: '#ffffff', strokeWidth: 1.5 }}
-              activeDot={{ r: 6, fill: '#6d28d9' }}
+              dot={{ r: 4.5, fill: '#6d28d9', stroke: '#ffffff', strokeWidth: 1.5 }}
+              activeDot={{ r: 6, fill: '#7c3aed' }}
             />
           </ComposedChart>
         </ResponsiveContainer>

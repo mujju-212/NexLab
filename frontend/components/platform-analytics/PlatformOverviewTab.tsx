@@ -399,16 +399,24 @@ export const PlatformOverviewTab: React.FC<PlatformOverviewTabProps> = ({
   const unlocks = overview?.unlocks ?? ({} as any);
 
   const rating = Math.round(standing.rating ?? 0);
-  const percentile = standing.global_percentile != null
-    ? Math.max(1, 100 - Math.round(standing.global_percentile))
-    : null;
+  const cohortSize = standing.cohort_size ?? 0;
+  const solvedForRank = standing.problems_solved ?? diffMix.total_solved ?? 0;
+  const percentile =
+    standing.global_rank != null &&
+    standing.global_percentile != null &&
+    solvedForRank > 0 &&
+    cohortSize >= 20
+      ? Math.max(1, 100 - Math.round(standing.global_percentile))
+      : null;
   const rankMovement = standing.rank_movement ?? 0;
 
   const level = standing.level ?? 1;
   const levelName = standing.level_name ?? 'Newcomer';
   const currentXp = standing.total_xp ?? 0;
+  const currentLevelXp = standing.current_level_xp ?? 0;
   const xpForNext = standing.next_level_xp ?? 100;
-  const levelPct = xpForNext > 0 ? Math.min(100, Math.round((currentXp / xpForNext) * 100)) : 0;
+  const xpSpan = Math.max(1, xpForNext - currentLevelXp);
+  const levelPct = xpForNext > 0 ? Math.min(100, Math.round((currentXp / xpForNext) * 100)) : 100;
   const xpRemaining = Math.max(0, xpForNext - currentXp);
 
   const streakDays = standing.streak_days ?? 0;
@@ -464,8 +472,8 @@ export const PlatformOverviewTab: React.FC<PlatformOverviewTabProps> = ({
   // Next Unlock Target from Database
   const nextUnlockInfo = unlocks?.next_unlock;
   const gateTitle = nextUnlockInfo?.target || (unlocks?.medium_unlocked ? 'Hard Difficulty Problems' : 'Medium Difficulty Problems');
-  const gateRequirement = nextUnlockInfo?.requirement || (unlocks?.medium_unlocked ? 'Solve 20 Medium problems OR attain 1500+ Platform Rating' : 'Solve 10 Easy problems OR attain 300+ Platform Rating');
-  const gateCurrent = nextUnlockInfo?.current || (unlocks?.medium_unlocked ? `${medSolved}/20 medium solved` : `${easySolved}/10 easy solved`);
+  const gateRequirement = nextUnlockInfo?.requirement || (unlocks?.medium_unlocked ? 'Solve 20 Medium problems OR attain 1500+ Platform Rating' : 'Solve 15 Easy problems OR attain 300+ Platform Rating');
+  const gateCurrent = nextUnlockInfo?.current || (unlocks?.medium_unlocked ? `${medSolved}/20 medium solved` : `${easySolved}/15 easy solved`);
   const gateProgressPct = nextUnlockInfo?.progress_pct != null ? Math.round(nextUnlockInfo.progress_pct) : null;
 
   return (
@@ -483,7 +491,11 @@ export const PlatformOverviewTab: React.FC<PlatformOverviewTabProps> = ({
             <span className={styles.ratingLabel}>Platform Rating</span>
             <span className={styles.ratingBig}>{rating.toLocaleString()}</span>
             <span className={styles.ratingSubtext}>
-              {percentile ? `Top ${percentile}% worldwide` : 'Unranked · Complete challenges to rank'}
+              {percentile
+                ? `Top ${percentile}% worldwide`
+                : standing.global_rank && cohortSize > 0
+                ? `Rank #${standing.global_rank} of ${cohortSize} active learners`
+                : 'Unranked · Complete challenges to rank'}
             </span>
             <span className={styles.ratingTrend}>
               {rankMovement > 0 ? `▲ +${rankMovement} this week` : rankMovement < 0 ? `▼ ${rankMovement}` : 'Stable this week'}
@@ -593,7 +605,7 @@ export const PlatformOverviewTab: React.FC<PlatformOverviewTabProps> = ({
               {unlocks?.hard_unlocked ? 'Hard-tier Unlocked' : unlocks?.medium_unlocked ? 'Medium-tier Unlocked' : 'Easy Tier Active'}
             </span>
             <span className={styles.highlightCardSub}>
-              {unlocks?.hard_unlocked ? 'Elite NP-hard challenges' : unlocks?.medium_unlocked ? 'Tackle harder challenges' : '10 solves to Medium'}
+              {unlocks?.hard_unlocked ? 'Advanced algorithmic challenges' : unlocks?.medium_unlocked ? 'Tackle harder challenges' : '15 Easy solves to Medium'}
             </span>
           </div>
           <ChevronRight size={15} className={styles.highlightChevron} />
@@ -844,7 +856,7 @@ export const PlatformOverviewTab: React.FC<PlatformOverviewTabProps> = ({
             </div>
           </div>
 
-          <a className={styles.allCoursesLink} onClick={() => router.push('/practice')}>
+          <a className={styles.allCoursesLink} onClick={() => (onNavigateTab ? onNavigateTab('courses') : router.push('/practice'))}>
             All Courses &amp; Certificates <ArrowRight size={14} />
           </a>
         </div>
@@ -900,7 +912,7 @@ export const PlatformOverviewTab: React.FC<PlatformOverviewTabProps> = ({
               You haven&apos;t enrolled in any structured courses yet. Start your journey with hands-on practice.
             </p>
             <button
-              onClick={() => router.push('/practice')}
+              onClick={() => (onNavigateTab ? onNavigateTab('courses') : router.push('/practice'))}
               style={{
                 padding: '0.6rem 1.25rem',
                 borderRadius: '0.625rem',

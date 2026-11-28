@@ -50,15 +50,16 @@ export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activi
     y: 0,
   });
 
-  // Query Activity data if not provided via props
+  const currentYearNum = new Date().getFullYear();
+  const isCustomYear = Number(selectedYear) !== currentYearNum;
   const { data: fetchedActivity } = useQuery({
     queryKey: ['free-activity', selectedYear],
-    queryFn: () => platformUserService.getActivity(365),
-    enabled: !initialActivity,
+    queryFn: () => platformUserService.getActivity(365, isCustomYear ? Number(selectedYear) : undefined),
+    enabled: !initialActivity || isCustomYear,
     staleTime: 60 * 1000,
   });
 
-  const activity = initialActivity || fetchedActivity;
+  const activity = isCustomYear ? (fetchedActivity || initialActivity) : (initialActivity || fetchedActivity);
 
   // Query Accuracy & Personal Bests from real database
   const { data: accuracyData } = useQuery<PlatformAccuracyData>({
@@ -73,7 +74,7 @@ export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activi
   const currentStreak = summary?.current_streak ?? 0;
   const longestStreak = summary?.longest_streak ?? 0;
   const totalSubmissions = summary?.total_submissions ?? 0;
-  const maxDailySolves = summary?.max_daily_count ?? 0;
+  const maxDailySolves = (summary as any)?.max_daily_solves ?? summary?.max_daily_count ?? 0;
   const maxDailyDate = summary?.most_active_date;
 
   const acceptanceRate = accuracyData?.acceptance_rate != null ? Number(accuracyData.acceptance_rate.toFixed(1)) : 0;
@@ -160,10 +161,11 @@ export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activi
 
     const cutoffDate = new Date(now.getTime() - cutoffDays * 24 * 60 * 60 * 1000);
 
+    const xpByDate = new Map(rawXP.map((x) => [x.date, x]));
     const merged = rawSolve
       .filter((s) => new Date(s.date) >= cutoffDate)
-      .map((s, idx) => {
-        const xpItem = rawXP[idx] || rawXP.find((x) => x.date === s.date);
+      .map((s) => {
+        const xpItem = xpByDate.get(s.date);
         const d = new Date(s.date);
         const label = `${MONTH_NAMES[d.getMonth()]} ${d.getDate()}`;
         return {
@@ -237,7 +239,7 @@ export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activi
     const recent = weeks.slice(-8);
     const totals = recent.map((w) => w.reduce((acc, d) => acc + d.count, 0));
     const maxVal = Math.max(...totals, 1);
-    return totals.map((t) => Math.min(100, Math.max(15, Math.round((t / maxVal) * 100))));
+    return totals.map((t) => Math.min(100, Math.max(0, Math.round((t / maxVal) * 100))));
   }, [weeks]);
 
   // Personal records from real database

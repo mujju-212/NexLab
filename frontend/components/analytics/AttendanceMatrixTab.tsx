@@ -113,7 +113,6 @@ export default function AttendanceMatrixTab({
   // Local filter states
   const [trendRange, setTrendRange] = useState<number>(days);
   const [deptFilter, setDeptFilter] = useState<string>('all');
-  const [heatmapSection, setHeatmapSection] = useState<string>('all');
   const [studentSearch, setStudentSearch] = useState<string>('');
   const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(new Set());
   const [thresholdFilterOpen, setThresholdFilterOpen] = useState(false);
@@ -200,11 +199,11 @@ export default function AttendanceMatrixTab({
   const hoursList = ['8AM', '9AM', '10AM', '11AM', '12PM', '1PM', '2PM', '3PM', '4PM', '5PM'];
 
   const heatmapMatrix = useMemo(() => {
-    const map: Record<string, { rate: number; tier: string; sessionCount: number }> = {};
+    const map: Record<string, { rate: number | null; tier: string; sessionCount: number }> = {};
     if (data?.heatmap && data.heatmap.length > 0) {
       data.heatmap.forEach(cell => {
         map[`${cell.day}-${cell.hour_label}`] = {
-          rate: cell.attendance_rate,
+          rate: cell.attendance_rate ?? null,
           tier: cell.tier,
           sessionCount: cell.session_count,
         };
@@ -214,7 +213,8 @@ export default function AttendanceMatrixTab({
   }, [data?.heatmap]);
 
   // Color generator for heatmap cell
-  const getHeatmapColor = (rate: number) => {
+  const getHeatmapColor = (rate: number | null) => {
+    if (rate === null) return '#f1f5f9'; // No sessions
     if (rate >= 90) return '#059669'; // Deep emerald
     if (rate >= 75) return '#86efac'; // Soft fresh green
     if (rate >= 50) return '#fef08a'; // Soft cream yellow
@@ -234,26 +234,25 @@ export default function AttendanceMatrixTab({
     daysList.forEach(day => {
       hoursList.forEach((hour, hIdx) => {
         const cell = heatmapMatrix[`${day}-${hour}`];
-        if (cell) {
+        if (cell && cell.rate !== null && cell.tier !== 'none' && cell.sessionCount > 0) {
+          const r = cell.rate;
           if (!seenAny) {
-            // seed peak/lowest from the first real cell so we never compare
-            // against invented defaults
             seenAny = true;
-            peak = { label: `${day} ${hour}`, rate: cell.rate };
-            lowest = { label: `${day} ${hour}`, rate: cell.rate };
+            peak = { label: `${day} ${hour}`, rate: r };
+            lowest = { label: `${day} ${hour}`, rate: r };
           } else {
-            if (cell.rate > peak.rate) {
-              peak = { label: `${day} ${hour}`, rate: cell.rate };
+            if (r > peak.rate) {
+              peak = { label: `${day} ${hour}`, rate: r };
             }
-            if (cell.rate < lowest.rate) {
-              lowest = { label: `${day} ${hour}`, rate: cell.rate };
+            if (r < lowest.rate) {
+              lowest = { label: `${day} ${hour}`, rate: r };
             }
           }
           if (hIdx < 5) { // 8AM - 12PM
-            amSum += cell.rate;
+            amSum += r;
             amCount++;
           } else { // 1PM - 5PM
-            pmSum += cell.rate;
+            pmSum += r;
             pmCount++;
           }
         }
@@ -736,12 +735,20 @@ export default function AttendanceMatrixTab({
                   {deptList[0]?.code || deptList[0]?.name} · {deptList[0]?.rate?.toFixed(1)}%
                 </div>
               </div>
-              <div style={{ background: '#f8fafc', borderRadius: 10, padding: '10px 12px', border: '1px solid #e2e8f0' }}>
-                <div style={{ fontSize: '0.68rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Needs Focus</div>
-                <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#d97706', marginTop: 2 }}>
-                  {deptList[deptList.length - 1]?.code || deptList[deptList.length - 1]?.name} · {deptList[deptList.length - 1]?.rate?.toFixed(1)}%
-                </div>
-              </div>
+              {(() => {
+                const focusDepts = deptList.filter(d => d.rate < 75 && (d.total_records ?? 0) >= 5);
+                const focusTarget = focusDepts.length > 0 ? focusDepts[focusDepts.length - 1] : null;
+                return (
+                  <div style={{ background: '#f8fafc', borderRadius: 10, padding: '10px 12px', border: '1px solid #e2e8f0' }}>
+                    <div style={{ fontSize: '0.68rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Needs Focus</div>
+                    <div style={{ fontSize: '0.88rem', fontWeight: 800, color: focusTarget ? '#d97706' : '#059669', marginTop: 2 }}>
+                      {focusTarget
+                        ? `${focusTarget.code || focusTarget.name} · ${focusTarget.rate.toFixed(1)}%`
+                        : 'All on track'}
+                    </div>
+                  </div>
+                );
+              })()}
               <div style={{ background: '#f8fafc', borderRadius: 10, padding: '10px 12px', border: '1px solid #e2e8f0' }}>
                 <div style={{ fontSize: '0.68rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Total Records</div>
                 <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0f172a', marginTop: 2 }}>
@@ -815,8 +822,8 @@ export default function AttendanceMatrixTab({
             {/* Section Filter dropdown */}
             <div style={{ position: 'relative' }}>
               <select
-                value={heatmapSection}
-                onChange={e => setHeatmapSection(e.target.value)}
+                value={secId || 'all'}
+                onChange={e => onSecChange?.(e.target.value === 'all' ? '' : e.target.value)}
                 style={{
                   height: 32,
                   padding: '0 26px 0 10px',
@@ -869,13 +876,15 @@ export default function AttendanceMatrixTab({
                     {/* 10 hour cells */}
                     <div style={{ display: 'flex', gap: 6, flex: 1 }}>
                       {hoursList.map(hour => {
-                        const cell = heatmapMatrix[`${day}-${hour}`] || { rate: 75, tier: '75-89%', sessionCount: 5 };
-                        const color = getHeatmapColor(cell.rate);
+                        const cell = heatmapMatrix[`${day}-${hour}`] || { rate: null, tier: 'none', sessionCount: 0 };
+                        const hasData = cell.rate !== null && cell.tier !== 'none' && cell.sessionCount > 0;
+                        const color = getHeatmapColor(hasData ? cell.rate : null);
 
                         return (
                           <div
                             key={hour}
                             onMouseEnter={e => {
+                              if (!hasData || cell.rate === null) return;
                               const rect = e.currentTarget.getBoundingClientRect();
                               setHoveredCell({
                                 day,
@@ -894,25 +903,31 @@ export default function AttendanceMatrixTab({
                               borderRadius: 6,
                               background: color,
                               border: '1px solid rgba(0,0,0,0.04)',
-                              cursor: 'pointer',
+                              cursor: hasData ? 'pointer' : 'default',
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'center',
                               transition: 'transform 0.15s ease, box-shadow 0.15s ease',
                             }}
-                            title={`${day} ${hour}: ${cell.rate}% attendance`}
+                            title={hasData && cell.rate !== null ? `${day} ${hour}: ${cell.rate}% attendance` : `${day} ${hour}: No sessions`}
                           >
                             <span
                               style={{
                                 fontSize: '0.625rem',
                                 fontWeight: 700,
-                                color: cell.rate >= 90 ? '#ffffff' : cell.rate < 25 ? '#991b1b' : '#334155',
+                                color: !hasData
+                                  ? '#94a3b8'
+                                  : (cell.rate as number) >= 90
+                                    ? '#ffffff'
+                                    : (cell.rate as number) < 25
+                                      ? '#991b1b'
+                                      : '#334155',
                                 opacity: 0.85,
                                 pointerEvents: 'none',
                                 userSelect: 'none',
                               }}
                             >
-                              {Math.round(cell.rate)}%
+                              {hasData && cell.rate !== null ? `${Math.round(cell.rate)}%` : '—'}
                             </span>
                           </div>
                         );

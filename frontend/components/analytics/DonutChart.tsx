@@ -71,7 +71,7 @@ export function DonutChart({
           <div
             style={{
               position: 'absolute',
-              top: '42%',
+              top: '45%',
               left: '50%',
               transform: 'translate(-50%, -50%)',
               textAlign: 'center',
