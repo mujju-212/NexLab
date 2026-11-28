@@ -249,7 +249,7 @@
 }
 .mobileOverlay {
   display: none; position: fixed; inset: 0; background: rgba(0,0,0,.35);
-  z-index: 90; backdrop-filter: blur(4px);
+  z-index: 120; backdrop-filter: blur(4px);
 }
 
 /* ── Mobile app bar + search row (designed for phones; hidden on desktop) ── */
@@ -296,7 +296,7 @@
   }
   .mobileSearchRow .searchBar { width: 100%; }
   .sidebar {
-    position: fixed; left: 0; top: 0; bottom: 0; z-index: 100;
+    position: fixed; left: 0; top: 0; bottom: 0; z-index: 130;
     width: 260px; border-radius: 0 20px 20px 0;
     background: rgba(255,255,255,.96); backdrop-filter: blur(40px);
     box-shadow: 8px 0 40px rgba(0,0,0,.15);

@@ -11,6 +11,7 @@ import { useRouter } from 'next/navigation';
 import {
   Bell, Search, CheckCircle2, Calendar, Trophy, AlertTriangle,
   Megaphone, RotateCcw, FlaskConical, BookOpen, GraduationCap, X, Radio, User, Settings, LogOut, ChevronDown,
+  CreditCard, Boxes, LifeBuoy, ShieldAlert, Flame, Trash2, Mail, MailOpen,
 } from 'lucide-react';
 import { notificationService, type NotificationRow } from '@/services/notification.service';
 import { getGlobalSocket } from '@/lib/socket';
@@ -35,6 +36,11 @@ const NOTIF_META: Record<string, { Icon: typeof Bell; color: string; bg: string 
   alert:             { Icon: AlertTriangle, color: '#dc2626', bg: 'rgba(239,68,68,.09)'  },
   announcement:      { Icon: Megaphone,     color: '#0ea5e9', bg: 'rgba(14,165,233,.09)' },
   catchup_available: { Icon: RotateCcw,     color: '#059669', bg: 'rgba(16,185,129,.09)' },
+  billing:           { Icon: CreditCard,    color: '#7c3aed', bg: 'rgba(124,58,237,.09)' },
+  environment:       { Icon: Boxes,         color: '#6d28d9', bg: 'rgba(109,40,217,.09)' },
+  support:           { Icon: LifeBuoy,      color: '#0284c7', bg: 'rgba(2,132,199,.10)'  },
+  security:          { Icon: ShieldAlert,   color: '#dc2626', bg: 'rgba(220,38,38,.10)'  },
+  incident:          { Icon: Flame,         color: '#ea580c', bg: 'rgba(234,88,12,.10)'  },
 };
 
 // ── Notification bell + dropdown ─────────────────────────────────────────────
@@ -56,6 +62,7 @@ export function ShellNotifications({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+
 
   const refreshFull = useCallback(async (): Promise<boolean> => {
     try {
@@ -112,15 +119,25 @@ export function ShellNotifications({
     const socket = getGlobalSocket();
     if (!socket) return;
     const onIncoming = () => open ? refreshFull() : refreshUnread();
+    socket.on('notification', onIncoming);
     socket.on('new_notification', onIncoming);
+    socket.on('new_announcement', onIncoming);
     socket.on('session_started', onIncoming);
     socket.on('session_ended', onIncoming);
+    if (role === 'platform_admin') {
+      socket.on('platform_incident', onIncoming);
+    }
     return () => {
+      socket.off('notification', onIncoming);
       socket.off('new_notification', onIncoming);
+      socket.off('new_announcement', onIncoming);
       socket.off('session_started', onIncoming);
       socket.off('session_ended', onIncoming);
+      if (role === 'platform_admin') {
+        socket.off('platform_incident', onIncoming);
+      }
     };
-  }, [open, refreshFull, refreshUnread]);
+  }, [open, role, refreshFull, refreshUnread]);
 
   useEffect(() => {
     if (!open) return;
@@ -137,12 +154,29 @@ export function ShellNotifications({
   }, [open]);
 
   const routeFor = (type: string): string => {
+    if (role === 'platform_admin') {
+      if (type === 'support') return '/admin/support';
+      if (type === 'billing') return '/admin/approvals';
+      if (type === 'environment') return '/admin/environments';
+      if (type === 'incident') return '/admin/monitoring?tab=incidents';
+      if (type === 'security') return '/admin/monitoring';
+      if (type === 'announcement') return '/admin/announcements';
+    }
+    if (role === 'institution_admin') {
+      if (type === 'support') return '/institution/help';
+      if (type === 'billing') return '/institution/billing';
+      if (type === 'environment') return '/institution/environments';
+      if (type === 'announcement') return '/institution/notifications';
+      if (type === 'security') return '/institution/settings';
+    }
+    if (role === 'platform_user' || role === 'student') {
+      if (type === 'support') return '/practice/support';
+      if (type === 'billing') return '/practice/profile';
+      if (type === 'announcement') return '/practice/dashboard';
+    }
     if (type === 'announcement') {
-      if (role === 'student') return '/student/announcements';
       if (role === 'instructor') return '/instructor/announcements';
-      if (role === 'institution_admin') return '/institution/announcements';
-      if (role === 'platform_user') return '/practice/dashboard';
-      return '/admin/dashboard';
+      return '/admin/announcements';
     }
     if (type.startsWith('session_') || type === 'session_reminder' || type === 'session_scheduled') {
       if (role === 'student') return '/student/live-lab';
@@ -184,6 +218,48 @@ export function ShellNotifications({
     }
   };
 
+  const toggleRead = async (e: React.MouseEvent, n: NotificationRow) => {
+    e.stopPropagation();
+    try {
+      if (n.is_read) {
+        await notificationService.markUnread(n.id);
+        setRows(current => current.map(row => row.id === n.id ? { ...row, is_read: false } : row));
+        setUnread(current => current + 1);
+      } else {
+        await notificationService.markRead(n.id);
+        setRows(current => current.map(row => row.id === n.id ? { ...row, is_read: true } : row));
+        setUnread(current => Math.max(0, current - 1));
+      }
+      setActionError(null);
+    } catch {
+      setActionError('Could not update notification status.');
+    }
+  };
+
+  const deleteOne = async (e: React.MouseEvent, n: NotificationRow) => {
+    e.stopPropagation();
+    try {
+      await notificationService.deleteNotification(n.id);
+      setRows(current => current.filter(row => row.id !== n.id));
+      if (!n.is_read) setUnread(current => Math.max(0, current - 1));
+      setActionError(null);
+    } catch {
+      setActionError('Could not delete notification.');
+    }
+  };
+
+  const clearRead = async () => {
+    try {
+      await notificationService.clearRead();
+      setRows(current => current.filter(row => !row.is_read));
+      setActionError(null);
+    } catch {
+      setActionError('Could not clear read notifications.');
+    }
+  };
+
+  const hasRead = rows.some(r => r.is_read);
+
   return (
     <div ref={wrapRef} style={{ position: 'relative' }}>
       <button
@@ -208,15 +284,16 @@ export function ShellNotifications({
           aria-label="Notifications"
           style={{
             position: 'absolute', right: 0, top: 'calc(100% + 10px)', zIndex: 200,
-            width: 'min(360px, calc(100vw - 24px))', background: '#fff', borderRadius: 14,
-            border: '1px solid #ede9fe', boxShadow: '0 18px 44px -12px rgba(30,20,60,.3)', overflow: 'hidden',
+            width: 'min(380px, calc(100vw - 24px))', background: '#fff', borderRadius: 14,
+            border: '1px solid #d8cff8', boxShadow: '0 18px 44px -12px rgba(30,20,60,.3)', overflow: 'hidden',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', borderBottom: '1px solid #f1ecfb' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', borderBottom: '1px solid #f1ecfb', gap: 8 }}>
             <span style={{ fontSize: 13, fontWeight: 800, color: '#201b2e' }}>Notifications</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              {unread > 0 && <button type="button" onClick={markAllRead} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#7c3aed', fontSize: 11.5, fontWeight: 700 }}>Mark all read</button>}
-              <button type="button" onClick={() => setOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#9891a6' }} aria-label="Close notifications"><X size={14} /></button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              {unread > 0 && <button type="button" onClick={markAllRead} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#7c3aed', fontSize: 11.5, fontWeight: 700, padding: 0 }}>Mark all read</button>}
+              {hasRead && <button type="button" onClick={clearRead} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', fontSize: 11.5, fontWeight: 600, padding: 0 }}>Clear Read</button>}
+              <button type="button" onClick={() => setOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#9891a6', padding: 2 }} aria-label="Close notifications"><X size={14} /></button>
             </div>
           </div>
           {actionError && <p role="alert" style={{ margin: 0, padding: '8px 16px', color: '#b91c1c', fontSize: 11.5, background: '#fef2f2' }}>{actionError}</p>}
@@ -226,32 +303,75 @@ export function ShellNotifications({
             ) : loadError ? (
               <div style={{ padding: '24px 16px', textAlign: 'center' }}>
                 <p role="alert" style={{ margin: '0 0 10px', fontSize: 12.5, color: '#b91c1c' }}>{loadError}</p>
-                <button type="button" onClick={() => { setLoading(true); refreshFull().finally(() => setLoading(false)); }} style={{ border: '1px solid #ddd6fe', borderRadius: 8, background: '#faf5ff', color: '#6d28d9', padding: '7px 10px', cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>Retry</button>
+                <button type="button" onClick={() => { setLoading(true); refreshFull().finally(() => setLoading(false)); }} style={{ border: '1px solid #ddd6fe', borderRadius: 8, background: '#faf5ff', color: '#7c3aed', padding: '7px 10px', cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>Retry</button>
               </div>
             ) : rows.length === 0 ? (
-              <div style={{ padding: '28px 16px', textAlign: 'center' }}>
-                <Bell size={26} style={{ margin: '0 auto 10px', color: '#d9d3e8' }} />
-                <p style={{ margin: 0, fontSize: 13, color: '#9891a6' }}>You're all caught up.</p>
+              <div style={{ padding: '32px 16px', textAlign: 'center' }}>
+                <div style={{ width: 42, height: 42, borderRadius: 12, background: 'rgba(124,58,237,0.08)', color: '#7c3aed', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: 10 }}>
+                  <Bell size={20} />
+                </div>
+                <p style={{ margin: '0 0 2px', fontSize: 13, fontWeight: 700, color: '#201b2e' }}>You&apos;re all caught up</p>
+                <p style={{ margin: 0, fontSize: 11.5, color: '#9891a6' }}>New announcements and alerts will appear here.</p>
               </div>
             ) : (
               rows.map(n => {
                 const meta = NOTIF_META[n.type] ?? NOTIF_META.alert;
                 return (
-                  <button key={n.id} type="button" onClick={() => openNotification(n)} style={{
-                    display: 'flex', width: '100%', gap: 11, padding: '12px 16px', textAlign: 'left',
-                    border: 0, borderBottom: '1px solid #f5f3ff',
-                    background: n.is_read ? '#fff' : 'rgba(124,58,237,.045)', cursor: 'pointer',
-                  }}>
-                    <span style={{ width: 30, height: 30, borderRadius: 9, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: meta.bg, color: meta.color }}><meta.Icon size={14} /></span>
-                    <span style={{ flex: 1, minWidth: 0 }}>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        {!n.is_read && <span style={{ width: 6, height: 6, borderRadius: 3, background: '#7c3aed', flexShrink: 0 }} />}
-                        <span style={{ fontSize: 13, fontWeight: 700, color: '#201b2e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n.title}</span>
+                  <div
+                    key={n.id}
+                    style={{
+                      display: 'flex', alignItems: 'flex-start', width: '100%', gap: 10, padding: '11px 12px 11px 16px',
+                      borderBottom: '1px solid #f5f3ff',
+                      background: n.is_read ? '#fff' : 'rgba(124,58,237,.045)',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openNotification(n)}
+                      style={{
+                        display: 'flex', flex: 1, minWidth: 0, gap: 11, textAlign: 'left',
+                        border: 0, background: 'transparent', padding: 0, cursor: 'pointer',
+                      }}
+                    >
+                      <span style={{ width: 30, height: 30, borderRadius: 9, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: meta.bg, color: meta.color }}><meta.Icon size={14} /></span>
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          {!n.is_read && <span style={{ width: 6, height: 6, borderRadius: 3, background: '#7c3aed', flexShrink: 0 }} />}
+                          <span style={{ fontSize: 13, fontWeight: 700, color: '#201b2e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n.title}</span>
+                        </span>
+                        <span style={{ display: 'block', fontSize: 12, color: '#726a85', marginTop: 2, whiteSpace: 'pre-wrap' }}>{n.message}</span>
+                        <span style={{ display: 'block', fontSize: 10.5, color: '#b3accc', marginTop: 4 }}>{timeAgo(n.created_at)}</span>
                       </span>
-                      <span style={{ display: 'block', fontSize: 12, color: '#726a85', marginTop: 2, whiteSpace: 'pre-wrap' }}>{n.message}</span>
-                      <span style={{ display: 'block', fontSize: 10.5, color: '#b3accc', marginTop: 4 }}>{timeAgo(n.created_at)}</span>
-                    </span>
-                  </button>
+                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        onClick={(e) => toggleRead(e, n)}
+                        title={n.is_read ? 'Mark as unread' : 'Mark as read'}
+                        aria-label={n.is_read ? 'Mark as unread' : 'Mark as read'}
+                        style={{
+                          border: 0, background: 'transparent', color: n.is_read ? '#9891a6' : '#7c3aed',
+                          width: 26, height: 26, borderRadius: 6, display: 'inline-flex',
+                          alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
+                        }}
+                      >
+                        {n.is_read ? <Mail size={13} /> : <MailOpen size={13} />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => deleteOne(e, n)}
+                        title="Delete notification"
+                        aria-label="Delete notification"
+                        style={{
+                          border: 0, background: 'transparent', color: '#9891a6',
+                          width: 26, height: 26, borderRadius: 6, display: 'inline-flex',
+                          alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
+                        }}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
                 );
               })
             )}
@@ -307,7 +427,7 @@ export function ShellProfileMenu({
         <ChevronDown size={14} aria-hidden="true" />
       </button>
       {open && (
-        <div role="menu" style={{ position: 'absolute', right: 0, top: 'calc(100% + 8px)', zIndex: 220, width: 240, background: '#fff', border: '1px solid #ede9fe', borderRadius: 14, boxShadow: '0 18px 44px -12px rgba(30,20,60,.28)', overflow: 'hidden' }}>
+        <div role="menu" style={{ position: 'absolute', right: 0, top: 'calc(100% + 8px)', zIndex: 220, width: 240, background: '#fff', border: '1px solid #d8cff8', borderRadius: 14, boxShadow: '0 18px 44px -12px rgba(30,20,60,.28)', overflow: 'hidden' }}>
           <div style={{ padding: '13px 15px', borderBottom: '1px solid #f1ecfb' }}>
             <p style={{ margin: 0, fontSize: 13, fontWeight: 800, color: '#201b2e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name || 'Account'}</p>
             <p style={{ margin: '3px 0 0', fontSize: 11.5, color: '#7b728b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{email || roleLabel}</p>
@@ -316,7 +436,7 @@ export function ShellProfileMenu({
           <button type="button" role="menuitem" onClick={() => go(profileHref)} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', border: 0, background: '#fff', padding: '10px 15px', textAlign: 'left', cursor: 'pointer', color: '#201b2e', fontSize: 12.5 }}><User size={14} color="#7c3aed" /> My Profile</button>
           {settingsHref && <button type="button" role="menuitem" onClick={() => go(settingsHref)} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', border: 0, background: '#fff', padding: '10px 15px', textAlign: 'left', cursor: 'pointer', color: '#201b2e', fontSize: 12.5 }}><Settings size={14} color="#7c3aed" /> Settings</button>}
           <div style={{ height: 1, background: '#f1ecfb' }} />
-          <button type="button" role="menuitem" onClick={() => { setOpen(false); onSignOut(); }} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', border: 0, background: '#fff', padding: '10px 15px', textAlign: 'left', cursor: 'pointer', color: '#b91c1c', fontSize: 12.5 }}><LogOut size={14} /> Sign out</button>
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); onSignOut(); }} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', border: 0, background: '#fff', padding: '10px 15px', textAlign: 'left', cursor: 'pointer', color: '#b91c1c', fontSize: 12.5 }}><LogOut size={14} /> Sign Out</button>
         </div>
       )}
     </div>
@@ -341,111 +461,333 @@ const HIT_ICONS: Record<string, typeof Search> = {
 };
 
 export function ShellSearchBox({
-  className, placeholder = 'Search…', fetcher, onSelect, kbd = '↵',
+  className, placeholder = 'Search…', fetcher, onSelect, kbd, enableShortcut = true,
 }: {
   className?: string;
   placeholder?: string;
   fetcher: (q: string) => Promise<SearchHit[]>;
   onSelect: (hit: SearchHit) => void;
   kbd?: string;
+  enableShortcut?: boolean;
 }) {
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [open, setOpen] = useState(false);
+  const [resolvedKbd, setResolvedKbd] = useState(kbd || 'Ctrl+K');
+  useEffect(() => {
+    if (kbd) {
+      setResolvedKbd(kbd);
+      return;
+    }
+    const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+    setResolvedKbd(isMac ? '⌘K' : 'Ctrl+K');
+  }, [kbd]);
+  const [loading, setLoading] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const modalInputRef = useRef<HTMLInputElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const wrapRef = useRef<HTMLDivElement>(null);
+
+  const openModal = useCallback(() => {
+    setOpen(true);
+    setTimeout(() => modalInputRef.current?.focus(), 20);
+  }, []);
 
   useEffect(() => {
-    if (timer.current) clearTimeout(timer.current);
-    const query = q.trim();
-    if (query.length < 2) { setHits([]); return; }
-    timer.current = setTimeout(async () => {
-      const res = await fetcher(query).catch(() => [] as SearchHit[]);
-      setHits(res);
-      setOpen(true);
-    }, 300);
-    return () => { if (timer.current) clearTimeout(timer.current); };
-  }, [q, fetcher]);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (enableShortcut && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        openModal();
+      } else if (e.key === 'Escape' && open) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [enableShortcut, open, openModal]);
 
   useEffect(() => {
     if (!open) return;
-    const close = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, [open]);
+    if (timer.current) clearTimeout(timer.current);
+    const query = q.trim();
+    setLoading(true);
+    timer.current = setTimeout(async () => {
+      const res = await fetcher(query).catch(() => [] as SearchHit[]);
+      setHits(res);
+      setActiveIdx(0);
+      setLoading(false);
+    }, query ? 180 : 0);
+    return () => { if (timer.current) clearTimeout(timer.current); };
+  }, [q, open, fetcher]);
+
+  const handleSelect = (hit: SearchHit) => {
+    setOpen(false);
+    setQ('');
+    onSelect(hit);
+  };
+
+  const onModalKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      setOpen(false);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveIdx((i) => (hits.length ? (i + 1) % hits.length : 0));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveIdx((i) => (hits.length ? (i - 1 + hits.length) % hits.length : 0));
+    } else if (e.key === 'Enter' && hits[activeIdx]) {
+      e.preventDefault();
+      handleSelect(hits[activeIdx]);
+    }
+  };
 
   return (
-    <div className={className} style={{ position: 'relative' }}>
-      <Search size={14} strokeWidth={2} className="searchIcon" />
-      <input
-        type="text"
-        placeholder={placeholder}
-        value={q}
-        onChange={e => setQ(e.target.value)}
-        onFocus={() => setOpen(true)}
-        onKeyDown={e => { if (e.key === 'Escape') { setQ(''); setHits([]); } }}
+    <>
+      <button
+        type="button"
+        className={className}
+        onClick={openModal}
+        aria-label="Open quick search"
         style={{
-          border: 'none', outline: 'none', background: 'transparent',
-          fontSize: 13, color: '#1e293b', fontFamily: "'Manrope', sans-serif",
-          width: '100%', padding: 0,
+          cursor: 'pointer',
+          textAlign: 'left',
+          background: undefined,
         }}
-      />
-      <kbd className="searchKbd">{kbd}</kbd>
-
-      {open && q.trim().length >= 2 && (
-        <div
+      >
+        <Search size={14} strokeWidth={2} className="searchIcon" />
+        <span
           style={{
-            position: 'absolute', top: 'calc(100% + 8px)', left: 0, right: 0, zIndex: 120,
-            background: '#fff', borderRadius: 12, border: '1px solid #ede9fe',
-            boxShadow: '0 14px 38px -10px rgba(30,20,60,.25)', overflow: 'hidden',
-            maxHeight: 340, overflowY: 'auto',
+            flex: 1,
+            fontSize: 13,
+            color: '#64748b',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            fontFamily: "'Manrope', sans-serif",
           }}
         >
-          {hits.length === 0 ? (
-            <p style={{ margin: 0, padding: '12px 14px', fontSize: 12.5, color: '#9891a6' }}>
-              No matches.
-            </p>
-          ) : (
-            hits.map(hit => {
-              const HitIcon = HIT_ICONS[hit.type] ?? Search;
-              return (
+          {placeholder}
+        </span>
+        <kbd className="searchKbd">{resolvedKbd}</kbd>
+      </button>
+
+      {open && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Quick Search Command Palette"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setOpen(false);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            background: 'rgba(15, 23, 42, 0.38)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'center',
+            paddingTop: '12vh',
+            paddingLeft: 16,
+            paddingRight: 16,
+          }}
+        >
+          <div
+            style={{
+              width: 'min(580px, 100%)',
+              background: '#ffffff',
+              borderRadius: 16,
+              border: '1px solid #e2e8f0',
+              boxShadow: '0 24px 60px -12px rgba(15, 23, 42, 0.28)',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '14px 16px',
+                borderBottom: '1px solid #f1f5f9',
+              }}
+            >
+              <Search size={17} color="#7c3aed" strokeWidth={2.2} />
+              <input
+                ref={modalInputRef}
+                type="text"
+                role="combobox"
+                aria-expanded="true"
+                aria-autocomplete="list"
+                aria-controls="nexlab-cmd-listbox"
+                aria-activedescendant={hits[activeIdx] ? `nexlab-cmd-opt-${activeIdx}` : undefined}
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                onKeyDown={onModalKeyDown}
+                placeholder="Search courses, practice problems, or jump to a page…"
+                style={{
+                  flex: 1,
+                  border: 'none',
+                  outline: 'none',
+                  fontSize: 14.5,
+                  color: '#0f172a',
+                  background: 'transparent',
+                }}
+              />
+              {q && (
                 <button
-                  key={`${hit.type}-${hit.id}`}
-                  onMouseDown={e => { e.preventDefault(); onSelect(hit); }}
+                  type="button"
+                  onClick={() => { setQ(''); modalInputRef.current?.focus(); }}
+                  aria-label="Clear search"
                   style={{
-                    display: 'flex', alignItems: 'center', gap: 10, width: '100%',
-                    padding: '10px 14px', background: 'none', border: 'none',
-                    borderBottom: '1px solid #f5f3ff', cursor: 'pointer', textAlign: 'left',
+                    border: 'none',
+                    background: '#f1f5f9',
+                    color: '#64748b',
+                    borderRadius: 6,
+                    width: 22,
+                    height: 22,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
                   }}
                 >
-                  <span style={{
-                    width: 26, height: 26, borderRadius: 8, flexShrink: 0,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    background: 'rgba(124,58,237,.09)', color: '#7c3aed',
-                  }}>
-                    <HitIcon size={13} />
-                  </span>
-                  <span style={{ flex: 1, minWidth: 0 }}>
-                    <span style={{
-                      display: 'block', fontSize: 13, fontWeight: 600, color: '#201b2e',
-                      whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                    }}>{hit.label}</span>
-                    <span style={{
-                      display: 'block', fontSize: 11, color: '#9891a6',
-                      whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                    }}>{hit.sub_label || hit.type}</span>
-                  </span>
-                  <span style={{
-                    fontSize: 10.5, fontWeight: 700, color: '#7c3aed', textTransform: 'capitalize',
-                  }}>{hit.type}</span>
+                  <X size={13} />
                 </button>
-              );
-            })
-          )}
+              )}
+              <kbd
+                style={{
+                  fontSize: 11,
+                  fontWeight: 600,
+                  color: '#64748b',
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 6,
+                  padding: '2px 7px',
+                }}
+              >
+                ESC
+              </kbd>
+            </div>
+
+            <div id="nexlab-cmd-listbox" role="listbox" aria-label="Search results" style={{ maxHeight: 336, overflowY: 'auto', padding: 0 }}>
+              {loading && hits.length === 0 ? (
+                <p style={{ margin: 0, padding: '18px 16px', fontSize: 13, color: '#64748b', textAlign: 'center' }}>
+                  Searching…
+                </p>
+              ) : hits.length === 0 ? (
+                <p style={{ margin: 0, padding: '22px 16px', fontSize: 13, color: '#64748b', textAlign: 'center' }}>
+                  No results found for &ldquo;{q}&rdquo;.
+                </p>
+              ) : (
+                hits.map((hit, idx) => {
+                  const HitIcon = HIT_ICONS[hit.type] ?? Search;
+                  const active = idx === activeIdx;
+                  return (
+                    <button
+                      key={`${hit.type}-${hit.id}`}
+                      id={`nexlab-cmd-opt-${idx}`}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      data-selected={active ? 'true' : 'false'}
+                      onMouseEnter={() => setActiveIdx(idx)}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        handleSelect(hit);
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 12,
+                        width: '100%',
+                        padding: '10px 16px',
+                        background: active ? '#f5f3ff' : '#ffffff',
+                        border: 'none',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 9,
+                          flexShrink: 0,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          background: active ? '#ede9fe' : '#f8fafc',
+                          color: '#7c3aed',
+                        }}
+                      >
+                        <HitIcon size={15} />
+                      </span>
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        <span
+                          style={{
+                            display: 'block',
+                            fontSize: 13.5,
+                            fontWeight: 700,
+                            color: '#0f172a',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {hit.label}
+                        </span>
+                        <span
+                          style={{
+                            display: 'block',
+                            fontSize: 12,
+                            color: '#64748b',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {hit.sub_label || hit.type}
+                        </span>
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: '#6d28d9',
+                          background: '#f5f3ff',
+                          border: '1px solid #ede9fe',
+                          borderRadius: 999,
+                          padding: '2px 8px',
+                          textTransform: 'capitalize',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {hit.type}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '8px 16px',
+                borderTop: '1px solid #f1f5f9',
+                background: '#fafafa',
+                fontSize: 11.5,
+                color: '#64748b',
+              }}
+            >
+              <span>↑↓ Navigate · ↵ Open · ESC Close</span>
+              <span>NexLab Quick Search</span>
+            </div>
+          </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

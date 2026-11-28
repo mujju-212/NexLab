@@ -259,8 +259,8 @@ export default function AdminShell({
               <Image
                 src="/logo.png"
                 alt="NexLab"
-                width={collapsed ? 40 : 96}
-                height={collapsed ? 26 : 34}
+                width={collapsed ? 42 : 90}
+                height={collapsed ? 28 : 60}
                 style={{ objectFit: 'contain' }}
                 priority
               />
@@ -301,7 +301,7 @@ export default function AdminShell({
                           aria-current={isActive ? 'page' : undefined}
                           onClick={() => go(id, route)}
                         >
-                          <Icon size={16} strokeWidth={isActive ? 2.2 : 1.9} className={styles.navIcon} />
+                          <Icon size={17} strokeWidth={isActive ? 2.2 : 1.9} className={styles.navIcon} />
                           <span className={styles.label}>{label}</span>
                         </button>
                       </li>
@@ -322,7 +322,7 @@ export default function AdminShell({
                   aria-current={normalizedActivePage === 'Platform Settings' ? 'page' : undefined}
                   onClick={() => go('Platform Settings', '/admin/settings')}
                 >
-                  <Settings size={16} strokeWidth={1.9} className={styles.navIcon} />
+                  <Settings size={17} strokeWidth={1.9} className={styles.navIcon} />
                   <span className={styles.label}>Platform Settings</span>
                 </button>
               </li>
@@ -334,7 +334,7 @@ export default function AdminShell({
                   aria-current={normalizedActivePage === 'Profile' ? 'page' : undefined}
                   onClick={() => go('Profile', '/admin/profile')}
                 >
-                  <User size={16} strokeWidth={1.9} className={styles.navIcon} />
+                  <User size={17} strokeWidth={1.9} className={styles.navIcon} />
                   <span className={styles.label}>Profile</span>
                 </button>
               </li>
@@ -345,7 +345,7 @@ export default function AdminShell({
                   title="Logout"
                   onClick={() => go('Logout', '/login')}
                 >
-                  <LogOut size={16} strokeWidth={1.9} className={styles.navIcon} />
+                  <LogOut size={17} strokeWidth={1.9} className={styles.navIcon} />
                   <span className={styles.label}>Logout</span>
                 </button>
               </li>
@@ -430,7 +430,7 @@ export default function AdminShell({
                 settingsHref="/admin/settings"
                 buttonClass={styles.profileChip}
                 avatarClass={styles.avatarLg}
-                avatarStyle={{ background: '#4f46e5' }}
+                avatarStyle={{ background: '#7c3aed' }}
                 onSignOut={() => go('Logout', '/login')}
               />
             </div>

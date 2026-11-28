@@ -65,6 +65,7 @@ import {
   type HarnessGeneratedDoc,
 } from '@/services/ai.service';
 import { useAuthStore } from '@/store/auth-store';
+import { apiClient } from '@/services/api-client';
 import styles from './copilot.module.css';
 
 /* ── Rich Action Configuration Map ── */
@@ -383,6 +384,13 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
   const roleCfg = ROLE_CONFIGS[effectiveRole] || ROLE_CONFIGS.institution_admin;
 
   const [open, setOpen] = useState(false);
+  const [aiQuota, setAiQuota] = useState<{
+    tier_label: string;
+    has_pro: boolean;
+    ai_calls_used_today: number;
+    ai_calls_daily_limit: number;
+    ai_calls_remaining_today: number;
+  } | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
   const [mode, setMode] = useState<'chat' | 'agent'>('chat');
 
@@ -435,6 +443,7 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
       document.documentElement.style.setProperty('--copilot-docked-width', isDockedOpen ? `${sidebarWidth}px` : '0px');
       document.body.style.paddingRight = isDockedOpen ? `${sidebarWidth}px` : '';
       document.body.style.transition = 'padding-right 0.2s cubic-bezier(0.16, 1, 0.3, 1)';
+      window.dispatchEvent(new CustomEvent('nexlab:copilot-state', { detail: { open: isDockedOpen, width: sidebarWidth } }));
     };
     apply();
     window.addEventListener('resize', apply);
@@ -443,6 +452,7 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
       document.documentElement.setAttribute('data-copilot-docked', 'false');
       document.documentElement.style.setProperty('--copilot-docked-width', '0px');
       document.body.style.paddingRight = '';
+      window.dispatchEvent(new CustomEvent('nexlab:copilot-state', { detail: { open: false, width: 0 } }));
     };
   }, [open, displayMode, sidebarWidth, isExpanded]);
 
@@ -921,24 +931,26 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                   setActiveSessionId(evData.session_id);
                   activeSessionByMode.current[mode] = evData.session_id;
                 }
-              } else if (evName === 'plan_update' && Array.isArray(evData.steps)) {
-                setLivePlanSteps(evData.steps);
+              } else if (evName === 'plan_update' && Array.isArray(evData.plan_steps || evData.steps)) {
+                setLivePlanSteps(evData.plan_steps || evData.steps);
               } else if (evName === 'tool_start') {
                 const tName = String(evData.tool || '');
+                const stepId = String(evData.step_id || evData.id || `${Date.now()}-${Math.random()}`);
                 if (tName.includes('experiment') || tName.includes('content') || tName.includes('test_case') || tName.includes('exam')) {
                   touchedAuthoring = true;
                 }
-                setLiveTools(prev => [...prev, { id: evData.id || `${Date.now()}`, tool: tName, label: evData.label || tName, status: 'running' }]);
+                setLiveTools(prev => [...prev, { id: stepId, tool: tName, label: evData.label || tName.replace(/_/g, ' '), status: 'running' }]);
               } else if (evName === 'tool_result') {
+                const stepId = String(evData.step_id || evData.id || '');
                 setLiveTools(prev =>
                   prev.map(t =>
-                    t.id === evData.id || t.tool === evData.tool
+                    (stepId && t.id === stepId) || (!stepId && t.tool === evData.tool && t.status === 'running')
                       ? { ...t, status: evData.ok ? 'done' : 'error', summary: evData.summary, duration_ms: evData.duration_ms }
                       : t
                   )
                 );
-              } else if (evName === 'token' && typeof evData.text === 'string') {
-                accText += evData.text;
+              } else if (evName === 'token' && typeof (evData.delta ?? evData.text) === 'string') {
+                accText += String(evData.delta ?? evData.text);
                 setStreamingText(accText);
               } else if (evName === 'done') {
                 finalData = evData;
@@ -1173,11 +1185,28 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
   const activeSuggestions =
     mode === 'agent' && roleCfg.supportsAgentMode ? roleCfg.agentSuggestions : roleCfg.chatSuggestions;
 
+  const isLearnerPortal = effectiveRole === 'platform_user' || effectiveRole === 'student';
+  useEffect(() => {
+    if (!open || !isLearnerPortal) return;
+    let cancelled = false;
+    apiClient
+      .get('/ai/harness/quota')
+      .then((res) => {
+        if (!cancelled && res.data && typeof res.data.ai_calls_daily_limit === 'number') {
+          setAiQuota(res.data);
+        }
+      })
+      .catch(() => { /* silent — quota badge is progressive enhancement */ });
+    return () => { cancelled = true; };
+  }, [open, isLearnerPortal, messages.length]);
+
   const isDockedDesktop = open && displayMode === 'docked' && !isExpanded;
   const screenSeeingLabel =
     livePageContext.experiment_title ||
-    livePageContext.page_title ||
+    livePageContext.exercise_title ||
+    livePageContext.problem_title ||
     livePageContext.problem_slug ||
+    livePageContext.page_title ||
     livePageContext.route ||
     'Workspace';
 
@@ -1306,7 +1335,16 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                   <Lock size={12} /> Socratic Learning Contract Active — Guided Hints &amp; Study Tools
                 </span>
-                <span className={styles.socraticRoute}>{livePageContext.route}</span>
+                <span className={styles.socraticRoute} style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
+                  {(() => {
+                    if (livePageContext.experiment_title) return livePageContext.experiment_title;
+                    if (livePageContext.page_title) return livePageContext.page_title;
+                    if (livePageContext.problem_slug) return String(livePageContext.problem_slug).replace(/-/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase());
+                    const r = String(livePageContext.route || '/');
+                    const cleaned = r.split('/').filter(Boolean).filter((seg: string) => !/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(seg));
+                    return cleaned.length ? cleaned.map((s: string) => s.replace(/-/g, ' ').replace(/\b\w/g, (c: string) => c.toUpperCase())).join(' › ') : 'Workspace';
+                  })()}
+                </span>
               </div>
             )}
             <div className={styles.screenContextBar} data-testid="copilot-screen-context">
@@ -1318,6 +1356,25 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
               {livePageContext.language && (
                 <span style={{ fontSize: 10.5, fontWeight: 700, padding: '1px 6px', borderRadius: 999, background: '#ede9fe', color: '#5b21b6' }}>
                   {String(livePageContext.language).toUpperCase()}
+                </span>
+              )}
+              {isLearnerPortal && aiQuota && (
+                <span
+                  data-testid="copilot-quota-badge"
+                  title={`${aiQuota.tier_label}: ${aiQuota.ai_calls_used_today} of ${aiQuota.ai_calls_daily_limit} daily AI Coach messages used`}
+                  style={{
+                    marginLeft: 'auto',
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    padding: '2px 7px',
+                    borderRadius: 999,
+                    whiteSpace: 'nowrap',
+                    background: aiQuota.ai_calls_remaining_today <= 2 ? '#fef2f2' : '#f1f5f9',
+                    color: aiQuota.ai_calls_remaining_today <= 2 ? '#b91c1c' : '#475569',
+                    border: `1px solid ${aiQuota.ai_calls_remaining_today <= 2 ? '#fecaca' : '#e2e8f0'}`,
+                  }}
+                >
+                  {aiQuota.ai_calls_used_today}/{aiQuota.ai_calls_daily_limit} today · {aiQuota.has_pro ? 'Pro' : 'Free'}
                 </span>
               )}
             </div>
@@ -1659,7 +1716,7 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                         {m.tool_calls.map((tc, tcIdx) => (
                           <div key={tcIdx} className={styles.toolBadge}>
                             <Zap size={11} color="#eab308" />
-                            <span>{tc.tool}</span>
+                            <span>{String(tc.tool || '').replace(/_/g, ' ').replace(/\w/g, (c) => c.toUpperCase())}</span>
                           </div>
                         ))}
                       </div>

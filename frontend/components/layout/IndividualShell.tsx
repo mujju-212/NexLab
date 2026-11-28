@@ -1,36 +1,87 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import Link from 'next/link';
 import PasswordGate from './PasswordGate';
-import { useRouter, usePathname } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import {
   LayoutDashboard, GraduationCap, Terminal, TrendingUp,
-  User, LogOut, LogIn, Bell, Search, Sparkles,
-  ChevronRight, Menu, Library, Zap, Flame, BookMarked
+  User, LogOut, LogIn, Sparkles,
+  ChevronRight, Menu, Library, Zap, Flame, BookMarked,
+  PanelLeftClose, PanelLeftOpen, Bot, PenTool, LifeBuoy
 } from 'lucide-react';
 import Image from 'next/image';
 import styles from './IndividualShell.module.css';
-import { ShellNotifications, ShellSearchBox, type SearchHit } from './shell-widgets';
+import { ShellNotifications, ShellSearchBox, ShellProfileMenu, type SearchHit } from './shell-widgets';
 import AgentChatPanel from './AgentChatPanel';
 import ImpersonationBanner from '../shared/ImpersonationBanner';
 import { AppToaster } from '@/components/ui/toast';
 import { practiceExtraService } from '@/services/practice-extra.service';
+import { platformUserService } from '@/services/platform-user.service';
 import { authService } from '@/services/auth.service';
 import { useAuthStore } from '@/store/auth-store';
 
 const NAV_MAIN = [
   { id: 'dashboard',  label: 'Dashboard',   Icon: LayoutDashboard, route: '/practice/dashboard'  },
   { id: 'courses',    label: 'Courses',     Icon: GraduationCap,   route: '/practice'            },
+  { id: 'create',     label: 'Create Course', Icon: PenTool,       route: '/practice/create'     },
   { id: 'playground', label: 'Playground',  Icon: Terminal,        route: '/practice/playground' },
   { id: 'progress',   label: 'My Progress', Icon: TrendingUp,      route: '/practice/progress'   },
   { id: 'profile',    label: 'Profile',     Icon: User,            route: '/practice/profile'    },
+  { id: 'support',    label: 'Help & Support', Icon: LifeBuoy,     route: '/practice/support'    },
 ];
+
 const NAV_PRACTICE = [
   { id: 'library',    label: 'Practice Library', Icon: Library,    route: '/practice/library'              },
   { id: 'plans',      label: 'Study Plans',      Icon: BookMarked, route: '/practice/library/study-plans'  },
   { id: 'daily',      label: 'Daily Challenge',  Icon: Flame,      route: '/practice/library/daily'        },
-  { id: 'quest',      label: 'Quest',            Icon: Zap,        route: '/practice/library/quest'        },
+  { id: 'quest',      label: 'Quests',           Icon: Zap,        route: '/practice/library/quest'        },
 ];
+
+const MOBILE_TABS = [
+  { id: 'dashboard',  label: 'Home',       Icon: LayoutDashboard, route: '/practice/dashboard'  },
+  { id: 'courses',    label: 'Courses',    Icon: GraduationCap,   route: '/practice'            },
+  { id: 'library',    label: 'Library',    Icon: Library,         route: '/practice/library'    },
+  { id: 'playground', label: 'Code',       Icon: Terminal,        route: '/practice/playground' },
+  { id: 'progress',   label: 'Progress',   Icon: TrendingUp,      route: '/practice/progress'   },
+];
+
+const SIDEBAR_MIN = 200;
+const SIDEBAR_MAX = 340;
+const SIDEBAR_DEFAULT = 248;
+const LS_WIDTH_KEY = 'nexlab_ind_sidebar_w';
+const LS_COLLAPSED_KEY = 'nexlab_ind_sidebar_collapsed';
+
+const BREADCRUMB_LABELS: Record<string, string> = {
+  dashboard: 'Dashboard',
+  courses: 'Courses',
+  create: 'Create Course',
+  library: 'Library',
+  daily: 'Daily Challenge',
+  quest: 'Quests',
+  quests: 'Quests',
+  progress: 'My Progress',
+  playground: 'Playground',
+  profile: 'Profile',
+  support: 'Help & Support',
+  'study-plans': 'Study Plans',
+  plans: 'Study Plans',
+};
+
+function formatBreadcrumbLabel(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase();
+  if (BREADCRUMB_LABELS[lower]) return BREADCRUMB_LABELS[lower];
+  if (trimmed === lower && (/[-_]/.test(trimmed) || /^[a-z0-9]+$/.test(trimmed))) {
+    return trimmed
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(' ');
+  }
+  return trimmed;
+}
 
 interface IndividualShellProps {
   activePage: string;
@@ -38,43 +89,123 @@ interface IndividualShellProps {
   title?: string;
   subtitle?: string;
   breadcrumbs?: Array<{ label: string; href?: string }>;
+  compactContent?: boolean;
 }
 
-export default function IndividualShell({ activePage, children, title, subtitle, breadcrumbs }: IndividualShellProps) {
+export default function IndividualShell({
+  activePage,
+  children,
+  title,
+  subtitle,
+  breadcrumbs,
+  compactContent = false,
+}: IndividualShellProps) {
   const router = useRouter();
-  const pathname = usePathname();
   const { user, clearAuth } = useAuthStore();
   const [collapsed, setCollapsed] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT);
+  const [isResizing, setIsResizing] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
+    const pageMap: Record<string, string> = {
+      dashboard: 'Dashboard',
+      courses: 'Courses',
+  create: 'Create Course',
+      playground: 'Playground',
+      progress: 'My Progress',
+      profile: 'Profile & Billing',
+      support: 'Help & Support',
+      library: 'Practice Library',
+      plans: 'Study Plans',
+      'study-plans': 'Study Plans',
+      daily: 'Daily Challenge',
+      quest: 'Quests & XP',
+      quests: 'Quests & XP',
+    };
+    const key = (activePage || '').toLowerCase();
+    const resolvedTitle = title || pageMap[key] || formatBreadcrumbLabel(activePage) || 'Practice';
+    document.title = `${resolvedTitle} | NexLab`;
+  }, [activePage, title]);
+
+  useEffect(() => {
     setMounted(true);
+    try {
+      const savedW = Number(localStorage.getItem(LS_WIDTH_KEY));
+      if (savedW >= SIDEBAR_MIN && savedW <= SIDEBAR_MAX) {
+        setSidebarWidth(savedW);
+      }
+      if (localStorage.getItem(LS_COLLAPSED_KEY) === '1') {
+        setCollapsed(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
   }, []);
+
+  const toggleCollapsed = useCallback(() => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try { localStorage.setItem(LS_COLLAPSED_KEY, next ? '1' : '0'); } catch {}
+      return next;
+    });
+  }, []);
+
+  const startResize = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    if (collapsed) return;
+    setIsResizing(true);
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, startWidth + (ev.clientX - startX)));
+      setSidebarWidth(next);
+    };
+    const onUp = (ev: MouseEvent) => {
+      setIsResizing(false);
+      const finalW = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, startWidth + (ev.clientX - startX)));
+      try { localStorage.setItem(LS_WIDTH_KEY, String(Math.round(finalW))); } catch {}
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, [collapsed, sidebarWidth]);
+
+  const resetWidth = useCallback(() => {
+    setSidebarWidth(SIDEBAR_DEFAULT);
+    try { localStorage.setItem(LS_WIDTH_KEY, String(SIDEBAR_DEFAULT)); } catch {}
+  }, []);
+
+  const handleLogout = async () => {
+    setDrawerOpen(false);
+    await authService.logout();
+    clearAuth();
+    router.push('/login');
+  };
+
+  const toggleAiCoach = () => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1600 && !collapsed) {
+      setCollapsed(true);
+    }
+    window.dispatchEvent(new CustomEvent('nexlab:toggle-copilot'));
+  };
 
   const initials = (mounted && user?.full_name)
     ? user.full_name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase()
     : 'ME';
-  const firstName = (mounted && user?.full_name)
-    ? user.full_name.split(' ')[0]
-    : 'Learner';
+  const displayName = (mounted && user?.full_name) ? user.full_name : 'Learner';
+  const displayEmail = (mounted && user?.email) ? user.email : undefined;
+  const roleLabel = (mounted && user?.role === 'student') ? 'Student · Platform' : 'Learner';
 
-  const go = async (id: string, route: string) => {
-    setDrawerOpen(false); // close mobile drawer on navigation
-    if (id === 'Logout') {
-      await authService.logout();
-      clearAuth();
-      router.push('/login');
-      return;
-    }
-    router.push(route);
-  };
+  const isActive = (id: string) => id.toLowerCase() === activePage.toLowerCase();
 
   const navCls = (id: string, isLogout = false) =>
-    [styles.navItem, id.toLowerCase() === activePage.toLowerCase() ? styles.navItemActive : '', isLogout ? styles.navItemLogout : '']
+    [styles.navItem, isActive(id) ? styles.navItemActive : '', isLogout ? styles.navItemLogout : '']
       .filter(Boolean).join(' ');
-
 
   if (mounted && user?.must_change_password) {
     return <PasswordGate>{null}</PasswordGate>;
@@ -83,62 +214,101 @@ export default function IndividualShell({ activePage, children, title, subtitle,
   return (
     <div className={styles.stage}>
       <ImpersonationBanner />
-      <div className={`${styles.blob} ${styles.blob1}`} />
-      <div className={`${styles.blob} ${styles.blob2}`} />
-      <div className={`${styles.blob} ${styles.blob3}`} />
-      <div className={styles.sheen} />
 
       <div className={styles.appPanel}>
-
-        {/* ══ SIDEBAR ══ */}
-        <aside className={`${styles.sidebar} ${collapsed ? styles.sidebarCollapsed : ''} ${drawerOpen ? styles.sidebarDrawerOpen : ''}`}>
+        {/* ══ RESIZABLE SIDEBAR ══ */}
+        <aside
+          className={`${styles.sidebar} ${collapsed ? styles.sidebarCollapsed : ''} ${drawerOpen ? styles.sidebarDrawerOpen : ''} ${isResizing ? styles.sidebarResizing : ''}`}
+          style={!collapsed ? { width: `${sidebarWidth}px` } : undefined}
+        >
           <div className={styles.sidebarTop}>
-            <div className={styles.logo} onClick={() => router.push(user ? '/practice/dashboard' : '/practice')}>
-              <Image src="/logo.png" alt="NexLab" width={collapsed ? 54 : 105} height={collapsed ? 36 : 70} style={{ objectFit: 'contain' }} priority />
-            </div>
-            <button className={styles.collapseBtn} onClick={() => setCollapsed(p => !p)} title="Collapse">
-              <Menu size={16} strokeWidth={2} />
+            <Link href={user ? '/practice/dashboard' : '/practice'} className={styles.logo} aria-label="NexLab Home">
+              {collapsed ? (
+                <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="nlSideGrad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                      <stop stopColor="#7c3aed" />
+                      <stop offset="1" stopColor="#9333ea" />
+                    </linearGradient>
+                  </defs>
+                  <rect width="32" height="32" rx="9" fill="url(#nlSideGrad)" />
+                  <path d="M9.5 22V10h2.8l7.2 8.4V10h2.8v12h-2.8l-7.2-8.4V22H9.5z" fill="#ffffff" />
+                </svg>
+              ) : (
+                <Image
+                  src="/logo.png"
+                  alt="NexLab"
+                  width={90}
+                  height={60}
+                  style={{ objectFit: 'contain' }}
+                  priority
+                />
+              )}
+            </Link>
+            <button
+              type="button"
+              className={styles.collapseBtn}
+              onClick={toggleCollapsed}
+              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              {collapsed ? <PanelLeftOpen size={16} strokeWidth={2} /> : <PanelLeftClose size={16} strokeWidth={2} />}
             </button>
           </div>
 
-          {/* ── Scrollable nav area (both sections always visible) ── */}
           <div className={styles.navScroll}>
-            <nav className={styles.navGroup}>
-              <span className={styles.navLabel}>Menu</span>
+            <nav className={styles.navGroup} aria-label="Workspace navigation">
+              <span className={styles.navLabel}>Workspace</span>
               <ul>
                 {NAV_MAIN.map(({ id, label, Icon, route }) => (
-                  <li key={id} className={navCls(id)} title={label} onClick={() => go(id, route)}>
-                    <Icon size={17} strokeWidth={1.9} className={styles.navIcon} />
-                    <span className={styles.label}>{label}</span>
+                  <li key={id}>
+                    <Link
+                      href={route}
+                      prefetch={true}
+                      className={navCls(id)}
+                      title={collapsed ? label : undefined}
+                      aria-current={isActive(id) ? 'page' : undefined}
+                      onClick={() => setDrawerOpen(false)}
+                    >
+                      <Icon size={17} strokeWidth={1.9} className={styles.navIcon} />
+                      <span className={styles.label}>{label}</span>
+                    </Link>
                   </li>
                 ))}
               </ul>
             </nav>
 
-            <nav className={styles.navGroup}>
+            <nav className={styles.navGroup} aria-label="Practice navigation">
               <span className={styles.navLabel}>Practice</span>
               <ul>
                 {NAV_PRACTICE.map(({ id, label, Icon, route }) => (
-                  <li key={id} className={navCls(id)} title={label} onClick={() => go(id, route)}>
-                    <Icon size={17} strokeWidth={1.9} className={styles.navIcon} />
-                    <span className={styles.label}>{label}</span>
+                  <li key={id}>
+                    <Link
+                      href={route}
+                      prefetch={true}
+                      className={navCls(id)}
+                      title={collapsed ? label : undefined}
+                      aria-current={isActive(id) ? 'page' : undefined}
+                      onClick={() => setDrawerOpen(false)}
+                    >
+                      <Icon size={17} strokeWidth={1.9} className={styles.navIcon} />
+                      <span className={styles.label}>{label}</span>
+                    </Link>
                   </li>
                 ))}
               </ul>
             </nav>
           </div>
 
-          {/* ── Fixed footer: Sign Out + promo ── */}
           <div className={styles.sidebarFooter}>
-            <ul style={{ listStyle: 'none', margin: 0, padding: 0 }} suppressHydrationWarning>
+            <ul className={styles.footerList} suppressHydrationWarning>
               {mounted && user ? (
                 <li>
                   <button
                     type="button"
                     className={navCls('Logout', true)}
-                    title="Sign Out"
-                    onClick={() => go('Logout', '/login')}
-                    style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'left', fontFamily: 'inherit' }}
+                    title={collapsed ? 'Sign Out' : undefined}
+                    onClick={handleLogout}
                   >
                     <LogOut size={17} strokeWidth={1.9} className={styles.navIcon} />
                     <span className={styles.label}>Sign Out</span>
@@ -146,80 +316,147 @@ export default function IndividualShell({ activePage, children, title, subtitle,
                 </li>
               ) : (
                 <li>
-                  <button
-                    type="button"
-                    className={navCls('Logout', true)}
-                    title="Sign In"
-                    onClick={() => router.push('/login')}
-                    style={{ width: '100%', border: 0, background: 'transparent', textAlign: 'left', fontFamily: 'inherit' }}
-                  >
+                  <Link href="/login" className={navCls('Logout', true)} title={collapsed ? 'Sign In' : undefined}>
                     <LogIn size={17} strokeWidth={1.9} className={styles.navIcon} />
                     <span className={styles.label}>Sign In</span>
-                  </button>
+                  </Link>
                 </li>
               )}
             </ul>
-            <div className={styles.promoBanner} onClick={() => router.push('/practice')}>
-              <div className={styles.promoIcon}><Sparkles size={16} strokeWidth={1.9} /></div>
+            <Link href="/practice/library/study-plans" className={styles.promoBanner} onClick={() => setDrawerOpen(false)}>
+              <div className={styles.promoIcon}><Sparkles size={15} strokeWidth={2} /></div>
               <div className={styles.promoText}>
-                <p className={styles.promoTitle}>Explore NexLab</p>
-                <span className={styles.promoLink}>Problem library, courses &amp; more</span>
+                <p className={styles.promoTitle}>Structured Tracks</p>
+                <span className={styles.promoLink}>Plans &amp; certificates</span>
               </div>
               <ChevronRight size={14} className={styles.promoArrow} />
-            </div>
+            </Link>
           </div>
+
+          {/* Drag-to-resize handle (desktop only, when expanded) */}
+          {!collapsed && (
+            <div
+              className={styles.resizeHandle}
+              onMouseDown={startResize}
+              onDoubleClick={resetWidth}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize sidebar (double-click to reset)"
+              title="Drag to resize sidebar (double-click to reset)"
+            />
+          )}
         </aside>
 
-        {/* mobile drawer backdrop */}
         {drawerOpen && <div className={styles.drawerBackdrop} onClick={() => setDrawerOpen(false)} />}
 
-        {/* ══ MAIN ══ */}
+        {/* ══ MAIN WORKSPACE ══ */}
         <main
           ref={mainRef}
-          className={styles.content}
+          className={`${styles.content} ${compactContent ? styles.contentCompact : ''}`}
         >
-          <div className={styles.contentHeader}>
-            <button className={styles.mobileMenuBtn} onClick={() => setDrawerOpen(true)} aria-label="Open menu">
+          <header className={styles.contentHeader}>
+            <button
+              type="button"
+              className={styles.mobileMenuBtn}
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open menu"
+            >
               <Menu size={17} strokeWidth={2} />
             </button>
-            <div className={styles.breadcrumb}>
+
+            <nav className={styles.breadcrumb} aria-label="Breadcrumb">
               {breadcrumbs && breadcrumbs.length > 0 ? (
                 breadcrumbs.map((b, idx) => (
-                  <span key={b.label} style={{ display: 'inline-flex', alignItems: 'center' }}>
+                  <span key={`${b.label}-${idx}`} className={styles.breadItem}>
                     {idx > 0 && <ChevronRight size={14} className={styles.breadSep} />}
                     {b.href ? (
-                      <span
-                        onClick={() => router.push(b.href!)}
-                        style={{ cursor: 'pointer', transition: 'color 0.15s ease' }}
-                        className={styles.breadLink}
-                      >
-                        {b.label}
-                      </span>
+                      <Link href={b.href} className={styles.breadLink}>
+                        {formatBreadcrumbLabel(b.label)}
+                      </Link>
                     ) : (
-                      <strong>{b.label}</strong>
+                      <strong>{formatBreadcrumbLabel(b.label)}</strong>
                     )}
                   </span>
                 ))
               ) : (
-                <>Practice <ChevronRight size={14} className={styles.breadSep} /> <strong>{activePage}</strong></>
+                <>
+                  <Link href="/practice/dashboard" className={styles.breadLink}>NexLab</Link>
+                  <ChevronRight size={14} className={styles.breadSep} />
+                  <strong>{formatBreadcrumbLabel(activePage)}</strong>
+                </>
               )}
-            </div>
+            </nav>
+
             <div className={styles.headerRight}>
               <ShellSearchBox
                 className={styles.searchBar}
-                placeholder="Search practice problems…"
-                fetcher={(q) => practiceExtraService.searchProblems(q)}
+                placeholder="Search NexLab…"
+               
+                fetcher={async (q) => {
+                  const needle = q.trim().toLowerCase();
+                  const quickPages: SearchHit[] = [
+                    { id: 'nav-dashboard', type: 'page', label: 'Dashboard', sub_label: 'Workspace overview', link: '/practice/dashboard' },
+                    { id: 'nav-courses', type: 'page', label: 'Courses Catalog', sub_label: 'Interactive coding courses', link: '/practice' },
+                    { id: 'nav-playground', type: 'page', label: 'Code Playground', sub_label: 'Multi-language Python, JS & C++ IDE & visualizer', link: '/practice/playground' },
+                    { id: 'nav-progress', type: 'page', label: 'My Progress & Certificates', sub_label: 'Analytics, ladder & credentials', link: '/practice/progress' },
+                    { id: 'nav-library', type: 'page', label: 'Practice Library', sub_label: 'Algorithm & DSA problem sets', link: '/practice/library' },
+                    { id: 'nav-plans', type: 'page', label: 'Study Plans', sub_label: 'Curated interview roadmaps', link: '/practice/library/study-plans' },
+                    { id: 'nav-daily', type: 'page', label: 'Daily Challenge', sub_label: 'Today\'s coding challenge', link: '/practice/library/daily' },
+                    { id: 'nav-quest', type: 'page', label: 'Quests & XP', sub_label: 'Daily and weekly coding quests', link: '/practice/library/quest' },
+                    { id: 'nav-billing', type: 'page', label: 'Subscription & Billing', sub_label: 'Manage NexLab Basic / Pro / Ultimate', link: '/practice/profile?tab=billing' },
+                  ].filter((p) => !needle || p.label.toLowerCase().includes(needle) || (p.sub_label || '').toLowerCase().includes(needle));
+
+                  const [probRes, courseRes] = await Promise.allSettled([
+                    practiceExtraService.searchProblems(q),
+                    platformUserService.listCourses(),
+                  ]);
+                  const hits: SearchHit[] = [];
+                  if (courseRes.status === 'fulfilled' && Array.isArray(courseRes.value)) {
+                    for (const c of courseRes.value) {
+                      const hay = `${c.title || ''} ${c.description || ''} ${c.language || ''} ${(c.tags || []).join(' ')}`.toLowerCase();
+                      if (!needle || hay.includes(needle)) {
+                        hits.push({
+                          id: `course-${c.slug || c.id}`,
+                          type: 'course',
+                          label: c.title,
+                          sub_label: `Course · ${c.difficulty || 'Interactive'}`,
+                          link: `/practice/${c.slug || c.id}`,
+                        });
+                      }
+                    }
+                  }
+                  if (probRes.status === 'fulfilled' && Array.isArray(probRes.value)) {
+                    hits.push(...probRes.value);
+                  }
+                  return [...hits, ...quickPages].slice(0, 10);
+                }}
                 onSelect={(hit: SearchHit) => router.push(hit.link ?? '/practice/library')}
               />
+              <button
+                type="button"
+                className={styles.askAiBtn}
+                onClick={toggleAiCoach}
+                title="Open NexLab AI Coding Coach"
+                aria-label="Open NexLab AI Coding Coach"
+              >
+                <Bot size={15} strokeWidth={2.2} />
+                <span>AI Coach</span>
+              </button>
               <ShellNotifications buttonClass={styles.iconBtn} dotClass={styles.notifDot} role="platform_user" />
-              <div className={styles.profileChip} onClick={() => router.push('/practice/profile')}>
-                <div className={styles.avatarLg} style={{ background: '#9333ea' }} suppressHydrationWarning>
-                  {initials}
-                </div>
-                <span suppressHydrationWarning>{firstName}</span>
-              </div>
+              <ShellProfileMenu
+                name={displayName}
+                email={displayEmail}
+                initials={initials}
+                roleLabel={roleLabel}
+                profileHref="/practice/profile"
+                settingsHref="/practice/profile?tab=billing"
+                buttonClass={styles.profileChip}
+                avatarClass={styles.avatarLg}
+                avatarStyle={{ background: '#7c3aed' }}
+                onSignOut={handleLogout}
+              />
             </div>
-          </div>
+          </header>
 
           {title && (
             <div className={styles.pageHero}>
@@ -232,9 +469,23 @@ export default function IndividualShell({ activePage, children, title, subtitle,
         </main>
       </div>
 
-      {pathname?.startsWith('/practice/playground') ? null : (
-          <AgentChatPanel roleOverride="platform_user" pageContext={{ page_title: title || activePage }} />
-        )}
+      {/* Mobile bottom tab bar */}
+      <nav className={styles.mobileTabBar} aria-label="Mobile navigation">
+        {MOBILE_TABS.map(({ id, label, Icon, route }) => (
+          <Link
+            key={id}
+            href={route}
+            className={`${styles.mobileTab} ${isActive(id) ? styles.mobileTabActive : ''}`}
+            aria-current={isActive(id) ? 'page' : undefined}
+          >
+            <Icon size={18} strokeWidth={2} />
+            <span>{label}</span>
+          </Link>
+        ))}
+      </nav>
+
+      {/* UNIFIED AI ASSISTANT — identical launcher, dock/hover, Socratic coach across ALL /practice/* pages including Playground */}
+      <AgentChatPanel roleOverride="platform_user" hideLauncher pageContext={{ page_title: title || activePage }} />
       <AppToaster />
     </div>
   );

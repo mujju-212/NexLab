@@ -302,6 +302,7 @@ export default function InstructorShell({ activePage, children, title, subtitle,
               placeholder="Search students, experiments, sessions..."
               fetcher={(q) => experienceService.instructorSearch(q)}
               onSelect={(hit: SearchHit) => router.push(hit.link ?? '/instructor/management')}
+              enableShortcut={false}
             />
           </div>
 

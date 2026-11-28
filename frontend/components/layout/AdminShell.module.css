@@ -1,4 +1,4 @@
-/* ── Enterprise Slate/Indigo Stage ────────────────────────────────────────── */
+/* ── Enterprise Slate/Violet Stage ────────────────────────────────────────── */
 .stage {
   position: relative;
   min-height: 100vh;
@@ -15,7 +15,7 @@
   left: 0;
   right: 0;
   height: 2px;
-  background: linear-gradient(90deg, #4f46e5, #7c3aed);
+  background: linear-gradient(90deg, #7c3aed, #9333ea);
   z-index: 250;
   pointer-events: none;
 }
@@ -128,9 +128,9 @@
   gap: 6px;
   padding: 3px 9px;
   border-radius: 999px;
-  background: #eef2ff;
-  color: #4338ca;
-  border: 1px solid #c7d2fe;
+  background: #f5f3ff;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.08em;
@@ -188,13 +188,13 @@
   align-items: center;
   gap: 9px;
   width: 100%;
-  padding: 5px 10px;
-  border-radius: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
   border: 0;
   background: transparent;
   cursor: pointer;
   text-align: left;
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 600;
   font-family: inherit;
   color: #475569;
@@ -214,17 +214,17 @@
 }
 
 .navItem:hover .navIcon {
-  color: #4f46e5;
+  color: #7c3aed;
 }
 
 .navItemActive {
-  background: #eef2ff;
-  color: #3730a3;
+  background: #f5f3ff;
+  color: #5b21b6;
   font-weight: 700;
 }
 
 .navItemActive .navIcon {
-  color: #4f46e5;
+  color: #7c3aed;
 }
 
 .navItemActive::before {
@@ -235,7 +235,7 @@
   bottom: 5px;
   width: 3px;
   border-radius: 3px;
-  background: #4f46e5;
+  background: #7c3aed;
 }
 
 .navItemLogout:hover {
@@ -418,7 +418,7 @@
 .iconBtn:hover {
   background: #f8fafc;
   border-color: #cbd5e1;
-  color: #4f46e5;
+  color: #7c3aed;
 }
 
 .notifDot {
@@ -428,7 +428,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #4f46e5;
+  background: #f97316;
   border: 1.5px solid #ffffff;
 }
 
@@ -587,7 +587,7 @@
 }
 
 .quickItemActive {
-  background: #eef2ff;
+  background: #f5f3ff;
 }
 
 .quickItemIcon {
@@ -603,7 +603,7 @@
 }
 
 .quickItemActive .quickItemIcon {
-  background: #4f46e5;
+  background: #7c3aed;
   color: #ffffff;
 }
 
@@ -626,7 +626,7 @@
 }
 
 .quickEnterHint {
-  color: #4f46e5;
+  color: #7c3aed;
   flex-shrink: 0;
 }
 
@@ -697,7 +697,7 @@
 }
 
 .bottomTabActive {
-  color: #4f46e5;
+  color: #7c3aed;
   font-weight: 700;
 }
 
@@ -711,7 +711,7 @@
   }
 }
 
-@media (max-width: 860px) {
+@media (max-width: 768px) {
   .stage {
     padding: 0;
   }
