@@ -117,9 +117,10 @@ def get_attendance_filter_tree():
         LabSession.section_subject_id.in_(ss_ids)
     ) if ss_ids else LabSession.query.filter_by(id='none')
     sessions = sessions_query.order_by(LabSession.scheduled_at.desc()).all()
+    assignment_map = {a.id: a for a in assignments}
     sessions_data = []
     for s in sessions:
-        ss_obj = next((item for item in assignments if item.id == s.section_subject_id), None)
+        ss_obj = assignment_map.get(s.section_subject_id)
         sessions_data.append({
             'id': s.id,
             'title': s.title or (f"Session {s.scheduled_at.strftime('%b %d, %H:%M') if s.scheduled_at else ''}"),
@@ -238,9 +239,9 @@ def override_attendance(session_id, student_id):
     if _ov_ss and not SectionStudent.query.filter_by(section_id=_ov_ss.section_id, student_id=student_id).first():
         return jsonify({'error': 'Student is not enrolled in this session.'}), 403
 
-    data   = request.get_json() or {}
+    data   = request.get_json(silent=True) or {}
     status = data.get('status')
-    if status not in ('present', 'absent', 'late', 'partial', 'inactive_present'):
+    if status not in ('present', 'absent', 'late', 'partial', 'inactive_present', 'excused'):
         return jsonify({'error': 'Invalid status'}), 400
 
     reason = data.get('reason', 'Manual override by instructor')
@@ -464,6 +465,7 @@ def get_cohort_attendance_summary():
             'late_count': l_cnt,
             'absent_count': a_cnt,
             'excused_count': e_cnt,
+            'unrecorded_count': unrecorded,
             'total_sessions': total_eval,
         })
 
@@ -566,7 +568,7 @@ def get_student_attendance_history(student_id):
         exp = experiments.get(s.experiment_id)
         att = att_map.get(s.id)
 
-        status = att.status if att else ('absent' if s.status == 'ended' else 'scheduled')
+        status = att.status if att else ('not_recorded' if s.status == 'ended' else 'scheduled')
         if status in status_counts:
             status_counts[status] += 1
 
@@ -600,8 +602,11 @@ def get_student_attendance_history(student_id):
     att_rate = round((credit_sum / total_past_sessions) * 100.0, 1) if total_past_sessions > 0 else 0.0
     avg_focus = round(sum(focus_values) / len(focus_values), 1) if focus_values else None
 
-    # Student's primary section
-    first_sec = sections.get(enrolled_sec_ids[0]) if enrolled_sec_ids else None
+    # Student's primary section taught by the current instructor
+    instructor_sec_id = relevant_ss[0].section_id if relevant_ss else (
+        next((sid for sid in enrolled_sec_ids if sid in sections), None)
+    )
+    first_sec = sections.get(instructor_sec_id) if instructor_sec_id else None
     batch = Batch.query.get(first_sec.batch_id) if (first_sec and first_sec.batch_id) else None
 
     return jsonify({

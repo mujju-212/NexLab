@@ -1,5 +1,5 @@
 """
-seed_test_cases.py — seeds public + private test cases for top LeetCode problems
+seed_test_cases.py — seeds public + private test cases for top Community Practice Bank problems
 Run: cd backend && python seed_test_cases.py
 """
 import sys, os
@@ -141,7 +141,7 @@ TEST_CASES = {
     ],
     "find-the-index-of-the-first-occurrence-in-a-string": [
         ("sadbutsad\nsad", "0", True),
-        ("leetcode\nleeto", "-1", True),
+        ("nexlabcode\nnexlo", "-1", True),
         ("hello\nll", "2", False),
         ("aaa\na", "0", False),
     ],

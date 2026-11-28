@@ -17,7 +17,8 @@ from app.models.academic import SectionSubject, Section, SectionStudent
 from app.models.experiment import Experiment, ContentModule, ContentProgress
 from app.models.intervention import Intervention, Extension
 from sqlalchemy import func, or_
-from datetime import datetime
+from datetime import datetime, timezone
+from app.services.session_utils import parse_iso_to_utc
 
 mgmt_bp = Blueprint('instructor_mgmt', __name__)
 
@@ -35,6 +36,32 @@ VALID_ACTIONS = (
 VALID_OUTCOMES = ('open', 'improved', 'no_change', 'worsened')
 
 
+def _parse_datetime_utc(raw, date_only_eod=False):
+    """Parse ISO datetime or YYYY-MM-DD into naive UTC datetime."""
+    s = str(raw or '').strip()
+    if not s:
+        raise ValueError('Empty datetime string')
+    if date_only_eod and len(s) == 10 and s[4] == '-' and s[7] == '-':
+        dt = datetime.strptime(s, '%Y-%m-%d')
+        return dt.replace(hour=23, minute=59, second=59, microsecond=0)
+    return parse_iso_to_utc(s)
+
+
+def _emit_notification_to_users(recipients, notif_type, title, message):
+    """Emit SocketIO new_notification to each user's personal room."""
+    payload = {
+        'type': notif_type,
+        'title': title,
+        'message': (message or '')[:200],
+        'timestamp': datetime.utcnow().isoformat() + 'Z',
+    }
+    for uid in recipients:
+        try:
+            socketio.emit('new_notification', payload, room=f"user_{uid}")
+        except Exception:
+            pass
+
+
 def _instructor_ss_query():
     q = SectionSubject.query.filter_by(institution_id=g.institution_id)
     if g.role != 'institution_admin':
@@ -47,6 +74,34 @@ def _instructor_ss_query():
 
 def _my_ss_ids():
     return [ss.id for ss in _instructor_ss_query().all()]
+
+
+def _my_subject_ids():
+    return list({ss.subject_id for ss in _instructor_ss_query().all() if ss.subject_id})
+
+
+def _can_access_experiment(exp):
+    """True if caller is admin, experiment owner, or instructor/co-instructor on a SectionSubject for the experiment's subject."""
+    if not exp:
+        return False
+    if g.role == 'institution_admin':
+        return True
+    if exp.instructor_id == g.user_id:
+        return True
+    if exp.subject_id and exp.subject_id in set(_my_subject_ids()):
+        return True
+    return False
+
+
+def _my_accessible_experiment_ids():
+    subj_ids = _my_subject_ids()
+    conds = [Experiment.instructor_id == g.user_id]
+    if subj_ids:
+        conds.append(Experiment.subject_id.in_(subj_ids))
+    return [e.id for e in Experiment.query.filter(
+        Experiment.institution_id == g.institution_id,
+        or_(*conds),
+    ).all()]
 
 
 def _my_students():
@@ -69,14 +124,12 @@ def _my_students():
 @mgmt_bp.route('/interventions', methods=['GET'])
 @require_role('instructor', 'institution_admin')
 def list_interventions():
-    """Interventions for my students. ?status=open|resolved, ?student_id=…"""
+    """Interventions for my students (including co-instructed sections). ?status=open|resolved, ?student_id=…"""
     users, ids = _my_students()
     q = Intervention.query.filter(
         Intervention.institution_id == g.institution_id,
         Intervention.student_id.in_(ids) if ids else db.false(),
     )
-    if g.role == 'instructor':
-        q = q.filter(Intervention.created_by == g.user_id)
     status = request.args.get('status')
     if status == 'open':
         q = q.filter(Intervention.outcome == 'open')
@@ -111,7 +164,7 @@ def create_intervention():
     follow_up_at = None
     if data.get('follow_up_at'):
         try:
-            follow_up_at = datetime.fromisoformat(str(data['follow_up_at']).replace('Z', ''))
+            follow_up_at = _parse_datetime_utc(data['follow_up_at'], date_only_eod=True)
         except ValueError:
             return jsonify({'error': 'Invalid follow_up_at; use an ISO datetime'}), 400
         if follow_up_at <= datetime.utcnow():
@@ -213,9 +266,11 @@ def set_outcome(row_id):
     if not row:
         return jsonify({'error': 'Intervention not found.'}), 404
     if g.role == 'instructor' and row.created_by != g.user_id:
-        return jsonify({'error': 'Not your intervention.'}), 403
+        _, my_ids = _my_students()
+        if row.student_id not in set(my_ids):
+            return jsonify({'error': 'Not your intervention.'}), 403
 
-    data = request.get_json() or {}
+    data = request.get_json(silent=True) or {}
     outcome = data.get('outcome')
     if outcome not in VALID_OUTCOMES:
         return jsonify({'error': f'outcome must be one of: {", ".join(VALID_OUTCOMES)}'}), 400
@@ -236,12 +291,11 @@ def due_interventions():
     _, ids = _my_students()
     q = Intervention.query.filter(
         Intervention.institution_id == g.institution_id,
+        Intervention.student_id.in_(ids) if ids else db.false(),
         Intervention.outcome == 'open',
         Intervention.follow_up_at.isnot(None),
         Intervention.follow_up_at <= now,
     )
-    if g.role == 'instructor':
-        q = q.filter(Intervention.created_by == g.user_id)
     rows = q.order_by(Intervention.follow_up_at.asc()).limit(50).all()
     return jsonify({'due': [r.to_dict() for r in rows]}), 200
 
@@ -271,10 +325,13 @@ def mastery_heatmap():
         ConceptMastery.student_id.in_(ids),
     ).all()
 
-    # Concept ordering: weakest class-average first (the teach-this-next list)
+    # Group once into dicts instead of O(N*M) nested scan
     by_concept = {}
+    by_student_concept = {}
     for r in rows:
-        by_concept.setdefault(r.concept, []).append(r.mastery_score or 0)
+        score = r.mastery_score or 0
+        by_concept.setdefault(r.concept, []).append(score)
+        by_student_concept[(r.student_id, r.concept)] = round(score, 1)
     concepts = sorted(
         by_concept.keys(),
         key=lambda c: sum(by_concept[c]) / len(by_concept[c]),
@@ -287,16 +344,12 @@ def mastery_heatmap():
         u = users.get(sid)
         if not u:
             continue
-        row_vals = {}
-        for r in rows:
-            if r.student_id == sid:
-                row_vals[r.concept] = round(r.mastery_score or 0, 1)
-        row_list = [row_vals.get(c) for c in concepts]
+        row_list = [by_student_concept.get((sid, c)) for c in concepts]
         values.append({'student_id': sid, 'values': row_list})
         students_out.append({'student_id': sid, 'full_name': u.full_name,
                              'roll_number': u.roll_number})
-        for c, v in row_vals.items():
-            if v < threshold:
+        for c, v in zip(concepts, row_list):
+            if v is not None and v < threshold:
                 weak_flags.append({'student_id': sid, 'concept': c, 'mastery': v})
 
     concept_avgs = [
@@ -428,6 +481,7 @@ def instructor_announce():
 
     if status == 'sent':
         _emit_announcement_to_users(announcement, enrolled, author_label='Your Instructor')
+        _emit_notification_to_users(enrolled, 'announcement', title, message)
 
     from app.institution.audit import write_audit
     write_audit(g.user_id, g.institution_id, 'instructor_announcement',
@@ -496,12 +550,22 @@ def update_instructor_announcement(announcement_id):
     if new_status is not None and new_status not in ('sent', 'scheduled', 'draft'):
         db.session.rollback()
         return jsonify({'error': 'status must be sent, scheduled, or draft.'}), 400
+    if ann.status == 'sent' and new_status in ('draft', 'scheduled'):
+        db.session.rollback()
+        return jsonify({'error': 'Cannot revert a sent announcement back to draft or scheduled.'}), 400
     effective_status = new_status or ann.status
     if effective_status == 'scheduled' and 'send_at' in data:
-        parsed_dt = parse_iso_to_utc(data.get('send_at'))
+        try:
+            parsed_dt = parse_iso_to_utc(data.get('send_at'))
+        except ValueError:
+            db.session.rollback()
+            return jsonify({'error': 'Invalid send_at format, use ISO datetime.'}), 400
         if not parsed_dt:
             db.session.rollback()
             return jsonify({'error': 'Invalid send_at format, use ISO datetime.'}), 400
+        if parsed_dt <= datetime.utcnow():
+            db.session.rollback()
+            return jsonify({'error': 'send_at must be in the future for scheduled announcements.'}), 400
         ann.send_at = parsed_dt
 
     emit_to = None
@@ -522,6 +586,9 @@ def update_instructor_announcement(announcement_id):
             if not ann.send_at:
                 db.session.rollback()
                 return jsonify({'error': 'send_at datetime is required for scheduled announcements.'}), 400
+            if ann.send_at <= datetime.utcnow():
+                db.session.rollback()
+                return jsonify({'error': 'send_at must be in the future for scheduled announcements.'}), 400
             ann.status = 'scheduled'
         elif new_status == 'draft':
             ann.status = 'draft'
@@ -531,6 +598,7 @@ def update_instructor_announcement(announcement_id):
 
     if emit_to is not None:
         _emit_announcement_to_users(ann, emit_to, author_label='Your Instructor')
+        _emit_notification_to_users(emit_to, 'announcement', ann.title, ann.message or '')
     if old_url and old_url != ann.attachment_url:
         _cleanup_attachment_file(old_url)
 
@@ -597,7 +665,8 @@ def announcement_recipients():
 @mgmt_bp.route('/extensions', methods=['GET'])
 @require_role('instructor', 'institution_admin')
 def list_extensions():
-    """Extensions granted for one of my experiments. ?experiment_id=…"""
+    """Extensions granted for one of my experiments (including co-instructed sections). ?experiment_id=…"""
+    from app.models.session import LabSession
     exp_id = request.args.get('experiment_id')
     q = Extension.query.filter_by(institution_id=g.institution_id)
     if exp_id:
@@ -605,16 +674,31 @@ def list_extensions():
             id=exp_id, institution_id=g.institution_id).first()
         if not exp:
             return jsonify({'error': 'Experiment not found.'}), 404
-        if g.role == 'instructor' and exp.instructor_id != g.user_id:
+        if not _can_access_experiment(exp):
             return jsonify({'error': 'That experiment is not yours.'}), 403
         q = q.filter(Extension.experiment_id == exp_id)
     else:
         if g.role == 'instructor':
-            my_exp_ids = [e.id for e in Experiment.query.filter_by(
-                institution_id=g.institution_id, instructor_id=g.user_id).all()]
+            my_exp_ids = _my_accessible_experiment_ids()
             q = q.filter(Extension.experiment_id.in_(my_exp_ids)) if my_exp_ids else q.filter(db.false())
     rows = q.order_by(Extension.created_at.desc()).limit(200).all()
-    return jsonify({'extensions': [r.to_dict() for r in rows]}), 200
+
+    # Lookup original catch-up deadline per experiment in bulk
+    exp_ids = list({r.experiment_id for r in rows if r.experiment_id})
+    orig_deadlines = {}
+    if exp_ids:
+        sess_rows = LabSession.query.filter(
+            LabSession.institution_id == g.institution_id,
+            LabSession.experiment_id.in_(exp_ids),
+            LabSession.catchup_deadline.isnot(None),
+        ).order_by(LabSession.catchup_deadline.desc()).all()
+        for s in sess_rows:
+            if s.experiment_id not in orig_deadlines:
+                orig_deadlines[s.experiment_id] = s.catchup_deadline
+
+    return jsonify({
+        'extensions': [r.to_dict(original_deadline=orig_deadlines.get(r.experiment_id)) for r in rows]
+    }), 200
 
 
 @mgmt_bp.route('/extensions', methods=['POST'])
@@ -626,7 +710,8 @@ def grant_extension():
     extension_until must be in the future. Existing row for the pair is
     replaced (latest grant wins).
     """
-    data = request.get_json() or {}
+    from app.models.session import LabSession
+    data = request.get_json(silent=True) or {}
     student_id = data.get('student_id')
     experiment_id = data.get('experiment_id')
 
@@ -634,7 +719,7 @@ def grant_extension():
         id=experiment_id, institution_id=g.institution_id).first()
     if not exp:
         return jsonify({'error': 'Experiment not found.'}), 404
-    if g.role == 'instructor' and exp.instructor_id != g.user_id:
+    if not _can_access_experiment(exp):
         return jsonify({'error': 'That experiment is not yours.'}), 403
 
     _, ids = _my_students()
@@ -642,7 +727,7 @@ def grant_extension():
         return jsonify({'error': 'That student is not in your sections.'}), 403
 
     try:
-        until = datetime.fromisoformat(str(data.get('extension_until', '')).replace('Z', ''))
+        until = _parse_datetime_utc(data.get('extension_until', ''), date_only_eod=True)
     except ValueError:
         return jsonify({'error': 'extension_until is required (ISO datetime)'}), 400
     if until <= datetime.utcnow():
@@ -662,9 +747,8 @@ def grant_extension():
         excused=bool(data.get('excused', False)),
     )
     db.session.add(row)
-    db.session.commit()
 
-    # Notify the student — relief they don't know about doesn't help
+    # Notify the student atomically with the extension grant
     db.session.add(Notification(
         user_id=student_id,
         type='alert',
@@ -675,7 +759,14 @@ def grant_extension():
     ))
     db.session.commit()
 
-    return jsonify({'extension': row.to_dict()}), 201
+    orig_sess = LabSession.query.filter(
+        LabSession.institution_id == g.institution_id,
+        LabSession.experiment_id == experiment_id,
+        LabSession.catchup_deadline.isnot(None),
+    ).order_by(LabSession.catchup_deadline.desc()).first()
+    orig_dl = orig_sess.catchup_deadline if orig_sess else None
+
+    return jsonify({'extension': row.to_dict(original_deadline=orig_dl)}), 201
 
 
 @mgmt_bp.route('/extensions/<row_id>', methods=['DELETE'])
@@ -686,7 +777,7 @@ def revoke_extension(row_id):
     if not row:
         return jsonify({'error': 'Extension not found.'}), 404
     exp = Experiment.query.get(row.experiment_id)
-    if g.role == 'instructor' and exp and exp.instructor_id != g.user_id:
+    if g.role == 'instructor' and exp and not _can_access_experiment(exp):
         return jsonify({'error': 'That experiment is not yours.'}), 403
     db.session.delete(row)
     db.session.commit()

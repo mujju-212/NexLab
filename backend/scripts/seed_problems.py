@@ -197,7 +197,7 @@ STUDY_PLANS = [
 
 
 def parse_example_io(example_text):
-    """Parse a LeetCode-style example blob into (input, expected).
+    """Parse a Community Practice Bank example blob into (input, expected).
 
     example_text looks like:
         Input: nums = [2,7,11,15], target = 9
@@ -379,7 +379,7 @@ def seed_problems():
                 constraints   = item.get('constraints', []),
                 hints         = item.get('hints', []),
                 acceptance    = float(item.get('acceptance', 0)),
-                source        = item.get('source', 'leetcode'),
+                source        = item.get('source', 'community'),
             )
             db.session.add(p)
             db.session.flush()   # assign p.id before creating its test cases

@@ -92,18 +92,17 @@ def get_quest_dashboard_data(user_id: str, role: str = 'student', institution_id
     )
     medium_solved_today = sum(1 for p in today_probs if p.difficulty == 'Medium')
 
-    # First attempt correct today
-    first_attempt_today = False
-    for s in today_accepted:
-        prev_fails = [
-            x for x in all_subs
-            if x.problem_id == s.problem_id
-            and x.submitted_at < s.submitted_at
-            and x.status != 'Accepted'
-        ]
-        if len(prev_fails) == 0:
-            first_attempt_today = True
-            break
+    # First attempt correct today — O(N) pre-indexed earliest failure per problem
+    earliest_fail_by_prob = {}
+    for x in all_subs:
+        if x.status != 'Accepted' and x.submitted_at is not None:
+            cur = earliest_fail_by_prob.get(x.problem_id)
+            if cur is None or x.submitted_at < cur:
+                earliest_fail_by_prob[x.problem_id] = x.submitted_at
+    first_attempt_today = any(
+        (s.problem_id not in earliest_fail_by_prob) or (s.submitted_at is not None and earliest_fail_by_prob[s.problem_id] >= s.submitted_at)
+        for s in today_accepted
+    )
 
     streak_active_today = (xp.streak_last_date == today) or (len(today_accepted) > 0)
 
@@ -143,18 +142,26 @@ def get_quest_dashboard_data(user_id: str, role: str = 'student', institution_id
     # 6. Hero Banner Today's Quest
     hero_progress = min(3, array_solved_today)
     hero_is_completed = hero_progress >= 3
+    hero_key = f"daily_array_3_{today_str}"
+    hero_is_claimed = hero_key in claimed_keys
+    hero_xp = 30
     hero_quest = {
-        'id': f"daily_array_3_{today_str}",
+        'id': hero_key,
         'title': "Solve 3 Array Problems",
         'description': "Build your problem-solving habit and earn bonus XP!",
-        'xp_reward': 30,
+        'xp_reward': hero_xp,
         'difficulty': "Easy – Medium",
         'topic': "Arrays",
         'ends_in': daily_resets_in,
         'progress': hero_progress,
         'total': 3,
         'is_completed': hero_is_completed,
-        'action_label': "Completed" if hero_is_completed else ("Continue Quest" if hero_progress > 0 else "Start Quest"),
+        'is_claimed': hero_is_claimed,
+        'action_label': (
+            "Completed" if (hero_is_completed and hero_is_claimed)
+            else (f"Claim +{hero_xp} XP" if hero_is_completed
+                  else ("Continue Quest" if hero_progress > 0 else "Start Quest"))
+        ),
         'action_url': "/practice/library?topic=Array",
     }
 
@@ -165,70 +172,83 @@ def get_quest_dashboard_data(user_id: str, role: str = 'student', institution_id
     q4_prog = 1 if first_attempt_today else 0
     q5_prog = min(1, medium_solved_today)
 
+    def _daily_label(done, claimed, xp_reward, fallback):
+        if done and claimed:
+            return "Completed"
+        if done:
+            return f"Claim +{xp_reward} XP"
+        return fallback
+
+    q1_key, q1_done = f"daily_solve_1_{today_str}", q1_prog >= 1
+    q2_key, q2_done = f"daily_array_3_{today_str}", q2_prog >= 3
+    q3_key, q3_done = f"daily_streak_1_{today_str}", q3_prog >= 1
+    q4_key, q4_done = f"daily_first_attempt_{today_str}", q4_prog >= 1
+    q5_key, q5_done = f"daily_medium_1_{today_str}", q5_prog >= 1
+
     daily_items = [
         {
-            'id': f"daily_solve_1_{today_str}",
+            'id': q1_key,
             'title': "Solve 1 Problem",
             'subtitle': "Any difficulty level",
             'icon': "check",
             'xp_reward': 10,
             'progress': q1_prog,
             'total': 1,
-            'is_completed': q1_prog >= 1,
-            'is_claimed': f"daily_solve_1_{today_str}" in claimed_keys,
-            'action_label': "Completed" if q1_prog >= 1 else "Solve Now",
+            'is_completed': q1_done,
+            'is_claimed': q1_key in claimed_keys,
+            'action_label': _daily_label(q1_done, q1_key in claimed_keys, 10, "Solve Now"),
             'action_url': "/practice/library",
         },
         {
-            'id': f"daily_array_3_{today_str}",
+            'id': q2_key,
             'title': "Solve 3 Array Problems",
             'subtitle': "Easy – Medium",
             'icon': "target",
             'xp_reward': 30,
             'progress': q2_prog,
             'total': 3,
-            'is_completed': q2_prog >= 3,
-            'is_claimed': f"daily_array_3_{today_str}" in claimed_keys,
-            'action_label': "Completed" if q2_prog >= 3 else ("Continue" if q2_prog > 0 else "Solve Now"),
+            'is_completed': q2_done,
+            'is_claimed': q2_key in claimed_keys,
+            'action_label': _daily_label(q2_done, q2_key in claimed_keys, 30, "Continue" if q2_prog > 0 else "Solve Now"),
             'action_url': "/practice/library?topic=Array",
         },
         {
-            'id': f"daily_streak_1_{today_str}",
+            'id': q3_key,
             'title': "Maintain 1 Day Streak",
             'subtitle': "Check in or solve at least one problem today",
             'icon': "flame",
             'xp_reward': 20,
             'progress': q3_prog,
             'total': 1,
-            'is_completed': q3_prog >= 1,
-            'is_claimed': f"daily_streak_1_{today_str}" in claimed_keys,
-            'action_label': "Completed" if q3_prog >= 1 else "Solve Now",
+            'is_completed': q3_done,
+            'is_claimed': q3_key in claimed_keys,
+            'action_label': _daily_label(q3_done, q3_key in claimed_keys, 20, "Solve Now"),
             'action_url': "/practice/library",
         },
         {
-            'id': f"daily_first_attempt_{today_str}",
+            'id': q4_key,
             'title': "Get 100% on a Problem",
             'subtitle': "First attempt correct",
             'icon': "zap",
             'xp_reward': 25,
             'progress': q4_prog,
             'total': 1,
-            'is_completed': q4_prog >= 1,
-            'is_claimed': f"daily_first_attempt_{today_str}" in claimed_keys,
-            'action_label': "Completed" if q4_prog >= 1 else "Try a Problem",
-            'action_url': "/practice/library/daily",
+            'is_completed': q4_done,
+            'is_claimed': q4_key in claimed_keys,
+            'action_label': _daily_label(q4_done, q4_key in claimed_keys, 25, "Try a Problem"),
+            'action_url': "/practice/daily",
         },
         {
-            'id': f"daily_medium_1_{today_str}",
+            'id': q5_key,
             'title': "Solve a Medium Problem",
             'subtitle': "Any topic",
             'icon': "target",
             'xp_reward': 30,
             'progress': q5_prog,
             'total': 1,
-            'is_completed': q5_prog >= 1,
-            'is_claimed': f"daily_medium_1_{today_str}" in claimed_keys,
-            'action_label': "Completed" if q5_prog >= 1 else "Explore Problems",
+            'is_completed': q5_done,
+            'is_claimed': q5_key in claimed_keys,
+            'action_label': _daily_label(q5_done, q5_key in claimed_keys, 30, "Explore Problems"),
             'action_url': "/practice/library?difficulty=Medium",
         },
     ]
@@ -329,7 +349,7 @@ def get_quest_dashboard_data(user_id: str, role: str = 'student', institution_id
             'xp_reward': 100,
             'progress': min(7, xp.streak_days),
             'total': 7,
-            'is_earned': (xp.streak_days >= 7) or ('streak_7' in badge_ids),
+            'is_earned': (xp.streak_days >= 7),
         },
         {
             'id': "streak_30",
@@ -382,6 +402,15 @@ def get_quest_dashboard_data(user_id: str, role: str = 'student', institution_id
             'is_earned': (xp.problems_solved >= 100) or ('centurion' in badge_ids),
         },
     ]
+    for item in achievement_items:
+        item_claimed = item['id'] in claimed_keys
+        item['is_claimed'] = item_claimed
+        if item['is_earned'] and not item_claimed:
+            item['action_label'] = f"Claim +{item['xp_reward']} XP"
+        elif item_claimed:
+            item['action_label'] = "Claimed"
+        else:
+            item['action_label'] = "In Progress"
 
     return {
         'stats': {
@@ -452,6 +481,7 @@ def claim_quest_reward(user_id: str, quest_key: str) -> dict:
 
     q_type, reward = eligible[quest_key]
 
+    from sqlalchemy.exc import IntegrityError
     claim = StudentQuestClaim(
         student_id=user_id,
         quest_key=quest_key,
@@ -462,7 +492,11 @@ def claim_quest_reward(user_id: str, quest_key: str) -> dict:
 
     xp = _get_or_create_xp(user_id)
     xp.add_xp(reward)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return {'error': 'Quest reward already claimed', 'already_claimed': True}
 
     return {
         'success': True,

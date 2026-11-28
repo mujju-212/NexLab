@@ -107,6 +107,9 @@ def _student_content_module_access(module_id):
     if not enrolled:
         return None, None, (jsonify({'error': 'You are not enrolled in this subject'}), 403)
 
+    if hasattr(experiment, 'window_state') and experiment.window_state() == 'upcoming':
+        return None, None, (jsonify({'error': 'This experiment is not yet open'}), 403)
+
     # Use the frozen publish snapshot where one exists. Live drafts are only
     # accessible when their page is live/released, or when the instructor has
     # explicitly launched that quiz in this student's active lab session.
@@ -125,7 +128,9 @@ def _student_content_module_access(module_id):
                 page = next((item for item in pages if item.id == snapshot_module.page_id), None)
                 visible = bool(page and page.is_visible_to_students())
     else:
-        if module.page_id:
+        if not experiment.is_published:
+            visible = False
+        elif module.page_id:
             page = ContentPage.query.filter_by(
                 id=module.page_id, experiment_id=experiment.id
             ).first()
@@ -399,7 +404,7 @@ def list_experiments(subject_id):
     # A student should see "Assessments & Labs", not labs only. Exams are
     # emitted with kind='exam' and carry their own window/attempt state so the
     # UI can offer a Take/Continue button straight from the subject page.
-    from app.models.exam import Exam
+    from app.models.exam import Exam, ExamAttempt
     from app.models.subject import Subject as _Subject
     _subj = _Subject.query.get(subject_id)
     _total_marks = (_subj.total_marks if _subj and _subj.total_marks else 100)
@@ -496,15 +501,24 @@ def my_subject_grade_summary(subject_id):
 
     exp_ids = [e.id for e in exps]
 
-    grades = {g_row.experiment_id: g_row for g_row in Grade.query.filter(
-        Grade.student_id == g.user_id,
-        Grade.experiment_id.in_(exp_ids)
-    ).all()} if exp_ids else {}
+    grades = {}
+    if exp_ids:
+        for g_row in Grade.query.filter(
+            Grade.student_id == g.user_id,
+            Grade.experiment_id.in_(exp_ids)
+        ).all():
+            existing = grades.get(g_row.experiment_id)
+            if existing is None:
+                grades[g_row.experiment_id] = g_row
+            elif g_row.final_grade is not None and (
+                existing.final_grade is None or float(g_row.final_grade) >= float(existing.final_grade)
+            ):
+                grades[g_row.experiment_id] = g_row
 
     # ── Standalone exams are first-class marks too ────────────────────────
     # grade_weight is a fraction of the subject's total marks (0.25 -> 25 marks),
     # matching the instructor rollup so both views agree.
-    from app.models.exam import Exam
+    from app.models.exam import Exam, ExamAttempt
     total_marks = subject.total_marks or 100
     standalone_exams = Exam.query.filter(
         Exam.subject_id == subject_id,
@@ -513,12 +527,22 @@ def my_subject_grade_summary(subject_id):
     ).order_by(Exam.created_at).all()
 
     exam_grades = {}
+    exam_attempt_best = {}
     if standalone_exams:
+        ex_ids = [x.id for x in standalone_exams]
         rows = Grade.query.filter(
             Grade.student_id == g.user_id,
-            Grade.exam_id.in_([x.id for x in standalone_exams]),
+            Grade.exam_id.in_(ex_ids),
         ).all()
         exam_grades = {r.exam_id: r for r in rows}
+        atts = ExamAttempt.query.filter(
+            ExamAttempt.student_id == g.user_id,
+            ExamAttempt.exam_id.in_(ex_ids),
+            ExamAttempt.status.in_(['submitted', 'expired']),
+        ).all()
+        for a in atts:
+            if a.score is not None:
+                exam_attempt_best[a.exam_id] = max(exam_attempt_best.get(a.exam_id, 0.0), float(a.score))
 
     total_weightage = sum(e.weightage or 0 for e in exps)
     total_weightage += sum((x.grade_weight or 0.0) * total_marks for x in standalone_exams)
@@ -555,7 +579,12 @@ def my_subject_grade_summary(subject_id):
 
     for x in standalone_exams:
         gr = exam_grades.get(x.id)
-        raw_score = float(gr.final_grade) if gr and gr.final_grade is not None else None
+        if gr and gr.final_grade is not None:
+            raw_score = max(0.0, min(100.0, float(gr.final_grade)))
+        elif x.id in exam_attempt_best:
+            raw_score = max(0.0, min(100.0, float(exam_attempt_best[x.id])))
+        else:
+            raw_score = None
         weight = round((x.grade_weight or 0.0) * total_marks, 2)
         scale = 100.0
         weighted_score = (raw_score / scale) * weight if raw_score is not None else None
@@ -671,18 +700,37 @@ def get_prelab_content(experiment_id):
             LabSession.experiment_id == experiment_id,
             LabSession.status == 'active',
         ).order_by(LabSession.started_at.desc()).first()
+    whitelisted_page_ids = set()
     if active_session:
         from app.models.conductor import LivePageState
         lps = LivePageState.query.filter_by(session_id=active_session.id).first()
-        if lps and lps.launched_quiz_module_id:
-            launched_quiz_module_id = lps.launched_quiz_module_id
-            quiz_mod = ContentModule.query.get(launched_quiz_module_id)
-            if quiz_mod and quiz_mod.experiment_id == experiment_id:
-                launched_page_id = quiz_mod.page_id
-                # Snapshot mode: the launched quiz may be an unpublished draft not
-                # present in the frozen snapshot — expose the live module directly.
-                if not any(m.id == launched_quiz_module_id for m in modules):
-                    modules.append(quiz_mod)
+        if lps:
+            for pid in (lps.launched_page_ids or []):
+                whitelisted_page_ids.add(pid)
+            if lps.current_page_id:
+                whitelisted_page_ids.add(lps.current_page_id)
+            if lps.launched_quiz_module_id:
+                launched_quiz_module_id = lps.launched_quiz_module_id
+                quiz_mod = ContentModule.query.get(launched_quiz_module_id)
+                if quiz_mod and quiz_mod.experiment_id == experiment_id:
+                    launched_page_id = quiz_mod.page_id
+                    if launched_page_id:
+                        whitelisted_page_ids.add(launched_page_id)
+                    if not any(m.id == launched_quiz_module_id for m in modules):
+                        modules.append(quiz_mod)
+            if whitelisted_page_ids:
+                existing_mod_ids = {m.id for m in modules}
+                existing_page_ids = {p.id for p in visible_pages}
+                for pid in whitelisted_page_ids:
+                    if pid not in existing_page_ids:
+                        lp_obj = next((p for p in all_pages if p.id == pid), None) or ContentPage.query.filter_by(id=pid, experiment_id=experiment_id).first()
+                        if lp_obj:
+                            visible_pages.append(lp_obj)
+                            existing_page_ids.add(pid)
+                    for live_m in ContentModule.query.filter_by(experiment_id=experiment_id, page_id=pid).order_by(ContentModule.display_order).all():
+                        if live_m.id not in existing_mod_ids:
+                            modules.append(live_m)
+                            existing_mod_ids.add(live_m.id)
 
     # Force-include the launched quiz's page (and any page holding it) so the
     # whitelisted module is not hidden behind a not-yet-live page.
@@ -735,6 +783,8 @@ def get_prelab_content(experiment_id):
             # the question text + metadata. Grading happens server-side.
             config = module.content_data or {}
             questions = config.get('questions', []) or []
+            saved_viva = progress.answers if (progress and isinstance(progress.answers, dict)) else {}
+            last_viva = saved_viva.get('last_attempt') if isinstance(saved_viva.get('last_attempt'), dict) else None
             module_data['viva_config'] = {
                 'pass_threshold': config.get('pass_threshold', 70),
                 'count': len(questions),
@@ -745,6 +795,8 @@ def get_prelab_content(experiment_id):
                     'difficulty': (q or {}).get('difficulty'),
                 } for i, q in enumerate(questions)],
                 'attempts_used': progress.attempts if progress else 0,
+                'best_score': round(progress.score, 1) if (progress and progress.score is not None) else None,
+                'last_attempt': last_viva,
             }
         elif module.module_type == 'assign':
             raw_cfg = dict(module.content_data or {})
@@ -756,6 +808,21 @@ def get_prelab_content(experiment_id):
                 for tc in raw_tcs
             ]
             module_data['content_data'] = raw_cfg
+            module_data['attempts_used'] = progress.attempts if progress else 0
+            latest_att = CodeAttempt.query.filter_by(
+                student_id=g.user_id, experiment_id=experiment_id
+            ).order_by(CodeAttempt.submitted_at.desc()).first()
+            if latest_att:
+                files_dict = latest_att.files if isinstance(latest_att.files, dict) else {}
+                main_code = files_dict.get('main') or (next(iter(files_dict.values()), '') if files_dict else '')
+                module_data['last_submission'] = {
+                    'code': main_code,
+                    'language': latest_att.language,
+                    'weighted_score': latest_att.weighted_score,
+                    'test_cases_passed': latest_att.test_cases_passed,
+                    'test_cases_total': latest_att.test_cases_total,
+                    'submitted_at': latest_att.submitted_at.isoformat() if latest_att.submitted_at else None,
+                }
         else:
             # text/pdf/video/markdown/code/image/html/link/file
             module_data['content_data'] = module.content_data
@@ -818,9 +885,9 @@ def get_quiz_questions(module_id):
     _raw_cd = config.get('cooldown_minutes')
     cooldown_min = 30.0 if _raw_cd is None else float(_raw_cd)
 
-    # Check attempt limit
+    # Check attempt limit (0 means unlimited)
     attempts_used = progress.attempts if progress else 0
-    if attempts_used >= max_attempts:
+    if max_attempts > 0 and attempts_used >= max_attempts:
         return jsonify({'error': 'Maximum attempts reached. Ask instructor to unlock.'}), 429
 
     # Check cooldown
@@ -847,12 +914,24 @@ def get_quiz_questions(module_id):
     if config.get('shuffle', True):
         random.shuffle(questions)
 
-    # Feature 3 — optional per-quiz countdown (minutes). server_now lets the
-    # client tick without trusting its own clock.
+    # Record server-side quiz_started_at so timed quizzes cannot be bypassed by
+    # forging or omitting client-supplied started_at timestamps.
+    now = datetime.utcnow()
+    if not progress:
+        progress = ContentProgress(
+            student_id=g.user_id, module_id=module_id, attempts=0, score=0.0,
+            quiz_started_at=now,
+        )
+        db.session.add(progress)
+    elif not progress.quiz_started_at:
+        progress.quiz_started_at = now
+    db.session.commit()
+
     return jsonify({
         'questions': questions,
         'time_limit_minutes': config.get('time_limit_minutes'),
-        'server_now': datetime.utcnow().isoformat() + 'Z',
+        'started_at': progress.quiz_started_at.isoformat() + 'Z',
+        'server_now': now.isoformat() + 'Z',
     }), 200
 
 
@@ -878,38 +957,20 @@ def submit_quiz(module_id):
     )
     if _snap_mod is not None and _snap_mod.get('questions') is not None:
         questions = [{'id': q['id'], 'points': q.get('points', 1),
-                      'correct_answer': q.get('correct_answer')} for q in _snap_mod['questions']]
+                      'correct_answer': q.get('correct_answer'),
+                      'explanation': q.get('explanation', '')} for q in _snap_mod['questions']]
         config = _snap_mod.get('content_data') or {}
     else:
-        questions = [{'id': q.id, 'points': q.points, 'correct_answer': q.correct_answer}
+        questions = [{'id': q.id, 'points': q.points, 'correct_answer': q.correct_answer,
+                      'explanation': getattr(q, 'explanation', '') or ''}
                      for q in QuizQuestion.query.filter_by(module_id=module_id).all()]
         config = module.content_data or {}
 
-    # Feature 3 — optional per-quiz time limit (minutes). The client captures
-    # server_now when it fetches questions and echoes it back as `started_at`.
-    # We never discard work: an over-time submit is still graded (auto-grade)
-    # but flagged `timed_out`. A small grace (~15s) absorbs submit latency.
-    timed_out = False
-    limit_min = config.get('time_limit_minutes')
-    if limit_min:
-        started_at = _parse_iso_z(data.get('started_at'))
-        if started_at is not None:
-            elapsed = (datetime.utcnow() - started_at).total_seconds()
-            timed_out = elapsed > (float(limit_min) * 60 + 15)
-
-    total_points = sum((q['points'] or 0) for q in questions)
-    earned_points = sum(
-        (q['points'] or 0) for q in questions
-        if answers.get(q['id']) == q['correct_answer']
-    )
-    score = (earned_points / total_points * 100) if total_points > 0 else 0
-
-    # Update/create progress
+    # Lock ContentProgress row to prevent concurrent submit races bypassing limits
     progress = ContentProgress.query.filter_by(
         student_id=g.user_id, module_id=module_id
-    ).first()
+    ).with_for_update().first()
 
-    # Enforce quiz max_attempts and cooldown_minutes with same defaults as get_quiz_questions
     _raw_ma = config.get('max_attempts')
     max_attempts = 3 if _raw_ma is None else int(_raw_ma)
     if max_attempts > 0 and progress and (progress.attempts or 0) >= max_attempts:
@@ -922,6 +983,47 @@ def submit_quiz(module_id):
             remaining_sec = int(cooldown_min * 60 - elapsed_since)
             return jsonify({'error': f'Please wait {remaining_sec}s before retrying this quiz.'}), 429
 
+    # Feature 3 — server-authoritative per-quiz time limit (never trust client started_at).
+    timed_out = False
+    limit_min = config.get('time_limit_minutes')
+    if limit_min and float(limit_min) > 0:
+        started_at = getattr(progress, 'quiz_started_at', None) if progress else None
+        if started_at is None:
+            return jsonify({'error': 'Quiz attempt was not started on the server. Please start the quiz first.'}), 400
+        elapsed = (datetime.utcnow() - started_at).total_seconds()
+        if elapsed > (float(limit_min) * 60 + 15):
+            timed_out = True
+            progress.quiz_started_at = None
+            db.session.commit()
+            return jsonify({'error': 'Quiz time limit exceeded.', 'timed_out': True}), 403
+
+    def _norm_quiz_ans(val):
+        if val is None:
+            return ''
+        if isinstance(val, int) and 0 <= val < 6:
+            return 'ABCDEF'[val]
+        s = str(val).strip().upper()
+        if s.isdigit() and 0 <= int(s) < 6:
+            return 'ABCDEF'[int(s)]
+        return s
+
+    total_points = sum((q['points'] or 0) for q in questions)
+    earned_points = 0
+    per_q_map = {}
+    for q in questions:
+        sub_norm = _norm_quiz_ans(answers.get(q['id']))
+        cor_norm = _norm_quiz_ans(q['correct_answer'])
+        is_ok = bool(sub_norm and sub_norm == cor_norm)
+        if is_ok:
+            earned_points += (q['points'] or 0)
+        per_q_map[q['id']] = {
+            'answer': sub_norm,
+            'correct': is_ok,
+            'correct_answer': cor_norm,
+            'explanation': q.get('explanation') or '',
+        }
+    score = (earned_points / total_points * 100) if total_points > 0 else 0
+
     if not progress:
         progress = ContentProgress(
             student_id=g.user_id, module_id=module_id,
@@ -932,14 +1034,11 @@ def submit_quiz(module_id):
 
     progress.attempts = (progress.attempts or 0) + 1
     progress.last_attempt_at = datetime.utcnow()
+    progress.quiz_started_at = None
     progress.score = max(progress.score or 0.0, score)
-    # Per-question breakdown (per-question analytics + most-missed insights)
     progress.answers = {
-        q['id']: {
-            'answer':  answers.get(q['id']),
-            'correct': answers.get(q['id']) == q['correct_answer'],
-        }
-        for q in questions
+        qid: {'answer': info['answer'], 'correct': info['correct']}
+        for qid, info in per_q_map.items()
     }
 
     _raw_th = config.get('pass_threshold')
@@ -986,14 +1085,28 @@ def submit_quiz(module_id):
         db.session.rollback()
         current_app.logger.warning('Mastery update failed after quiz submit: %s', exc)
 
+    reveal_key = (score >= threshold) or (max_attempts > 0 and progress.attempts >= max_attempts)
+    question_feedback = [
+        {
+            'question_id': q['id'],
+            'selected': per_q_map[q['id']]['answer'],
+            'is_correct': per_q_map[q['id']]['correct'],
+            'explanation': per_q_map[q['id']]['explanation'],
+            **({'correct_answer': per_q_map[q['id']]['correct_answer']} if reveal_key else {}),
+        }
+        for q in questions
+    ]
     return jsonify({
         'score': round(score, 1),
         'passed': score >= threshold,
         'threshold': threshold,
         'attempts_used': progress.attempts,
-        'correct_count': int(earned_points),
+        'correct_count': sum(1 for v in per_q_map.values() if v.get('correct')),
+        'total_questions': len(questions),
+        'earned_points': round(earned_points, 2),
         'total_points': total_points,
         'timed_out': timed_out,
+        'question_feedback': question_feedback,
     }), 200
 
 
@@ -1017,71 +1130,59 @@ def check_gate(session_id):
     experiment_id  = session.experiment_id
     gate_threshold = session.gate_score_threshold
 
-    # Get all quiz modules for this experiment
-    quiz_modules = ContentModule.query.filter_by(
-        experiment_id=experiment_id, module_type='quiz'
-    ).all()
+    # Get all modules + quiz modules for soft Pre-Lab readiness badge
+    all_modules = ContentModule.query.filter_by(experiment_id=experiment_id).all()
+    all_mod_ids = [m.id for m in all_modules]
+    progress_by_mod = {}
+    if all_mod_ids:
+        for pr in ContentProgress.query.filter(
+            ContentProgress.student_id == g.user_id,
+            ContentProgress.module_id.in_(all_mod_ids),
+        ).all():
+            progress_by_mod[pr.module_id] = pr
 
-    all_passed = True
+    quiz_modules = [m for m in all_modules if m.module_type == 'quiz']
+    completed_quizzes = 0
     for qm in quiz_modules:
-        progress = ContentProgress.query.filter_by(
-            student_id=g.user_id, module_id=qm.id
-        ).first()
-        if not progress or not progress.completed or (progress.score or 0) < gate_threshold:
-            all_passed = False
-            break
+        progress = progress_by_mod.get(qm.id)
+        if progress and progress.completed and (progress.score or 0) >= gate_threshold:
+            completed_quizzes += 1
 
-    quiz_gate_passed = all_passed or not quiz_modules
+    completed_modules = sum(1 for m in all_modules if progress_by_mod.get(m.id) and progress_by_mod[m.id].completed)
+    total_modules = len(all_modules)
+    prelab_progress = {
+        'completed_quizzes': completed_quizzes,
+        'total_quizzes': len(quiz_modules),
+        'completed_modules': completed_modules,
+        'total_modules': total_modules,
+        'percent': round((completed_modules / total_modules) * 100) if total_modules else 100,
+    }
+    quiz_gate_passed = (completed_quizzes == len(quiz_modules)) or not quiz_modules
 
     # Live join is gated ONLY by session status â€” the pre-lab quiz is
     # informational now (product decision: the gate was breaking the join
     # flow). gate_passed is still returned so the UI can show a nudge.
     # The live room is only open inside the scheduled window. A session left
     # 'active' past its end time must not keep handing out room access.
-    from datetime import timedelta as _td
-    now_utc = datetime.utcnow()
-    # A session started early (status='active' with started_at set) opens its
-    # live window from the ACTUAL start — using scheduled_at here would lock
-    # students out of a session the instructor already began ("Start Early").
-    if session.status == 'active' and session.started_at:
-        starts_at = session.started_at
-    else:
-        starts_at = session.scheduled_at
-    ends_at = (starts_at + _td(minutes=session.duration_minutes or 60)) if starts_at else None
-    window_open = True
-    window_state = 'open'
-    if ends_at is not None:
-        if now_utc < starts_at:
-            window_open = False
-            window_state = 'upcoming'
-        elif now_utc > ends_at:
-            window_open = False
-            window_state = 'closed'
-
-    can_join_live = session.status == 'active' and window_open
-
-    # Screen share is only compulsory when the session actually monitors the
-    # student (focus ML or lockdown). A session the instructor scheduled with
-    # proctoring off must not demand the student's screen to enter.
-    screen_share_required = bool(session.focus_ml_enabled or session.lockdown_enabled)
-
-    # Mint the room token before creating attendance. Fail closed ONLY when
-    # screen sharing / proctoring is required; non-proctored sessions degrade
-    # gracefully when LiveKit is unavailable.
-    livekit_token = None
-    livekit_url = current_app.config.get('LIVEKIT_URL', '')
-    if can_join_live:
-        if livekit_url:
-            from app.livekit_helper import make_token
-            livekit_token = make_token(
-                room_name=session.jitsi_room_name,
-                identity=f"student-{g.user_id[:8]}",
-                name=getattr(g, 'full_name', None) or 'Student',
-                can_publish=True,
-                can_subscribe=True,
-            )
-        if screen_share_required and (not livekit_url or not livekit_token):
-            return jsonify({'error': 'Live video is unavailable; screen sharing is required to join this session.'}), 503
+    from app.services.session_utils import evaluate_student_session_admission
+    adm = evaluate_student_session_admission(
+        session, g.user_id, mint_token=True,
+        user_name=getattr(g, 'full_name', None) or 'Student',
+    )
+    if adm['http_status'] == 503:
+        return jsonify({'error': adm['error']}), 503
+    window_open = adm['window_open']
+    window_state = adm['window_state']
+    starts_at = adm['starts_at']
+    ends_at = adm['ends_at']
+    now_utc = adm['now_utc']
+    feedback_attendance = adm['attendance']
+    was_removed = adm['was_removed']
+    can_join_live = adm['can_join_live']
+    screen_share_required = adm['screen_share_required']
+    livekit_token = adm['livekit_token']
+    livekit_url = adm['livekit_url']
+    livekit_room = adm['livekit_room']
 
     # This endpoint is read-only with respect to attendance. The student is
     # marked joined by the session socket only after the required screen
@@ -1090,16 +1191,18 @@ def check_gate(session_id):
     feedback_receipt = SessionFeedbackReceipt.query.filter_by(
         session_id=session_id, student_id=g.user_id
     ).first()
-    feedback_attendance = SessionAttendance.query.filter_by(
-        session_id=session_id, student_id=g.user_id
-    ).first()
     feedback_submitted = bool(feedback_receipt or (feedback_attendance and feedback_attendance.feedback_submitted))
+    from app.models.conductor import LivePageState as _LPS
+    lps = _LPS.query.filter_by(session_id=session_id).first()
 
     return jsonify({
         'gate_passed':      quiz_gate_passed,
+        'prelab_progress':  prelab_progress,
+        'live_page_state':  lps.to_dict() if lps else None,
+        'removed':          was_removed,
         'feedback_submitted': feedback_submitted,
         'session':          session.to_dict(),
-        'jitsi_room':       session.jitsi_room_name if can_join_live else None,  # kept for compat
+        'jitsi_room':       livekit_room if can_join_live else None,  # tenant+session scoped LiveKit room
         'livekit_token':    livekit_token,
         'livekit_url':      current_app.config.get('LIVEKIT_URL', '') if can_join_live else '',
         'focus_ml_enabled': session.focus_ml_enabled,
@@ -1112,7 +1215,8 @@ def check_gate(session_id):
         'window_ends_at':   _iso_z(ends_at) if ends_at else None,
         'server_now':       _iso_z(now_utc),
         'window_message':   (
-            'This session has ended — live access is closed.' if window_state == 'closed'
+            'You were removed from this live session by the instructor.' if was_removed
+            else 'This session has ended — live access is closed.' if window_state == 'closed'
             else 'This session has not started yet.' if window_state == 'upcoming'
             else None
         ),
@@ -1127,7 +1231,11 @@ def my_grades():
     grades = (
         Grade.query
         .join(Experiment, Experiment.id == Grade.experiment_id)
-        .filter(Grade.student_id == g.user_id, Experiment.institution_id == g.institution_id)
+        .filter(
+            Grade.student_id == g.user_id,
+            Experiment.institution_id == g.institution_id,
+            Experiment.is_published == True,
+        )
         .all()
     )
 
@@ -1163,6 +1271,11 @@ def my_rankings():
     # student's own card and the cohort leaderboard can never diverge.
     from app.analytics.ranking import compute_section_subject_ranks
 
+    subject_ids = list({ss.subject_id for ss in sec_subjects if ss.subject_id})
+    subjects_by_id = {
+        s.id: s for s in Subject.query.filter(Subject.id.in_(subject_ids)).all()
+    } if subject_ids else {}
+
     visible = []
     for ss in sec_subjects:
         latest = (Experiment.query.filter_by(
@@ -1182,7 +1295,7 @@ def my_rankings():
         if not mine or mine.get('rank_score') is None:
             continue
 
-        subj = Subject.query.get(ss.subject_id) if ss.subject_id else None
+        subj = subjects_by_id.get(ss.subject_id) if ss.subject_id else None
         visible.append({
             'section_subject_id': ss.id,
             'student_id': mine['student_id'],
@@ -1680,6 +1793,9 @@ def my_experiment_history():
         elif exam_row and exam_row.score is not None:
             final_grade = exam_row.score
 
+        from app.models.grading import InlineComment
+        ic_count = InlineComment.query.filter_by(grade_id=grade_row.id).count() if grade_row else 0
+        has_fb = bool((grade_row and grade_row.manual_feedback) or ic_count > 0 or (grade_row and grade_row.manual_grade is not None))
         result.append({
             'experiment_id': exp_id,
             'experiment_title': exp.title if exp else 'Unknown',
@@ -1689,8 +1805,101 @@ def my_experiment_history():
             'best_tests_passed': att_row.best_tests_passed if att_row else None,
             'tests_total': att_row.tests_total if att_row else None,
             'grade': final_grade,
+            'auto_grade': grade_row.auto_grade if grade_row else None,
+            'manual_grade': grade_row.manual_grade if grade_row else None,
+            'manual_feedback': grade_row.manual_feedback if grade_row else None,
+            'viva_grade': grade_row.viva_grade if grade_row else None,
+            'quiz_grade': grade_row.quiz_grade if grade_row else None,
+            'code_quality_grade': grade_row.code_quality_grade if grade_row else None,
+            'hint_deduction': grade_row.hint_deduction if grade_row else 0,
+            'is_locked': grade_row.is_locked if grade_row else False,
+            'inline_comment_count': ic_count,
+            'has_feedback': has_fb,
+            'rubric': {
+                'test_cases': exp.rubric_test_cases or 0,
+                'lab_report': exp.rubric_lab_report or 0,
+                'code_quality': exp.rubric_code_quality or 0,
+                'viva': exp.rubric_viva or 0,
+                'quiz': exp.rubric_quiz or 0,
+            } if exp else None,
         })
     return jsonify({'history': result}), 200
+
+
+@student_bp.route('/experiments/<experiment_id>/feedback', methods=['GET'])
+@require_role('student')
+def get_student_experiment_feedback(experiment_id):
+    """Return full grade rubric breakdown, instructor manual feedback,
+    inline code comments, and latest code submission for this student."""
+    from app.models.grading import InlineComment
+    exp = Experiment.query.filter_by(id=experiment_id, institution_id=g.institution_id).first()
+    if not exp:
+        return jsonify({'error': 'Experiment not found'}), 404
+    enrolled_subj_ids = [
+        ss.subject_id for ss in SectionSubject.query.join(
+            SectionStudent, SectionStudent.section_id == SectionSubject.section_id
+        ).filter(
+            SectionStudent.student_id == g.user_id,
+            SectionSubject.institution_id == g.institution_id,
+        ).all()
+    ]
+    if exp.subject_id not in enrolled_subj_ids:
+        return jsonify({'error': 'Forbidden: not enrolled in this subject'}), 403
+
+    rubric = {
+        'test_cases': exp.rubric_test_cases or 0,
+        'lab_report': exp.rubric_lab_report or 0,
+        'code_quality': exp.rubric_code_quality or 0,
+        'viva': exp.rubric_viva or 0,
+        'quiz': exp.rubric_quiz or 0,
+    }
+    grade = Grade.query.filter_by(
+        student_id=g.user_id, experiment_id=experiment_id
+    ).order_by(Grade.graded_at.desc().nullslast(), Grade.created_at.desc()).first()
+
+    grade_out = None
+    inline_comments = []
+    if grade:
+        grade_out = grade.to_dict()
+        assessed_w = grade.assessed_weight(rubric)
+        total_w = sum(rubric.values())
+        grade_out['assessed_weight'] = assessed_w
+        grade_out['total_weight'] = total_w
+        grade_out['provisional'] = bool(total_w > 0 and assessed_w < total_w)
+        comments = InlineComment.query.filter_by(grade_id=grade.id).order_by(
+            InlineComment.file_name.asc(), InlineComment.line_number.asc(), InlineComment.created_at.asc()
+        ).all()
+        inline_comments = [c.to_dict() for c in comments]
+
+    latest_att = CodeAttempt.query.filter_by(
+        student_id=g.user_id, experiment_id=experiment_id
+    ).order_by(CodeAttempt.submitted_at.desc()).first()
+    sub_out = None
+    if latest_att:
+        sub_out = {
+            'id': latest_att.id,
+            'language': latest_att.language,
+            'files': latest_att.files if isinstance(latest_att.files, dict) else {},
+            'compile_status': latest_att.compile_status,
+            'stdout': latest_att.stdout,
+            'stderr': latest_att.stderr,
+            'test_cases_passed': latest_att.test_cases_passed,
+            'test_cases_total': latest_att.test_cases_total,
+            'weighted_score': latest_att.weighted_score,
+            'submitted_at': latest_att.submitted_at.isoformat() if latest_att.submitted_at else None,
+        }
+
+    return jsonify({
+        'experiment': {
+            'id': exp.id,
+            'title': exp.title,
+            'exp_number': exp.exp_number,
+            'rubric': rubric,
+        },
+        'grade': grade_out,
+        'inline_comments': inline_comments,
+        'latest_submission': sub_out,
+    }), 200
 
 
 # â”€â”€ Content Progress Mark â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -1705,8 +1914,8 @@ def mark_module_complete(module_id):
     module, experiment, access_error = _student_content_module_access(module_id)
     if access_error:
         return access_error
-    if module.module_type == 'quiz':
-        return jsonify({'error': 'Quiz completion is set automatically on submit'}), 400
+    if module.module_type in ('quiz', 'assign', 'viva'):
+        return jsonify({'error': f'{module.module_type.capitalize()} completion is set automatically on submit'}), 400
 
     progress = ContentProgress.query.filter_by(
         student_id=g.user_id, module_id=module_id
@@ -2029,7 +2238,9 @@ def submit_viva(module_id):
     if module.module_type != 'viva':
         return jsonify({'error': 'This module is not a viva block.'}), 400
 
-    cfg = module.content_data or {}
+    from app.services.content_publish import resolve_published_snapshot, get_published_module
+    _snap_viva = get_published_module(resolve_published_snapshot(experiment), module_id)
+    cfg = (_snap_viva.get('content_data') if _snap_viva is not None else module.content_data) or {}
     questions = cfg.get('questions') or []
     if not questions:
         return jsonify({'error': 'This viva has no questions yet.'}), 400
@@ -2114,15 +2325,65 @@ def submit_viva(module_id):
     if not progress:
         progress = ContentProgress(student_id=g.user_id, module_id=module_id, attempts=0, score=0.0)
         db.session.add(progress)
+    now_utc = datetime.utcnow()
     progress.attempts = (progress.attempts or 0) + 1
-    progress.last_attempt_at = datetime.utcnow()
+    progress.last_attempt_at = now_utc
     best = max(progress.score or 0, score)
     progress.score = best
     raw_threshold = cfg.get('pass_threshold')
     threshold = raw_threshold if isinstance(raw_threshold, (int, float)) and not isinstance(raw_threshold, bool) else 70
     if best >= threshold:
         progress.completed = True
-        progress.completed_at = datetime.utcnow()
+        progress.completed_at = now_utc
+
+    attempt_payload = {
+        'score': round(score, 1),
+        'best_score': round(best, 1),
+        'passed': best >= threshold,
+        'threshold': threshold,
+        'attempts_used': progress.attempts,
+        'answers': {str(i): str(answers.get(str(i), answers.get(i, '')) or '').strip() for i in range(len(questions))},
+        'per_question': per_question,
+        'submitted_at': now_utc.isoformat(),
+    }
+    prev_saved = progress.answers if isinstance(progress.answers, dict) else {}
+    prev_best = prev_saved.get('best_attempt') if isinstance(prev_saved.get('best_attempt'), dict) else None
+    best_payload = attempt_payload if (not prev_best or score >= float(prev_best.get('score', 0))) else prev_best
+    progress.answers = {
+        'last_attempt': attempt_payload,
+        'best_attempt': best_payload,
+    }
+
+    # Also persist durable VivaSession + VivaAnswer rows in DB
+    try:
+        from app.models.grading import VivaSession, VivaAnswer
+        v_sess = VivaSession(
+            student_id=g.user_id,
+            experiment_id=module.experiment_id,
+            questions=[{'question': (q or {}).get('question', ''), 'topics': (q or {}).get('topics', [])} for q in questions],
+            total_score=round(score, 1),
+            status='completed',
+            started_at=now_utc,
+            completed_at=now_utc,
+        )
+        db.session.add(v_sess)
+        db.session.flush()
+        for item in per_question:
+            idx = int(item.get('index', 0))
+            q_txt = (questions[idx] or {}).get('question', '') if idx < len(questions) else ''
+            ans_txt = str(answers.get(str(idx), answers.get(idx, '')) or '').strip()
+            db.session.add(VivaAnswer(
+                viva_session_id=v_sess.id,
+                question_index=idx,
+                question_text=q_txt,
+                answer_text=ans_txt,
+                score=float(item.get('score', 0)),
+                ai_feedback=item.get('feedback', ''),
+                submitted_at=now_utc,
+            ))
+    except Exception as exc:
+        current_app.logger.warning('VivaSession persistence warning: %s', exc)
+
     db.session.commit()
 
     # ── Real Data Collection: Persist Grade ──
@@ -2327,9 +2588,80 @@ def student_announcements():
     unread_count = 0
     for a in eligible:
         item = a.to_dict(current_user_id=g.user_id, interaction=my_interactions.get(a.id))
+        item['source'] = 'institution' if a.author_role == 'institution_admin' else 'class'
+        item['scope'] = 'institution' if a.author_role == 'institution_admin' else 'class'
         if not item.get('is_read'):
             unread_count += 1
         results.append(item)
+
+    # Include active PlatformAnnouncement rows targeting students / all / this institution
+    try:
+        from app.models.platform_ops import PlatformAnnouncement
+        from app.models.feedback import Notification
+        from app.models.institution import Institution
+        inst = Institution.query.get(iid) if iid else None
+        inst_plan = (getattr(inst, 'plan', None) or '').lower() if inst else ''
+        plat_rows = (
+            PlatformAnnouncement.query
+            .filter(
+                PlatformAnnouncement.status == 'sent',
+                PlatformAnnouncement.audience_type.in_(('all', 'students', 'institution', 'plan')),
+            )
+            .order_by(PlatformAnnouncement.sent_at.desc(), PlatformAnnouncement.created_at.desc())
+            .limit(50)
+            .all()
+        )
+        read_plat_titles = {
+            n.title for n in Notification.query.filter_by(
+                user_id=g.user_id, type='announcement', is_read=True
+            ).all()
+        } if plat_rows else set()
+        for pa in plat_rows:
+            tf = pa.get_target_filter()
+            if pa.audience_type == 'institution':
+                target_inst_ids = tf.get('institution_ids') or ([tf.get('institution_id')] if tf.get('institution_id') else [])
+                if iid not in target_inst_ids:
+                    continue
+            elif pa.audience_type == 'plan':
+                target_plans = [str(p).lower() for p in (tf.get('plans') or ([tf.get('plan')] if tf.get('plan') else []))]
+                if target_plans and inst_plan not in target_plans:
+                    continue
+            p_raw = (pa.priority or 'info').lower()
+            norm_priority = 'urgent' if p_raw == 'critical' else ('important' if p_raw == 'warning' else 'normal')
+            is_read = pa.title in read_plat_titles
+            if not is_read:
+                unread_count += 1
+            results.append({
+                'id': pa.id,
+                'institution_id': iid,
+                'author_id': pa.created_by,
+                'author_name': 'NexLab Platform',
+                'author_role': 'platform_admin',
+                'title': pa.title,
+                'message': pa.body,
+                'priority': norm_priority,
+                'category': 'platform',
+                'source': 'platform',
+                'scope': 'platform',
+                'target': pa.audience_type,
+                'status': 'sent',
+                'is_pinned': False,
+                'sent_at': pa.sent_at.isoformat() + 'Z' if pa.sent_at else None,
+                'created_at': pa.created_at.isoformat() + 'Z' if pa.created_at else None,
+                'is_read': is_read,
+                'is_liked': False,
+                'likes_count': 0,
+                'views_count': int(pa.read_count or 0),
+                'reach_count': int(pa.recipient_count or 0),
+            })
+    except Exception:
+        pass
+
+    # Sort combined feed: pinned first, then newest (sent_at or created_at)
+    results.sort(
+        key=lambda x: (1 if x.get('is_pinned') else 0, x.get('sent_at') or x.get('created_at') or ''),
+        reverse=True,
+    )
 
     return jsonify({
         'announcements': results,
@@ -2423,7 +2755,21 @@ def mark_announcement_read(announcement_id):
     from app.models.announcement import Announcement, AnnouncementInteraction
     from app.models.feedback import Notification
 
-    ann = Announcement.query.filter_by(id=announcement_id, institution_id=g.institution_id, status='sent').first_or_404()
+    ann = Announcement.query.filter_by(id=announcement_id, institution_id=g.institution_id, status='sent').first()
+    if not ann:
+        from app.models.platform_ops import PlatformAnnouncement
+        pa = PlatformAnnouncement.query.filter_by(id=announcement_id, status='sent').first()
+        if not pa:
+            return jsonify({'error': 'Announcement not found.'}), 404
+        nq = Notification.query.filter_by(user_id=g.user_id, type='announcement', is_read=False)
+        if hasattr(Notification, 'reference_id'):
+            nq = nq.filter_by(reference_id=str(pa.id))
+        else:
+            nq = nq.filter_by(title=pa.title)
+        nq.update({'is_read': True}, synchronize_session=False)
+        db.session.commit()
+        return jsonify({'message': 'Marked read', 'is_read': True, 'views_count': int(pa.read_count or 0)}), 200
+
     if not _student_can_access_announcement(ann):
         return jsonify({'error': 'Announcement not found.'}), 404
 
@@ -2448,8 +2794,13 @@ def mark_announcement_read(announcement_id):
     if first_time_read:
         ann.views_count = (ann.views_count or 0) + 1
 
-    # Also mark any matching Notification row read
-    Notification.query.filter_by(user_id=g.user_id, title=ann.title).update({'is_read': True})
+    # Also mark any matching Notification row read (prefer reference_id if schema has it)
+    nq = Notification.query.filter_by(user_id=g.user_id, type='announcement', is_read=False)
+    if hasattr(Notification, 'reference_id'):
+        nq = nq.filter_by(reference_id=str(ann.id))
+    else:
+        nq = nq.filter_by(title=ann.title)
+    nq.update({'is_read': True}, synchronize_session=False)
 
     db.session.commit()
 

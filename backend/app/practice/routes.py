@@ -50,23 +50,38 @@ def _award_badge(student_id, badge_id):
         db.session.add(StudentBadge(student_id=student_id, badge_id=badge_id))
 
 
+def _resolve_plan_ref_map(refs):
+    """Map declared problem_ids (either Problem.slug OR Problem.id UUID) to active Problem.slug."""
+    clean = [str(r) for r in (refs or []) if r]
+    if not clean:
+        return {}
+    ref_set = set(clean)
+    rows = db.session.query(Problem.id, Problem.slug).filter(
+        Problem.is_active.is_(True),
+        db.or_(Problem.slug.in_(ref_set), Problem.id.in_(ref_set)),
+    ).all()
+    mapping = {}
+    for pid, pslug in rows:
+        mapping[str(pslug)] = pslug
+        mapping[str(pid)] = pslug
+    return mapping
+
+
 def _available_plan_slugs(plan):
-    """Return only plan slugs that resolve to a real active problem record."""
+    """Return only plan slugs that resolve to a real active problem record (accepts slugs or UUIDs)."""
     declared = []
     for section in plan.sections:  # relationship is lazy/dynamic
         declared.extend(section.problem_ids or [])
     if not declared:
         return []
-    existing = {
-        row[0] for row in db.session.query(Problem.slug)
-        .filter(Problem.slug.in_(set(declared)), Problem.is_active.is_(True)).all()
-    }
+    ref_map = _resolve_plan_ref_map(declared)
     available = []
     seen = set()
-    for slug in declared:
-        if slug in existing and slug not in seen:
-            available.append(slug)
-            seen.add(slug)
+    for ref in declared:
+        resolved = ref_map.get(str(ref))
+        if resolved and resolved not in seen:
+            available.append(resolved)
+            seen.add(resolved)
     return available
 
 
@@ -107,101 +122,57 @@ def _update_plan_progress(student_id, problem_slug):
 
 def _generate_plan_certificate(student_id, plan) -> str:
     """Render a completion certificate PDF via pdfkit (same infra as lab records)."""
-    import html as _html
     import pathlib
     from werkzeug.utils import secure_filename
+    from flask import current_app as _app
     from app.models.user import User as _User
+    from app.services.certificate_renderer import (
+        ensure_issued_certificate,
+        render_certificate_html,
+        write_certificate_pdf_or_html,
+    )
 
     user = _User.query.get(student_id)
     raw_name = user.full_name if user and user.full_name else 'Student'
-    student_name = _html.escape(raw_name)
-    plan_title = _html.escape(plan.title or 'Practice Plan')
-    plan_diff = _html.escape(str(plan.difficulty_mix or ''))
     issued_dt = datetime.utcnow()
-    issued = issued_dt.strftime('%d %B %Y')
-    cert_code = f'NEX-{plan.slug[:10].upper()}-{student_id[:8].upper()}'
 
-    try:
-        from app.models.certificates import IssuedCertificate, CertificateTemplate
-        existing_cert = IssuedCertificate.query.filter_by(
-            user_id=student_id,
-            course_slug=plan.slug,
-            track_type='study_plan',
-        ).first()
-        if existing_cert:
-            cert_code = existing_cert.certificate_code
-            if existing_cert.issued_at:
-                issued = existing_cert.issued_at.strftime('%d %B %Y')
-        else:
-            default_tpl = CertificateTemplate.query.filter_by(is_default=True, is_active=True).first()
-            cert_row = IssuedCertificate(
-                certificate_code=cert_code,
-                user_id=student_id,
-                institution_id=user.institution_id if user else None,
-                course_slug=plan.slug,
-                course_title=plan.title or 'Practice Plan',
-                track_type='study_plan',
-                template_id=default_tpl.id if default_tpl else None,
-                status='active',
-                issued_at=issued_dt,
-                recipient_name=raw_name,
-            )
-            db.session.add(cert_row)
-            db.session.flush()
-    except Exception:
-        pass
+    cert_row, tpl = ensure_issued_certificate(
+        user_id=student_id,
+        recipient_name=raw_name,
+        course_slug=plan.slug,
+        course_title=plan.title or 'Practice Plan',
+        track_type='study_plan',
+        institution_id=user.institution_id if user else None,
+        issued_at=issued_dt,
+        commit=False,
+    )
+    cert_code = cert_row.certificate_code
+    issued = (cert_row.issued_at or issued_dt).strftime('%d %B %Y')
+    avail_count = len(_available_plan_slugs(plan))
+    diff_label = str(plan.difficulty_mix or 'Mixed difficulty')
 
-    cert_id = _html.escape(cert_code)
-    verify_url = _html.escape(f'/api/certificates/verify/{cert_code}')
-
-    html = f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><style>
-  body {{ font-family: Georgia, serif; text-align: center; padding: 60px 40px; color: #2d2438; }}
-  .frame {{ border: 6px double #7c3aed; border-radius: 16px; padding: 46px 30px; }}
-  .brand {{ letter-spacing: 6px; font-size: 13px; color: #7c3aed; font-weight: bold; }}
-  h1 {{ font-size: 34px; margin: 18px 0 4px; letter-spacing: 2px; }}
-  .sub {{ font-size: 14px; color: #6b6480; margin-bottom: 26px; }}
-  .name {{ font-size: 30px; font-style: italic; margin: 16px 0; border-bottom: 2px solid #c4b5fd; display: inline-block; padding: 0 34px 8px; }}
-  .body {{ font-size: 15px; line-height: 1.7; margin: 14px 0 24px; }}
-  .meta {{ font-size: 11.5px; color: #9891a6; margin-top: 30px; }}
-</style></head><body>
-  <div class="frame">
-    <div class="brand">NEXLAB PRACTICE</div>
-    <h1>Certificate of Completion</h1>
-    <p class="sub">This certifies that</p>
-    <div class="name">{student_name}</div>
-    <p class="body">has successfully completed the practice plan<br/>
-       <strong>{plan_title}</strong><br/>
-       ({len(_available_plan_slugs(plan))} problems &middot; {plan_diff})</p>
-    <div class="meta">
-      Certificate ID: {cert_id} &middot; Issued {issued}<br/>
-      Verify at {verify_url}
-    </div>
-  </div>
-</body></html>"""
-
-    try:
-        import pdfkit
-        pdf_bytes = pdfkit.from_string(html, False, options={
-            'page-size': 'A4', 'orientation': 'Landscape',
-            'margin-top': '10mm', 'margin-bottom': '10mm',
-        })
-    except Exception:
-        from app.services.pdf_service import _render_pdf
-        pdf_bytes = _render_pdf(html)
+    html = render_certificate_html(
+        recipient_name=raw_name,
+        course_title=plan.title or 'Practice Plan',
+        cert_code=cert_code,
+        issued_date_str=issued,
+        subtitle_line='has successfully solved all required algorithmic challenges in the structured study plan',
+        scope_meta=f'{avail_count} solved problems · {diff_label}',
+        track_label='STUDY PLAN TRACK',
+        template=tpl,
+    )
 
     out_dir = pathlib.Path(__file__).parent.parent.parent / 'certificates'
-    out_dir.mkdir(exist_ok=True)
     safe_slug = secure_filename(plan.slug or 'plan') or 'plan'
-    safe_uid = secure_filename(student_id[:8]) or 'user'
-    path = out_dir / f'plan_{safe_slug}_{safe_uid}.pdf'
-    path.write_bytes(pdf_bytes)
-    try:
-        from app.services.storage import store_file
-        store_file(str(path), f'certificates/{path.name}')
-    except Exception:
-        pass
-    return str(path)
+    safe_code = secure_filename(cert_code) or 'cert'
+    out_path, is_pdf = write_certificate_pdf_or_html(html, out_dir, f'plan_{safe_slug}_{safe_code}')
+    if is_pdf:
+        try:
+            from app.services.storage import store_file
+            store_file(str(out_path), f'certificates/{out_path.name}')
+        except Exception as exc:
+            _app.logger.warning('[practice] certificate storage upload failed for %s: %s', out_path.name, exc)
+    return str(out_path)
 
 
 def _reward_solve(student_id, problem, xp_earned, elapsed_sec=None):
@@ -242,15 +213,15 @@ def _reward_solve(student_id, problem, xp_earned, elapsed_sec=None):
     if isinstance(elapsed_sec, (int, float)) and not isinstance(elapsed_sec, bool) and 0 < elapsed_sec <= 300:
         _award_badge(student_id, 'speed_demon')
 
-    # Top 10 of the student's institution leaderboard
+    # Top 10 of the learner's leaderboard (institution board for students, global board for direct users)
     me = User.query.get(student_id)
-    if me and me.institution_id:
-        higher = db.session.query(func.count(StudentXP.id)).join(
+    if me:
+        top_q = db.session.query(func.count(StudentXP.id)).join(
             User, User.id == StudentXP.student_id
-        ).filter(
-            User.institution_id == me.institution_id,
-            StudentXP.total_xp > xp.total_xp,
-        ).scalar() or 0
+        ).filter(StudentXP.total_xp > xp.total_xp)
+        if me.institution_id:
+            top_q = top_q.filter(User.institution_id == me.institution_id)
+        higher = top_q.scalar() or 0
         if higher < 10:
             _award_badge(student_id, 'top_10')
 
@@ -398,9 +369,14 @@ def recent_submissions():
         student_id=g.user_id, is_run=False
     ).order_by(PracticeSubmission.submitted_at.desc()).limit(limit).all()
 
+    problem_ids = list({s.problem_id for s in subs if s.problem_id})
+    problems_by_id = {
+        p.id: p for p in Problem.query.filter(Problem.id.in_(problem_ids)).all()
+    } if problem_ids else {}
+
     result = []
     for s in subs:
-        prob = Problem.query.get(s.problem_id)
+        prob = problems_by_id.get(s.problem_id)
         result.append({
             'id': s.id,
             'problem_id': s.problem_id,
@@ -647,11 +623,12 @@ def _streak_from_dates(solved_dates: set, today: date):
     return current_streak, best
 
 
-def _build_calendar_days(target_year: int, target_month: int, today: date, solved_dates: set):
-    """Build a calendar from actual challenge completions, never generic activity."""
+def _build_calendar_days(target_year: int, target_month: int, today: date, solved_dates: set, joined_date: date = None):
+    """Build a calendar from actual challenge completions, with neutral days prior to joining."""
     cal = calendar.Calendar(firstweekday=calendar.SUNDAY)
     weeks = cal.monthdatescalendar(target_year, target_month)
     flat_days = []
+    cutoff = joined_date or (min(solved_dates) if solved_dates else today)
 
     for week in weeks:
         for d in week:
@@ -662,8 +639,12 @@ def _build_calendar_days(target_year: int, target_month: int, today: date, solve
                 status = 'today_solved' if d in solved_dates else 'today'
             elif is_future:
                 status = 'upcoming'
+            elif d in solved_dates:
+                status = 'solved'
+            elif d < cutoff:
+                status = 'upcoming'
             else:
-                status = 'solved' if d in solved_dates else 'missed'
+                status = 'missed'
 
             flat_days.append({
                 'day': d.day,
@@ -678,7 +659,7 @@ def _build_calendar_days(target_year: int, target_month: int, today: date, solve
 @practice_bp.route('/daily', methods=['GET'])
 @require_role('student', 'platform_user')
 def daily_challenge():
-    today = date.today()
+    today = datetime.utcnow().date()
     # Challenge progress is tied to this date's assigned problem, not any accepted solve.
     solved_dates, active_problems, daily_problem_map = _daily_completion_history(g.user_id)
     explicitly_assigned = daily_problem_map.get(today)
@@ -703,7 +684,8 @@ def daily_challenge():
     # Prefer the source problem's published acceptance rate; otherwise use only observed submissions.
     success_rate = None
     if problem.acceptance is not None and float(problem.acceptance) > 0:
-        success_rate = int(round(float(problem.acceptance) * 100))
+        val = float(problem.acceptance)
+        success_rate = min(100, max(0, int(round(val if val > 1 else val * 100))))
     else:
         total_attempts = PracticeSubmission.query.filter_by(
             problem_id=problem.id, is_run=False
@@ -743,6 +725,7 @@ def daily_challenge():
         'explicit' if explicitly_assigned else 'deterministic_fallback'
     )
     problem_dict['reward_xp'] = 15
+    problem_dict['prize_xp'] = 15
     problem_dict['solvers_today'] = f"{solvers_count / 1000:.1f}K" if solvers_count >= 1000 else str(solvers_count)
     problem_dict['solvers_raw'] = solvers_count
     problem_dict['success_rate'] = f"{success_rate}%" if success_rate is not None else None
@@ -840,7 +823,7 @@ def daily_challenge():
 @practice_bp.route('/daily/calendar', methods=['GET'])
 @require_role('student', 'platform_user')
 def daily_calendar():
-    today = date.today()
+    today = datetime.utcnow().date()
     try:
         target_year = int(request.args.get('year', today.year))
         target_month = int(request.args.get('month', today.month))
@@ -916,7 +899,7 @@ def quest_leaderboard():
         requested = 'global'   # free users can't have an institution board
 
     q = db.session.query(StudentXP, User).join(User, User.id == StudentXP.student_id).filter(
-        or_(StudentXP.total_xp > 0, StudentXP.problems_solved > 0)
+        StudentXP.problems_solved > 0
     )
     if requested == 'institution':
         q = q.filter(User.institution_id == g.institution_id)
@@ -936,10 +919,11 @@ def quest_leaderboard():
             my_rank = i
         if i > limit:
             continue
+        show_identity = is_me or requested == 'institution' or bool(getattr(xp, 'profile_public', False))
         entries.append({
             'rank':            i,
-            'student_id':      user.id,
-            'name':            user.full_name,
+            'student_id':      user.id if show_identity else f'anon-{i}',
+            'name':            user.full_name if show_identity else 'Anonymous Learner',
             'account_type':    'institution' if user.institution_id else 'individual',
             'total_xp':        xp.total_xp,
             'level':           xp.level,
@@ -986,23 +970,64 @@ def daily_checkin():
 
 # ── Study Plans ───────────────────────────────────────────────────────────────
 
+def _user_has_pro(user_id):
+    """Return True if user_id has an active/trialing non-free, non-expired UserSubscription."""
+    if not user_id:
+        return False
+    from app.models.certificates import UserSubscription
+    sub = UserSubscription.query.filter_by(user_id=user_id).first()
+    if not sub:
+        return False
+    if (sub.status or '').lower() not in ('active', 'trialing'):
+        return False
+    if (sub.plan_key or '').strip().lower() in ('free', 'basic', 'individual_free', '', None):
+        return False
+    if sub.current_period_end is not None and sub.current_period_end <= datetime.utcnow():
+        return False
+    return True
+
+
 @practice_bp.route('/plans', methods=['GET'])
 @require_role('student', 'platform_user')
 def list_plans():
     plans = StudyPlan.query.order_by(StudyPlan.order_index).all()
+    has_pro = _user_has_pro(g.user_id)
+    plan_ids = [p.id for p in plans]
+    prog_map = {
+        pr.plan_id: pr for pr in StudyPlanProgress.query.filter(
+            StudyPlanProgress.student_id == g.user_id,
+            StudyPlanProgress.plan_id.in_(plan_ids),
+        ).all()
+    } if plan_ids else {}
+
+    accepted_problem_ids = {
+        row[0] for row in db.session.query(PracticeSubmission.problem_id)
+        .filter_by(student_id=g.user_id, status='Accepted')
+        .distinct()
+        .all()
+    }
+    accepted_slugs = {
+        row[0] for row in db.session.query(Problem.slug)
+        .filter(Problem.id.in_(accepted_problem_ids))
+        .all()
+    } if accepted_problem_ids else set()
 
     result = []
     for plan in plans:
-        prog = StudyPlanProgress.query.filter_by(
-            student_id=g.user_id, plan_id=plan.id
-        ).first()
+        prog = prog_map.get(plan.id)
         d = plan.to_dict()
         available_slugs = set(_available_plan_slugs(plan))
         d['total_problems'] = len(available_slugs)
         d['title'] = _plan_display_title(plan, len(available_slugs))
+        d['is_premium'] = bool(plan.is_premium)
+        d['locked'] = bool(plan.is_premium and not has_pro)
         d['enrolled'] = prog is not None
-        d['solved_count'] = len(set(prog.solved_slugs or []) & available_slugs) if prog else 0
-        d['completed'] = prog.completed_at is not None if prog else False
+        if d['locked']:
+            d['solved_count'] = 0
+        else:
+            merged_solved = (set(prog.solved_slugs or []) if prog else set()) | accepted_slugs
+            d['solved_count'] = len(merged_solved & available_slugs)
+        d['completed'] = (not d['locked']) and (prog.completed_at is not None if prog else False)
         result.append(d)
 
     return jsonify({'plans': result}), 200
@@ -1020,6 +1045,7 @@ def _resolve_plan(plan_id):
 @require_role('student', 'platform_user')
 def get_plan(plan_id):
     plan = _resolve_plan(plan_id)
+    has_pro = _user_has_pro(g.user_id)
     sections = StudyPlanSection.query.filter_by(
         plan_id=plan.id
     ).order_by(StudyPlanSection.order_index).all()
@@ -1030,37 +1056,66 @@ def get_plan(plan_id):
     available_slugs = set(_available_plan_slugs(plan))
     solved_set = (set(prog.solved_slugs or []) & available_slugs) if prog else set()
 
+    # Load all active problems for this plan once, and sync solved/attempted from canonical submissions
+    plan_problems = Problem.query.filter(
+        Problem.slug.in_(available_slugs), Problem.is_active.is_(True)
+    ).all() if available_slugs else []
+    prob_map = {p.slug: p for p in plan_problems}
+    prob_id_to_slug = {p.id: p.slug for p in plan_problems}
+    attempted_slugs = set()
+    if prob_id_to_slug:
+        sub_rows = db.session.query(
+            PracticeSubmission.problem_id, PracticeSubmission.status
+        ).filter(
+            PracticeSubmission.student_id == g.user_id,
+            PracticeSubmission.problem_id.in_(list(prob_id_to_slug.keys())),
+            PracticeSubmission.is_run.is_(False),
+        ).all()
+        for pid, st in sub_rows:
+            sl = prob_id_to_slug.get(pid)
+            if not sl:
+                continue
+            attempted_slugs.add(sl)
+            if st == 'Accepted':
+                solved_set.add(sl)
+
     sections_data = []
     included_slugs = set()
     for sec in sections:
-        slugs = [
-            slug for slug in (sec.problem_ids or [])
-            if slug in available_slugs and slug not in included_slugs
-        ]
-        included_slugs.update(slugs)
+        slugs = []
+        for ref in (sec.problem_ids or []):
+            resolved = prob_id_to_slug.get(ref, ref)
+            if resolved in available_slugs and resolved not in included_slugs:
+                slugs.append(resolved)
+                included_slugs.add(resolved)
         if not slugs:
             continue
-        problems = Problem.query.filter(
-            Problem.slug.in_(slugs), Problem.is_active.is_(True)
-        ).all() if slugs else []
-        prob_map = {p.slug: p for p in problems}
         probs = []
         for slug in slugs:
             p = prob_map.get(slug)
             if p:
                 d = p.to_list_dict()
-                d['status'] = 'solved' if slug in solved_set else 'todo'
+                if slug in solved_set:
+                    d['status'] = 'solved'
+                elif slug in attempted_slugs:
+                    d['status'] = 'attempted'
+                else:
+                    d['status'] = 'todo'
                 probs.append(d)
+        is_plan_locked = bool(plan.is_premium and not has_pro)
         sd = sec.to_dict()
-        sd['problem_ids'] = slugs
+        sd['problem_ids'] = [] if is_plan_locked else slugs
         sd['count'] = len(probs)
-        sd['problems'] = probs
-        sd['solved_count'] = sum(1 for slug in slugs if slug in solved_set)
+        sd['problems'] = [] if is_plan_locked else probs
+        sd['locked'] = is_plan_locked
+        sd['solved_count'] = 0 if is_plan_locked else sum(1 for slug in slugs if slug in solved_set)
         sections_data.append(sd)
 
     plan_data = plan.to_dict()
     plan_data['total_problems'] = len(available_slugs)
     plan_data['title'] = _plan_display_title(plan, len(available_slugs))
+    plan_data['is_premium'] = bool(plan.is_premium)
+    plan_data['locked'] = bool(plan.is_premium and not has_pro)
     progress_data = prog.to_dict() if prog else None
     if progress_data is not None:
         progress_data['solved_slugs'] = sorted(solved_set)
@@ -1079,7 +1134,7 @@ def get_plan(plan_id):
 def download_plan_certificate(plan_id):
     """Download the plan-completion certificate PDF (generated at completion)."""
     import os
-    from flask import send_file
+    from flask import send_file, current_app
     plan = _resolve_plan(plan_id)
     prog = StudyPlanProgress.query.filter_by(
         student_id=g.user_id, plan_id=plan.id).first()
@@ -1092,7 +1147,8 @@ def download_plan_certificate(plan_id):
             prog.certificate_path = _generate_plan_certificate(g.user_id, plan)
             db.session.commit()
             path = prog.certificate_path
-        except Exception:
+        except Exception as exc:
+            current_app.logger.warning('[practice] certificate regeneration failed: %s', exc)
             return jsonify({'error': 'Certificate unavailable.'}), 404
     resp = send_file(path, as_attachment=True,
                      download_name=f'nexlab_certificate_{plan.slug}.pdf')
@@ -1103,9 +1159,9 @@ def download_plan_certificate(plan_id):
         ).first()
         if cert_row:
             resp.headers['X-Certificate-Code'] = cert_row.certificate_code
-            resp.headers['X-Verify-URL'] = f'/api/certificates/verify/{cert_row.certificate_code}'
-    except Exception:
-        pass
+            resp.headers['X-Verify-URL'] = f'/verify/{cert_row.certificate_code}'
+    except Exception as exc:
+        current_app.logger.warning('[practice] certificate verify header lookup failed: %s', exc)
     return resp
 
 
@@ -1113,6 +1169,11 @@ def download_plan_certificate(plan_id):
 @require_role('student', 'platform_user')
 def enroll_plan(plan_id):
     plan = _resolve_plan(plan_id)
+    if plan.is_premium and not _user_has_pro(g.user_id):
+        return jsonify({
+            'error': 'Pro subscription required to enroll in this study plan',
+            'upgrade_required': True,
+        }), 403
     existing = StudyPlanProgress.query.filter_by(
         student_id=g.user_id, plan_id=plan.id
     ).first()
@@ -1172,6 +1233,28 @@ def run_problem(slug):
             'error': 'Code execution is currently disabled by the platform or unavailable on this server.'
         }), 503
 
+    custom_input = data.get('custom_input')
+    if isinstance(custom_input, str) and custom_input.strip():
+        res, err = _exec_case(spec['id'], code, custom_input)
+        if err:
+            return err
+        stdout = (res.get('stdout') or '').strip()
+        import re as _re
+        stderr = _re.sub(r'/tmp/nexlab_local_[^/\s"\']+/', '', (res.get('stderr') or '').strip())
+        output = stdout if not stderr else f"{stdout}\n[stderr]: {stderr}".strip()
+        status_id = res.get('status_id')
+        status = res.get('status', 'Unknown')
+        has_err = bool(stderr) or (status_id not in (3, None))
+        return jsonify({'results': [{
+            'input': custom_input,
+            'expected': None,
+            'output': output or '(no output)',
+            'passed': None,
+            'time_ms': res.get('time_ms'),
+            'status': 'Runtime Error (Custom Input)' if has_err else 'Executed (Custom Input)',
+            'is_custom': True,
+        }]}), 200
+
     samples = PracticeTestCase.query.filter_by(
         problem_id=problem.id, is_sample=True
     ).order_by(PracticeTestCase.order_index).all()
@@ -1228,7 +1311,19 @@ def submit_problem(slug):
         return jsonify({'error': 'Request body must be a JSON object'}), 400
     code = data.get('code', '')
     language = data.get('language', 'python')
-    elapsed_sec = data.get('elapsed_sec')   # optional: seconds since problem opened (for speed_demon)
+    raw_elapsed = data.get('elapsed_sec')   # optional: seconds since problem opened (for speed_demon)
+    if raw_elapsed is None:
+        elapsed_sec = None
+    else:
+        import math
+        if (
+            isinstance(raw_elapsed, bool)
+            or not isinstance(raw_elapsed, (int, float))
+            or not math.isfinite(raw_elapsed)
+            or raw_elapsed < 0
+        ):
+            return jsonify({'error': 'elapsed_sec must be a finite non-negative number'}), 400
+        elapsed_sec = raw_elapsed
 
     if not isinstance(code, str) or not code.strip():
         return jsonify({'error': 'No code provided'}), 400

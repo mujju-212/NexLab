@@ -7,11 +7,14 @@ that students must complete before entering a live session.
 Blocks can be grouped into pages (ContentPage) — the studio renders one tab per
 page. A block's page_id may be NULL (legacy / unassigned → default first group).
 """
+import os
 import re
 import json
 import io
+import uuid
 
-from flask import Blueprint, request, jsonify, g
+from flask import Blueprint, request, jsonify, g, current_app, send_from_directory
+from werkzeug.utils import secure_filename
 from app.auth.utils import require_role
 from app.extensions import db
 from app.models.experiment import (
@@ -156,6 +159,8 @@ def add_content_module(exp_id):
     ).filter_by(experiment_id=exp_id).scalar() or 0
 
     page_id = data.get('page_id')
+    if page_id in ('', '__default__'):
+        page_id = None
     if page_id is not None:
         if not isinstance(page_id, str) or not ContentPage.query.filter_by(id=page_id, experiment_id=exp_id).first():
             return jsonify({'error': 'Page not found for this experiment.'}), 404
@@ -185,11 +190,31 @@ def add_content_module(exp_id):
     db.session.add(module)
     db.session.commit()
 
-    # If this is a quiz module and inline_questions were supplied, populate QuizQuestion rows
+    # If this is a quiz module and copy_questions_from or inline_questions were supplied, populate QuizQuestion rows
     rejected = []
     if module_type == 'quiz':
+        copy_from_id = data.get('copy_questions_from')
+        copied_any = False
+        if isinstance(copy_from_id, str) and copy_from_id.strip():
+            src_mod = ContentModule.query.filter_by(
+                id=copy_from_id.strip(), experiment_id=exp_id, module_type='quiz'
+            ).first()
+            if src_mod:
+                src_qs = QuizQuestion.query.filter_by(module_id=src_mod.id).all()
+                for sq in src_qs:
+                    db.session.add(QuizQuestion(
+                        module_id=module.id,
+                        question_text=sq.question_text,
+                        options=list(sq.options) if isinstance(sq.options, list) else sq.options,
+                        correct_answer=sq.correct_answer,
+                        points=sq.points,
+                        explanation=sq.explanation,
+                    ))
+                if src_qs:
+                    db.session.commit()
+                    copied_any = True
         c_data = data.get('content_data') or {}
-        inline_qs = c_data.get('inline_questions') or c_data.get('questions') or []
+        inline_qs = [] if copied_any else (c_data.get('inline_questions') or c_data.get('questions') or [])
         if isinstance(inline_qs, list) and len(inline_qs) > 0:
             # Authors may supply 2–6 options; the answer is stored as a letter.
             letters = [chr(ord('A') + i) for i in range(26)]
@@ -277,8 +302,10 @@ def update_content_module(exp_id, module_id):
 
     data = request.get_json() or {}
     if 'page_id' in data:
-        # Validate the target page belongs to this experiment (or is None).
+        # Validate the target page belongs to this experiment (or is None / default).
         target = data['page_id']
+        if target in ('', '__default__'):
+            target = None
         if target is not None:
             page = ContentPage.query.filter_by(id=target, experiment_id=exp_id).first()
             if page is None:
@@ -362,6 +389,12 @@ def republish_experiment(exp_id):
     exp, err = _require_experiment_access(exp_id)
     if err:
         return err
+    if not exp.is_published:
+        return jsonify({'error': 'Experiment must be published before it can be republished.'}), 400
+    from app.services.content_publish import validate_experiment_publishable
+    pub_err = validate_experiment_publishable(exp)
+    if pub_err:
+        return jsonify({'error': pub_err}), 400
     publish_experiment_content(exp)
     return jsonify({'experiment': exp.to_dict()}), 200
 
@@ -415,7 +448,7 @@ def add_page(exp_id):
 @require_role('instructor', 'institution_admin')
 def update_page(exp_id, page_id):
     """Update a page's title, display_order, or scheduling (release_at / is_live)."""
-    _, err = _require_experiment_access(exp_id)
+    exp, err = _require_experiment_access(exp_id)
     if err:
         return err
     page = ContentPage.query.filter_by(id=page_id, experiment_id=exp_id).first_or_404()
@@ -442,7 +475,12 @@ def update_page(exp_id, page_id):
                 return jsonify({'error': f'Invalid release_at format: {data["release_at"]}'}), 400
 
     db.session.commit()
-    mark_content_dirty(exp_id)
+    if ('is_live' in data or 'release_at' in data) and exp.is_published:
+        from app.services.content_publish import publish_experiment_content
+        publish_experiment_content(exp)
+        db.session.commit()
+    else:
+        mark_content_dirty(exp_id)
     return jsonify({'page': page.to_dict()}), 200
 
 
@@ -462,6 +500,154 @@ def delete_page(exp_id, page_id):
     db.session.commit()
     mark_content_dirty(exp_id)
     return jsonify({'message': 'Page deleted'}), 200
+
+
+@content_bp.route('/experiments/<exp_id>/pages/reorder', methods=['POST'])
+@require_role('instructor', 'institution_admin')
+def reorder_pages(exp_id):
+    """Reorder ContentPage rows sequentially. Body: {"order": ["page_id_1", ...]}"""
+    _, err = _require_experiment_access(exp_id)
+    if err:
+        return err
+    data = request.get_json() or {}
+    order = data.get('order')
+    if not isinstance(order, list) or len(order) == 0:
+        return jsonify({'error': 'order list is required'}), 400
+
+    updated = 0
+    for idx, page_id in enumerate(order):
+        if not isinstance(page_id, str) or not page_id.strip():
+            continue
+        cnt = ContentPage.query.filter_by(id=page_id, experiment_id=exp_id).update({'display_order': idx})
+        updated += cnt
+
+    db.session.commit()
+    mark_content_dirty(exp_id)
+    return jsonify({'message': 'Pages reordered', 'count': updated}), 200
+
+
+# ══════════════════════════════════════════════════════════════════
+# CONTENT MEDIA UPLOAD & SERVE (image / video / pdf / file)
+# ══════════════════════════════════════════════════════════════════
+
+_MEDIA_ALLOWED_EXTS = {
+    'image': {'png', 'jpg', 'jpeg', 'gif', 'webp'},
+    'video': {'mp4', 'webm', 'ogg'},
+    'pdf':   {'pdf'},
+    'file':  {'pdf', 'csv', 'xlsx', 'xls', 'zip', 'txt', 'json', 'md', 'py', 'c', 'cpp', 'java', 'png', 'jpg', 'jpeg', 'gif', 'webp'},
+}
+_MEDIA_MAX_BYTES = {
+    'image': 15 * 1024 * 1024,
+    'video': 25 * 1024 * 1024,
+    'pdf':   15 * 1024 * 1024,
+    'file':  15 * 1024 * 1024,
+}
+_INLINE_MEDIA_EXTS = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'mp4', 'webm', 'ogg', 'pdf'}
+
+
+def _content_media_dir(institution_id: str, exp_id: str) -> str:
+    return os.path.abspath(os.path.join(
+        current_app.root_path, '..', 'uploads', 'content_media', str(institution_id), str(exp_id)
+    ))
+
+
+@content_bp.route('/experiments/<exp_id>/content/upload', methods=['POST'])
+@require_role('instructor', 'institution_admin')
+def upload_content_media(exp_id):
+    """Upload an image, video, PDF, or downloadable file for a Content Studio block."""
+    exp, err = _require_experiment_access(exp_id)
+    if err:
+        return err
+
+    if 'file' not in request.files:
+        return jsonify({'error': 'No file uploaded'}), 400
+    uploaded = request.files['file']
+    if not uploaded or not uploaded.filename:
+        return jsonify({'error': 'Empty filename'}), 400
+
+    kind = (request.form.get('kind') or 'file').strip().lower()
+    if kind not in _MEDIA_ALLOWED_EXTS:
+        return jsonify({'error': 'kind must be one of: image, video, pdf, file'}), 400
+
+    orig_name = os.path.basename(uploaded.filename)
+    safe_name = secure_filename(orig_name)
+    if not safe_name or '.' not in safe_name:
+        return jsonify({'error': 'File must have a valid extension'}), 400
+    ext = safe_name.rsplit('.', 1)[1].lower()
+    if ext not in _MEDIA_ALLOWED_EXTS[kind]:
+        allowed = ', '.join(sorted(_MEDIA_ALLOWED_EXTS[kind]))
+        return jsonify({'error': f'Unsupported .{ext} file for {kind}. Allowed: {allowed}'}), 400
+
+    raw_bytes = uploaded.read()
+    max_bytes = _MEDIA_MAX_BYTES[kind]
+    if len(raw_bytes) == 0:
+        return jsonify({'error': 'Uploaded file is empty'}), 400
+    if len(raw_bytes) > max_bytes:
+        mb = max_bytes // (1024 * 1024)
+        return jsonify({'error': f'File exceeds {mb} MB limit for {kind}'}), 400
+
+    dest_dir = _content_media_dir(exp.institution_id, exp.id)
+    os.makedirs(dest_dir, exist_ok=True)
+    stored_name = f'{uuid.uuid4().hex[:12]}_{safe_name}'
+    dest_path = os.path.abspath(os.path.join(dest_dir, stored_name))
+    if os.path.commonpath((dest_dir, dest_path)) != dest_dir:
+        return jsonify({'error': 'Invalid filename'}), 400
+
+    with open(dest_path, 'wb') as f:
+        f.write(raw_bytes)
+
+    return jsonify({
+        'url': f'/api/instructor/experiments/{exp.id}/content/media/{stored_name}',
+        'filename': orig_name,
+        'stored_name': stored_name,
+        'kind': kind,
+        'file_kind': ext if ext in {'pdf', 'csv', 'xlsx', 'zip', 'txt'} else 'other',
+        'size_bytes': len(raw_bytes),
+        'content_type': uploaded.mimetype or 'application/octet-stream',
+    }), 201
+
+
+@content_bp.route('/experiments/<exp_id>/content/media/<filename>', methods=['GET'])
+def serve_content_media(exp_id, filename):
+    """Serve uploaded Content Studio media to authenticated users in the same institution.
+    Accepts JWT from either Authorization Bearer header or access_token cookie so <img>,
+    <video>, <iframe>, and direct download links work natively in the browser.
+    """
+    from flask_jwt_extended import decode_token
+
+    token = None
+    auth_hdr = request.headers.get('Authorization', '')
+    if auth_hdr.lower().startswith('bearer '):
+        token = auth_hdr[7:].strip()
+    if not token:
+        token = request.cookies.get('access_token')
+    if not token:
+        return jsonify({'error': 'Authentication required'}), 401
+
+    try:
+        claims = decode_token(token)
+    except Exception:
+        return jsonify({'error': 'Invalid or expired token'}), 401
+
+    exp = Experiment.query.get_or_404(exp_id)
+    role = claims.get('role')
+    inst_id = claims.get('institution_id')
+    if role != 'platform_admin' and (not inst_id or str(inst_id) != str(exp.institution_id)):
+        return jsonify({'error': 'Access denied'}), 403
+
+    safe = secure_filename(filename)
+    if not safe or safe != filename:
+        return jsonify({'error': 'Invalid filename'}), 400
+    dest_dir = _content_media_dir(exp.institution_id, exp.id)
+    full_path = os.path.abspath(os.path.join(dest_dir, safe))
+    if os.path.commonpath((dest_dir, full_path)) != dest_dir or not os.path.isfile(full_path):
+        return jsonify({'error': 'Media file not found'}), 404
+
+    ext = safe.rsplit('.', 1)[1].lower() if '.' in safe else ''
+    as_attach = ext not in _INLINE_MEDIA_EXTS
+    resp = send_from_directory(dest_dir, safe, as_attachment=as_attach)
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    return resp
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -1226,10 +1412,14 @@ def add_questions(module_id):
     for item in items:
         if not item.get('question_text') or not item.get('options') or not item.get('correct_answer'):
             return jsonify({'error': 'question_text, options, and correct_answer are required'}), 400
-        if len(item['options']) != 4:
-            return jsonify({'error': 'Exactly 4 options required'}), 400
-        if item['correct_answer'] not in ('A', 'B', 'C', 'D'):
-            return jsonify({'error': 'correct_answer must be A, B, C, or D'}), 400
+        opts = item['options']
+        if not isinstance(opts, list) or len(opts) < 2 or len(opts) > 6:
+            return jsonify({'error': 'Between 2 and 6 options are required'}), 400
+        valid_letters = tuple('ABCDEF'[:len(opts)])
+        corr = str(item['correct_answer']).strip().upper()[:1]
+        if corr not in valid_letters:
+            return jsonify({'error': f'correct_answer must be one of: {", ".join(valid_letters)}'}), 400
+        item['correct_answer'] = corr
 
         q = QuizQuestion(
             module_id=module_id,
@@ -1260,6 +1450,17 @@ def update_question(question_id):
     if err:
         return err
     data = request.get_json() or {}
+    if 'options' in data:
+        opts = data['options']
+        if not isinstance(opts, list) or len(opts) < 2 or len(opts) > 6:
+            return jsonify({'error': 'Between 2 and 6 options are required'}), 400
+    effective_opts = data['options'] if 'options' in data else (q.options or [])
+    if 'correct_answer' in data:
+        valid_letters = tuple('ABCDEF'[:max(2, len(effective_opts))])
+        corr = str(data['correct_answer']).strip().upper()[:1]
+        if corr not in valid_letters:
+            return jsonify({'error': f'correct_answer must be one of: {", ".join(valid_letters)}'}), 400
+        data['correct_answer'] = corr
     for field in ('question_text', 'options', 'correct_answer', 'points', 'explanation'):
         if field in data:
             setattr(q, field, data[field])

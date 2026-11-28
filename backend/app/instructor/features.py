@@ -12,7 +12,7 @@ Provides:
 
 These are registered on the instructor blueprint prefix (/api/instructor).
 """
-from flask import Blueprint, request, jsonify, g
+from flask import Blueprint, request, jsonify, g, current_app, Response
 from app.auth.utils import require_role
 from app.extensions import db, socketio
 from app.models.experiment import Experiment, TestCase
@@ -20,7 +20,8 @@ from app.models.session import LabSession, SessionAttendance
 from app.models.submission import CodeAttempt
 from app.models.grading import Grade
 from app.models.knowledge import ConceptMastery, FocusScore
-from app.models.academic import SectionSubject, SectionStudent, Section
+from app.models.academic import SectionSubject, SectionStudent, Section, Batch, AcademicYear, Department
+from app.models.institution import Institution
 from app.models.feedback import PlagiarismFlag
 from app.models.proctor_event import ProctorEvent
 from app.models.conductor import (
@@ -110,13 +111,33 @@ def create_checkpoint(exp_id):
     max_order = db.session.query(db.func.max(Checkpoint.order)).filter_by(
         experiment_id=exp_id).scalar() or 0
 
+    raw_order = data.get('order', max_order + 1)
+    if isinstance(raw_order, bool):
+        return jsonify({'error': 'order must be a non-negative integer.'}), 400
+    try:
+        cp_order = int(raw_order)
+        if cp_order < 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        return jsonify({'error': 'order must be a non-negative integer.'}), 400
+
+    raw_weight = data.get('weight', 10)
+    if isinstance(raw_weight, bool):
+        return jsonify({'error': 'weight must be an integer between 0 and 100.'}), 400
+    try:
+        cp_weight = int(raw_weight)
+        if cp_weight < 0 or cp_weight > 100:
+            raise ValueError
+    except (TypeError, ValueError):
+        return jsonify({'error': 'weight must be an integer between 0 and 100.'}), 400
+
     cp = Checkpoint(
         experiment_id=exp_id,
-        order=data.get('order', max_order + 1),
+        order=cp_order,
         title=title,
         description=data.get('description'),
         test_case_ids=tc_ids,
-        weight=data.get('weight', 10),
+        weight=cp_weight,
         is_gated=bool(data.get('is_gated', False)),
         page_id=data.get('page_id'),
     )
@@ -147,18 +168,24 @@ def patch_checkpoint(exp_id, cp_id):
         cp.description = data['description']
     if 'order' in data:
         if isinstance(data['order'], bool):
-            return jsonify({'error': 'order must be an integer.'}), 400
+            return jsonify({'error': 'order must be a non-negative integer.'}), 400
         try:
-            cp.order = int(data['order'])
+            parsed_order = int(data['order'])
+            if parsed_order < 0:
+                raise ValueError
+            cp.order = parsed_order
         except (TypeError, ValueError):
-            return jsonify({'error': 'order must be an integer.'}), 400
+            return jsonify({'error': 'order must be a non-negative integer.'}), 400
     if 'weight' in data:
         if isinstance(data['weight'], bool):
-            return jsonify({'error': 'weight must be an integer.'}), 400
+            return jsonify({'error': 'weight must be an integer between 0 and 100.'}), 400
         try:
-            cp.weight = int(data['weight'])
+            parsed_weight = int(data['weight'])
+            if parsed_weight < 0 or parsed_weight > 100:
+                raise ValueError
+            cp.weight = parsed_weight
         except (TypeError, ValueError):
-            return jsonify({'error': 'weight must be an integer.'}), 400
+            return jsonify({'error': 'weight must be an integer between 0 and 100.'}), 400
     if 'is_gated' in data:
         cp.is_gated = bool(data['is_gated'])
     if 'page_id' in data:
@@ -429,13 +456,17 @@ def bulk_grading():
 
     grade_map = {'A': 10, 'B': 8, 'C': 6, 'D': 4, 'E': 2, 'F': 0}
 
-    def _get_grade(sid):
-        gr = Grade.query.filter_by(
-            student_id=sid, experiment_id=experiment_id, session_id=session_id).first()
-        if not gr:
-            gr = Grade(student_id=sid, experiment_id=experiment_id, session_id=session_id)
-            db.session.add(gr)
-        return gr
+    def _load_existing_grades(sids):
+        if not sids:
+            return {}
+        return {
+            gr.student_id: gr
+            for gr in Grade.query.filter(
+                Grade.experiment_id == experiment_id,
+                Grade.session_id == session_id,
+                Grade.student_id.in_(list(sids)),
+            ).all()
+        }
 
     if mode == 'auto':
         # Find all final submissions for the experiment/session
@@ -454,16 +485,24 @@ def bulk_grading():
         for a in attempts:
             by_student.setdefault(a.student_id, []).append(a)
 
+        existing_grades = _load_existing_grades(by_student.keys())
         updated = []
+        skipped_locked = []
         from app.services.grading_service import sync_student_experiment_grade
         for sid in by_student.keys():
-            gr = _get_grade(sid)
-            if gr.is_locked:
+            gr = existing_grades.get(sid)
+            if gr and gr.is_locked:
+                skipped_locked.append(sid)
                 continue
             synced_gr = sync_student_experiment_grade(sid, experiment_id, session_id=session_id)
             if synced_gr:
                 updated.append({'student_id': sid, 'final_grade': synced_gr.final_grade})
-        return jsonify({'updated': updated, 'count': len(updated)}), 200
+        return jsonify({
+            'updated': updated,
+            'count': len(updated),
+            'skipped_locked': skipped_locked,
+            'skipped_locked_count': len(skipped_locked),
+        }), 200
 
     # batch manual
     grades_in = data.get('grades', [])
@@ -499,14 +538,21 @@ def bulk_grading():
             raise ValueError(f'{field_name} must be between 0 and 100')
         return num
 
+    existing_grades = _load_existing_grades(valid_sids)
     updated = []
+    skipped_locked = []
     try:
         for entry in grades_in:
             sid = entry.get('student_id')
             if not sid:
                 continue
-            gr = _get_grade(sid)
+            gr = existing_grades.get(sid)
+            if gr is None:
+                gr = Grade(student_id=sid, experiment_id=experiment_id, session_id=session_id)
+                db.session.add(gr)
+                existing_grades[sid] = gr
             if gr.is_locked:
+                skipped_locked.append(sid)
                 continue
             if 'auto_grade' in entry and entry['auto_grade'] is not None:
                 gr.auto_grade = _parse_grade_num(entry['auto_grade'], 'auto_grade')
@@ -533,7 +579,12 @@ def bulk_grading():
         db.session.rollback()
         return jsonify({'error': f'Invalid grade value: {exc}'}), 400
     db.session.commit()
-    return jsonify({'updated': updated, 'count': len(updated)}), 200
+    return jsonify({
+        'updated': updated,
+        'count': len(updated),
+        'skipped_locked': skipped_locked,
+        'skipped_locked_count': len(skipped_locked),
+    }), 200
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -685,8 +736,31 @@ def get_settings():
                 'persist_notifications': True,
             },
             'notification_prefs': [],
+            'report_settings': {
+                'default_format': 'pdf',
+                'include_institution_header': True,
+                'include_signature_block': True,
+                'include_auto_tc': True,
+                'include_viva': True,
+                'include_manual': True,
+            },
+            'profile_preferences': {},
+            'professional_details': {},
         }}), 200
-    return jsonify({'settings': s.to_dict()}), 200
+    resp_settings = s.to_dict()
+    stored_blob = s.notification_delivery or {}
+    resp_settings['report_settings'] = {
+        'default_format': 'pdf',
+        'include_institution_header': True,
+        'include_signature_block': True,
+        'include_auto_tc': True,
+        'include_viva': True,
+        'include_manual': True,
+        **(stored_blob.get('report_settings') if isinstance(stored_blob.get('report_settings'), dict) else {}),
+    }
+    resp_settings['profile_preferences'] = stored_blob.get('profile_preferences') or {}
+    resp_settings['professional_details'] = stored_blob.get('professional_details') or {}
+    return jsonify({'settings': resp_settings}), 200
 
 
 @features_bp.route('/settings', methods=['PATCH'])
@@ -761,10 +835,69 @@ def patch_settings():
 
     if 'notification_delivery' in data:
         delivery = data['notification_delivery']
-        if isinstance(delivery, dict):
-            curr_deliv = dict(s.notification_delivery or {})
-            curr_deliv.update({k: bool(v) for k, v in delivery.items()})
-            s.notification_delivery = curr_deliv
+        allowed_delivery = {
+            'notify_at_risk_new',
+            'notify_at_risk_recovered',
+            'notify_integrity_violations',
+            'show_at_risk_in_roster',
+            'include_suggested_actions',
+            'persist_notifications',
+        }
+        if not isinstance(delivery, dict):
+            return jsonify({'error': 'notification_delivery must be an object.'}), 400
+        unknown_keys = [k for k in delivery.keys() if k not in allowed_delivery]
+        if unknown_keys:
+            return jsonify({'error': f'Unsupported notification_delivery key(s): {unknown_keys}'}), 400
+        curr_deliv = dict(s.notification_delivery or {})
+        curr_deliv.update({k: bool(v) for k, v in delivery.items() if k in allowed_delivery})
+        s.notification_delivery = curr_deliv
+
+    if 'report_settings' in data:
+        rs = data['report_settings']
+        if not isinstance(rs, dict):
+            return jsonify({'error': 'report_settings must be an object.'}), 400
+        allowed_rs_bools = {
+            'include_institution_header', 'include_signature_block',
+            'include_auto_tc', 'include_viva', 'include_manual',
+        }
+        curr_deliv = dict(s.notification_delivery or {})
+        curr_rs = dict(curr_deliv.get('report_settings') or {})
+        if 'default_format' in rs:
+            fmt = str(rs['default_format']).lower().strip()
+            if fmt not in ('pdf', 'xlsx', 'csv', 'both'):
+                return jsonify({'error': 'report_settings.default_format must be pdf, xlsx, csv, or both.'}), 400
+            curr_rs['default_format'] = fmt
+        for k in allowed_rs_bools:
+            if k in rs:
+                curr_rs[k] = bool(rs[k])
+        curr_deliv['report_settings'] = curr_rs
+        s.notification_delivery = curr_deliv
+
+    if 'profile_preferences' in data:
+        pp = data['profile_preferences']
+        if not isinstance(pp, dict):
+            return jsonify({'error': 'profile_preferences must be an object.'}), 400
+        allowed_pp = {'theme', 'language', 'timezone', 'date_format', 'compact_mode', 'email_digest', 'lab_alerts', 'sound_effects'}
+        curr_deliv = dict(s.notification_delivery or {})
+        curr_pp = dict(curr_deliv.get('profile_preferences') or {})
+        for k, v in pp.items():
+            if k in allowed_pp:
+                curr_pp[k] = bool(v) if isinstance(v, bool) else str(v)[:120]
+        curr_deliv['profile_preferences'] = curr_pp
+        s.notification_delivery = curr_deliv
+
+    if 'professional_details' in data:
+        pd = data['professional_details']
+        if not isinstance(pd, dict):
+            return jsonify({'error': 'professional_details must be an object.'}), 400
+        allowed_pd = {'bio', 'designation', 'department', 'specialization', 'office_hours', 'phone', 'country_code'}
+        curr_deliv = dict(s.notification_delivery or {})
+        curr_pd = dict(curr_deliv.get('professional_details') or {})
+        for k, v in pd.items():
+            if k in allowed_pd:
+                curr_pd[k] = str(v)[:500] if v is not None else ''
+        curr_deliv['professional_details'] = curr_pd
+        s.notification_delivery = curr_deliv
 
     if 'notification_prefs' in data:
         prefs = data['notification_prefs']
@@ -774,7 +907,90 @@ def patch_settings():
         s.notification_prefs = prefs
 
     db.session.commit()
-    return jsonify({'settings': s.to_dict()}), 200
+    resp_settings = s.to_dict()
+    stored_blob = s.notification_delivery or {}
+    resp_settings['report_settings'] = {
+        'default_format': 'pdf',
+        'include_institution_header': True,
+        'include_signature_block': True,
+        'include_auto_tc': True,
+        'include_viva': True,
+        'include_manual': True,
+        **(stored_blob.get('report_settings') if isinstance(stored_blob.get('report_settings'), dict) else {}),
+    }
+    resp_settings['profile_preferences'] = stored_blob.get('profile_preferences') or {}
+    resp_settings['professional_details'] = stored_blob.get('professional_details') or {}
+    return jsonify({'settings': resp_settings}), 200
+
+
+@features_bp.route('/profile-preferences', methods=['GET', 'PATCH'])
+@require_role('instructor', 'institution_admin')
+def instructor_profile_preferences():
+    s = InstructorSettings.query.get(g.user_id)
+    if request.method == 'GET':
+        blob = (s.notification_delivery or {}) if s else {}
+        return jsonify({
+            'profile_preferences': blob.get('profile_preferences') or {},
+            'professional_details': blob.get('professional_details') or {},
+            'report_settings': {
+                'default_format': 'pdf',
+                'include_institution_header': True,
+                'include_signature_block': True,
+                'include_auto_tc': True,
+                'include_viva': True,
+                'include_manual': True,
+                **(blob.get('report_settings') if isinstance(blob.get('report_settings'), dict) else {}),
+            },
+        }), 200
+
+    data = request.get_json(silent=True) or {}
+    if not s:
+        s = InstructorSettings(instructor_id=g.user_id, institution_id=g.institution_id)
+        db.session.add(s)
+    blob = dict(s.notification_delivery or {})
+
+    if 'profile_preferences' in data and isinstance(data['profile_preferences'], dict):
+        allowed_pp = {'theme', 'language', 'timezone', 'date_format', 'compact_mode', 'email_digest', 'lab_alerts', 'sound_effects'}
+        curr = dict(blob.get('profile_preferences') or {})
+        for k, v in data['profile_preferences'].items():
+            if k in allowed_pp:
+                curr[k] = bool(v) if isinstance(v, bool) else str(v)[:120]
+        blob['profile_preferences'] = curr
+
+    if 'professional_details' in data and isinstance(data['professional_details'], dict):
+        allowed_pd = {'bio', 'designation', 'department', 'specialization', 'office_hours', 'phone', 'country_code'}
+        curr = dict(blob.get('professional_details') or {})
+        for k, v in data['professional_details'].items():
+            if k in allowed_pd:
+                curr[k] = str(v)[:500] if v is not None else ''
+        blob['professional_details'] = curr
+
+    if 'report_settings' in data and isinstance(data['report_settings'], dict):
+        curr = dict(blob.get('report_settings') or {})
+        if 'default_format' in data['report_settings']:
+            fmt = str(data['report_settings']['default_format']).lower().strip()
+            if fmt in ('pdf', 'xlsx', 'csv', 'both'):
+                curr['default_format'] = fmt
+        for k in ('include_institution_header', 'include_signature_block', 'include_auto_tc', 'include_viva', 'include_manual'):
+            if k in data['report_settings']:
+                curr[k] = bool(data['report_settings'][k])
+        blob['report_settings'] = curr
+
+    s.notification_delivery = blob
+    db.session.commit()
+    return jsonify({
+        'profile_preferences': blob.get('profile_preferences') or {},
+        'professional_details': blob.get('professional_details') or {},
+        'report_settings': {
+            'default_format': 'pdf',
+            'include_institution_header': True,
+            'include_signature_block': True,
+            'include_auto_tc': True,
+            'include_viva': True,
+            'include_manual': True,
+            **(blob.get('report_settings') if isinstance(blob.get('report_settings'), dict) else {}),
+        },
+    }), 200
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Quiz per-question analytics (needs ContentProgress.answers from quiz submits)
@@ -1024,6 +1240,7 @@ def dashboard_attention():
 REPORT_TYPES = {
     'gradebook', 'session_summary', 'student_progress', 'experiment_performance',
     'at_risk', 'cross_section', 'viva_consolidated', 'catch_up',
+    'overall_summary', 'accreditation_template', 'custom_report',
 }
 
 
@@ -1062,8 +1279,18 @@ def _report_section_subjects(params):
         q = q.filter(SectionSubject.section_id == params['section_id'])
     if params.get('subject_id'):
         q = q.filter(SectionSubject.subject_id == params['subject_id'])
+    year_id = params.get('year_id') or params.get('academic_year_id')
+    batch_id = params.get('batch_id')
+    if batch_id and batch_id != 'all':
+        q = q.join(Section, Section.id == SectionSubject.section_id).filter(Section.batch_id == batch_id)
+        if year_id and year_id != 'all':
+            q = q.join(Batch, Batch.id == Section.batch_id).filter(Batch.year_id == year_id)
+    elif year_id and year_id != 'all':
+        q = q.join(Section, Section.id == SectionSubject.section_id).join(
+            Batch, Batch.id == Section.batch_id
+        ).filter(Batch.year_id == year_id)
     rows = q.all()
-    if (params.get('section_subject_ids') or params.get('section_subject_id') or params.get('section_id') or params.get('subject_id')) and not rows:
+    if (params.get('section_subject_ids') or params.get('section_subject_id') or params.get('section_id') or params.get('subject_id') or year_id or batch_id) and not rows:
         raise ValueError('No assigned classes match the selected report filters.')
     return rows
 
@@ -1100,6 +1327,10 @@ def request_report():
         return jsonify({'error': f'Unknown report kind "{kind}". Valid: {sorted(REPORT_TYPES)}'}), 400
 
     params = dict(data.get('params') or {})
+    if data.get('section_subject_id') and not params.get('section_subject_id'):
+        params['section_subject_id'] = data.get('section_subject_id')
+    if data.get('student_ids') and not params.get('student_ids'):
+        params['student_ids'] = data.get('student_ids')
     try:
         if kind in {'session_summary', 'viva_consolidated'}:
             session_id = params.get('session_id')
@@ -1124,6 +1355,22 @@ def request_report():
     except ValueError as exc:
         return jsonify({'error': str(exc)}), 400
 
+    # Support optional student_ids filter (validated against scoped sections)
+    raw_student_ids = params.get('student_ids')
+    if raw_student_ids is not None:
+        if not isinstance(raw_student_ids, list):
+            return jsonify({'error': 'student_ids must be a list.'}), 400
+        cleaned_sids = [str(x).strip() for x in raw_student_ids if str(x).strip()]
+        if cleaned_sids:
+            try:
+                scoped_for_sids = _report_section_subjects(params) if kind not in {'session_summary', 'viva_consolidated'} else [SectionSubject.query.get(_require_my_session(params.get('session_id')).section_subject_id)]
+                allowed_sids = set(_report_student_ids([ss for ss in scoped_for_sids if ss]))
+                params['student_ids'] = [sid for sid in cleaned_sids if sid in allowed_sids]
+            except Exception:
+                params['student_ids'] = []
+        else:
+            params.pop('student_ids', None)
+
     report = Report(
         institution_id=g.institution_id,
         created_by=g.user_id,
@@ -1135,11 +1382,10 @@ def request_report():
     db.session.commit()
 
     report_id = report.id
+    worker_app = current_app._get_current_object()
     import threading
 
     def _worker():
-        from app import create_app
-        worker_app = create_app()
         with worker_app.app_context():
             from app.models.conductor import Report as _Report
             r = db.session.get(_Report, report_id)
@@ -1171,11 +1417,74 @@ def request_report():
     threading.Thread(target=_worker, daemon=True).start()
     return jsonify({'report': report.to_dict()}), 202
 
+
+def _build_report_metadata(report: Report) -> dict:
+    """Resolve real Institution, AcademicYear, Department, Batch, Section, Subject, Instructor metadata."""
+    params = report.params or {}
+    inst = db.session.get(Institution, report.institution_id) if report.institution_id else None
+    instructor = db.session.get(User, report.created_by) if report.created_by else None
+    settings_row = db.session.get(InstructorSettings, report.created_by) if report.created_by else None
+    blob = (settings_row.notification_delivery or {}) if settings_row else {}
+    rs = blob.get('report_settings') if isinstance(blob.get('report_settings'), dict) else {}
+
+    meta = {
+        'institution_name': inst.name if inst else 'NexLab Institution',
+        'institution_code': inst.code if inst else '',
+        'instructor_name': instructor.full_name if instructor else '',
+        'report_id': report.id[:8].upper() if report.id else '',
+        'report_type': (report.kind or 'report').replace('_', ' ').title(),
+        'generated_at': datetime.utcnow().strftime('%d %B %Y, %H:%M UTC'),
+        'include_header': bool(rs.get('include_institution_header', True)),
+        'include_signature': bool(rs.get('include_signature_block', True)),
+        'pass_threshold': float(settings_row.passing_threshold) if (settings_row and settings_row.passing_threshold is not None) else 40.0,
+    }
+
+    ss = None
+    if params.get('section_subject_id'):
+        ss = db.session.get(SectionSubject, params['section_subject_id'])
+    elif params.get('section_subject_ids') and isinstance(params['section_subject_ids'], list) and len(params['section_subject_ids']) == 1:
+        ss = db.session.get(SectionSubject, params['section_subject_ids'][0])
+    elif params.get('session_id'):
+        sess = db.session.get(LabSession, params['session_id'])
+        if sess and sess.section_subject_id:
+            ss = db.session.get(SectionSubject, sess.section_subject_id)
+
+    if ss:
+        sec = db.session.get(Section, ss.section_id) if ss.section_id else None
+        subj = db.session.get(Subject, ss.subject_id) if ss.subject_id else None
+        batch = db.session.get(Batch, sec.batch_id) if (sec and sec.batch_id) else None
+        ay = db.session.get(AcademicYear, batch.year_id) if (batch and batch.year_id) else None
+        dept = db.session.get(Department, batch.department_id) if (batch and batch.department_id) else (
+            db.session.get(Department, subj.department_id) if (subj and getattr(subj, 'department_id', None)) else None
+        )
+        if sec:
+            meta['section'] = sec.name
+        if subj:
+            meta['subject_name'] = subj.name
+            meta['subject_code'] = getattr(subj, 'code', '') or ''
+        if batch:
+            meta['batch'] = batch.name
+        if ay:
+            meta['academic_year'] = ay.year_label
+        if dept:
+            meta['department'] = dept.name
+    elif params.get('subject_id'):
+        subj = db.session.get(Subject, params['subject_id'])
+        if subj:
+            meta['subject_name'] = subj.name
+            meta['subject_code'] = getattr(subj, 'code', '') or ''
+    if not meta.get('section') and report.kind == 'overall_summary':
+        meta['section'] = 'All Assigned Sections'
+    if not meta.get('subject_name') and report.kind == 'overall_summary':
+        meta['subject_name'] = 'All Assigned Subjects'
+    return meta
+
+
 @features_bp.route('/reports/<report_id>/download', methods=['GET'])
 @require_role('instructor', 'institution_admin')
 def download_report(report_id):
     report = Report.query.get(report_id)
-    if not report or report.created_by != g.user_id:
+    if not report or report.created_by != g.user_id or report.institution_id != g.institution_id:
         return jsonify({'error': 'Report not found.'}), 404
     if report.status != 'ready' or not report.file_path:
         return jsonify({'error': 'Report not ready.'}), 400
@@ -1188,20 +1497,18 @@ def download_report(report_id):
             return jsonify({'error': 'PDF file is not available for this report.'}), 404
         target = pdf_path
     elif fmt == 'xlsx':
-        # T3-13 — Excel export: convert the CSV via openpyxl when installed;
-        # graceful 400 with instruction otherwise.
         try:
-            import openpyxl
-            import csv as _csv
+            from app.services.institutional_report_service import render_institutional_excel
             xlsx_path = target.rsplit('.', 1)[0] + '.xlsx'
-            if not os.path.exists(xlsx_path):
-                wb = openpyxl.Workbook()
-                ws = wb.active
-                ws.title = (report.kind or 'Report')[:31]
-                with open(target, newline='', encoding='utf-8') as f:
-                    for row in _csv.reader(f):
-                        ws.append(row)
-                wb.save(xlsx_path)
+            with open(target, 'r', newline='', encoding='utf-8-sig') as f:
+                all_rows = list(csv.reader(f))
+            headers = all_rows[0] if all_rows else []
+            data_rows = all_rows[1:] if len(all_rows) > 1 else []
+            meta = _build_report_metadata(report)
+            title = f"{meta['report_type']} Report"
+            xlsx_bytes = render_institutional_excel(title=title, headers=headers, rows=data_rows, metadata=meta)
+            with open(xlsx_path, 'wb') as xf:
+                xf.write(xlsx_bytes)
             from flask import send_file
             return send_file(xlsx_path, as_attachment=True,
                              download_name=f'{report.kind}_{report.id[:8]}.xlsx')
@@ -1209,6 +1516,182 @@ def download_report(report_id):
             return jsonify({'error': 'xlsx export requires openpyxl on the server; download CSV instead.'}), 400
     from flask import send_file
     return send_file(target, as_attachment=True, download_name=os.path.basename(target))
+
+
+@features_bp.route('/reports/student/<student_id>/export', methods=['GET'])
+@require_role('instructor', 'institution_admin')
+def export_student_report(student_id):
+    """Individual Student Performance Dossier export (PDF, formatted Excel, or UTF-8-BOM CSV)."""
+    fmt = (request.args.get('format') or 'pdf').lower().strip()
+    if fmt not in ('pdf', 'xlsx', 'csv'):
+        return jsonify({'error': 'format must be pdf, xlsx, or csv.'}), 400
+
+    ss_id = request.args.get('section_subject_id')
+    params = {'section_subject_id': ss_id} if ss_id else {}
+    try:
+        scoped = _report_section_subjects(params)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    allowed_sids = set(_report_student_ids(scoped))
+    if student_id not in allowed_sids:
+        return jsonify({'error': 'Student not found in your assigned section scope.'}), 404
+
+    student = User.query.get(student_id)
+    if not student:
+        return jsonify({'error': 'Student not found.'}), 404
+
+    experiments = _report_experiments(params, scoped)
+    exp_ids = [e.id for e in experiments]
+    grades = Grade.query.filter(
+        Grade.student_id == student_id,
+        Grade.experiment_id.in_(exp_ids),
+    ).all() if exp_ids else []
+    grade_by_exp = {}
+    for gr in grades:
+        prev = grade_by_exp.get(gr.experiment_id)
+        if not prev or ((gr.final_grade or -1) > (prev.final_grade or -1)):
+            grade_by_exp[gr.experiment_id] = gr
+
+    attempts = CodeAttempt.query.filter(
+        CodeAttempt.student_id == student_id,
+        CodeAttempt.experiment_id.in_(exp_ids),
+        CodeAttempt.is_final_submission.is_(True),
+    ).order_by(CodeAttempt.submitted_at.desc()).all() if exp_ids else []
+    sub_by_exp = {}
+    for a in attempts:
+        sub_by_exp.setdefault(a.experiment_id, a)
+
+    exp_rows = []
+    final_scores = []
+    completed_count = 0
+    for e in experiments:
+        gr = grade_by_exp.get(e.id)
+        sub = sub_by_exp.get(e.id)
+        if sub:
+            completed_count += 1
+        if gr and gr.final_grade is not None:
+            final_scores.append(float(gr.final_grade))
+        status = 'Graded' if (gr and gr.final_grade is not None) else ('Submitted' if sub else 'Pending')
+        exp_rows.append({
+            'exp_number': e.exp_number,
+            'title': e.title,
+            'auto_grade': round(float(gr.auto_grade), 1) if (gr and gr.auto_grade is not None) else None,
+            'viva_grade': round(float(gr.viva_grade), 1) if (gr and gr.viva_grade is not None) else None,
+            'manual_grade': round(float(gr.manual_grade), 1) if (gr and gr.manual_grade is not None) else None,
+            'final_grade': round(float(gr.final_grade), 1) if (gr and gr.final_grade is not None) else None,
+            'status': status,
+            'submitted_at': sub.submitted_at.strftime('%d %b %Y') if (sub and sub.submitted_at) else None,
+        })
+
+    # Real Attendance summary
+    scoped_ss_ids = [ss.id for ss in scoped]
+    sess_ids = [s.id for s in LabSession.query.filter(LabSession.section_subject_id.in_(scoped_ss_ids)).all()] if scoped_ss_ids else []
+    att_rows = SessionAttendance.query.filter(
+        SessionAttendance.student_id == student_id,
+        SessionAttendance.session_id.in_(sess_ids),
+    ).all() if sess_ids else []
+    present = sum(1 for a in att_rows if a.status == 'present')
+    late = sum(1 for a in att_rows if a.status == 'late')
+    absent = sum(1 for a in att_rows if a.status == 'absent')
+    total_att = len(att_rows)
+    att_pct = ((present + late) / total_att * 100.0) if total_att else None
+
+    # Real Concept Mastery (zero mock data)
+    mastery_rows = ConceptMastery.query.filter_by(
+        student_id=student_id, institution_id=g.institution_id
+    ).order_by(ConceptMastery.mastery_score.desc()).all()
+    concept_mastery = [
+        {
+            'concept': m.concept,
+            'mastery_score': float(m.mastery_score) if m.mastery_score is not None else None,
+            'attempts': getattr(m, 'experiment_count', None) or getattr(m, 'attempts', 0) or 0,
+        }
+        for m in mastery_rows
+    ]
+
+    # Build metadata from primary scoped SectionSubject
+    inst = db.session.get(Institution, g.institution_id)
+    instructor = db.session.get(User, g.user_id)
+    settings_row = db.session.get(InstructorSettings, g.user_id)
+    blob = (settings_row.notification_delivery or {}) if settings_row else {}
+    rs = blob.get('report_settings') if isinstance(blob.get('report_settings'), dict) else {}
+    meta = {
+        'institution_name': inst.name if inst else 'NexLab Institution',
+        'institution_code': inst.code if inst else '',
+        'instructor_name': instructor.full_name if instructor else '',
+        'include_header': bool(rs.get('include_institution_header', True)),
+        'include_signature': bool(rs.get('include_signature_block', True)),
+        'pass_threshold': float(settings_row.passing_threshold) if (settings_row and settings_row.passing_threshold is not None) else 40.0,
+    }
+    if scoped:
+        primary_ss = scoped[0]
+        sec = db.session.get(Section, primary_ss.section_id)
+        subj = db.session.get(Subject, primary_ss.subject_id)
+        batch = db.session.get(Batch, sec.batch_id) if (sec and sec.batch_id) else None
+        ay = db.session.get(AcademicYear, batch.year_id) if (batch and batch.year_id) else None
+        dept = db.session.get(Department, batch.department_id) if (batch and batch.department_id) else None
+        if sec:
+            meta['section'] = sec.name
+        if subj:
+            meta['subject_name'] = subj.name
+            meta['subject_code'] = getattr(subj, 'code', '') or ''
+        if batch:
+            meta['batch'] = batch.name
+        if ay:
+            meta['academic_year'] = ay.year_label
+        if dept:
+            meta['department'] = dept.name
+
+    avg_score = (sum(final_scores) / len(final_scores)) if final_scores else None
+    kpis = [
+        {'label': 'Overall Avg Score', 'value': f'{avg_score:.1f}%' if avg_score is not None else '—', 'tone': 'primary'},
+        {'label': 'Attendance', 'value': f'{att_pct:.1f}%' if att_pct is not None else '—', 'tone': 'success' if (att_pct is not None and att_pct >= 75) else 'default'},
+        {'label': 'Submitted', 'value': f'{completed_count}/{len(experiments)}', 'tone': 'default'},
+        {'label': 'Highest', 'value': f'{max(final_scores):.1f}%' if final_scores else '—', 'tone': 'default'},
+        {'label': 'Lowest', 'value': f'{min(final_scores):.1f}%' if final_scores else '—', 'tone': 'warning' if (final_scores and min(final_scores) < meta['pass_threshold']) else 'default'},
+    ]
+
+    dossier = {
+        'student': {
+            'id': student.id,
+            'full_name': student.full_name,
+            'roll_number': student.roll_number,
+            'email': student.email,
+        },
+        'metadata': meta,
+        'kpis': kpis,
+        'experiments': exp_rows,
+        'attendance': {'present': present, 'late': late, 'absent': absent, 'total': total_att, 'pct': att_pct},
+        'concept_mastery': concept_mastery,
+    }
+
+    from app.services.institutional_report_service import (
+        build_student_dossier_pdf,
+        build_student_dossier_excel,
+        build_student_dossier_csv,
+    )
+    safe_roll = (student.roll_number or student.id[:8]).replace(' ', '_').replace('/', '_')
+    if fmt == 'pdf':
+        data = build_student_dossier_pdf(dossier)
+        return Response(
+            data,
+            mimetype='application/pdf',
+            headers={'Content-Disposition': f'attachment; filename="student_dossier_{safe_roll}.pdf"'},
+        )
+    if fmt == 'xlsx':
+        data = build_student_dossier_excel(dossier)
+        return Response(
+            data,
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            headers={'Content-Disposition': f'attachment; filename="student_dossier_{safe_roll}.xlsx"'},
+        )
+    data = build_student_dossier_csv(dossier)
+    return Response(
+        data,
+        mimetype='text/csv; charset=utf-8',
+        headers={'Content-Disposition': f'attachment; filename="student_dossier_{safe_roll}.csv"'},
+    )
 
 
 def _generate_report(report: Report):
@@ -1238,88 +1721,63 @@ def _generate_report(report: Report):
         _csv_viva_consolidated(csv_path, params)
     elif kind == 'catch_up':
         _csv_catch_up(csv_path, params)
+    elif kind == 'overall_summary':
+        _csv_overall_summary(csv_path, params)
+    elif kind == 'accreditation_template':
+        _csv_accreditation_template(csv_path, params)
+    elif kind == 'custom_report':
+        _csv_custom_report(csv_path, params)
     else:
         raise ValueError(f'Unhandled report kind {kind}')
 
-    # ── PDF path (R1): HTML-table PDF via pdf_service._render_pdf ───────────
     _render_csv_as_pdf(csv_path, pdf_path, kind, report)
 
     return csv_path, pdf_path
 
 
 def _render_csv_as_pdf(csv_path, pdf_path, kind, report):
-    # Build a dependable, multi-page PDF directly from the generated CSV.
-    import html as _html
-    from reportlab.lib import colors
-    from reportlab.lib.enums import TA_LEFT
-    from reportlab.lib.pagesizes import A4, landscape
-    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-    from reportlab.lib.units import mm
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
-    from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer, TableStyle
+    """Render the CSV report as a modernized institution-branded PDF via WeasyPrint + Jinja2 (ReportLab fallback)."""
+    from app.services.institutional_report_service import render_institutional_pdf
 
-    with open(csv_path, 'r', encoding='utf-8', newline='') as f:
+    with open(csv_path, 'r', encoding='utf-8-sig', newline='') as f:
         rows = list(csv.reader(f))
     if not rows:
         raise RuntimeError('Report CSV is empty; cannot render PDF.')
 
-    font_name, bold_font = 'Helvetica', 'Helvetica-Bold'
-    regular_path = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
-    bold_path = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
-    if os.path.isfile(regular_path) and os.path.isfile(bold_path):
-        if 'NexLabDejaVu' not in pdfmetrics.getRegisteredFontNames():
-            pdfmetrics.registerFont(TTFont('NexLabDejaVu', regular_path))
-            pdfmetrics.registerFont(TTFont('NexLabDejaVu-Bold', bold_path))
-        font_name, bold_font = 'NexLabDejaVu', 'NexLabDejaVu-Bold'
+    headers = rows[0]
+    data_rows = rows[1:] if len(rows) > 1 else []
+    meta = _build_report_metadata(report)
+    title = f"{kind.replace('_', ' ').title()} Report"
 
-    cols = max(len(row) for row in rows)
-    available_width = landscape(A4)[0] - 24 * mm
-    col_width = available_width / max(1, cols)
-    body_style = ParagraphStyle('ReportCell', fontName=font_name, fontSize=7,
-                                 leading=8.5, alignment=TA_LEFT, wordWrap='CJK')
-    header_style = ParagraphStyle('ReportHeader', parent=body_style, fontName=bold_font,
-                                  textColor=colors.white, fontSize=7.2)
-    table_data = []
-    for row_index, row in enumerate(rows):
-        padded = list(row) + [''] * (cols - len(row))
-        style = header_style if row_index == 0 else body_style
-        table_data.append([Paragraph(_html.escape(str(cell)).replace('\\n', '<br/>'), style)
-                           for cell in padded])
-
+    category_map = {
+        'gradebook': 'GRADEBOOK',
+        'session_summary': 'SESSION SUMMARY',
+        'student_progress': 'STUDENT PROGRESS',
+        'experiment_performance': 'EXPERIMENT ANALYTICS',
+        'at_risk': 'AT-RISK INTERVENTION',
+        'cross_section': 'CROSS-SECTION COMPARISON',
+        'viva_consolidated': 'VIVA ASSESSMENT',
+        'catch_up': 'CATCH-UP ATTENDANCE',
+        'overall_summary': 'OVERALL SUMMARY',
+        'accreditation_template': 'ACCREDITATION / NBA-NAAC',
+        'custom_report': 'CUSTOM EXPORT',
+    }
+    pdf_bytes = render_institutional_pdf(
+        title=title,
+        headers=headers,
+        rows=data_rows,
+        metadata=meta,
+        category_badge=category_map.get(kind, 'ACADEMIC REPORT'),
+    )
     os.makedirs(os.path.dirname(pdf_path), exist_ok=True)
-    doc = SimpleDocTemplate(pdf_path, pagesize=landscape(A4),
-                            rightMargin=12 * mm, leftMargin=12 * mm,
-                            topMargin=14 * mm, bottomMargin=14 * mm,
-                            title=f'NexLab {kind} report')
-    styles = getSampleStyleSheet()
-    title_style = ParagraphStyle('ReportTitle', parent=styles['Title'],
-                                 fontName=bold_font, fontSize=15, leading=18,
-                                 textColor=colors.HexColor('#5b21b6'), alignment=TA_LEFT)
-    title = Paragraph(f'NexLab Report — {_html.escape(kind.replace("_", " ").title())}', title_style)
-    subtitle = Paragraph(
-        f'Generated {datetime.utcnow().strftime("%d %B %Y, %H:%M UTC")} · '
-        f'Report ID {_html.escape(report.id)}', body_style)
-    table = LongTable(table_data, colWidths=[col_width] * cols,
-                      repeatRows=1, splitByRow=1, hAlign='LEFT')
-    table.setStyle(TableStyle([
-        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#6d28d9')),
-        ('GRID', (0, 0), (-1, -1), 0.35, colors.HexColor('#cbd5e1')),
-        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-        ('LEFTPADDING', (0, 0), (-1, -1), 4),
-        ('RIGHTPADDING', (0, 0), (-1, -1), 4),
-        ('TOPPADDING', (0, 0), (-1, -1), 4),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
-        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')]),
-    ]))
-    doc.build([title, Spacer(1, 3 * mm), subtitle, Spacer(1, 5 * mm), table])
-    with open(pdf_path, 'rb') as f:
-        if not f.read(5).startswith(b'%PDF'):
-            raise RuntimeError('PDF renderer did not produce a valid PDF file.')
+    with open(pdf_path, 'wb') as f:
+        f.write(pdf_bytes)
+    if not pdf_bytes.startswith(b'%PDF'):
+        raise RuntimeError('PDF renderer did not produce a valid PDF file.')
 
 
 def _write_csv(file_path, header, rows):
-    with open(file_path, 'w', newline='', encoding='utf-8') as f:
+    with open(file_path, 'w', newline='', encoding='utf-8-sig') as f:
         w = csv.writer(f)
         w.writerow(header)
         for row in rows:
@@ -1332,6 +1790,9 @@ def _csv_gradebook(file_path, params):
     experiments = _report_experiments(params, section_subjects)
     exp_ids = [e.id for e in experiments]
     student_ids = _report_student_ids(section_subjects)
+    if params.get('student_ids'):
+        wanted = set(params['student_ids'])
+        student_ids = [sid for sid in student_ids if sid in wanted]
     users_map = {u.id: u for u in User.query.filter(User.id.in_(student_ids)).all()} if student_ids else {}
     grades = Grade.query.filter(
         Grade.experiment_id.in_(exp_ids), Grade.student_id.in_(student_ids),
@@ -1345,11 +1806,18 @@ def _csv_gradebook(file_path, params):
         if score > by_student_exp.get(key, float('-inf')):
             by_student_exp[key] = score
 
-    section_names = {ss.section_id: (Section.query.get(ss.section_id).name if Section.query.get(ss.section_id) else '') for ss in section_subjects}
+    sec_ids = list({ss.section_id for ss in section_subjects if ss.section_id})
+    sections_map = {
+        s.id: s for s in Section.query.filter(Section.id.in_(sec_ids)).all()
+    } if sec_ids else {}
+    section_names = {
+        sid: (sections_map[sid].name if sid in sections_map else '')
+        for sid in sec_ids
+    }
     student_section = {}
-    for ss in section_subjects:
-        for row in SectionStudent.query.filter_by(section_id=ss.section_id).all():
-            student_section.setdefault(row.student_id, section_names.get(ss.section_id, ''))
+    if sec_ids:
+        for row in SectionStudent.query.filter(SectionStudent.section_id.in_(sec_ids)).all():
+            student_section.setdefault(row.student_id, section_names.get(row.section_id, ''))
 
     submitted = db.session.query(CodeAttempt.student_id, CodeAttempt.experiment_id).filter(
         CodeAttempt.student_id.in_(student_ids), CodeAttempt.experiment_id.in_(exp_ids),
@@ -1416,11 +1884,23 @@ def _csv_session_summary(file_path, session_id):
         if attempt.is_final_submission and attempt.test_cases_total:
             pct = attempt.test_cases_passed / attempt.test_cases_total * 100
             state['best'] = max(state['best'] or 0, pct)
+    grade_by_student = {}
+    if sess.experiment_id and student_ids:
+        for gr in Grade.query.filter(
+            Grade.experiment_id == sess.experiment_id,
+            Grade.student_id.in_(student_ids),
+            Grade.final_grade.isnot(None),
+        ).all():
+            prev = grade_by_student.get(gr.student_id)
+            score = round(float(gr.final_grade), 1)
+            if prev is None or score > prev:
+                grade_by_student[gr.student_id] = score
     rows += [[], ['PERFORMANCE'], ['Student', 'Roll', 'Attempts', 'Final Score (%)', 'Best Test Pass (%)']]
     for sid in student_ids:
         user, d = users_map.get(sid), attempts_by.get(sid, {})
+        final_val = grade_by_student.get(sid)
         rows.append([user.full_name if user else '', user.roll_number if user else '', d.get('attempts', 0),
-                     '', round(d['best'], 1) if d.get('best') is not None else ''])
+                     final_val if final_val is not None else '', round(d['best'], 1) if d.get('best') is not None else ''])
 
     focus_rows = FocusScore.query.filter_by(session_id=session_id).all()
     focus_by = {}
@@ -1603,7 +2083,12 @@ def _csv_viva_consolidated(file_path, params):
     from app.models.grading import VivaSession
     section_subjects = _report_section_subjects(params)
     student_ids = _report_student_ids(section_subjects)
-    exp_ids = [e.id for e in _report_experiments(params, section_subjects)]
+    if params.get('student_ids'):
+        wanted = set(params['student_ids'])
+        student_ids = [sid for sid in student_ids if sid in wanted]
+    experiments = _report_experiments(params, section_subjects)
+    exp_ids = [e.id for e in experiments]
+    exp_map = {e.id: e.title for e in experiments}
     q = VivaSession.query.filter(
         VivaSession.student_id.in_(student_ids), VivaSession.experiment_id.in_(exp_ids)
     ) if student_ids and exp_ids else VivaSession.query.filter(db.false())
@@ -1615,11 +2100,13 @@ def _csv_viva_consolidated(file_path, params):
             q = q.filter(VivaSession.experiment_id == sess.experiment_id)
     vivas = q.order_by(VivaSession.created_at.desc()).all()
     users_map = {u.id: u for u in User.query.filter(User.id.in_({v.student_id for v in vivas})).all()} if vivas else {}
-    rows = [[users_map.get(v.student_id).full_name if users_map.get(v.student_id) else '', v.experiment_id,
+    rows = [[users_map.get(v.student_id).roll_number if users_map.get(v.student_id) else '',
+             users_map.get(v.student_id).full_name if users_map.get(v.student_id) else '',
+             exp_map.get(v.experiment_id) or v.experiment_id,
              v.total_score if v.total_score is not None else '', v.status,
              v.started_at.isoformat() if v.started_at else '', v.completed_at.isoformat() if v.completed_at else '']
             for v in vivas]
-    _write_csv(file_path, ['Student', 'Experiment ID', 'Viva Score', 'Status', 'Started At', 'Completed At'], rows)
+    _write_csv(file_path, ['Roll', 'Student', 'Experiment Title', 'Viva Score', 'Status', 'Started At', 'Completed At'], rows)
 
 def _csv_catch_up(file_path, params):
     section_subjects = _report_section_subjects(params)
@@ -1636,6 +2123,156 @@ def _csv_catch_up(file_path, params):
              a.status, a.joined_at.isoformat() if a.joined_at else ''] for a in att]
     _write_csv(file_path, ['Student', 'Session', 'Attendance Status', 'Joined At'], rows)
 
+
+def _csv_overall_summary(file_path, params):
+    """Instructor-wide summary across all assigned sections and subjects."""
+    section_subjects = _report_section_subjects({})
+    settings_row = InstructorSettings.query.get(g.user_id)
+    pass_thresh = float(settings_row.passing_threshold) if (settings_row and settings_row.passing_threshold is not None) else 40.0
+    header = ['Subject', 'Subject Code', 'Section', 'Batch', 'Academic Year', 'Enrolled Students', 'Experiments', 'Graded Entries', 'Avg Final Grade (%)', 'Pass Rate (%)']
+    rows = []
+    for ss in section_subjects:
+        sec = db.session.get(Section, ss.section_id)
+        subj = db.session.get(Subject, ss.subject_id)
+        batch = db.session.get(Batch, sec.batch_id) if (sec and sec.batch_id) else None
+        ay = db.session.get(AcademicYear, batch.year_id) if (batch and batch.year_id) else None
+        sids = _report_student_ids([ss])
+        exps = Experiment.query.filter_by(
+            institution_id=g.institution_id, subject_id=ss.subject_id
+        ).all()
+        eids = [e.id for e in exps]
+        grades = Grade.query.filter(
+            Grade.experiment_id.in_(eids), Grade.student_id.in_(sids), Grade.final_grade.isnot(None)
+        ).all() if (eids and sids) else []
+        scores = [float(gr.final_grade) for gr in grades]
+        avg = round(sum(scores) / len(scores), 1) if scores else ''
+        pass_rate = round(sum(1 for sc in scores if sc >= pass_thresh) / len(scores) * 100, 1) if scores else ''
+        rows.append([
+            subj.name if subj else '',
+            getattr(subj, 'code', '') if subj else '',
+            sec.name if sec else '',
+            batch.name if batch else '',
+            ay.year_label if ay else '',
+            len(sids),
+            len(exps),
+            len(scores),
+            avg,
+            pass_rate,
+        ])
+    _write_csv(file_path, header, rows)
+
+
+def _csv_accreditation_template(file_path, params):
+    """R4: Accreditation-ready NBA/NAAC template with CO/PO attainment metrics & pass thresholds."""
+    section_subjects = _report_section_subjects(params)
+    experiments = _report_experiments(params, section_subjects)
+    student_ids = _report_student_ids(section_subjects)
+    if params.get('student_ids'):
+        wanted = set(params['student_ids'])
+        student_ids = [sid for sid in student_ids if sid in wanted]
+    settings_row = InstructorSettings.query.get(g.user_id)
+    pass_thresh = float(settings_row.passing_threshold) if (settings_row and settings_row.passing_threshold is not None) else 40.0
+    target_pct = 60.0
+
+    header = [
+        'Exp #', 'Course Outcome (CO)', 'Experiment / Assessment', 'Weightage (pts)',
+        'Students Enrolled', 'Students Assessed', 'Pass Threshold (%)',
+        'Students Passed', 'Pass Rate (%)', 'Avg Score (%)',
+        'Target Attainment (%)', 'Attainment Level (0-3)', 'PO Alignment Status',
+    ]
+    rows = []
+    for idx, exp in enumerate(experiments, start=1):
+        grades = Grade.query.filter(
+            Grade.experiment_id == exp.id,
+            Grade.student_id.in_(student_ids),
+            Grade.final_grade.isnot(None),
+        ).all() if student_ids else []
+        scores = [float(gr.final_grade) for gr in grades]
+        passed = sum(1 for sc in scores if sc >= pass_thresh)
+        pass_rate = round(passed / len(scores) * 100.0, 1) if scores else ''
+        avg_score = round(sum(scores) / len(scores), 1) if scores else ''
+        if scores:
+            if pass_rate >= 70:
+                level, status = 3, 'Attained (High)'
+            elif pass_rate >= target_pct:
+                level, status = 2, 'Attained (Moderate)'
+            elif pass_rate >= 40:
+                level, status = 1, 'Partially Attained'
+            else:
+                level, status = 0, 'Action Required'
+        else:
+            level, status = '', 'Pending Data'
+        rows.append([
+            exp.exp_number, f'CO{idx}', exp.title, exp.weightage or 0,
+            len(student_ids), len(scores), pass_thresh,
+            passed, pass_rate, avg_score,
+            target_pct, level, status,
+        ])
+    _write_csv(file_path, header, rows)
+
+
+def _csv_custom_report(file_path, params):
+    """R8: Configurable custom report honoring include_auto_tc, include_viva, include_manual, and student_ids."""
+    section_subjects = _report_section_subjects(params)
+    experiments = _report_experiments(params, section_subjects)
+    student_ids = _report_student_ids(section_subjects)
+    if params.get('student_ids'):
+        wanted = set(params['student_ids'])
+        student_ids = [sid for sid in student_ids if sid in wanted]
+
+    include_auto_tc = bool(params.get('include_auto_tc', True))
+    include_viva = bool(params.get('include_viva', True))
+    include_manual = bool(params.get('include_manual', True))
+
+    users_map = {u.id: u for u in User.query.filter(User.id.in_(student_ids)).all()} if student_ids else {}
+    exp_ids = [e.id for e in experiments]
+    grades = Grade.query.filter(
+        Grade.experiment_id.in_(exp_ids), Grade.student_id.in_(student_ids)
+    ).all() if (exp_ids and student_ids) else []
+    grade_map = {}
+    for gr in grades:
+        key = (gr.student_id, gr.experiment_id)
+        prev = grade_map.get(key)
+        if not prev or ((gr.final_grade or -1) > (prev.final_grade or -1)):
+            grade_map[key] = gr
+
+    header = ['Roll', 'Student Name']
+    for e in experiments:
+        if include_auto_tc:
+            header.append(f'Exp {e.exp_number} Auto-TC (%)')
+        if include_viva:
+            header.append(f'Exp {e.exp_number} Viva (%)')
+        if include_manual:
+            header.append(f'Exp {e.exp_number} Manual (%)')
+        header.append(f'Exp {e.exp_number} Final (%)')
+    header.append('Average Grade (%)')
+
+    rows = []
+    for sid in student_ids:
+        u = users_map.get(sid)
+        row = [u.roll_number if u else '', u.full_name if u else '']
+        finals = []
+        for e in experiments:
+            gr = grade_map.get((sid, e.id))
+            if include_auto_tc:
+                row.append(round(float(gr.auto_grade), 1) if (gr and gr.auto_grade is not None) else '')
+            if include_viva:
+                row.append(round(float(gr.viva_grade), 1) if (gr and gr.viva_grade is not None) else '')
+            if include_manual:
+                row.append(round(float(gr.manual_grade), 1) if (gr and gr.manual_grade is not None) else '')
+            if gr and gr.final_grade is not None:
+                fv = round(float(gr.final_grade), 1)
+                row.append(fv)
+                finals.append(fv)
+            else:
+                row.append('')
+        row.append(round(sum(finals) / len(finals), 1) if finals else '')
+        rows.append(row)
+    _write_csv(file_path, header, rows)
+
+
+@features_bp.route('/search', methods=['GET'])
+@require_role('instructor', 'institution_admin')
 def instructor_search():
     """
     Cross-entity search for the instructor shell.
@@ -1651,13 +2288,19 @@ def instructor_search():
     like = f'%{q}%'
     results = []
 
-    my_ss = SectionSubject.query.filter_by(
-        institution_id=g.institution_id, instructor_id=g.user_id).all()
+    my_ss = SectionSubject.query.filter(
+        SectionSubject.institution_id == g.institution_id,
+        db.or_(
+            SectionSubject.instructor_id == g.user_id,
+            SectionSubject.co_instructor_id == g.user_id,
+        ),
+    ).all()
     ss_ids = [s.id for s in my_ss]
+    section_ids = list({s.section_id for s in my_ss if s.section_id})
 
-    if 'students' in types and ss_ids:
+    if 'students' in types and section_ids:
         enrollments = SectionStudent.query.filter(
-            SectionStudent.section_id.in_(ss_ids)).all()
+            SectionStudent.section_id.in_(section_ids)).all()
         student_ids = list({e.student_id for e in enrollments})
         if student_ids:
             from sqlalchemy import or_ as _or
@@ -1675,9 +2318,14 @@ def instructor_search():
                 })
 
     if 'experiments' in types:
+        my_subject_ids = list({s.subject_id for s in my_ss if s.subject_id})
+        exp_owner_cond = (
+            db.or_(Experiment.instructor_id == g.user_id, Experiment.subject_id.in_(my_subject_ids))
+            if my_subject_ids else (Experiment.instructor_id == g.user_id)
+        )
         for e in (Experiment.query.filter(
                 Experiment.institution_id == g.institution_id,
-                Experiment.instructor_id == g.user_id,
+                exp_owner_cond,
                 Experiment.title.ilike(like),
         ).limit(8).all()):
             results.append({

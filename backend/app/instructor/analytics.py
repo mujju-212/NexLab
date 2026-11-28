@@ -62,9 +62,9 @@ def _instructor_ss_query():
 
 
 def _my_ss_ids():
-    """Return list of SectionSubject IDs this instructor teaches."""
+    """Return list of SectionSubject IDs this instructor teaches (institution-wide only for institution_admin)."""
     ss_ids = [ss.id for ss in _instructor_ss_query().all()]
-    if not ss_ids:
+    if not ss_ids and getattr(g, 'role', None) == 'institution_admin':
         ss_ids = [
             ss.id for ss in SectionSubject.query.filter_by(
                 institution_id=g.institution_id
@@ -74,105 +74,222 @@ def _my_ss_ids():
 
 
 def _my_exp_ids():
-    """Return list of experiment IDs belonging to this instructor."""
-    exp_ids = [
-        e.id for e in Experiment.query.filter_by(
-            institution_id=g.institution_id, instructor_id=g.user_id
-        ).all()
-    ]
-    if not exp_ids:
-        exp_ids = [
+    """Return list of experiment IDs belonging to this instructor (institution-wide only for institution_admin)."""
+    if getattr(g, 'role', None) == 'institution_admin':
+        return [
             e.id for e in Experiment.query.filter_by(
                 institution_id=g.institution_id
             ).all()
         ]
-    return exp_ids
+    return [
+        e.id for e in Experiment.query.filter_by(
+            institution_id=g.institution_id, instructor_id=g.user_id
+        ).all()
+    ]
 
 
 def _resolve_active_scope(my_ss_ids, my_exp_ids):
     """
     Resolves active_ss_ids and active_exp_ids from request parameters:
     - section_subject_id (direct SS mapping)
+    - academic_year_id / academic_year / year_id (via Section -> Batch -> AcademicYear)
+    - batch_id / batch (via Section -> Batch)
+    - department_id / department (via Batch.department_id or Subject.department_id)
     - section / section_name (e.g. 'Section A', 'Section B', 'all')
-    - subject / subject_name (e.g. 'Data Structures', 'Python Programming', 'all')
+    - subject / subject_name / subject_id (e.g. 'Data Structures', 'Python Programming', 'all')
     - experiment_id (direct Experiment mapping)
     """
     from app.models.subject import Subject
-    from app.models.academic import Section, SectionSubject
+    from app.models.academic import AcademicYear, Batch, Department, Section, SectionSubject
     from app.models.experiment import Experiment
 
     ss_filter = request.args.get('section_subject_id')
     sec_filter = request.args.get('section') or request.args.get('section_name')
     sub_filter = request.args.get('subject') or request.args.get('subject_name') or request.args.get('subject_id')
     exp_filter = request.args.get('experiment_id')
+    ay_filter = request.args.get('academic_year_id') or request.args.get('academic_year') or request.args.get('year_id')
+    batch_filter = request.args.get('batch_id') or request.args.get('batch')
+    dept_filter = request.args.get('department_id') or request.args.get('department')
 
-    active_ss_ids = my_ss_ids
-    active_exp_ids = my_exp_ids
+    _ALL = ('', 'all', 'all sections', 'all my sections', 'all subjects', 'all years', 'all batches', 'all departments', 'undefined', 'null')
 
-    # 1. Resolve Section / Subject scope
-    if ss_filter and ss_filter in my_ss_ids:
-        active_ss_ids = [ss_filter]
-    elif sec_filter and sec_filter.lower() not in ('all', 'all sections', 'all my sections'):
-        sec_letter = sec_filter.replace('Section', '').strip()
-        matched_sections = Section.query.filter(
-            (Section.name == sec_filter) | (Section.name == sec_letter) | (Section.id == sec_filter)
-        ).all()
-        matched_sec_ids = [s.id for s in matched_sections]
-        matching_ss_query = SectionSubject.query.filter(
-            SectionSubject.id.in_(my_ss_ids),
-            SectionSubject.section_id.in_(matched_sec_ids)
-        )
-        if sub_filter and sub_filter.lower() not in ('all', 'all subjects'):
+    def _is_active(val):
+        return bool(val) and str(val).strip().lower() not in _ALL
+
+    active_ss_ids = list(my_ss_ids)
+    active_exp_ids = list(my_exp_ids)
+
+    # 1. Resolve Section / Subject scope with strict institution scoping
+    if _is_active(ss_filter):
+        active_ss_ids = [ss_filter] if ss_filter in my_ss_ids else []
+    else:
+        if _is_active(ay_filter) and active_ss_ids:
+            ay_val = str(ay_filter).strip()
+            matched_ays = AcademicYear.query.filter(
+                AcademicYear.institution_id == g.institution_id,
+                (AcademicYear.id == ay_val) | (AcademicYear.year_label == ay_val),
+            ).all()
+            ay_ids = [a.id for a in matched_ays]
+            ay_batch_ids = [
+                b.id for b in Batch.query.filter(
+                    Batch.institution_id == g.institution_id,
+                    Batch.year_id.in_(ay_ids),
+                ).all()
+            ] if ay_ids else []
+            ay_sec_ids = [
+                s.id for s in Section.query.filter(
+                    Section.institution_id == g.institution_id,
+                    Section.batch_id.in_(ay_batch_ids),
+                ).all()
+            ] if ay_batch_ids else []
+            active_ss_ids = [
+                ss.id for ss in SectionSubject.query.filter(
+                    SectionSubject.institution_id == g.institution_id,
+                    SectionSubject.id.in_(active_ss_ids),
+                    SectionSubject.section_id.in_(ay_sec_ids),
+                ).all()
+            ] if ay_sec_ids else []
+
+        if _is_active(batch_filter) and active_ss_ids:
+            batch_val = str(batch_filter).strip()
+            matched_batches = Batch.query.filter(
+                Batch.institution_id == g.institution_id,
+                (Batch.id == batch_val) | (Batch.name.ilike(f"%{batch_val}%")),
+            ).all()
+            b_ids = [b.id for b in matched_batches]
+            b_sec_ids = [
+                s.id for s in Section.query.filter(
+                    Section.institution_id == g.institution_id,
+                    Section.batch_id.in_(b_ids),
+                ).all()
+            ] if b_ids else []
+            active_ss_ids = [
+                ss.id for ss in SectionSubject.query.filter(
+                    SectionSubject.institution_id == g.institution_id,
+                    SectionSubject.id.in_(active_ss_ids),
+                    SectionSubject.section_id.in_(b_sec_ids),
+                ).all()
+            ] if b_sec_ids else []
+
+        if _is_active(dept_filter) and active_ss_ids:
+            dept_val = str(dept_filter).strip()
+            matched_depts = Department.query.filter(
+                Department.institution_id == g.institution_id,
+                (Department.id == dept_val) | (Department.name.ilike(f"%{dept_val}%")) | (Department.code.ilike(dept_val)),
+            ).all()
+            dept_ids = [d.id for d in matched_depts]
+            if dept_ids:
+                dept_sub_ids = [
+                    sb.id for sb in Subject.query.filter(
+                        Subject.institution_id == g.institution_id,
+                        Subject.department_id.in_(dept_ids),
+                    ).all()
+                ]
+                dept_batch_ids = [
+                    b.id for b in Batch.query.filter(
+                        Batch.institution_id == g.institution_id,
+                        Batch.department_id.in_(dept_ids),
+                    ).all()
+                ]
+                dept_sec_ids = [
+                    s.id for s in Section.query.filter(
+                        Section.institution_id == g.institution_id,
+                        Section.batch_id.in_(dept_batch_ids),
+                    ).all()
+                ] if dept_batch_ids else []
+                from sqlalchemy import or_
+                conds = []
+                if dept_sub_ids:
+                    conds.append(SectionSubject.subject_id.in_(dept_sub_ids))
+                if dept_sec_ids:
+                    conds.append(SectionSubject.section_id.in_(dept_sec_ids))
+                active_ss_ids = [
+                    ss.id for ss in SectionSubject.query.filter(
+                        SectionSubject.institution_id == g.institution_id,
+                        SectionSubject.id.in_(active_ss_ids),
+                        or_(*conds),
+                    ).all()
+                ] if conds else []
+            else:
+                active_ss_ids = []
+
+        if _is_active(sec_filter) and active_ss_ids:
+            sec_letter = sec_filter.replace('Section', '').strip()
+            matched_sections = Section.query.filter(
+                Section.institution_id == g.institution_id,
+                (Section.name == sec_filter) | (Section.name == sec_letter) | (Section.id == sec_filter),
+            ).all()
+            matched_sec_ids = [s.id for s in matched_sections]
+            active_ss_ids = [
+                ss.id for ss in SectionSubject.query.filter(
+                    SectionSubject.institution_id == g.institution_id,
+                    SectionSubject.id.in_(active_ss_ids),
+                    SectionSubject.section_id.in_(matched_sec_ids),
+                ).all()
+            ] if matched_sec_ids else []
+
+        if _is_active(sub_filter) and active_ss_ids:
             matched_subs = Subject.query.filter(
-                (Subject.name.ilike(f"%{sub_filter}%")) | (Subject.id == sub_filter)
+                Subject.institution_id == g.institution_id,
+                (Subject.name.ilike(f"%{sub_filter}%")) | (Subject.id == sub_filter),
             ).all()
             if matched_subs:
-                matching_ss_query = matching_ss_query.filter(SectionSubject.subject_id.in_([s.id for s in matched_subs]))
-        matching_ss_ids = [ss.id for ss in matching_ss_query.all()]
-        if matching_ss_ids:
-            active_ss_ids = matching_ss_ids
-    elif sub_filter and sub_filter.lower() not in ('all', 'all subjects'):
-        matched_subs = Subject.query.filter(
-            (Subject.name.ilike(f"%{sub_filter}%")) | (Subject.id == sub_filter)
-        ).all()
-        if matched_subs:
-            matching_ss_ids = [
-                ss.id for ss in SectionSubject.query.filter(
-                    SectionSubject.id.in_(my_ss_ids),
-                    SectionSubject.subject_id.in_([s.id for s in matched_subs])
-                ).all()
-            ]
-            if matching_ss_ids:
+                matching_ss_ids = [
+                    ss.id for ss in SectionSubject.query.filter(
+                        SectionSubject.institution_id == g.institution_id,
+                        SectionSubject.id.in_(active_ss_ids),
+                        SectionSubject.subject_id.in_([s.id for s in matched_subs]),
+                    ).all()
+                ]
                 active_ss_ids = matching_ss_ids
+            else:
+                active_ss_ids = []
 
     # 2. Resolve Experiment scope
-    if exp_filter and exp_filter in my_exp_ids:
-        active_exp_ids = [exp_filter]
-    elif sub_filter and sub_filter.lower() not in ('all', 'all subjects'):
+    if _is_active(exp_filter):
+        active_exp_ids = [exp_filter] if exp_filter in my_exp_ids else []
+    elif _is_active(sub_filter):
         matched_subs = Subject.query.filter(
-            (Subject.name.ilike(f"%{sub_filter}%")) | (Subject.id == sub_filter)
+            Subject.institution_id == g.institution_id,
+            (Subject.name.ilike(f"%{sub_filter}%")) | (Subject.id == sub_filter),
         ).all()
         if matched_subs:
-            sub_exp_ids = [
+            active_exp_ids = [
                 e.id for e in Experiment.query.filter(
                     Experiment.id.in_(my_exp_ids),
-                    Experiment.subject_id.in_([s.id for s in matched_subs])
+                    Experiment.subject_id.in_([s.id for s in matched_subs]),
                 ).all()
-            ]
-            if sub_exp_ids:
-                active_exp_ids = sub_exp_ids
+            ] if my_exp_ids else []
+        else:
+            active_exp_ids = []
+    elif _is_active(dept_filter) or _is_active(ay_filter) or _is_active(batch_filter):
+        if active_ss_ids:
+            scope_sub_ids = list({
+                ss.subject_id for ss in SectionSubject.query.filter(
+                    SectionSubject.institution_id == g.institution_id,
+                    SectionSubject.id.in_(active_ss_ids),
+                ).all() if ss.subject_id
+            })
+            active_exp_ids = [
+                e.id for e in Experiment.query.filter(
+                    Experiment.id.in_(my_exp_ids),
+                    Experiment.subject_id.in_(scope_sub_ids),
+                ).all()
+            ] if (my_exp_ids and scope_sub_ids) else []
+        else:
+            active_exp_ids = []
 
     return active_ss_ids, active_exp_ids
 
 
 def _date_window(default_days=30):
-    """Parse ?from=YYYY-MM-DD&to=YYYY-MM-DD / ?days=N from request args."""
-    from_str = request.args.get('from')
-    to_str   = request.args.get('to')
+    """Parse ?from=YYYY-MM-DD&to=YYYY-MM-DD / ?start_date=...&end_date=... / ?days=N from request args."""
+    from_str = request.args.get('from') or request.args.get('start_date')
+    to_str   = request.args.get('to') or request.args.get('end_date')
     if from_str and to_str:
         try:
-            start = datetime.strptime(from_str, '%Y-%m-%d')
-            end   = datetime.strptime(to_str, '%Y-%m-%d').replace(hour=23, minute=59, second=59)
+            start = datetime.strptime(from_str[:10], '%Y-%m-%d')
+            end   = datetime.strptime(to_str[:10], '%Y-%m-%d').replace(hour=23, minute=59, second=59)
             return start, end
         except ValueError:
             pass
@@ -558,7 +675,8 @@ def analytics_experiments_overview():
     enrolled_count = len(enrolled_stu_ids) or max(1, completed_students)
     completion_rate_val = min(100, round(completed_students * 100 / max(1, enrolled_count))) if enrolled_count else 0
 
-    overall_avg_attempts = round(len(all_attempts) / max(1, len(all_grades)), 1) if all_grades else 0.0
+    attempt_pairs = {(a.student_id, a.experiment_id) for a in all_attempts}
+    overall_avg_attempts = round(len(all_attempts) / len(attempt_pairs), 1) if attempt_pairs else 0.0
 
     kpis = {
         'avg_final_score': {
@@ -898,7 +1016,7 @@ def analytics_trends_overview():
         .filter(SectionStudent.section_id.in_(section_ids)).distinct().all()
     ] if section_ids else []
 
-    students = User.query.filter(User.id.in_(enrolled_stu_ids), User.is_active == True).order_by(User.full_name.asc()).all() if enrolled_stu_ids else []
+    students = User.query.filter(User.id.in_(enrolled_stu_ids)).order_by(User.full_name.asc()).all() if enrolled_stu_ids else []
     total_students = len(students)
 
     all_exps = Experiment.query.filter(
@@ -1158,16 +1276,50 @@ def analytics_trends_overview():
         })
 
     # 7. Experiment-wise Performance Trend (Multi-metric enabled from live DB)
+    at_risk_student_ids = {
+        s.id for s in students
+        if not grades_by_student.get(s.id)
+        or (sum(grades_by_student[s.id]) / len(grades_by_student[s.id])) < 60
+    }
+    _att_sess_by_exp = _dd(list)
+    for _s in _att_sessions:
+        if getattr(_s, 'experiment_id', None):
+            _att_sess_by_exp[_s.experiment_id].append(_s.id)
+    _att_by_session = _dd(list)
+    for _a in all_attendance:
+        if getattr(_a, 'session_id', None):
+            _att_by_session[_a.session_id].append(_a)
+
     exp_trend_data = []
     for idx, exp in enumerate(core_8_exps, 1):
-        g_for_exp = [float(g.final_grade) for g in all_grades if g.experiment_id == exp.id and g.final_grade is not None]
-        auto_for_exp = [float(g.auto_grade) for g in all_grades if g.experiment_id == exp.id and g.auto_grade is not None]
-        manual_for_exp = [float(g.manual_grade) for g in all_grades if g.experiment_id == exp.id and g.manual_grade is not None]
+        exp_grade_rows = [gr for gr in all_grades if gr.experiment_id == exp.id and gr.final_grade is not None]
+        g_for_exp = [float(gr.final_grade) for gr in exp_grade_rows]
+        auto_for_exp = [float(gr.auto_grade) for gr in all_grades if gr.experiment_id == exp.id and gr.auto_grade is not None]
+        manual_for_exp = [float(gr.manual_grade) for gr in all_grades if gr.experiment_id == exp.id and gr.manual_grade is not None]
 
         avg_val = round(sum(g_for_exp) / len(g_for_exp)) if g_for_exp else 0
         auto_val = round(sum(auto_for_exp) / len(auto_for_exp)) if auto_for_exp else avg_val
         manual_val = round(sum(manual_for_exp) / len(manual_for_exp)) if manual_for_exp else avg_val
         trend_val = overall_avg_score
+
+        at_risk_vals = [float(gr.final_grade) for gr in exp_grade_rows if gr.student_id in at_risk_student_ids]
+        at_risk_avg = round(sum(at_risk_vals) / len(at_risk_vals)) if at_risk_vals else None
+
+        if g_for_exp:
+            sorted_g = sorted(g_for_exp, reverse=True)
+            q_len = max(1, (len(sorted_g) + 3) // 4)
+            top_quartile = round(sum(sorted_g[:q_len]) / q_len)
+        else:
+            top_quartile = None
+
+        exp_att_rows = []
+        for _sid in _att_sess_by_exp.get(exp.id, []):
+            exp_att_rows.extend(_att_by_session.get(_sid, []))
+        if exp_att_rows:
+            _pres = sum(1 for _a in exp_att_rows if _a.status in ('present', 'late', 'partial', 'excused'))
+            attendance_pct = round((_pres / len(exp_att_rows)) * 100)
+        else:
+            attendance_pct = None
 
         exp_trend_data.append({
             'experiment_id': exp.id,
@@ -1177,6 +1329,9 @@ def analytics_trends_overview():
             'auto_grade': auto_val,
             'manual_grade': manual_val,
             'overall_trend': trend_val,
+            'attendance_pct': attendance_pct,
+            'at_risk_avg': at_risk_avg,
+            'top_quartile': top_quartile,
         })
 
     # 8. Students Performance Heatmap (Real student names, roll numbers, authentic grades)
@@ -1415,17 +1570,20 @@ def integrity():
     enrolled_ids = {es.student_id for es in enrolled_students}
     all_student_ids = list(set(all_student_ids) | enrolled_ids)
 
-    # Find plagiarism flags for these students scoped to my experiments
-    plagiarism_q = PlagiarismFlag.query.filter(
-        db.or_(
-            PlagiarismFlag.student_a_id.in_(all_student_ids),
-            PlagiarismFlag.student_b_id.in_(all_student_ids),
-        )
-    )
+    # Find plagiarism flags for these students scoped to institution and my experiments
     my_exp_ids = _my_exp_ids()
-    if my_exp_ids:
-        plagiarism_q = plagiarism_q.filter(PlagiarismFlag.experiment_id.in_(my_exp_ids))
-    plagiarism = plagiarism_q.all()
+    if not my_exp_ids:
+        plagiarism = []
+    else:
+        plagiarism_q = PlagiarismFlag.query.filter(
+            PlagiarismFlag.institution_id == g.institution_id,
+            PlagiarismFlag.experiment_id.in_(my_exp_ids),
+            db.or_(
+                PlagiarismFlag.student_a_id.in_(all_student_ids),
+                PlagiarismFlag.student_b_id.in_(all_student_ids),
+            ),
+        )
+        plagiarism = plagiarism_q.all()
 
     # Build pairwise cluster view
     clusters = []
@@ -1687,7 +1845,7 @@ def analytics_overview():
         .filter(SectionStudent.section_id.in_(section_ids)).distinct().all()
     ] if section_ids else []
 
-    students = User.query.filter(User.id.in_(enrolled_stu_ids), User.is_active == True).all() if enrolled_stu_ids else []
+    students = User.query.filter(User.id.in_(enrolled_stu_ids)).all() if enrolled_stu_ids else []
     total_enrolled = len(students)
     active_count = len(students)
 
@@ -2193,12 +2351,20 @@ def analytics_cohort_matrix():
         filter_requested = True
         strict_ids = [ss_filter] if ss_filter in my_ss_ids else []
 
+    strict_ss_map = {
+        ss.id: ss for ss in SectionSubject.query.filter(
+            SectionSubject.institution_id == g.institution_id,
+            SectionSubject.id.in_(strict_ids),
+        ).all()
+    } if strict_ids else {}
+
     if _is_filter(sec_arg) and strict_ids:
         from app.models.academic import Section as _Sec
         filter_requested = True
         sec_letter = sec_arg.replace('Section', '').strip()
         sec_ids = {
             x.id for x in _Sec.query.filter(
+                _Sec.institution_id == g.institution_id,
                 (func.lower(_Sec.name) == sec_arg.lower())
                 | (func.lower(_Sec.name) == sec_letter.lower())
                 | (_Sec.id == sec_arg)
@@ -2206,7 +2372,7 @@ def analytics_cohort_matrix():
         }
         strict_ids = [
             i for i in strict_ids
-            if SectionSubject.query.get(i) and SectionSubject.query.get(i).section_id in sec_ids
+            if i in strict_ss_map and strict_ss_map[i].section_id in sec_ids
         ]
 
     if _is_filter(sub_arg) and strict_ids:
@@ -2214,12 +2380,13 @@ def analytics_cohort_matrix():
         filter_requested = True
         sub_ids = {
             x.id for x in _Sub.query.filter(
+                _Sub.institution_id == g.institution_id,
                 (func.lower(_Sub.name).like(f'%{sub_arg.lower()}%')) | (_Sub.id == sub_arg)
             ).all()
         }
         strict_ids = [
             i for i in strict_ids
-            if SectionSubject.query.get(i) and SectionSubject.query.get(i).subject_id in sub_ids
+            if i in strict_ss_map and strict_ss_map[i].subject_id in sub_ids
         ]
 
     if _is_filter(exp_filter):
@@ -2239,7 +2406,7 @@ def analytics_cohort_matrix():
     section_ids = list({ss.section_id for ss in sec_subjs if ss.section_id})
     st_records = SectionStudent.query.filter(SectionStudent.section_id.in_(section_ids)).all() if section_ids else []
     student_ids = list({sr.student_id for sr in st_records})
-    students = User.query.filter(User.id.in_(student_ids), User.is_active.is_(True)).all() if student_ids else []
+    students = User.query.filter(User.id.in_(student_ids)).all() if student_ids else []
 
     # No unfiltered institution-wide fallback: a class view must never list
     # students who are not enrolled in one of this instructor's sections.
@@ -2362,7 +2529,7 @@ def analytics_cohort_matrix():
         if att_statuses:
             # ONE attendance definition across all three roles.
             _credit = {'present': 1.0, 'late': 0.8, 'partial': 0.6,
-                       'inactive_present': 0.5, 'absent': 0.0}
+                       'inactive_present': 0.5, 'excused': 0.5, 'absent': 0.0}
             credit = sum(_credit.get(st, 0.0) for st in att_statuses)
             att_rate = (credit / len(att_statuses)) * 100.0
         else:
@@ -2737,12 +2904,11 @@ def analytics_mastery_overview():
         User.query.filter(
             User.id.in_(student_ids),
             User.institution_id == g.institution_id,
-            User.is_active.is_(True),
         ).all()
         if student_ids else []
     )
 
-    total_enrolled = User.query.filter_by(institution_id=g.institution_id, role='student', is_active=True).count()
+    total_enrolled = len(students)
     if total_enrolled < len(students):
         total_enrolled = len(students)
 
@@ -2953,6 +3119,31 @@ def analytics_mastery_overview():
             "name": f"{cat['short_name']} ({len(present)})",
             "short_name": cat["short_name"],
             "count": len(present),
+            "values": row_values,
+            "children": child_details,
+        })
+
+    matched_concepts = {ch["concept"] for row in heatmap_rows for ch in row.get("children", [])}
+    uncategorized = [c for c in concept_averages if c not in matched_concepts]
+    if uncategorized:
+        row_values = []
+        for col in heatmap_columns:
+            concept_key = col_lookup.get(col, col)
+            if concept_key in uncategorized:
+                row_values.append(round(concept_averages[concept_key]))
+            elif col in concept_averages and col in uncategorized:
+                row_values.append(round(concept_averages[col]))
+            else:
+                row_values.append(None)
+        child_details = [
+            {"concept": c, "mastery": round(concept_averages[c]), "status": _status(concept_averages[c])}
+            for c in sorted(uncategorized)
+        ]
+        heatmap_rows.append({
+            "id": "course_concepts",
+            "name": f"Course Concepts ({len(uncategorized)})",
+            "short_name": "Course Concepts",
+            "count": len(uncategorized),
             "values": row_values,
             "children": child_details,
         })
@@ -3255,7 +3446,6 @@ def analytics_engagement_overview():
         User.query.filter(
             User.id.in_(student_ids),
             User.institution_id == g.institution_id,
-            User.is_active.is_(True),
         ).all()
         if student_ids else []
     )
@@ -3804,25 +3994,28 @@ def analytics_integrity_overview():
     review_queue = []
     student_timelines = {}
 
+    from app.analytics.integrity_score import score_events as _score_events
+    review_users_map = {
+        u.id: u for u in User.query.filter(User.id.in_(all_review_sids)).all()
+    } if all_review_sids else {}
+
     for idx, sid in enumerate(all_review_sids):
-        u = db.session.get(User, sid)
-        if not u or not u.is_active or 'test' in (u.full_name or '').lower():
+        u = review_users_map.get(sid)
+        if not u:
             continue
 
         s_pes = student_pe_map.get(sid, [])
         s_pfs = plag_stu_map.get(sid, [])
 
-        # Specification E: Real Plagiarism & Integrity Inspection Confidence
-        # Confidence = max(50.0, 100.0 - sum(w_i * count(event_i)))
-        # where w_plagiarism = 15, w_fullscreen = 5, w_tab_switch = 2, w_paste = 4
+        # Unified severity-weighted integrity scoring via app.analytics.integrity_score
+        scored = _score_events([
+            {'event_type': pe.event_type, 'severity': pe.severity}
+            for pe in s_pes
+        ])
         n_plag = len(s_pfs)
-        n_fullscreen = sum(1 for pe in s_pes if pe.event_type in ('fullscreen_exit', 'fullscreen'))
-        n_tab_switch = sum(1 for pe in s_pes if pe.event_type == 'tab_switch')
-        n_paste = sum(1 for pe in s_pes if pe.event_type in ('copy_paste', 'paste'))
         code_anomalies = [pe for pe in s_pes if pe.event_type in ('code_anomaly', 'unusual_code_pattern')]
 
-        deduction = (15.0 * n_plag) + (5.0 * n_fullscreen) + (2.0 * n_tab_switch) + (4.0 * n_paste)
-        confidence = max(50.0, round(100.0 - deduction, 1))
+        confidence = max(0.0, round(scored['integrity_score'] - (15.0 * n_plag), 1))
         conf_color = '#10b981' if confidence >= 75 else ('#f59e0b' if confidence >= 60 else '#ef4444')
 
         has_tab = any(pe.event_type == 'tab_switch' for pe in s_pes)
@@ -4124,13 +4317,18 @@ def analytics_rankings_overview():
     """
     from app.models.analytics_rank import RankSnapshot
     from app.analytics.ranking import compute_rank_for_scope
-    from app.models.academic import Department
+    from app.models.academic import AcademicYear, Batch, Department
     from app.models.subject import Subject
+    import hashlib
 
     scope_param = request.args.get('scope', 'section').lower().strip()
     search = request.args.get('search', '').lower().strip()
     ss_filter = _get_ss_filter()
     days = _safe_days(30)
+
+    my_ss_ids = _my_ss_ids()
+    my_exp_ids = _my_exp_ids()
+    active_ss_ids, _active_exp_ids = _resolve_active_scope(my_ss_ids, my_exp_ids)
 
     scope_map = {
         'section': 'section',
@@ -4142,40 +4340,35 @@ def analytics_rankings_overview():
     }
     internal_scope = scope_map.get(scope_param, 'section')
 
-    avatar_color_map = {
-        'Anaya Kulkarni': '#7c3aed',
-        'Vihaan Bose': '#3b82f6',
-        'Navya Shetty': '#ec4899',
-        'Sneha P': '#8b5cf6',
-        'Ananya Iyer': '#3b82f6',
-        'Vivaan Reddy': '#8b5cf6',
-        'Shaurya Ghosh': '#a855f7',
-        'Nidhi Desai': '#64748b',
-        'Amit Sharma': '#6366f1',
-        'Pari Deshmukh': '#ec4899',
-    }
+    _avatar_palette = ['#7c3aed', '#3b82f6', '#ec4899', '#8b5cf6', '#06b6d4', '#10b981', '#f59e0b', '#6366f1']
 
-    def get_avatar_color(name: str, rank: int) -> str:
-        if name in avatar_color_map:
-            return avatar_color_map[name]
-        colors = ['#7c3aed', '#3b82f6', '#ec4899', '#8b5cf6', '#06b6d4', '#10b981', '#f59e0b', '#6366f1']
-        return colors[(rank - 1) % len(colors)]
+    def get_avatar_color(student_id: str) -> str:
+        digest = hashlib.md5(str(student_id or '').encode('utf-8')).hexdigest()
+        return _avatar_palette[int(digest[:8], 16) % len(_avatar_palette)]
 
     records = []
     if internal_scope == 'section':
         sr_query = StudentRanking.query.filter_by(institution_id=g.institution_id)
-        if ss_filter:
-            sr_query = sr_query.filter_by(section_subject_id=ss_filter)
+        if active_ss_ids:
+            sr_query = sr_query.filter(StudentRanking.section_subject_id.in_(active_ss_ids))
+        else:
+            sr_query = sr_query.filter(db.literal(False))
         all_srs = sr_query.order_by(StudentRanking.rank_score.desc()).all()
 
         # If sparse or missing, dynamically compute section rank
-        if len(all_srs) < 5:
-            compute_rank_for_scope('section', scope_id=ss_filter, institution_id=g.institution_id)
+        if len(all_srs) < 5 and active_ss_ids:
+            target_ss_id = ss_filter if (ss_filter and ss_filter in active_ss_ids) else (active_ss_ids[0] if len(active_ss_ids) == 1 else None)
+            compute_rank_for_scope('section', scope_id=target_ss_id, institution_id=g.institution_id)
             all_srs = sr_query.order_by(StudentRanking.rank_score.desc()).all()
 
+        sr_stu_ids = list({sr.student_id for sr in all_srs if sr.student_id})
+        sr_users_map = {
+            u.id: u for u in User.query.filter(User.id.in_(sr_stu_ids)).all()
+        } if sr_stu_ids else {}
+
         for sr in all_srs:
-            u = db.session.get(User, sr.student_id)
-            if not u or not u.is_active or 'test' in (u.full_name or '').lower():
+            u = sr_users_map.get(sr.student_id)
+            if not u:
                 continue
             records.append({
                 'student_id': sr.student_id,
@@ -4210,9 +4403,14 @@ def analytics_rankings_overview():
                 RankSnapshot.period == 'live',
             ).order_by(RankSnapshot.rank_score.desc()).all()
 
+        snap_stu_ids = list({s.student_id for s in snaps if s.student_id})
+        snap_users_map = {
+            u.id: u for u in User.query.filter(User.id.in_(snap_stu_ids)).all()
+        } if snap_stu_ids else {}
+
         for s in snaps:
-            u = db.session.get(User, s.student_id)
-            if not u or not u.is_active or 'test' in (u.full_name or '').lower():
+            u = snap_users_map.get(s.student_id)
+            if not u:
                 continue
             records.append({
                 'student_id': s.student_id,
@@ -4228,8 +4426,8 @@ def analytics_rankings_overview():
                 'consistency': s.consistency_score or 0.0,
             })
 
-    # Deduplicate by student_id
-    records.sort(key=lambda x: x['rank_score'], reverse=True)
+    # Deduplicate by student_id (guard None rank_score)
+    records.sort(key=lambda x: (x['rank_score'] is not None, x['rank_score'] or -1.0), reverse=True)
     seen_students = set()
     deduped_records = []
     for r in records:
@@ -4256,6 +4454,7 @@ def analytics_rankings_overview():
         pct_val = int(rec['percentile'])
         suffix = 'th' if 11 <= (pct_val % 100) <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(pct_val % 10, 'th')
         pct_label = f"{pct_val}{suffix} percentile"
+        rec_score = rec['rank_score']
 
         top_3.append({
             'rank': idx + 1,
@@ -4263,8 +4462,8 @@ def analytics_rankings_overview():
             'student_name': rec['name'],
             'roll_number': rec['roll'] or '—',
             'avatar': initials,
-            'avatar_color': get_avatar_color(rec['name'], idx + 1),
-            'rank_score': int(round(rec['rank_score'])),
+            'avatar_color': get_avatar_color(rec['student_id']),
+            'rank_score': int(round(rec_score)) if rec_score is not None else None,
             'max_score': 100,
             'percentile': pct_val,
             'percentile_label': pct_label,
@@ -4284,10 +4483,10 @@ def analytics_rankings_overview():
         cohort_percentile_label = f"{pct_val}{suffix} %ile"
 
         score = rec['rank_score']
-        is_insufficient = (score > 0 and rec['engagement'] < 45.0 and rec['effort'] < 40.0)
+        is_insufficient = (score is None) or (score > 0 and rec['engagement'] < 45.0 and rec['effort'] < 40.0)
 
         component_balance = None
-        if not is_insufficient and score > 0:
+        if not is_insufficient and score is not None and score > 0:
             m_pct = round((0.30 * rec['mastery'] / score) * 100)
             eng_pct = round((0.20 * rec['engagement'] / score) * 100)
             eff_pct = round((0.20 * rec['effort'] / score) * 100)
@@ -4307,8 +4506,8 @@ def analytics_rankings_overview():
             'student_name': name,
             'roll_number': rec['roll'] or '—',
             'avatar': initials,
-            'avatar_color': get_avatar_color(name, idx),
-            'holistic_score': int(round(score)),
+            'avatar_color': get_avatar_color(rec['student_id']),
+            'holistic_score': int(round(score)) if score is not None else None,
             'cohort_percentile': pct_val,
             'cohort_percentile_label': cohort_percentile_label,
             'component_balance': component_balance,
@@ -4329,12 +4528,24 @@ def analytics_rankings_overview():
             if search in r['student_name'].lower() or search in (r['roll_number'] or '').lower()
         ]
 
-    # Filters Metadata for all scopes
-    sec_subjs = SectionSubject.query.filter_by(institution_id=g.institution_id).all()
+    # Filters Metadata for all scopes (batch-loaded)
+    sec_subjs = SectionSubject.query.filter(
+        SectionSubject.institution_id == g.institution_id,
+        SectionSubject.id.in_(my_ss_ids),
+    ).all() if my_ss_ids else []
+    _sec_ids = list({ss_item.section_id for ss_item in sec_subjs if ss_item.section_id})
+    _sub_ids = list({ss_item.subject_id for ss_item in sec_subjs if ss_item.subject_id})
+    _secs_map = {s.id: s for s in Section.query.filter(Section.id.in_(_sec_ids)).all()} if _sec_ids else {}
+    _subs_map = {s.id: s for s in Subject.query.filter(Subject.id.in_(_sub_ids)).all()} if _sub_ids else {}
+    _batch_ids = list({s.batch_id for s in _secs_map.values() if s.batch_id})
+    _batches_map = {b.id: b for b in Batch.query.filter(Batch.id.in_(_batch_ids)).all()} if _batch_ids else {}
+    _ay_ids = list({b.year_id for b in _batches_map.values() if b.year_id})
+    _ays_map = {a.id: a for a in AcademicYear.query.filter(AcademicYear.id.in_(_ay_ids)).all()} if _ay_ids else {}
+
     filter_sections = []
     for ss_item in sec_subjs:
-        sec = db.session.get(Section, ss_item.section_id)
-        sub = db.session.get(Subject, ss_item.subject_id)
+        sec = _secs_map.get(ss_item.section_id)
+        sub = _subs_map.get(ss_item.subject_id)
         sec_name = sec.name if sec else "Section"
         sub_name = sub.name if sub else ""
         filter_sections.append({
@@ -4353,11 +4564,14 @@ def analytics_rankings_overview():
         for dept in Department.query.filter_by(institution_id=g.institution_id).all()
     ]
     filter_years = [
-        {"id": "1", "label": "1st Year (2024-2028)"},
-        {"id": "2", "label": "2nd Year (2023-2027)"},
-        {"id": "3", "label": "3rd Year (2022-2026)"},
-        {"id": "4", "label": "4th Year (2021-2025)"},
+        {"id": ay.id, "label": ay.year_label, "is_active": bool(ay.is_active)}
+        for ay in sorted(_ays_map.values(), key=lambda a: a.year_label or '', reverse=True)
     ]
+    if not filter_years:
+        filter_years = [
+            {"id": b.id, "label": b.name}
+            for b in sorted(_batches_map.values(), key=lambda b: b.name or '')
+        ]
 
     filter_exps = [{"id": "all", "label": "All Experiments"}]
     all_exps = Experiment.query.filter_by(institution_id=g.institution_id).order_by(Experiment.exp_number).all()
@@ -4545,12 +4759,25 @@ def ai_usage_overview():
 
         heavy_users_count = sum(1 for r in student_agg_rows if r[1] > 10000)
 
-        # Average grade calculation
-        grades_query = Grade.query.filter(Grade.student_id.in_(enrolled_stu_ids), Grade.final_grade.isnot(None))
-        all_grades = [float(g.final_grade) for g in grades_query.all()]
+        # Average grade calculation (scoped to window and experiment when provided)
+        grades_query = Grade.query.filter(
+            Grade.student_id.in_(enrolled_stu_ids),
+            Grade.final_grade.isnot(None),
+            Grade.created_at >= start,
+            Grade.created_at <= end,
+        )
+        if exp_filter and exp_filter != 'all':
+            if exp_filter in my_exp_ids:
+                grades_query = grades_query.filter(Grade.experiment_id == exp_filter)
+            else:
+                grades_query = grades_query.filter(db.literal(False))
+        all_grades = [float(gr.final_grade) for gr in grades_query.all()]
         avg_grade = statistics.mean(all_grades) if all_grades else None
         active_student_count = len(student_agg_rows) or 1
-        tokens_per_grade = round((total_tokens_sum / active_student_count) / max(1.0, avg_grade), 1)
+        tokens_per_grade = (
+            round((total_tokens_sum / active_student_count) / max(1.0, avg_grade), 1)
+            if avg_grade is not None else None
+        )
 
         kpis = {
             'total_tokens': {
@@ -4566,10 +4793,10 @@ def ai_usage_overview():
                 'subtext': 'Across selected timeframe',
             },
             'tokens_per_grade': {
-                'value': f"{tokens_per_grade} tokens/pt",
+                'value': f"{tokens_per_grade} tokens/pt" if tokens_per_grade is not None else '—',
                 'raw_value': tokens_per_grade,
                 'label': 'Tokens per Grade Point',
-                'subtext': 'Cost efficiency ratio',
+                'subtext': 'Cost efficiency ratio' if tokens_per_grade is not None else 'No grades in selected period',
             },
             'heavy_users': {
                 'value': str(heavy_users_count),
@@ -4626,24 +4853,54 @@ def ai_usage_overview():
 
         # Reliance Efficacy
         ai_student_ids = {r[0] for r in student_agg_rows}
-        ai_grades = [float(g.final_grade) for g in grades_query.filter(Grade.student_id.in_(ai_student_ids)).all()]
-        non_ai_grades = [float(g.final_grade) for g in grades_query.filter(~Grade.student_id.in_(ai_student_ids)).all()]
+        ai_grades = [float(gr.final_grade) for gr in grades_query.filter(Grade.student_id.in_(ai_student_ids)).all()]
+        non_ai_grades = [float(gr.final_grade) for gr in grades_query.filter(~Grade.student_id.in_(ai_student_ids)).all()]
         avg_ai_grade = round(statistics.mean(ai_grades), 1) if ai_grades else None
         avg_non_ai_grade = round(statistics.mean(non_ai_grades), 1) if non_ai_grades else None
+        delta_pct = (
+            round(((avg_ai_grade - avg_non_ai_grade) / max(1.0, avg_non_ai_grade)) * 100, 1)
+            if (avg_ai_grade is not None and avg_non_ai_grade is not None) else None
+        )
 
         reliance_efficacy = {
-            'has_sufficient_data': len(ai_grades) >= 3,
+            'has_sufficient_data': len(ai_grades) >= 3 and avg_non_ai_grade is not None,
             'avg_grade_ai': avg_ai_grade,
             'avg_grade_non_ai': avg_non_ai_grade,
-            'delta_pct': round(((avg_ai_grade - avg_non_ai_grade) / max(1.0, avg_non_ai_grade)) * 100, 1),
+            'delta_pct': delta_pct,
             'insight': 'Students using guided AI debugging demonstrate higher concept mastery and fewer compilation stalls.',
             'empty_headline': 'Insufficient data to compare.',
             'empty_subtext': 'AI usage and academic outcome data will appear here once there is enough student activity in the selected period.',
         }
 
-        # Student Ledger
+        # Student Ledger with real time-bucketed trend_points from AIUsageLog.created_at
         exp_count = len(my_exp_ids) or 1
-        users_map = {u.id: u for u in User.query.filter(User.id.in_([r[0] for r in student_agg_rows])).all()}
+        agg_sids = [r[0] for r in student_agg_rows]
+        users_map = {u.id: u for u in User.query.filter(User.id.in_(agg_sids)).all()} if agg_sids else {}
+
+        _n_buckets = 6
+        _span_secs = max(1.0, (end - start).total_seconds())
+        _bucket_secs = _span_secs / _n_buckets
+        trend_by_sid = {}
+        if agg_sids:
+            raw_logs = db.session.query(
+                AIUsageLog.user_id,
+                AIUsageLog.created_at,
+                AIUsageLog.total_tokens,
+            ).filter(
+                AIUsageLog.institution_id == g.institution_id,
+                AIUsageLog.created_at >= start,
+                AIUsageLog.created_at <= end,
+                AIUsageLog.role == 'student',
+                AIUsageLog.user_id.in_(agg_sids),
+            ).all()
+            for uid, created_at, tok in raw_logs:
+                if not created_at:
+                    continue
+                if uid not in trend_by_sid:
+                    trend_by_sid[uid] = [0] * _n_buckets
+                elapsed = max(0.0, (created_at - start).total_seconds())
+                b_idx = min(_n_buckets - 1, int(elapsed // _bucket_secs))
+                trend_by_sid[uid][b_idx] += int(tok or 0)
 
         students_ledger = []
         for sid, tokens, cost, calls in student_agg_rows:
@@ -4654,7 +4911,7 @@ def ai_usage_overview():
             initials = (name_parts[0][0] + name_parts[-1][0]).upper() if len(name_parts) >= 2 else name[:2].upper()
 
             colors = ['#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#06b6d4']
-            avatar_color = colors[abs(hash(name)) % len(colors)]
+            avatar_color = colors[abs(hash(sid)) % len(colors)]
 
             tokens_per_exp = round(tokens / exp_count)
             students_ledger.append({
@@ -4671,7 +4928,7 @@ def ai_usage_overview():
                 'estimated_cost_usd': round(float(cost), 2),
                 'estimated_cost_formatted': f"${float(cost):.2f}",
                 'usage_trend': 'improving' if calls > 15 else 'stable',
-                'trend_points': [round(tokens * 0.1), round(tokens * 0.25), round(tokens * 0.4), round(tokens * 0.65), round(tokens * 0.85), tokens],
+                'trend_points': trend_by_sid.get(sid, []),
             })
 
         students_ledger.sort(key=lambda x: x['total_tokens'], reverse=True)
@@ -4683,11 +4940,15 @@ def ai_usage_overview():
             if search in s['student_name'].lower() or search in (s['roll_number'] or '').lower()
         ]
 
-    # Filters
+    # Filters (batch-loaded)
     sec_subjs_all = SectionSubject.query.filter_by(institution_id=g.institution_id).all()
+    _sec_ids_all = list({ss_item.section_id for ss_item in sec_subjs_all if ss_item.section_id})
+    _secs_all_map = {
+        s.id: s for s in Section.query.filter(Section.id.in_(_sec_ids_all)).all()
+    } if _sec_ids_all else {}
     filter_sections = []
     for ss_item in sec_subjs_all:
-        sec = db.session.get(Section, ss_item.section_id)
+        sec = _secs_all_map.get(ss_item.section_id)
         sec_name = sec.name if sec else "Section"
         filter_sections.append({
             "id": ss_item.id,
@@ -4768,7 +5029,7 @@ def analytics_at_risk():
     ] if section_ids else []
 
     students = (User.query
-                .filter(User.id.in_(enrolled_ids), User.is_active.is_(True))
+                .filter(User.id.in_(enrolled_ids))
                 .order_by(User.full_name).all()) if enrolled_ids else []
 
     if not students:

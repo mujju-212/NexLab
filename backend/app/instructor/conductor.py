@@ -39,12 +39,31 @@ conductor_bp = Blueprint('instructor_conductor', __name__)
 # Mode -> capability rules relayed to students (D2)
 MODE_RULES = {
     'briefing':    {'code': 'read_only', 'quiz': 'locked',     'submit': False, 'proctor': 'passive', 'label': 'Briefing'},
-    'working':     {'code': 'active',    'quiz': 'locked',     'submit': True,  'proctor': 'full',    'label': 'Working'},
-    'quiz_active': {'code': 'locked',    'quiz': 'active',     'submit': 'quiz', 'proctor': 'full',   'label': 'Quiz'},
+    'working':     {'code': 'active',    'quiz': 'locked',     'submit': True,  'proctor': 'off',     'label': 'Working'},
+    'quiz_active': {'code': 'locked',    'quiz': 'active',     'submit': 'quiz', 'proctor': 'off',    'label': 'Quiz'},
     'paused':      {'code': 'frozen',    'quiz': 'frozen',     'submit': False, 'proctor': 'frozen',  'label': 'Paused'},
     'debrief':     {'code': 'read_only', 'quiz': 'locked',     'submit': False, 'proctor': 'passive', 'label': 'Debrief'},
     'ended':       {'code': 'read_only', 'quiz': 'locked',     'submit': False, 'proctor': 'off',     'label': 'Ended'},
 }
+
+
+def _effective_mode_rules(sess, mode=None, page_id=None):
+    """Return mode rules with 'proctor' derived from actual policy and session flags."""
+    effective_mode = mode or sess.current_mode
+    if effective_mode not in MODE_RULES:
+        effective_mode = 'working' if effective_mode == 'lab' else 'briefing'
+    rules = dict(MODE_RULES.get(effective_mode, {}))
+    if effective_mode in ('working', 'quiz_active'):
+        pol = _resolve_policy(sess, page_id=page_id)
+        monitoring_on = bool(
+            getattr(sess, 'focus_ml_enabled', False)
+            or getattr(sess, 'lockdown_enabled', False)
+            or pol.get('focus_ml')
+            or pol.get('lockdown_fullscreen')
+            or pol.get('webcam_required')
+        )
+        rules['proctor'] = 'full' if monitoring_on else 'off'
+    return rules
 
 
 def _require_my_session(session_id):
@@ -92,19 +111,19 @@ def _resolve_policy(session, page_id=None):
     exp = Experiment.query.get(session.experiment_id) if session.experiment_id else None
     if exp and exp.proctor_defaults:
         return {
-            'lockdown_fullscreen': exp.proctor_defaults.get('lockdown_fullscreen', True),
-            'block_copy_paste':    exp.proctor_defaults.get('block_copy_paste', True),
-            'block_tab_switch':    exp.proctor_defaults.get('block_tab_switch', True),
-            'plagiarism_scan':     exp.proctor_defaults.get('plagiarism_scan', True),
-            'focus_ml':            exp.proctor_defaults.get('focus_ml', False),
-            'webcam_required':     exp.proctor_defaults.get('webcam_required', False),
+            'lockdown_fullscreen': bool(exp.proctor_defaults.get('lockdown_fullscreen', False)),
+            'block_copy_paste':    bool(exp.proctor_defaults.get('block_copy_paste', False)),
+            'block_tab_switch':    bool(exp.proctor_defaults.get('block_tab_switch', False)),
+            'plagiarism_scan':     bool(exp.proctor_defaults.get('plagiarism_scan', False)),
+            'focus_ml':            bool(exp.proctor_defaults.get('focus_ml', False)),
+            'webcam_required':     bool(exp.proctor_defaults.get('webcam_required', False)),
         }
-    # Defaults
+    # Defaults (fail-safe: unconfigured monitoring is off)
     return {
-        'lockdown_fullscreen': True,
-        'block_copy_paste':    True,
-        'block_tab_switch':    True,
-        'plagiarism_scan':     True,
+        'lockdown_fullscreen': False,
+        'block_copy_paste':    False,
+        'block_tab_switch':    False,
+        'plagiarism_scan':     False,
         'focus_ml':            False,
         'webcam_required':     False,
     }
@@ -283,12 +302,39 @@ def live_state(session_id):
         'recorded_at':  e.recorded_at.isoformat() if e.recorded_at else None,
     } for e in feed_rows]
 
+    from app.models.exam import Exam as _CExam
+    _ss_obj = SectionSubject.query.get(sess.section_subject_id) if sess.section_subject_id else None
+    _subj_id = _ss_obj.subject_id if _ss_obj else (exp.subject_id if exp else None)
+    subject_exams = []
+    launched_exam_dict = None
+    if _subj_id:
+        _ex_rows = _CExam.query.filter_by(
+            subject_id=_subj_id,
+            institution_id=sess.institution_id,
+            is_archived=False,
+        ).order_by(_CExam.created_at.desc()).all()
+        for _ex in _ex_rows:
+            _ed = {
+                'id': _ex.id,
+                'title': _ex.title,
+                'duration_minutes': _ex.duration_minutes,
+                'grace_seconds': getattr(_ex, 'grace_seconds', 15) or 15,
+                'is_published': bool(_ex.is_published),
+                'exam_type': _ex.exam_type,
+                'question_count': _ex.questions.count() if hasattr(_ex, 'questions') else 0,
+            }
+            subject_exams.append(_ed)
+            if lps and lps.launched_exam_id == _ex.id:
+                launched_exam_dict = _ed
+
     return jsonify({
         'session': sess.to_dict(),
-        'mode': sess.current_mode or 'briefing',
+        'subject_exams': subject_exams,
+        'launched_exam': launched_exam_dict,
+        'mode': (sess.current_mode if sess.current_mode in MODE_RULES else ('working' if sess.current_mode == 'lab' else 'briefing')),
         'proctor_feed': proctor_feed,
         'focus_ml_enabled': bool(sess.focus_ml_enabled),
-        'mode_rules': MODE_RULES.get(sess.current_mode or 'briefing', {}),
+        'mode_rules': _effective_mode_rules(sess, page_id=lps.current_page_id if lps else None),
         'live_page_state': lps.to_dict() if lps else None,
         'experiment': exp_dict,
         'checkpoints': checkpoints,
@@ -325,6 +371,7 @@ def set_mode(session_id):
     if to_mode not in legal:
         return jsonify({'error': f'Invalid transition {from_mode} → {to_mode}'}), 409
 
+    effective_rules = _effective_mode_rules(sess, mode=to_mode)
     if to_mode == 'ended':
         from app.services.session_closure import finalize_session_close
         finalize_session_close(
@@ -344,7 +391,7 @@ def set_mode(session_id):
 
         socketio.emit('session_mode_changed', {
             'mode': to_mode,
-            'rules': MODE_RULES.get(to_mode, {}),
+            'rules': effective_rules,
             'from': from_mode,
             'reason': reason,
         }, room=f"session_{session_id}_students")
@@ -358,14 +405,14 @@ def set_mode(session_id):
         for _sid in _roster:
             socketio.emit('session_mode_changed', {
                 'mode': to_mode,
-                'rules': MODE_RULES.get(to_mode, {}),
+                'rules': effective_rules,
                 'from': from_mode,
                 'reason': reason,
             }, room=f"user_{_sid}")
 
     return jsonify({
         'mode': to_mode,
-        'rules': MODE_RULES.get(to_mode, {}),
+        'rules': effective_rules,
         'transitions': [t.to_dict() for t in SessionModeTransition.query.filter_by(
             session_id=session_id).order_by(SessionModeTransition.at.desc()).limit(20).all()],
     }), 200
@@ -433,12 +480,21 @@ def launch_page(session_id):
     db.session.commit()
 
     mode = sess.current_mode or 'briefing'
-    socketio.emit('student_page_launched', {
+    lp_payload = {
         'page_id': page_id,
         'page_title': page.title,
         'mode': mode,
         'timer_ends_at': lps.page_timer_ends_at.isoformat() if lps.page_timer_ends_at else None,
-    }, room=f"session_{session_id}_students")
+    }
+    socketio.emit('student_page_launched', lp_payload, room=f"session_{session_id}_students")
+    try:
+        from app.models.academic import SectionSubject as _LPSS, SectionStudent as _LPSSt
+        _lp_ss = _LPSS.query.get(sess.section_subject_id) if sess.section_subject_id else None
+        if _lp_ss:
+            for (sid,) in db.session.query(_LPSSt.student_id).filter_by(section_id=_lp_ss.section_id).all():
+                socketio.emit('student_page_launched', lp_payload, room=f"user_{sid}")
+    except Exception:
+        pass
 
     # Instructor-side confirmation
     socketio.emit('conductor_page_launched', {
@@ -449,6 +505,62 @@ def launch_page(session_id):
 
     return jsonify({'live_page_state': lps.to_dict()}), 200
 
+
+
+
+@conductor_bp.route('/sessions/<session_id>/launch-exam', methods=['POST'])
+@require_role('instructor', 'institution_admin')
+def launch_exam(session_id):
+    """Publish & push a subject Timed Exam live to all students in the active session."""
+    from app.models.exam import Exam
+    sess = _require_my_session(session_id)
+    if not sess:
+        return jsonify({'error': 'Session not found or not assigned to you.'}), 404
+    data = request.get_json(silent=True) or {}
+    exam_id = data.get('exam_id')
+    if not exam_id:
+        return jsonify({'error': 'exam_id is required'}), 400
+    exam = Exam.query.filter_by(id=exam_id, institution_id=sess.institution_id).first()
+    if not exam:
+        return jsonify({'error': 'Exam not found'}), 404
+
+    now = datetime.utcnow()
+    exam.is_published = True
+    if exam.available_from and exam.available_from > now:
+        exam.available_from = now
+    if exam.due_at and exam.due_at <= now:
+        from datetime import timedelta
+        exam.due_at = now + timedelta(minutes=(exam.duration_minutes or 30) + 15)
+
+    lps = LivePageState.query.filter_by(session_id=session_id).first()
+    if not lps:
+        lps = LivePageState(session_id=session_id, updated_by=g.user_id)
+        db.session.add(lps)
+    lps.launched_exam_id = exam.id
+    lps.updated_by = g.user_id
+    lps.updated_at = now
+    db.session.commit()
+
+    payload = {
+        'session_id': session_id,
+        'exam_id': exam.id,
+        'title': exam.title,
+        'duration_minutes': exam.duration_minutes,
+        'grace_seconds': getattr(exam, 'grace_seconds', 15) or 15,
+        'url': f'/student/exams/{exam.id}',
+    }
+    try:
+        from app.extensions import socketio
+        socketio.emit('student_exam_launched', payload, room=f'session_{session_id}_students')
+        socketio.emit('conductor_exam_launched', payload, room=f'session_{session_id}_instructor')
+        from app.models.academic import SectionSubject as _LESS, SectionStudent as _LEST
+        _ss = _LESS.query.get(sess.section_subject_id) if sess.section_subject_id else None
+        if _ss:
+            for (sid,) in db.session.query(_LEST.student_id).filter_by(section_id=_ss.section_id).all():
+                socketio.emit('student_exam_launched', payload, room=f'user_{sid}')
+    except Exception:
+        pass
+    return jsonify({'launched_exam': payload, 'live_page_state': lps.to_dict()}), 200
 
 @conductor_bp.route('/sessions/<session_id>/launch-quiz', methods=['POST'])
 @require_role('instructor', 'institution_admin')
@@ -468,10 +580,20 @@ def launch_quiz(session_id):
     lps.launched_quiz_module_id = module_id
     db.session.commit()
 
-    socketio.emit('student_quiz_launched', {
+    lq_payload = {
         'module_id': module_id,
         'module_title': module.title,
-    }, room=f"session_{session_id}_students")
+    }
+    socketio.emit('student_quiz_launched', lq_payload, room=f"session_{session_id}_students")
+    socketio.emit('conductor_quiz_launched', lq_payload, room=f"session_{session_id}_instructor")
+    try:
+        from app.models.academic import SectionSubject as _LQSS, SectionStudent as _LQSSt
+        _lq_ss = _LQSS.query.get(sess.section_subject_id) if sess.section_subject_id else None
+        if _lq_ss:
+            for (sid,) in db.session.query(_LQSSt.student_id).filter_by(section_id=_lq_ss.section_id).all():
+                socketio.emit('student_quiz_launched', lq_payload, room=f"user_{sid}")
+    except Exception:
+        pass
 
     return jsonify({'live_page_state': lps.to_dict()}), 200
 
@@ -518,12 +640,21 @@ def set_proctor(session_id):
     db.session.commit()
 
     policy = pol.to_dict()
-    socketio.emit('proctor_policy_updated', {
+    payload = {
         'policy': policy,
         'page_id': page_id,
         'focus_ml_enabled': bool(sess.focus_ml_enabled),
         'lockdown_enabled': bool(sess.lockdown_enabled),
-    }, room=f"session_{session_id}_students")
+    }
+    socketio.emit('proctor_policy_updated', payload, room=f"session_{session_id}_students")
+    try:
+        from app.models.academic import SectionSubject as _PPSS, SectionStudent as _PPSSt
+        _pp_ss = _PPSS.query.get(sess.section_subject_id) if sess.section_subject_id else None
+        if _pp_ss:
+            for (sid,) in db.session.query(_PPSSt.student_id).filter_by(section_id=_pp_ss.section_id).all():
+                socketio.emit('proctor_policy_updated', payload, room=f"user_{sid}")
+    except Exception:
+        pass
 
     return jsonify({'policy': policy, 'page_id': page_id}), 200
 
@@ -596,6 +727,7 @@ def force_submit(session_id):
     final_by_student = {}
     if targets and sess.experiment_id:
         for att in CodeAttempt.query.filter(
+            CodeAttempt.session_id == session_id,
             CodeAttempt.experiment_id == sess.experiment_id,
             CodeAttempt.student_id.in_(targets),
             CodeAttempt.is_final_submission.is_(True),
@@ -899,15 +1031,39 @@ def student_code_snapshot(session_id, student_id):
         session_id=session_id, student_id=student_id
     ).order_by(CodeVersion.saved_at.desc()).first()
 
-    if not version:
+    if version:
+        return jsonify({
+            'student_id': student_id,
+            'student_name': stu.full_name,
+            'files': version.files,
+            'saved_at': version.saved_at.isoformat() if version.saved_at else None,
+            'version_number': version.version_number,
+            'save_type': version.save_type,
+            'source': 'code_version',
+        }), 200
+
+    # Fallback to latest CodeAttempt (prefer this session, then experiment)
+    attempt = (
+        CodeAttempt.query.filter_by(session_id=session_id, student_id=student_id)
+        .order_by(CodeAttempt.submitted_at.desc()).first()
+        or CodeAttempt.query.filter_by(experiment_id=sess.experiment_id, student_id=student_id)
+        .order_by(CodeAttempt.submitted_at.desc()).first()
+    )
+    if not attempt:
         return jsonify({'error': 'No code saved yet for this student.'}), 404
 
     return jsonify({
         'student_id': student_id,
-        'files': version.files,
-        'saved_at': version.saved_at.isoformat() if version.saved_at else None,
-        'version_number': version.version_number,
-        'save_type': version.save_type,
+        'student_name': stu.full_name,
+        'files': attempt.files or {},
+        'language': attempt.language,
+        'saved_at': attempt.submitted_at.isoformat() if attempt.submitted_at else None,
+        'version_number': attempt.attempt_number,
+        'save_type': 'final_submission' if attempt.is_final_submission else 'attempt',
+        'test_cases_passed': attempt.test_cases_passed,
+        'test_cases_total': attempt.test_cases_total,
+        'weighted_score': attempt.weighted_score,
+        'source': 'code_attempt',
     }), 200
 
 

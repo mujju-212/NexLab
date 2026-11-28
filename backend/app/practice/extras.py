@@ -6,6 +6,7 @@ Blueprint prefix: /api/practice  (same as the practice library — it serves
 the same audience: 'student' + 'platform_user').
 """
 import re
+from sqlalchemy import func
 from flask import Blueprint, request, jsonify, g, current_app
 from app.auth.utils import require_role
 from app.extensions import db
@@ -219,6 +220,8 @@ def toggle_bookmark():
     raw_note = data.get('note')
     if raw_note is not None and not isinstance(raw_note, str):
         return jsonify({'error': 'note must be a string.'}), 400
+    if raw_note is not None and len(raw_note) > 2000:
+        return jsonify({'error': 'note must be at most 2000 characters.'}), 400
     row = ProblemBookmark(
         user_id=g.user_id,
         problem_id=problem.id,
@@ -242,6 +245,8 @@ def update_bookmark_note(bookmark_id):
     raw_note = data.get('note', '')
     if raw_note is not None and not isinstance(raw_note, str):
         return jsonify({'error': 'note must be a string.'}), 400
+    if raw_note is not None and len(raw_note) > 2000:
+        return jsonify({'error': 'note must be at most 2000 characters.'}), 400
     row.note = (raw_note or '').strip() or None
     db.session.commit()
     return jsonify({'bookmark': row.to_dict()}), 200
@@ -385,6 +390,8 @@ def save_playground_session():
     code = data.get('code', '')
     if not isinstance(code, str) or not code.strip():
         return jsonify({'error': 'No code to save'}), 400
+    if len(code) > 100000:
+        return jsonify({'error': 'code must be at most 100000 characters.'}), 400
     language = data.get('language', 'python')
     if not isinstance(language, str):
         return jsonify({'error': 'Invalid language'}), 400
@@ -398,6 +405,8 @@ def save_playground_session():
     raw_stdin = data.get('stdin_data')
     if raw_stdin is not None and not isinstance(raw_stdin, str):
         return jsonify({'error': 'Invalid stdin_data'}), 400
+    if raw_stdin is not None and len(raw_stdin) > 50000:
+        return jsonify({'error': 'stdin_data must be at most 50000 characters.'}), 400
 
     row = None
     if raw_id:
@@ -475,14 +484,20 @@ def get_shared_playground(share_slug):
     if not row:
         return jsonify({'error': 'Shared session not found.'}), 404
     owner = User.query.get(row.user_id)
+    if owner and owner.full_name:
+        parts = owner.full_name.split()
+        author = parts[0] + (' ' + parts[-1][0] + '.' if len(parts) > 1 else '')
+    else:
+        author = 'A NexLab user'
     return jsonify({
         'session': {
             'title':      row.title,
             'language':   row.language,
             'code':       row.code,
             'stdin_data': row.stdin_data,
+            'updated_at': row.updated_at.isoformat() + 'Z' if row.updated_at else None,
         },
-        'author': owner.full_name if owner else 'A NexLab user',
+        'author': author,
     }), 200
 
 
@@ -503,9 +518,8 @@ def toggle_showcase():
         return jsonify({'error': 'Request body must be a JSON object'}), 400
     xp.profile_public = bool(data.get('profile_public'))
     if xp.profile_public and not xp.profile_slug:
-        xp.profile_slug = _slugify_name(
-            User.query.get(g.user_id).full_name if User.query.get(g.user_id) else '',
-            g.user_id[:8])
+        user = User.query.get(g.user_id)
+        xp.profile_slug = _slugify_name(user.full_name if user else '', g.user_id[:8])
     db.session.commit()
     return jsonify({
         'profile_public': xp.profile_public,
@@ -573,10 +587,10 @@ def public_showcase(slug):
 @extra_bp.route('/meter', methods=['GET'])
 @require_role('student', 'platform_user', 'instructor', 'institution_admin')
 def ai_meter():
-    """Today's AI usage vs the free-tier limit (PlatformConfig)."""
-    from sqlalchemy import func
+    """Today's AI usage vs the user's resolved daily limit."""
     from app.models.ai_usage import AIUsageLog
-    limit = int(PlatformConfig.get('platform_user_daily_ai_calls', 10))
+    from app.platform_user.routes import resolve_user_ai_limit_info
+    limit, plan_key = resolve_user_ai_limit_info(g.user_id)
     day_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
     used = db.session.query(func.count(AIUsageLog.id)).filter(
         AIUsageLog.user_id == g.user_id,
@@ -586,6 +600,7 @@ def ai_meter():
         'used': used,
         'limit': limit,
         'remaining': max(0, limit - used),
+        'plan_key': plan_key,
     }), 200
 
 
@@ -593,20 +608,54 @@ def ai_meter():
 # Contests (timed problem sets + leaderboard)
 # ══════════════════════════════════════════════════════════════════════════════
 
+def _resolve_contest_problems(raw_refs, active_only=False):
+    """Resolve contest problem_ids entries by either Problem.id or Problem.slug, preserving order and deduplicating."""
+    refs = [str(r).strip() for r in (raw_refs or []) if isinstance(r, str) and r.strip()]
+    if not refs:
+        return []
+    q = Problem.query.filter(db.or_(Problem.id.in_(refs), Problem.slug.in_(refs)))
+    if active_only:
+        q = q.filter(Problem.is_active == True)  # noqa: E712
+    matched = q.all()
+    by_id = {p.id: p for p in matched}
+    by_slug = {p.slug: p for p in matched if p.slug}
+    ordered = []
+    seen = set()
+    for ref in refs:
+        prob = by_id.get(ref) or by_slug.get(ref)
+        if prob and prob.id not in seen:
+            seen.add(prob.id)
+            ordered.append(prob)
+    return ordered
+
+
 @extra_bp.route('/contests', methods=['GET'])
 @require_role('student', 'platform_user', 'instructor', 'institution_admin')
 def list_contests():
     rows = CodingContest.query.order_by(CodingContest.starts_at.desc()).limit(50).all()
-    now = datetime.utcnow()
+    contest_ids = [c.id for c in rows]
+    participant_counts = {}
+    joined_ids = set()
+    if contest_ids:
+        count_rows = db.session.query(
+            ContestParticipant.contest_id,
+            func.count(ContestParticipant.id),
+        ).filter(
+            ContestParticipant.contest_id.in_(contest_ids)
+        ).group_by(ContestParticipant.contest_id).all()
+        participant_counts = {cid: int(cnt or 0) for cid, cnt in count_rows}
+        joined_ids = {
+            r[0] for r in db.session.query(ContestParticipant.contest_id).filter(
+                ContestParticipant.contest_id.in_(contest_ids),
+                ContestParticipant.user_id == g.user_id,
+            ).all()
+        }
     out = []
     for c in rows:
         d = c.to_dict()
         d['status'] = c.status_now()
-        parts = ContestParticipant.query.filter_by(contest_id=c.id).count()
-        d['participants'] = parts
-        joined = ContestParticipant.query.filter_by(
-            contest_id=c.id, user_id=g.user_id).first() is not None
-        d['joined'] = joined
+        d['participants'] = participant_counts.get(c.id, 0)
+        d['joined'] = c.id in joined_ids
         out.append(d)
     return jsonify({'contests': out}), 200
 
@@ -618,16 +667,22 @@ def contest_detail(contest_id):
     if not c:
         return jsonify({'error': 'Contest not found.'}), 404
 
-    problems = Problem.query.filter(
-        Problem.id.in_(c.problem_ids or []),
-        Problem.is_active == True,  # noqa: E712
-    ).all()
+    problems = _resolve_contest_problems(c.problem_ids, active_only=True)
+    problem_ids = [p.id for p in problems]
+    solved_ids = set()
+    if problem_ids:
+        solved_ids = {
+            r[0] for r in db.session.query(PracticeSubmission.problem_id).filter(
+                PracticeSubmission.student_id == g.user_id,
+                PracticeSubmission.problem_id.in_(problem_ids),
+                PracticeSubmission.status == 'Accepted',
+                PracticeSubmission.is_run == False,  # noqa: E712
+            ).distinct().all()
+        }
     problem_list = [{
         'id': p.id, 'slug': p.slug, 'title': p.title,
         'difficulty': p.difficulty, 'nexlab_topic': p.nexlab_topic,
-        'solved': PracticeSubmission.query.filter_by(
-            student_id=g.user_id, problem_id=p.id,
-            status='Accepted', is_run=False).first() is not None,
+        'solved': p.id in solved_ids,
     } for p in problems]
 
     me = ContestParticipant.query.filter_by(
@@ -670,19 +725,21 @@ def contest_leaderboard(contest_id):
     the contest window — no extra bookkeeping on the submit path.
     Ranked by solved count, then earliest last-solve.
     """
-    from sqlalchemy import func
     c = CodingContest.query.get(contest_id)
     if not c:
         return jsonify({'error': 'Contest not found.'}), 404
 
-    problem_ids = c.problem_ids or []
-    if not problem_ids:
+    resolved_problems = _resolve_contest_problems(c.problem_ids)
+    if not resolved_problems:
         return jsonify({'leaderboard': []}), 200
+    problem_ids = [p.id for p in resolved_problems]
 
-    xp_by_user = {x.student_id: x for x in StudentXP.query.all()}
-    users_by_id = {u.id: u for u in User.query.filter(
-        User.id.in_([p.user_id for p in
-                     ContestParticipant.query.filter_by(contest_id=contest_id).all()])).all()}
+    participants = ContestParticipant.query.filter_by(contest_id=contest_id).all()
+    participant_ids = {p.user_id for p in participants}
+    users_by_id = {
+        u.id: u for u in User.query.filter(User.id.in_(list(participant_ids))).all()
+    } if participant_ids else {}
+    problems_by_id = {p.id: p for p in resolved_problems}
 
     rows = db.session.query(
         PracticeSubmission.student_id,
@@ -702,14 +759,10 @@ def contest_leaderboard(contest_id):
     for sid, pid, first_accept in rows:
         t = tally.setdefault(sid, {'solved': 0, 'score': 0, 'last_at': None})
         t['solved'] += 1
-        problem = Problem.query.get(pid)
+        problem = problems_by_id.get(pid)
         t['score'] += XP_TABLE.get(problem.difficulty, 10) if problem else 10
         if first_accept and (t['last_at'] is None or first_accept > t['last_at']):
             t['last_at'] = first_accept
-
-    # only show participants (opt-in model)
-    participant_ids = {p.user_id for p in
-                       ContestParticipant.query.filter_by(contest_id=contest_id).all()}
 
     board = []
     for sid, t in tally.items():
@@ -755,9 +808,8 @@ def create_contest():
     raw_pids = data.get('problem_ids')
     if not isinstance(raw_pids, list):
         return jsonify({'error': 'problem_ids must be a list'}), 400
-    problem_ids = [str(p) for p in raw_pids]
-    valid = {p.id for p in Problem.query.filter(Problem.id.in_(problem_ids)).all()}
-    if len(valid) < 1:
+    resolved_problems = _resolve_contest_problems(raw_pids)
+    if not resolved_problems:
         return jsonify({'error': 'At least one valid problem_id is required'}), 400
     raw_desc = data.get('description')
     if raw_desc is not None and not isinstance(raw_desc, str):
@@ -768,7 +820,7 @@ def create_contest():
         description=(raw_desc or '').strip() or None,
         starts_at=starts_at,
         ends_at=ends_at,
-        problem_ids=[pid for pid in problem_ids if pid in valid],
+        problem_ids=[p.id for p in resolved_problems],
         created_by=g.user_id,
     )
     db.session.add(row)

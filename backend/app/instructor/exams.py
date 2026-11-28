@@ -7,7 +7,7 @@ MCQ/coding questions, publish/unpublish, and per-student attempt results.
 All routes are scoped to the instructor's institution and require the
 'instructor' or 'institution_admin' role.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, request, jsonify, g
 from sqlalchemy import func
@@ -171,6 +171,7 @@ def create_exam():
 
     try:
         dur = _bounded_int(data.get('duration_minutes'), 30, 1, 600, 'duration_minutes')
+        grace = _bounded_int(data.get('grace_seconds'), 15, 0, 300, 'grace_seconds')
         max_att = _bounded_int(data.get('max_attempts'), 1, 1, 50, 'max_attempts')
         pass_th = _bounded_int(data.get('pass_threshold'), 40, 0, 100, 'pass_threshold')
         max_viol = _bounded_int(data.get('max_violations'), 0, 0, 100, 'max_violations')
@@ -182,6 +183,7 @@ def create_exam():
             description=data.get('description'),
             exam_type=exam_type,
             duration_minutes=dur,
+            grace_seconds=grace,
             max_attempts=max_att,
             pass_threshold=pass_th,
             shuffle_questions=bool(data.get('shuffle_questions', True)),
@@ -228,7 +230,7 @@ def update_exam(exam_id):
     data = request.get_json() or {}
 
     text_fields = ('title', 'description', 'exam_type')
-    int_fields = ('duration_minutes', 'max_attempts', 'pass_threshold')
+    int_fields = ('duration_minutes', 'grace_seconds', 'max_attempts', 'pass_threshold')
     bool_fields = ('shuffle_questions', 'is_published',
                    'proctor_focus_enabled', 'proctor_lockdown_enabled')
 
@@ -272,6 +274,7 @@ def update_exam(exam_id):
         return jsonify({'error': 'exam_type must be mcq, coding, or mixed.'}), 400
     _int_bounds = {
         'duration_minutes': (1, 600),
+        'grace_seconds': (0, 300),
         'max_attempts': (1, 50),
         'pass_threshold': (0, 100),
     }
@@ -367,6 +370,7 @@ def clone_exam(exam_id):
         description=src_exam.description,
         exam_type=src_exam.exam_type,
         duration_minutes=src_exam.duration_minutes,
+        grace_seconds=src_exam.grace_seconds,
         max_attempts=src_exam.max_attempts,
         pass_threshold=src_exam.pass_threshold,
         shuffle_questions=src_exam.shuffle_questions,
@@ -454,7 +458,16 @@ def _apply_question_fields(q, data):
     if q.question_type == 'mcq' and ('options' in data or 'correct_answer' in data):
         raw_options = data.get('options', q.options)
         raw_answer = data.get('correct_answer', q.correct_answer)
-        q.correct_answer = normalize_mcq_correct_answer(raw_options, raw_answer)
+        norm_opts = normalize_mcq_options(raw_options)
+        if not isinstance(norm_opts, list) or len([o for o in norm_opts if str(o).strip()]) < 2:
+            raise ValueError('MCQ questions require at least 2 non-empty options.')
+        q.options = norm_opts
+        norm_ans = normalize_mcq_correct_answer(raw_options, raw_answer)
+        valid_indices = {str(i) for i in range(len(norm_opts))}
+        if norm_ans is not None and str(norm_ans) not in valid_indices:
+            valid_letters = [chr(65 + i) for i in range(len(norm_opts))]
+            raise ValueError(f'correct_answer must match a valid option ({", ".join(valid_letters)} or index 0..{len(norm_opts) - 1}).')
+        q.correct_answer = norm_ans
     # Coding
     if 'language' in data:
         q.language = data['language']
@@ -774,4 +787,166 @@ def exam_attempts(exam_id):
         'count': len(result),
         'student_count': len(students),
         'exam': exam.to_dict(),
+    }), 200
+
+
+# ══════════════════════════════════════════════════════════════════
+# TIMED EXAMS — LIVE MONITOR & FORCE SUBMIT
+# ══════════════════════════════════════════════════════════════════
+
+def _iso_z(dt):
+    return (dt.isoformat() + 'Z') if dt else None
+
+
+@exam_bp.route('/exams/<exam_id>/live', methods=['GET'])
+@require_role('instructor', 'institution_admin')
+def exam_live_monitor(exam_id):
+    """Real-time live monitor snapshot for an active/scheduled timed exam."""
+    from app.models.academic import SectionSubject, SectionStudent
+    from app.models.proctor_event import ProctorEvent
+    from app.models.user import User
+
+    exam = _exam_or_404(exam_id)
+    now = datetime.utcnow()
+    grace = int(getattr(exam, 'grace_seconds', 15) if getattr(exam, 'grace_seconds', None) is not None else 15)
+    total_questions = ExamQuestion.query.filter_by(exam_id=exam.id).count()
+
+    # Enrolled students across sections assigned to this subject
+    ss_rows = SectionSubject.query.filter_by(
+        subject_id=exam.subject_id, institution_id=g.institution_id
+    ).all()
+    section_ids = [r.section_id for r in ss_rows]
+    enrolled_ids = set()
+    if section_ids:
+        for (sid,) in db.session.query(SectionStudent.student_id).filter(
+            SectionStudent.section_id.in_(section_ids)
+        ).all():
+            enrolled_ids.add(sid)
+
+    attempts = ExamAttempt.query.filter_by(exam_id=exam.id).order_by(ExamAttempt.started_at.desc()).all()
+    latest_by_student = {}
+    for a in attempts:
+        enrolled_ids.add(a.student_id)
+        if a.student_id not in latest_by_student:
+            latest_by_student[a.student_id] = a
+
+    users = {
+        u.id: u for u in User.query.filter(User.id.in_(list(enrolled_ids))).all()
+    } if enrolled_ids else {}
+
+    # Violation counts & latest violation per student
+    viol_rows = ProctorEvent.query.filter_by(exam_id=exam.id).order_by(ProctorEvent.recorded_at.desc()).all()
+    viol_count = {}
+    latest_viol = {}
+    for v in viol_rows:
+        viol_count[v.student_id] = viol_count.get(v.student_id, 0) + 1
+        if v.student_id not in latest_viol:
+            latest_viol[v.student_id] = {
+                'event_type': v.event_type,
+                'severity': v.severity,
+                'recorded_at': _iso_z(v.recorded_at),
+            }
+
+    students = []
+    active_count = submitted_count = expired_count = flagged_count = 0
+    for sid in enrolled_ids:
+        u = users.get(sid)
+        att = latest_by_student.get(sid)
+        v_cnt = viol_count.get(sid, 0)
+        ans = (att.answers or {}) if att else {}
+        answered_count = sum(1 for v in ans.values() if v not in (None, '', {}))
+        snap_len = len(att.question_snapshot) if (att and isinstance(att.question_snapshot, list) and att.question_snapshot) else total_questions
+        rem_sec = None
+        in_grace = False
+        if att and att.status == 'in_progress':
+            active_count += 1
+            if att.expires_at:
+                diff = int((att.expires_at - now).total_seconds())
+                rem_sec = max(0, diff)
+                in_grace = diff < 0 and (now <= att.expires_at + timedelta(seconds=grace))
+        elif att and att.status == 'submitted':
+            submitted_count += 1
+        elif att and att.status == 'expired':
+            expired_count += 1
+
+        needs_attention = v_cnt > 0 or (in_grace and att and att.status == 'in_progress')
+        if needs_attention:
+            flagged_count += 1
+
+        students.append({
+            'student_id': sid,
+            'full_name': u.full_name if u else 'Student',
+            'email': u.email if u else '',
+            'roll_number': getattr(u, 'roll_number', None) if u else None,
+            'attempt_id': att.id if att else None,
+            'status': att.status if att else 'not_started',
+            'started_at': _iso_z(att.started_at) if att else None,
+            'expires_at': _iso_z(att.expires_at) if att else None,
+            'submitted_at': _iso_z(att.submitted_at) if att else None,
+            'remaining_seconds': rem_sec,
+            'in_grace': in_grace,
+            'answered_count': answered_count,
+            'total_questions': snap_len,
+            'violations_count': v_cnt,
+            'latest_violation': latest_viol.get(sid),
+            'needs_attention': needs_attention,
+            'score': att.score if att else None,
+            'passed': att.passed if att else None,
+        })
+
+    # Sort: flagged active first, then active, then submitted/expired, then not_started
+    order_rank = {'in_progress': 0, 'submitted': 1, 'expired': 2, 'not_started': 3}
+    students.sort(key=lambda r: (0 if r['needs_attention'] else 1, order_rank.get(r['status'], 9), r['full_name'].lower()))
+
+    return jsonify({
+        'exam': exam.to_dict(include_questions=False),
+        'server_now': _iso_z(now),
+        'summary': {
+            'total_enrolled': len(enrolled_ids),
+            'active_count': active_count,
+            'submitted_count': submitted_count,
+            'expired_count': expired_count,
+            'not_started_count': max(0, len(enrolled_ids) - active_count - submitted_count - expired_count),
+            'flagged_count': flagged_count,
+        },
+        'students': students,
+    }), 200
+
+
+@exam_bp.route('/exams/<exam_id>/force-submit', methods=['POST'])
+@require_role('instructor', 'institution_admin')
+def exam_force_submit(exam_id):
+    """Force-submit one in-progress exam attempt (or all active attempts) immediately."""
+    from app.student.exams import _finalize_attempt
+
+    exam = _exam_or_404(exam_id)
+    data = request.get_json(silent=True) or {}
+    attempt_id = data.get('attempt_id')
+    student_id = data.get('student_id')
+    submit_all = bool(data.get('all'))
+
+    q = ExamAttempt.query.filter_by(exam_id=exam.id, status='in_progress')
+    if attempt_id:
+        targets = q.filter_by(id=attempt_id).all()
+    elif student_id:
+        targets = q.filter_by(student_id=student_id).all()
+    elif submit_all:
+        targets = q.all()
+    else:
+        return jsonify({'error': 'Provide attempt_id, student_id, or all=true.'}), 400
+
+    now = datetime.utcnow()
+    finalized_ids = []
+    errors = []
+    for att in targets:
+        fin, err = _finalize_attempt(exam, att, att.answers or {}, force_expired=False, submitted_at=now)
+        if err:
+            errors.append({'attempt_id': att.id, 'error': 'Grading deferred'})
+        elif fin:
+            finalized_ids.append(fin.id)
+
+    return jsonify({
+        'submitted_count': len(finalized_ids),
+        'attempt_ids': finalized_ids,
+        'errors': errors,
     }), 200

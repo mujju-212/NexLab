@@ -139,17 +139,26 @@ def get_course(course_id):
             ).scalar() or 0
             rank_in_course = better_count + 1
 
-        my_xp = db.session.query(StudentXP.total_xp).filter_by(student_id=user_id).scalar() if user_id else None
-        has_global_activity = bool(my_xp and my_xp > 0)
+        my_xp_row = (
+            db.session.query(StudentXP.total_xp, StudentXP.problems_solved)
+            .filter_by(student_id=user_id)
+            .first()
+            if user_id else None
+        )
+        my_xp = (my_xp_row[0] or 0) if my_xp_row else 0
+        my_solved = (my_xp_row[1] or 0) if my_xp_row else 0
+        has_global_activity = bool(my_xp > 0 and my_solved > 0)
         if user_id and has_global_activity:
             higher_xp_count = db.session.query(func.count(StudentXP.student_id)).filter(
-                StudentXP.total_xp > my_xp
+                StudentXP.total_xp > my_xp,
+                StudentXP.problems_solved > 0,
             ).scalar() or 0
             global_rank = higher_xp_count + 1
             total_students = db.session.query(func.count(StudentXP.student_id)).filter(
-                StudentXP.total_xp > 0
+                StudentXP.total_xp > 0,
+                StudentXP.problems_solved > 0,
             ).scalar() or 0
-            if total_students:
+            if total_students >= 5:
                 top_percentile = max(1, min(100, round((global_rank / total_students) * 100)))
     except Exception:
         pass
@@ -179,9 +188,7 @@ def get_course(course_id):
     ).group_by(PlatformProgress.exercise_id).all()) if exercise_ids else {}
 
     has_pro = _user_has_pro_access(user_id)
-    preview_limit = getattr(course, 'free_preview_count', 6)
-    if preview_limit is None:
-        preview_limit = 6
+    preview_limit = getattr(course, 'free_preview_count', 3) or 3
 
     formatted_exercises = []
     for e in exercises:
@@ -209,6 +216,52 @@ def get_course(course_id):
     }), 200
 
 
+def resolve_user_ai_limit_info(user_id):
+    """Return (daily_limit, plan_key) for user_id checking custom override -> PlanTier -> PlatformConfig."""
+    from app.models.institution import PlatformConfig
+    default_limit = int(PlatformConfig.get('platform_user_daily_ai_calls', 10))
+    plan_key = 'individual_free'
+    if not user_id:
+        return default_limit, plan_key
+    try:
+        from app.models.certificates import UserSubscription
+        sub = UserSubscription.query.filter_by(user_id=user_id).first()
+        if sub:
+            plan_key = sub.plan_key or 'individual_free'
+            is_active = (sub.status or '').lower() in ('active', 'trialing')
+            not_expired = (sub.current_period_end is None or sub.current_period_end > datetime.utcnow())
+            if is_active and not_expired:
+                if sub.custom_ai_daily_calls is not None and int(sub.custom_ai_daily_calls) >= 0:
+                    return int(sub.custom_ai_daily_calls), plan_key
+                try:
+                    from app.models.plan_catalog import PlanTier
+                    lookup_keys = [plan_key]
+                    if plan_key.lower() == 'pro':
+                        lookup_keys.append('individual_pro')
+                    elif plan_key.lower() == 'free':
+                        lookup_keys.append('individual_free')
+                    tier = None
+                    if hasattr(PlanTier, 'key'):
+                        tier = PlanTier.query.filter(PlanTier.key.in_(lookup_keys)).first()
+                    elif hasattr(PlanTier, 'plan_key'):
+                        tier = PlanTier.query.filter(PlanTier.plan_key.in_(lookup_keys)).first()
+                    if tier and getattr(tier, 'ai_daily_calls', None) is not None and int(tier.ai_daily_calls) >= 0:
+                        return int(tier.ai_daily_calls), plan_key
+                except Exception:
+                    pass
+                if plan_key.lower() in ('pro', 'individual_pro', 'individual_ultra'):
+                    return 100, plan_key
+    except Exception:
+        pass
+    return default_limit, plan_key
+
+
+def resolve_user_ai_daily_limit(user_id) -> int:
+    """Return the resolved daily AI call limit for user_id."""
+    limit, _ = resolve_user_ai_limit_info(user_id)
+    return limit
+
+
 def _user_has_pro_access(user_id):
     """Return True if user_id has an active/trialing non-free UserSubscription that is not expired."""
     if not user_id:
@@ -219,7 +272,7 @@ def _user_has_pro_access(user_id):
         return False
     if (sub.status or '').lower() not in ('active', 'trialing'):
         return False
-    if (sub.plan_key or 'individual_free').lower() == 'individual_free':
+    if (sub.plan_key or 'individual_free').lower() in ('free', 'basic', 'individual_free', ''):
         return False
     if sub.current_period_end is not None and sub.current_period_end <= datetime.utcnow():
         return False
@@ -240,9 +293,7 @@ def _optional_jwt_user_id():
 
 def _pro_lock_response(exercise, user_id):
     """Return a 403 JSON response if exercise is locked for user_id, else None."""
-    preview_limit = getattr(exercise.course, 'free_preview_count', 6)
-    if preview_limit is None:
-        preview_limit = 6
+    preview_limit = getattr(exercise.course, 'free_preview_count', 3) or 3
     if (exercise.order_index or 0) <= preview_limit:
         return None
     if _user_has_pro_access(user_id):
@@ -271,10 +322,18 @@ def _ensure_learner_exercise(exercise):
 def get_exercise(exercise_id):
     """Public — single exercise detail (hidden test cases excluded)."""
     ex = _ensure_learner_exercise(PlatformExercise.query.get_or_404(exercise_id))
-    lock_resp = _pro_lock_response(ex, _optional_jwt_user_id())
+    user_id = _optional_jwt_user_id()
+    lock_resp = _pro_lock_response(ex, user_id)
     if lock_resp:
         return lock_resp
-    return jsonify({'exercise': ex.to_dict()}), 200
+    payload = ex.to_dict()
+    if user_id:
+        prog = PlatformProgress.query.filter_by(user_id=user_id, exercise_id=ex.id).first()
+        if prog:
+            payload['last_code'] = prog.last_code
+            payload['language_used'] = prog.language_used
+            payload['status'] = prog.status
+    return jsonify({'exercise': payload}), 200
 
 
 # ── Authenticated: Run Code ───────────────────────────────────────────────────
@@ -367,7 +426,7 @@ def run_exercise(exercise_id):
         'passed':       passed_count,
         'total':        len(results),
         'score':        score,
-        'all_passed':   passed_count == len(results),
+        'all_passed':   bool(results) and passed_count == len(results),
     }), 200
 
 
@@ -703,118 +762,62 @@ def course_certificate(course_id):
     if solved_count < total_exercises:
         return jsonify({'error': f'Complete all exercises ({solved_count}/{total_exercises} solved) to earn your certificate.'}), 400
 
-    import html as _html
     from werkzeug.utils import secure_filename
+    from app.services.certificate_renderer import (
+        ensure_issued_certificate,
+        render_certificate_html,
+        write_certificate_pdf_or_html,
+    )
     user = _User.query.get(g.user_id)
     raw_name = user.full_name if user and user.full_name else 'Learner'
-    student_name = _html.escape(raw_name)
-    course_title = _html.escape(course.title or 'Course')
-    course_diff = _html.escape(str(course.difficulty or ''))
     issued_dt = datetime.utcnow()
-    issued = issued_dt.strftime('%d %B %Y')
-    from app.models.certificates import generate_certificate_code
-    cert_code = generate_certificate_code()
 
-    try:
-        from app.models.certificates import IssuedCertificate, CertificateTemplate
-        existing_cert = IssuedCertificate.query.filter_by(
-            user_id=g.user_id,
-            course_slug=course.slug,
-            track_type='course',
-        ).first()
-        if existing_cert:
-            cert_code = existing_cert.certificate_code
-            if existing_cert.issued_at:
-                issued = existing_cert.issued_at.strftime('%d %B %Y')
-        else:
-            for _ in range(10):
-                if not IssuedCertificate.query.filter_by(certificate_code=cert_code).first():
-                    break
-                cert_code = generate_certificate_code()
-            default_tpl = CertificateTemplate.query.filter_by(is_default=True, is_active=True).first()
-            cert_row = IssuedCertificate(
-                certificate_code=cert_code,
-                user_id=g.user_id,
-                institution_id=user.institution_id if user else None,
-                course_slug=course.slug,
-                course_title=course.title or 'Course',
-                track_type='course',
-                template_id=default_tpl.id if default_tpl else None,
-                status='active',
-                issued_at=issued_dt,
-                recipient_name=raw_name,
-            )
-            db.session.add(cert_row)
-            db.session.commit()
-    except Exception:
-        db.session.rollback()
+    cert_row, tpl = ensure_issued_certificate(
+        user_id=g.user_id,
+        recipient_name=raw_name,
+        course_slug=course.slug,
+        course_title=course.title or 'Course',
+        track_type='course',
+        institution_id=user.institution_id if user else None,
+        issued_at=issued_dt,
+        commit=True,
+    )
+    cert_code = cert_row.certificate_code
+    issued = (cert_row.issued_at or issued_dt).strftime('%d %B %Y')
+    verify_url = f'/verify/{cert_code}'
 
-    cert_id = _html.escape(cert_code)
-    verify_url = f'/api/certificates/verify/{cert_code}'
-
-    html = f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><style>
-  body {{ font-family: Georgia, serif; text-align: center; padding: 60px 40px; color: #2d2438; }}
-  .frame {{ border: 6px double #7c3aed; border-radius: 16px; padding: 46px 30px; }}
-  .brand {{ letter-spacing: 6px; font-size: 13px; color: #7c3aed; font-weight: bold; }}
-  h1 {{ font-size: 34px; margin: 18px 0 4px; letter-spacing: 2px; }}
-  .sub {{ font-size: 14px; color: #6b6480; margin-bottom: 26px; }}
-  .name {{ font-size: 30px; font-style: italic; margin: 16px 0; border-bottom: 2px solid #c4b5fd; display: inline-block; padding: 0 34px 8px; }}
-  .body {{ font-size: 15px; line-height: 1.7; margin: 14px 0 24px; }}
-  .meta {{ font-size: 11.5px; color: #9891a6; margin-top: 30px; }}
-</style></head><body>
-  <div class="frame">
-    <div class="brand">NEXLAB ACADEMY</div>
-    <h1>Certificate of Completion</h1>
-    <p class="sub">This certifies that</p>
-    <div class="name">{student_name}</div>
-    <p class="body">has successfully completed the interactive curriculum<br/>
-       <strong>{course_title}</strong><br/>
-       ({total_exercises} exercises &middot; {course_diff})</p>
-    <div class="meta">
-      Certificate ID: {cert_id} &middot; Issued {issued}<br/>
-      Verify at {_html.escape(verify_url)}
-    </div>
-  </div>
-</body></html>"""
+    html = render_certificate_html(
+        recipient_name=raw_name,
+        course_title=course.title or 'Course',
+        cert_code=cert_code,
+        issued_date_str=issued,
+        subtitle_line='has successfully completed all required modules and assessments in the interactive curriculum',
+        scope_meta=f'{total_exercises} verified exercises · {(course.difficulty or "Comprehensive").capitalize()} track',
+        track_label='COURSE CURRICULUM',
+        template=tpl,
+    )
 
     out_dir = pathlib.Path(__file__).parent.parent.parent / 'certificates'
-    out_dir.mkdir(exist_ok=True)
     safe_slug = secure_filename(course.slug or 'course') or 'course'
-    safe_uid = secure_filename(g.user_id[:8]) or 'user'
-    path = out_dir / f'course_{safe_slug}_{safe_uid}.pdf'
+    safe_code = secure_filename(cert_code) or 'cert'
+    stem = f'course_{safe_slug}_{safe_code}'
+    pdf_path = out_dir / f'{stem}.pdf'
 
-    try:
-        import pdfkit
-        pdf_bytes = pdfkit.from_string(html, False, options={
-            'page-size': 'A4', 'orientation': 'Landscape',
-            'margin-top': '10mm', 'margin-bottom': '10mm',
-        })
-        path.write_bytes(pdf_bytes)
+    if pdf_path.exists():
+        resp = send_file(pdf_path, as_attachment=True, download_name=f'nexlab_certificate_{safe_slug}.pdf')
+        resp.headers['X-Certificate-Code'] = cert_code
+        resp.headers['X-Verify-URL'] = verify_url
+        return resp
+
+    out_path, is_pdf = write_certificate_pdf_or_html(html, out_dir, stem)
+    if is_pdf:
         try:
             from app.services.storage import store_file
-            store_file(str(path), f'certificates/{path.name}')
+            store_file(str(out_path), f'certificates/{out_path.name}')
         except Exception:
             pass
-    except Exception:
-        try:
-            from app.services.pdf_service import _render_pdf
-            pdf_bytes = _render_pdf(html)
-            path.write_bytes(pdf_bytes)
-            try:
-                from app.services.storage import store_file
-                store_file(str(path), f'certificates/{path.name}')
-            except Exception:
-                pass
-        except Exception:
-            html_path = out_dir / f'course_{safe_slug}_{safe_uid}.html'
-            html_path.write_text(html, encoding='utf-8')
-            resp = send_file(html_path, as_attachment=True, download_name=f'nexlab_certificate_{safe_slug}.html')
-            resp.headers['X-Certificate-Code'] = cert_code
-            resp.headers['X-Verify-URL'] = verify_url
-            return resp
-
-    resp = send_file(path, as_attachment=True, download_name=f'nexlab_certificate_{safe_slug}.pdf')
+    ext = 'pdf' if is_pdf else 'html'
+    resp = send_file(out_path, as_attachment=True, download_name=f'nexlab_certificate_{safe_slug}.{ext}')
     resp.headers['X-Certificate-Code'] = cert_code
     resp.headers['X-Verify-URL'] = verify_url
     return resp
@@ -853,6 +856,7 @@ def course_progress(course_id):
 def leaderboard(course_id):
     """Top users by XP earned in a course."""
     from sqlalchemy import func
+    from app.models.practice import StudentXP
     course = PlatformCourse.query.filter(
         (PlatformCourse.id == course_id) | (PlatformCourse.slug == course_id)
     ).filter_by(is_published=True).first()
@@ -877,10 +881,26 @@ def leaderboard(course_id):
         {u.id: u.full_name for u in User.query.filter(User.id.in_(user_ids)).all()}
         if user_ids else {}
     )
+    public_ids = (
+        {
+            x.student_id
+            for x in StudentXP.query.filter(
+                StudentXP.student_id.in_(user_ids),
+                StudentXP.profile_public.is_(True),
+            ).all()
+        }
+        if user_ids else set()
+    )
+    viewer_id = getattr(g, 'user_id', None)
 
     return jsonify({'leaderboard': [
-        {'rank': i+1, 'user_id': r[0], 'name': users.get(r[0], 'Anonymous'),
-         'xp': int(r[1]), 'solved': int(r[2])}
+        {
+            'rank': i + 1,
+            'user_id': r[0] if (r[0] in public_ids or (viewer_id and r[0] == viewer_id)) else f'anon-{i + 1}',
+            'name': users.get(r[0], 'Anonymous') if (r[0] in public_ids or (viewer_id and r[0] == viewer_id)) else 'Anonymous',
+            'xp': int(r[1]),
+            'solved': int(r[2]),
+        }
         for i, r in enumerate(rows)
     ]}), 200
 
@@ -1096,8 +1116,9 @@ def _get_individual_plans():
 @platform_user_bp.route('/billing/invoices', methods=['GET'])
 @require_auth
 def list_platform_user_invoices():
-    """Return live subscription, individual plan catalog, and plan upgrade requests for the signed-in learner."""
+    """Return live subscription, individual plan catalog, real Invoice rows, and plan upgrade requests for the signed-in learner."""
     from app.models.certificates import UserSubscription, UserPlanRequest
+    from app.models.billing import Invoice
 
     sub = UserSubscription.query.filter_by(user_id=g.user_id).first()
     plan_key = sub.plan_key if sub else 'individual_free'
@@ -1115,16 +1136,29 @@ def list_platform_user_invoices():
     req_rows = UserPlanRequest.query.filter_by(user_id=g.user_id) \
         .order_by(UserPlanRequest.created_at.desc()).limit(20).all()
 
-    invoices = [{
-        'id': r.id,
-        'invoice_number': f'PRO-{r.id[:8].upper()}',
-        'description': f'Plan change: {r.current_plan} → {r.requested_plan} ({r.billing_cycle})',
-        'amount': f'₹{int(r.amount_inr)}' if r.amount_inr is not None else ('₹4999/yr' if r.billing_cycle == 'yearly' else '₹499/mo'),
-        'amount_inr': r.amount_inr,
-        'status': r.status,
-        'admin_note': r.admin_note,
-        'date': r.created_at.isoformat() + 'Z' if r.created_at else None,
-    } for r in req_rows]
+    real_invoices = Invoice.query.filter_by(user_id=g.user_id) \
+        .order_by(Invoice.billing_date.desc(), Invoice.created_at.desc()).limit(50).all()
+    covered_refs = {inv.provider_reference for inv in real_invoices if inv.provider_reference}
+
+    invoices = [inv.to_dict() for inv in real_invoices]
+    for r in req_rows:
+        ref = f'REQ-{r.id[:8].upper()}'
+        if ref in covered_refs:
+            continue
+        if r.status == 'approved' or not real_invoices:
+            invoices.append({
+                'id': r.id,
+                'invoice_number': f'PRO-{r.id[:8].upper()}',
+                'description': f'Plan change: {r.current_plan} → {r.requested_plan} ({r.billing_cycle})',
+                'amount': r.amount_inr,
+                'amount_formatted': f'₹{int(r.amount_inr):,}' if r.amount_inr is not None else ('₹4,999/yr' if r.billing_cycle == 'yearly' else '₹499/mo'),
+                'amount_inr': r.amount_inr,
+                'billing_scope': 'individual',
+                'status': r.status,
+                'admin_note': r.admin_note,
+                'date': r.created_at.isoformat() + 'Z' if r.created_at else None,
+                'is_legacy_request': True,
+            })
 
     has_pending = any(r.status == 'pending' for r in req_rows)
     return jsonify({
@@ -1135,6 +1169,149 @@ def list_platform_user_invoices():
         'requests': [r.to_dict() for r in req_rows],
         'invoices': invoices,
     }), 200
+
+
+@platform_user_bp.route('/billing/invoices/<invoice_id>/download', methods=['GET'])
+def download_platform_user_invoice(invoice_id):
+    """Render a printable HTML invoice receipt (default) or JSON (?format=json) for an individual user invoice."""
+    import html as _html
+    import json as _json
+    from flask import make_response
+    from flask_jwt_extended import decode_token
+    from sqlalchemy import or_
+    from app.models.billing import Invoice
+
+    raw_token = None
+    auth_header = request.headers.get('Authorization', '')
+    if auth_header.startswith('Bearer '):
+        raw_token = auth_header[7:].strip()
+    if not raw_token:
+        raw_token = request.cookies.get('access_token')
+    if not raw_token:
+        return jsonify({'error': 'Authentication required'}), 401
+
+    try:
+        decoded = decode_token(raw_token)
+        uid = decoded.get('sub')
+    except Exception:
+        return jsonify({'error': 'Invalid or expired token'}), 401
+
+    user = User.query.get(uid)
+    if not user or not user.is_active:
+        return jsonify({'error': 'Unauthorized'}), 401
+
+    if user.role == 'platform_admin':
+        inv = Invoice.query.filter(or_(Invoice.id == invoice_id, Invoice.invoice_number == invoice_id)).first_or_404()
+    else:
+        inv = Invoice.query.filter(
+            Invoice.user_id == user.id,
+            or_(Invoice.id == invoice_id, Invoice.invoice_number == invoice_id),
+        ).first_or_404()
+
+    inv_dict = inv.to_dict()
+    line_items = inv_dict['items'] or [{'description': f'{inv.plan} Subscription ({inv.billing_cycle or "monthly"})', 'amount': inv.amount}]
+
+    fmt = (request.args.get('format') or 'html').strip().lower()
+    if fmt == 'json':
+        receipt_data = {
+            'receipt_title': 'NexLab Official Invoice',
+            'invoice_number': inv.invoice_number,
+            'billing_scope': 'individual',
+            'date': inv_dict['date'],
+            'due_date': inv_dict['due_date_formatted'],
+            'customer': {
+                'name': user.full_name or inv_dict.get('user_name') or 'Learner',
+                'email': user.email or inv_dict.get('user_email') or '',
+            },
+            'plan': inv.plan,
+            'billing_cycle': inv.billing_cycle or 'monthly',
+            'amount': inv.amount,
+            'currency': inv.currency or '₹',
+            'amount_formatted': inv_dict['amount_formatted'],
+            'status': (inv.status or 'pending').upper(),
+            'payment_method': inv.payment_method,
+            'payment_provider': inv.payment_provider,
+            'provider_reference': inv.provider_reference,
+            'line_items': line_items,
+            'notes': inv.notes or '',
+            'issued_by': 'NexLab Virtual Labs Platform',
+        }
+        response = make_response(_json.dumps(receipt_data, indent=2))
+        response.headers['Content-Type'] = 'application/json; charset=utf-8'
+        response.headers['Content-Disposition'] = f'attachment; filename="{inv.invoice_number}.json"'
+        return response
+
+    esc = _html.escape
+    rows_html = ''.join(
+        f'<tr><td>{esc(str(item.get("description", "Subscription")))}</td>'
+        f'<td style="text-align:right;font-weight:600">{esc(inv.currency or "₹")}{float(item.get("amount", 0)):,.2f}</td></tr>'
+        for item in line_items
+    )
+    status_upper = (inv.status or 'pending').upper()
+    status_bg = '#ecfdf5' if inv.status == 'paid' else ('#fef3c7' if inv.status == 'pending' else '#fef2f2')
+    status_fg = '#047857' if inv.status == 'paid' else ('#b45309' if inv.status == 'pending' else '#b91c1c')
+    html_doc = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Invoice {esc(inv.invoice_number)} — NexLab</title>
+<style>
+  body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; background: #f8fafc; margin: 0; padding: 32px 16px; }}
+  .sheet {{ max-width: 760px; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 36px; box-shadow: 0 4px 16px rgba(15,23,42,0.05); }}
+  .top {{ display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; border-bottom: 1px solid #e2e8f0; padding-bottom: 20px; margin-bottom: 24px; }}
+  .brand {{ font-size: 22px; font-weight: 800; color: #7c3aed; letter-spacing: -0.02em; }}
+  .badge {{ display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; background: {status_bg}; color: {status_fg}; }}
+  .meta {{ display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 28px; font-size: 14px; }}
+  .label {{ font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #64748b; font-weight: 700; margin-bottom: 6px; }}
+  table {{ width: 100%; border-collapse: collapse; margin-bottom: 24px; }}
+  th {{ text-align: left; font-size: 12px; text-transform: uppercase; color: #64748b; border-bottom: 1px solid #e2e8f0; padding: 10px 0; }}
+  td {{ padding: 14px 0; border-bottom: 1px solid #f1f5f9; font-size: 14px; }}
+  .total {{ display: flex; justify-content: flex-end; gap: 32px; font-size: 18px; font-weight: 800; color: #0f172a; padding-top: 8px; }}
+  .notes {{ margin-top: 24px; padding: 14px 16px; background: #f8fafc; border-radius: 10px; font-size: 13px; color: #475569; }}
+  .actions {{ margin-top: 28px; display: flex; justify-content: flex-end; }}
+  .btn {{ background: #7c3aed; color: #fff; border: none; padding: 10px 18px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 13px; }}
+  @media print {{ body {{ background: #fff; padding: 0; }} .sheet {{ border: none; box-shadow: none; }} .actions {{ display: none; }} }}
+</style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="top">
+      <div>
+        <div class="brand">NexLab</div>
+        <div style="font-size:13px;color:#64748b;margin-top:4px;">Virtual Labs Platform</div>
+      </div>
+      <div style="text-align:right;">
+        <div style="font-size:20px;font-weight:800;">INVOICE</div>
+        <div style="font-size:13px;color:#475569;margin:4px 0 8px;">{esc(inv.invoice_number)}</div>
+        <span class="badge">{esc(status_upper)}</span>
+      </div>
+    </div>
+    <div class="meta">
+      <div>
+        <div class="label">Billed To</div>
+        <div style="font-weight:600;">{esc(user.full_name or 'Learner')}</div>
+        <div style="color:#475569;">{esc(user.email or '')}</div>
+      </div>
+      <div style="text-align:right;">
+        <div class="label">Invoice Date</div>
+        <div>{esc(inv_dict['date'] or '')}</div>
+        <div class="label" style="margin-top:10px;">Payment Method</div>
+        <div>{esc(inv.payment_method or 'Manual')}</div>
+      </div>
+    </div>
+    <table>
+      <thead><tr><th>Description</th><th style="text-align:right;">Amount</th></tr></thead>
+      <tbody>{rows_html}</tbody>
+    </table>
+    <div class="total"><span>Total</span><span>{esc(inv_dict['amount_formatted'])}</span></div>
+    {f'<div class="notes">{esc(inv.notes)}</div>' if inv.notes else ''}
+    <div class="actions"><button class="btn" onclick="window.print()">Print / Save PDF</button></div>
+  </div>
+</body>
+</html>"""
+    response = make_response(html_doc)
+    response.headers['Content-Type'] = 'text/html; charset=utf-8'
+    return response
 
 
 @platform_user_bp.route('/billing/upgrade-request', methods=['POST'])
@@ -1152,12 +1329,34 @@ def request_pro_upgrade():
 
     billing_cycle = str(data.get('billing_cycle') or 'monthly').strip().lower()
     if billing_cycle not in ('monthly', 'yearly'):
-        billing_cycle = 'monthly'
-    requested_plan = str(data.get('requested_plan') or 'individual_pro').strip()
-    notes = str(data.get('notes') or '').strip() or None
+        return jsonify({'error': "billing_cycle must be 'monthly' or 'yearly'."}), 400
+
+    raw_requested = data.get('requested_plan') or data.get('plan') or 'individual_pro'
+    requested_plan = str(raw_requested).strip()
+    valid_plans = {
+        p.get('key') or p.get('plan_key')
+        for p in _get_individual_plans()
+        if (p.get('key') or p.get('plan_key'))
+    }
+    valid_plans.update({'individual_pro', 'individual_ultra', 'pro', 'ultimate'})
+    if requested_plan not in valid_plans:
+        return jsonify({'error': f'Invalid plan: {requested_plan}'}), 400
+
+    raw_notes = data.get('notes')
+    if raw_notes is not None and not isinstance(raw_notes, str):
+        return jsonify({'error': 'notes must be a string.'}), 400
+    notes_str = (raw_notes or '').strip()
+    if len(notes_str) > 1000:
+        return jsonify({'error': 'notes must be at most 1000 characters.'}), 400
+    notes = notes_str or None
 
     sub = UserSubscription.query.filter_by(user_id=g.user_id).first()
     current_plan = sub.plan_key if sub else 'individual_free'
+    if sub:
+        is_active = (sub.status or '').lower() in ('active', 'trialing')
+        not_expired = (sub.current_period_end is None or sub.current_period_end > datetime.utcnow())
+        if is_active and not_expired and current_plan == requested_plan:
+            return jsonify({'error': f'You already have an active {requested_plan} subscription.'}), 409
 
     existing = UserPlanRequest.query.filter_by(
         user_id=g.user_id,
@@ -1202,6 +1401,26 @@ def request_pro_upgrade():
     }), 201
 
 
+# ── Direct Individual User Announcements ─────────────────────────────────────
+
+@platform_user_bp.route('/announcements', methods=['GET'])
+@require_auth
+def list_platform_user_announcements():
+    """Return recent sent PlatformAnnouncement rows targeting all users or platform_users."""
+    from app.models.platform_ops import PlatformAnnouncement
+    rows = (
+        PlatformAnnouncement.query
+        .filter(
+            PlatformAnnouncement.status == 'sent',
+            PlatformAnnouncement.audience_type.in_(['all', 'platform_users']),
+        )
+        .order_by(PlatformAnnouncement.sent_at.desc(), PlatformAnnouncement.created_at.desc())
+        .limit(10)
+        .all()
+    )
+    return jsonify({'announcements': [r.to_dict() for r in rows]}), 200
+
+
 # ── Direct Individual User Support Tickets ───────────────────────────────────
 
 @platform_user_bp.route('/support/tickets', methods=['GET'])
@@ -1218,8 +1437,9 @@ def list_direct_user_tickets():
 @require_auth
 def create_direct_user_ticket():
     """Create a support ticket as a direct individual user (institution_id=None)."""
+    import json as _json
     import secrets
-    from app.models.help import SupportTicket
+    from app.models.help import SupportTicket, compute_sla_deadlines
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be a JSON object.'}), 400
@@ -1229,13 +1449,32 @@ def create_direct_user_ticket():
     priority = (data.get('priority') or 'medium').strip().lower()
     if not subject or not message:
         return jsonify({'error': 'subject and message are required.'}), 400
-    if category not in ('technical', 'billing', 'academic', 'general', 'security', 'ai', 'account'):
+    if len(message) > 5000:
+        return jsonify({'error': 'message must be at most 5000 characters.'}), 400
+    if category not in ('technical', 'billing', 'academic', 'general', 'security', 'ai', 'account', 'bug', 'feature_request'):
         category = 'general'
     if priority not in ('low', 'medium', 'high', 'urgent'):
         priority = 'medium'
 
+    now = datetime.utcnow()
+    sla_fr, sla_res = compute_sla_deadlines(priority, created_at=now)
+    attachments = data.get('attachments')
+    attachments_json = None
+    if isinstance(attachments, list):
+        attachments_json = _json.dumps(attachments[:10])
+    elif isinstance(data.get('attachments_json'), str):
+        attachments_json = data.get('attachments_json')
+
+    context_payload = data.get('context')
+    context_json = None
+    if isinstance(context_payload, (dict, list)):
+        context_json = _json.dumps(context_payload)
+    elif isinstance(data.get('context_json'), str):
+        context_json = data.get('context_json')
+
+    ticket_num = f'SUP-{secrets.token_hex(4).upper()}'
     ticket_kwargs = {
-        'ticket_number': f'SUP-{secrets.token_hex(4).upper()}',
+        'ticket_number': ticket_num,
         'institution_id': None,
         'user_id': g.user_id,
         'subject': subject[:255],
@@ -1243,13 +1482,29 @@ def create_direct_user_ticket():
         'priority': priority,
         'message': message,
         'status': 'open',
+        'sla_first_response_due': sla_fr,
+        'sla_resolution_due': sla_res,
+        'attachments_json': attachments_json,
     }
     if hasattr(SupportTicket, 'requester_role'):
         ticket_kwargs['requester_role'] = 'platform_user'
+    if hasattr(SupportTicket, 'context_json') and context_json is not None:
+        ticket_kwargs['context_json'] = context_json
 
     ticket = SupportTicket(**ticket_kwargs)
     db.session.add(ticket)
     db.session.commit()
+    try:
+        from app.notifications import notify_platform_admins
+        user = User.query.get(g.user_id)
+        notify_platform_admins(
+            notif_type='support',
+            title=f'New Learner Ticket #{ticket_num} ({priority.upper()})',
+            message=f'{user.full_name if user else "Learner"}: {subject}',
+            commit=True,
+        )
+    except Exception:
+        pass
     return jsonify({'ticket': ticket.to_dict(include_replies=True)}), 201
 
 
@@ -1278,6 +1533,8 @@ def reply_direct_user_ticket(tid):
     body = (data.get('body') or data.get('message') or '').strip()
     if not body:
         return jsonify({'error': 'body is required.'}), 400
+    if len(body) > 5000:
+        return jsonify({'error': 'Reply message must be at most 5000 characters.'}), 400
 
     user = User.query.get(g.user_id)
     reply = SupportTicketReply(
@@ -1288,7 +1545,250 @@ def reply_direct_user_ticket(tid):
         body=body,
         is_internal=False,
     )
+    if ticket.status in ('resolved', 'closed'):
+        ticket.status = 'open'
+        ticket.resolved_at = None
     ticket.updated_at = datetime.utcnow()
     db.session.add(reply)
     db.session.commit()
-    return jsonify({'reply': reply.to_dict()}), 201
+    try:
+        from app.notifications import notify_platform_admins
+        notify_platform_admins(
+            notif_type='support',
+            title=f'Reply on Ticket #{ticket.ticket_number}',
+            message=f'{user.full_name if user else "Learner"}: {body[:140]}',
+            commit=True,
+        )
+    except Exception:
+        pass
+    return jsonify({
+        'reply': reply.to_dict(),
+        'ticket': ticket.to_dict(include_replies=True, include_internal=False),
+    }), 201
+
+
+@platform_user_bp.route('/support/tickets/<tid>/status', methods=['PATCH'])
+@require_auth
+def update_direct_user_ticket_status(tid):
+    """Allow a direct individual user to close or reopen their own support ticket."""
+    from app.models.help import SupportTicket
+    ticket = SupportTicket.query.filter_by(id=tid, user_id=g.user_id).first()
+    if not ticket:
+        return jsonify({'error': 'Support ticket not found.'}), 404
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    new_status = (data.get('status') or '').strip().lower()
+    if new_status not in ('open', 'closed'):
+        return jsonify({'error': 'status must be open or closed.'}), 400
+    ticket.status = new_status
+    if new_status == 'open':
+        ticket.resolved_at = None
+    ticket.updated_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify({
+        'message': f'Ticket marked as {new_status}.',
+        'ticket': ticket.to_dict(include_replies=True, include_internal=False),
+    }), 200
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# COURSE NOTES, EDITORIALS & DISCUSSIONS
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _resolve_course_by_id_or_slug(course_id: str):
+    return PlatformCourse.query.filter(
+        (PlatformCourse.id == course_id) | (PlatformCourse.slug == course_id)
+    ).filter_by(is_published=True).first()
+
+
+@platform_user_bp.route('/courses/<course_id>/notes', methods=['GET'])
+@require_auth
+def list_course_notes(course_id):
+    """List the current user's personal revision notes for a course."""
+    course = _resolve_course_by_id_or_slug(course_id)
+    if not course:
+        return jsonify({'error': 'Course not found.'}), 404
+    from app.models.practice_extras import CourseNote
+    notes = (
+        CourseNote.query
+        .filter_by(user_id=g.user_id, course_id=course.id)
+        .order_by(CourseNote.updated_at.desc())
+        .all()
+    )
+    return jsonify({'notes': [n.to_dict() for n in notes]}), 200
+
+
+@platform_user_bp.route('/courses/<course_id>/notes', methods=['POST'])
+@require_auth
+def create_course_note(course_id):
+    """Create or update a personal revision note for a course."""
+    course = _resolve_course_by_id_or_slug(course_id)
+    if not course:
+        return jsonify({'error': 'Course not found.'}), 404
+    data = request.get_json(silent=True) or {}
+    title = (data.get('title') or '').strip()
+    content = (data.get('content') or '').strip()
+    if not title or not content:
+        return jsonify({'error': 'Both title and content are required.'}), 400
+    if len(title) > 200 or len(content) > 8000:
+        return jsonify({'error': 'Note exceeds maximum allowed length.'}), 400
+    from app.models.practice_extras import CourseNote
+    note_id = data.get('id')
+    if note_id:
+        note = CourseNote.query.filter_by(id=note_id, user_id=g.user_id, course_id=course.id).first()
+        if not note:
+            return jsonify({'error': 'Note not found.'}), 404
+        note.title = title
+        note.content = content
+        note.exercise_id = data.get('exercise_id') or note.exercise_id
+        db.session.commit()
+        return jsonify({'note': note.to_dict()}), 200
+    note = CourseNote(
+        user_id=g.user_id,
+        course_id=course.id,
+        exercise_id=data.get('exercise_id'),
+        title=title,
+        content=content,
+    )
+    db.session.add(note)
+    db.session.commit()
+    return jsonify({'note': note.to_dict()}), 201
+
+
+@platform_user_bp.route('/courses/<course_id>/notes/<note_id>', methods=['DELETE'])
+@require_auth
+def delete_course_note(course_id, note_id):
+    """Delete a user's personal revision note."""
+    course = _resolve_course_by_id_or_slug(course_id)
+    if not course:
+        return jsonify({'error': 'Course not found.'}), 404
+    from app.models.practice_extras import CourseNote
+    note = CourseNote.query.filter_by(id=note_id, user_id=g.user_id, course_id=course.id).first()
+    if not note:
+        return jsonify({'error': 'Note not found.'}), 404
+    db.session.delete(note)
+    db.session.commit()
+    return jsonify({'deleted': True, 'id': note_id}), 200
+
+
+@platform_user_bp.route('/courses/<course_id>/editorials', methods=['GET'])
+def list_course_editorials(course_id):
+    """Return structured official editorials and solution approaches for published course exercises."""
+    course = _resolve_course_by_id_or_slug(course_id)
+    if not course:
+        return jsonify({'error': 'Course not found.'}), 404
+    exercises = (
+        PlatformExercise.query
+        .filter_by(course_id=course.id, is_published=True)
+        .order_by(PlatformExercise.order_index.asc())
+        .all()
+    )
+    caller_id = _optional_jwt_user_id()
+    has_pro = _user_has_pro_access(caller_id) if caller_id else False
+    free_preview = int(getattr(course, 'free_preview_count', 3) or 3)
+    editorials = []
+    for idx, ex in enumerate(exercises):
+        hint = (getattr(ex, 'hint_text', None) or '').strip()
+        solution = (getattr(ex, 'solution_code', None) or '').strip()
+        desc = (getattr(ex, 'description', None) or '').strip()
+        if not (hint or solution or desc):
+            continue
+        ex_locked = bool(getattr(ex, 'is_pro_only', False) or (getattr(course, 'is_premium', False) and idx >= free_preview)) and not has_pro
+        editorials.append({
+            'id': ex.id,
+            'order_index': idx + 1,
+            'exercise_id': ex.id,
+            'title': ex.title,
+            'difficulty': (ex.difficulty or 'easy').capitalize(),
+            'exercise_type': getattr(ex, 'exercise_type', 'code') or 'code',
+            'summary': desc[:360] + ('...' if len(desc) > 360 else ''),
+            'approach': hint or 'Break the problem into input parsing, core logic, and edge-case validation before optimizing.',
+            'solution_code': None if ex_locked else (solution if solution else None),
+            'locked': ex_locked,
+            'language': getattr(ex, 'language', None) or course.language or 'python',
+        })
+    return jsonify({'course_id': course.id, 'course_title': course.title, 'editorials': editorials}), 200
+
+
+@platform_user_bp.route('/courses/<course_id>/discussions', methods=['GET'])
+def list_course_discussions(course_id):
+    """List community discussion threads and replies for a course."""
+    course = _resolve_course_by_id_or_slug(course_id)
+    if not course:
+        return jsonify({'error': 'Course not found.'}), 404
+    from app.models.practice_extras import CourseDiscussion
+    all_posts = (
+        CourseDiscussion.query
+        .filter_by(course_id=course.id)
+        .order_by(CourseDiscussion.created_at.desc())
+        .all()
+    )
+    replies_by_parent = {}
+    roots = []
+    for post in all_posts:
+        if post.parent_id:
+            replies_by_parent.setdefault(post.parent_id, []).append(post.to_dict())
+        else:
+            roots.append(post)
+    threads = [
+        r.to_dict(replies=list(reversed(replies_by_parent.get(r.id, []))))
+        for r in roots
+    ]
+    return jsonify({'threads': threads}), 200
+
+
+@platform_user_bp.route('/courses/<course_id>/discussions', methods=['POST'])
+@require_auth
+def create_course_discussion(course_id):
+    """Create a new discussion thread or reply under a course."""
+    course = _resolve_course_by_id_or_slug(course_id)
+    if not course:
+        return jsonify({'error': 'Course not found.'}), 404
+    data = request.get_json(silent=True) or {}
+    body = (data.get('body') or '').strip()
+    parent_id = data.get('parent_id')
+    title = (data.get('title') or '').strip()
+    tag = (data.get('tag') or 'Question').strip()[:40]
+    if not body:
+        return jsonify({'error': 'Message body is required.'}), 400
+    if not parent_id and not title:
+        return jsonify({'error': 'Thread title is required.'}), 400
+    if len(body) > 4000 or len(title) > 220:
+        return jsonify({'error': 'Post exceeds maximum allowed length.'}), 400
+    from app.models.practice_extras import CourseDiscussion
+    if parent_id:
+        parent = CourseDiscussion.query.filter_by(id=parent_id, course_id=course.id).first()
+        if not parent:
+            return jsonify({'error': 'Parent thread not found.'}), 404
+    post = CourseDiscussion(
+        course_id=course.id,
+        user_id=g.user_id,
+        parent_id=parent_id,
+        title=title if not parent_id else None,
+        body=body,
+        tag=tag or 'Question',
+    )
+    db.session.add(post)
+    db.session.commit()
+    return jsonify({'post': post.to_dict(replies=[] if not parent_id else None)}), 201
+
+
+@platform_user_bp.route('/courses/<course_id>/discussions/<disc_id>/upvote', methods=['POST'])
+@require_auth
+def upvote_course_discussion(course_id, disc_id):
+    """Upvote a discussion thread or reply."""
+    course = _resolve_course_by_id_or_slug(course_id)
+    if not course:
+        return jsonify({'error': 'Course not found.'}), 404
+    from app.models.practice_extras import CourseDiscussion
+    post = CourseDiscussion.query.filter_by(id=disc_id, course_id=course.id).first()
+    if not post:
+        return jsonify({'error': 'Discussion post not found.'}), 404
+    CourseDiscussion.query.filter_by(id=post.id).update(
+        {CourseDiscussion.upvotes: db.func.coalesce(CourseDiscussion.upvotes, 0) + 1},
+        synchronize_session=False,
+    )
+    db.session.commit()
+    db.session.refresh(post)
+    return jsonify({'id': post.id, 'upvotes': post.upvotes}), 200
