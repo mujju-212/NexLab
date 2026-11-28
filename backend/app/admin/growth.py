@@ -695,22 +695,93 @@ def unit_economics():
     # Approximate INR -> USD for margin display (transparent constant)
     inr_per_usd = 83.0
 
+    from app.models.billing import Invoice
+    from app.models.certificates import UserSubscription
+    from app.models.plan_catalog import PlanTier
+
     insts = Institution.query.filter_by(is_active=True).all()
     plan_mix = defaultdict(int)
-    mrr_inr = 0.0
+    assigned_plan_mrr_inr = 0.0
+    billed_institutions = 0
+    past_due_institutions = 0
     for inst in insts:
         plan_key = (inst.plan or 'free').lower()
         plan_mix[plan_key] += 1
         sub_st = (getattr(inst, 'subscription_status', None) or 'active').lower()
-        if sub_st not in ('active', 'past_due'):
+        if sub_st == 'past_due':
+            past_due_institutions += 1
+            continue
+        if sub_st != 'active':
             continue
         spec = get_plan_spec(plan_key)
         cycle = (getattr(inst, 'billing_cycle', None) or 'monthly').lower()
+        monthly_price = 0.0
         if cycle == 'yearly' and spec.get('price_yearly') is not None:
-            mrr_inr += float(spec['price_yearly'])
+            monthly_price = float(spec['price_yearly'])
         elif spec.get('price_monthly') is not None:
-            mrr_inr += float(spec['price_monthly'])
+            monthly_price = float(spec['price_monthly'])
+        if monthly_price > 0:
+            assigned_plan_mrr_inr += monthly_price
+            billed_institutions += 1
 
+    # Individual learner MRR (from active non-expired UserSubscription rows)
+    ind_plan_tiers = {}
+    try:
+        for t in PlanTier.query.filter_by(scope='individual', is_active=True).all():
+            ind_plan_tiers[t.key.lower()] = t
+    except Exception:
+        pass
+    _ind_alias = {'individual_free': 'basic', 'free': 'basic', 'individual_pro': 'pro', 'individual_ultra': 'ultimate'}
+    _ind_default_prices = {'pro': (499.0, 399.0), 'ultimate': (999.0, 799.0)}
+    now_dt = datetime.utcnow()
+    individual_mrr_inr = 0.0
+    billed_individual_users = 0
+    for sub in UserSubscription.query.filter(UserSubscription.status == 'active').all():
+        if sub.current_period_end and sub.current_period_end <= now_dt:
+            continue
+        norm_key = _ind_alias.get((sub.plan_key or 'basic').lower(), (sub.plan_key or 'basic').lower())
+        cycle = (sub.billing_cycle or 'monthly').lower()
+        monthly_price = 0.0
+        tier = ind_plan_tiers.get(norm_key)
+        if tier:
+            if cycle == 'yearly' and tier.price_yearly is not None:
+                monthly_price = float(tier.price_yearly)
+            elif tier.price_monthly is not None:
+                monthly_price = float(tier.price_monthly)
+        elif norm_key in _ind_default_prices:
+            pm, py = _ind_default_prices[norm_key]
+            monthly_price = py if cycle == 'yearly' else pm
+        if monthly_price > 0:
+            individual_mrr_inr += monthly_price
+            billed_individual_users += 1
+
+    invoiced_paid_inr_window = float(
+        db.session.query(func.coalesce(func.sum(Invoice.amount), 0.0))
+        .filter(Invoice.status == 'paid', Invoice.billing_date >= since)
+        .scalar() or 0.0
+    )
+    individual_paid_inr_window = float(
+        db.session.query(func.coalesce(func.sum(Invoice.amount), 0.0))
+        .filter(
+            Invoice.status == 'paid',
+            Invoice.billing_date >= since,
+            db.or_(Invoice.billing_scope == 'individual', Invoice.user_id.isnot(None)),
+        )
+        .scalar() or 0.0
+    )
+    invoiced_institutions = int(
+        db.session.query(func.count(func.distinct(Invoice.institution_id)))
+        .filter(Invoice.status == 'paid', Invoice.billing_date >= since, Invoice.institution_id.isnot(None))
+        .scalar() or 0
+    )
+    invoiced_pending_inr_window = float(
+        db.session.query(func.coalesce(func.sum(Invoice.amount), 0.0))
+        .filter(Invoice.status == 'pending', Invoice.billing_date >= since)
+        .scalar() or 0.0
+    )
+    collected_mrr_inr = round(invoiced_paid_inr_window * (30.0 / max(days, 1)), 2)
+
+    mrr_inr = assigned_plan_mrr_inr + individual_mrr_inr
     arr_inr = mrr_inr * 12.0
     mrr_usd = round(mrr_inr / inr_per_usd, 2)
     arr_usd = round(arr_inr / inr_per_usd, 2)
@@ -727,9 +798,23 @@ def unit_economics():
 
     return jsonify({
         'window_days': days,
-        'currency_note': f'Plans priced in INR; converted at {inr_per_usd} INR/USD for AI cost margin comparison.',
+        'currency_note': (
+            f'Assigned-plan run rate combines active paid institution and individual learner plans (INR, converted at {inr_per_usd} INR/USD); '
+            'collected revenue reflects paid invoices in the selected window.'
+        ),
         'active_institutions': len(insts),
+        'billed_institutions': billed_institutions,
+        'billed_individual_users': billed_individual_users,
+        'invoiced_institutions': invoiced_institutions,
+        'past_due_institutions': past_due_institutions,
         'plan_mix': dict(plan_mix),
+        'assigned_plan_mrr_inr': round(assigned_plan_mrr_inr, 2),
+        'assigned_plan_arr_inr': round(assigned_plan_mrr_inr * 12.0, 2),
+        'individual_mrr_inr': round(individual_mrr_inr, 2),
+        'individual_paid_inr_window': round(individual_paid_inr_window, 2),
+        'invoiced_paid_inr_window': round(invoiced_paid_inr_window, 2),
+        'invoiced_pending_inr_window': round(invoiced_pending_inr_window, 2),
+        'collected_mrr_inr': collected_mrr_inr,
         'mrr_inr': round(mrr_inr, 2),
         'arr_inr': round(arr_inr, 2),
         'mrr_usd': mrr_usd,

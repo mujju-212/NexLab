@@ -116,7 +116,7 @@ def _load_db_plan_tier(plan_key: str):
     try:
         from app.models.plan_catalog import PlanTier
         from app.extensions import db
-        row = PlanTier.query.filter_by(key=plan_key, is_active=True).first()
+        row = PlanTier.query.filter_by(scope='institution', key=plan_key, is_active=True).first()
         return row
     except Exception:
         try:
@@ -459,3 +459,47 @@ def compute_quota(institution_id: str) -> dict:
         'pids_limit':            _pick_int('pids_limit'),
         'allow_custom_envs':     _pick_bool('allow_custom_envs'),
     }
+
+
+def enroll_students_in_section(section_id: str, student_ids: list[str], institution_id: str):
+    """Transactionally enroll one or more students in a section, enforcing max_students capacity.
+
+    Locks the Section row (FOR UPDATE on Postgres), skips already-enrolled students,
+    and returns (added_ids, already_enrolled_ids, error_dict_or_None).
+    """
+    from app.extensions import db
+    from app.models.academic import Section, SectionStudent
+
+    sec = Section.query.filter_by(
+        id=section_id, institution_id=institution_id
+    ).with_for_update().first()
+    if not sec:
+        return [], [], {'error': 'Section not found in this institution', 'status': 404}
+    if not sec.is_active:
+        return [], [], {'error': 'Cannot enroll students into an inactive section.', 'status': 400}
+
+    unique_ids = list(dict.fromkeys(student_ids))
+    existing_rows = SectionStudent.query.filter_by(section_id=sec.id).all()
+    existing_ids = {r.student_id for r in existing_rows}
+
+    already = [sid for sid in unique_ids if sid in existing_ids]
+    to_add = [sid for sid in unique_ids if sid not in existing_ids]
+
+    cap = sec.max_students if sec.max_students is not None else 60
+    if len(existing_ids) + len(to_add) > cap:
+        remaining = max(0, cap - len(existing_ids))
+        return [], already, {
+            'error': (
+                f'Section "{sec.name}" capacity ({cap}) would be exceeded '
+                f'({len(existing_ids)} enrolled, {remaining} slot(s) remaining).'
+            ),
+            'code': 'section_capacity_exceeded',
+            'capacity': cap,
+            'enrolled': len(existing_ids),
+            'remaining': remaining,
+            'status': 409,
+        }
+
+    for sid in to_add:
+        db.session.add(SectionStudent(section_id=sec.id, student_id=sid))
+    return to_add, already, None

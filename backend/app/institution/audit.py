@@ -1,3 +1,4 @@
+import json
 """
 Shared audit-log writer for the institution-admin blueprints.
 
@@ -74,13 +75,20 @@ def _infer_ip():
 
 
 def write_audit(actor_id, institution_id, action, target_type, target_id, detail='',
-                ip_address=None, severity=None, module=None):
-    """Write one AuditLog row with enriched metadata. Never raises."""
+                ip_address=None, severity=None, module=None,
+                commit=True, raise_on_error=False):
+    """Write one AuditLog row with enriched metadata. Serializes dict/list detail to JSON."""
     try:
         from app.models.academic import AuditLog
         final_module = module or _infer_module(target_type, action)
         final_severity = severity or _infer_severity(action)
         final_ip = ip_address if ip_address is not None else _infer_ip()
+        if isinstance(detail, (dict, list)):
+            detail_str = json.dumps(detail, default=str)
+        elif detail is None:
+            detail_str = ''
+        else:
+            detail_str = str(detail)
 
         log = AuditLog(
             institution_id=institution_id,
@@ -88,14 +96,20 @@ def write_audit(actor_id, institution_id, action, target_type, target_id, detail
             action=action,
             target_type=target_type,
             target_id=target_id,
-            detail=detail,
+            detail=detail_str,
             module=final_module,
             severity=final_severity,
             ip_address=final_ip,
         )
         db.session.add(log)
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
     except Exception as exc:
-        db.session.rollback()
+        if commit:
+            db.session.rollback()
         if has_app_context():
             current_app.logger.warning('write_audit failed (action=%s): %s', action, exc)
+        if raise_on_error:
+            raise

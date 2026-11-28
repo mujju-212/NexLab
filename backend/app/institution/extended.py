@@ -1550,6 +1550,14 @@ def schedule_session():
         return jsonify({'error': 'Unknown subject'}), 404
 
     is_immediate = bool(data.get('start_immediately'))
+    focus_ml_enabled = bool(data.get('focus_ml_enabled', True))
+    lockdown_enabled = bool(data.get('lockdown_enabled', False))
+    if is_immediate and (focus_ml_enabled or lockdown_enabled):
+        from app.livekit_helper import _configured
+        if not _configured():
+            return jsonify({
+                'error': 'LiveKit is unavailable; the session cannot start immediately without the required proctoring connection.'
+            }), 503
     created_sessions = []
     warnings = []
 
@@ -1614,6 +1622,8 @@ def schedule_session():
             duration_minutes=duration,
             status='active' if is_immediate else 'scheduled',
             started_at=datetime.utcnow() if is_immediate else None,
+            focus_ml_enabled=focus_ml_enabled,
+            lockdown_enabled=lockdown_enabled,
             jitsi_room_name=room,
         )
         db.session.add(session)
@@ -1623,6 +1633,15 @@ def schedule_session():
         return jsonify({'error': 'No valid sections found in your institution'}), 404
 
     db.session.commit()
+
+    if is_immediate:
+        from app.livekit_helper import create_room
+        from app.services.session_utils import livekit_room_id
+        for s in created_sessions:
+            try:
+                create_room(livekit_room_id(s))
+            except Exception:
+                pass
 
     for s in created_sessions:
         write_audit(g.user_id, g.institution_id, 'schedule_session', 'session',
@@ -2660,7 +2679,7 @@ def analytics_grades():
         at_risk_count = sum(1 for s in scores if s < _pass_thresh)
     else:
         avg_score = None
-        avg_gpa = 0.0
+        avg_gpa = None
         pass_count = 0
         pass_rate = None
         at_risk_count = 0
@@ -2680,15 +2699,15 @@ def analytics_grades():
     if prev_scores:
         prev_avg_score = sum(prev_scores) / len(prev_scores)
         prev_gpa = to_gpa(prev_avg_score)
-        prev_pass_rate = (sum(1 for s in prev_scores if s >= 50.0) / len(prev_scores)) * 100.0
+        prev_pass_rate = (sum(1 for s in prev_scores if s >= _pass_thresh) / len(prev_scores)) * 100.0
         prev_subs = len(prev_scores)
-        prev_at_risk = sum(1 for s in prev_scores if s < 50.0)
+        prev_at_risk = sum(1 for s in prev_scores if s < _pass_thresh)
 
-        gpa_delta_val = round(avg_gpa - prev_gpa, 2)
-        gpa_delta_pct = round(((avg_gpa - prev_gpa) / max(0.1, prev_gpa)) * 100.0, 1) if prev_gpa else 0.0
+        gpa_delta_val = round(avg_gpa - prev_gpa, 2) if avg_gpa is not None else None
+        gpa_delta_pct = round(((avg_gpa - prev_gpa) / max(0.1, prev_gpa)) * 100.0, 1) if (avg_gpa is not None and prev_gpa) else None
 
-        pass_rate_delta_val = round(pass_rate - prev_pass_rate, 1)
-        pass_rate_delta_pct = round(((pass_rate - prev_pass_rate) / max(0.1, prev_pass_rate)) * 100.0, 1) if prev_pass_rate else 0.0
+        pass_rate_delta_val = round(pass_rate - prev_pass_rate, 1) if pass_rate is not None else None
+        pass_rate_delta_pct = round(((pass_rate - prev_pass_rate) / max(0.1, prev_pass_rate)) * 100.0, 1) if (pass_rate is not None and prev_pass_rate) else None
 
         subs_delta_val = total_count - prev_subs
         subs_delta_pct = round(((total_count - prev_subs) / max(1, prev_subs)) * 100.0, 1)
@@ -2842,15 +2861,16 @@ def analytics_grades():
                 else:
                     dept_gpa = inst_gpa
         else:
-            inst_gpa = 0.0
-            dept_gpa = 0.0
-            top_gpa = 0.0
+            inst_gpa = None
+            dept_gpa = None
+            top_gpa = None
 
         trends_data.append({
             "period": key,
             "institution_avg": inst_gpa,
             "department_avg": dept_gpa,
-            "top_performers": top_gpa
+            "top_performers": top_gpa,
+            "sample_size": len(b_scores),
         })
 
     # Subject Performance Rankings
@@ -2870,7 +2890,7 @@ def analytics_grades():
             continue
         s_avg = sum(s_scores) / len(s_scores)
         s_gpa = to_gpa(s_avg)
-        s_pass_rate = round((sum(1 for s in s_scores if s >= 50.0) / len(s_scores)) * 100.0, 1)
+        s_pass_rate = round((sum(1 for s in s_scores if s >= _pass_thresh) / len(s_scores)) * 100.0, 1)
         student_set = len({g_row.student_id for g_row in s_grades})
 
         step = max(1, len(s_scores) // 5)
@@ -2957,7 +2977,7 @@ def analytics_grades():
             'lab_count': len(lab_scores),
             'exam_count': len(exam_scores),
             'pass_threshold': _pass_thresh,
-            'avg_gpa': f"{avg_gpa:.2f} / 4.00",
+            'avg_gpa': f"{avg_gpa:.2f} / 4.00" if avg_gpa is not None else None,
             'gpa_numeric': avg_gpa,
             'gpa_scale': 4.00,
             'gpa_delta_pct': gpa_delta_pct,

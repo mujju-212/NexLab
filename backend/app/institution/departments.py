@@ -27,13 +27,24 @@ def list_departments():
     from sqlalchemy import func
     depts = Department.query.filter_by(institution_id=g.institution_id).order_by(Department.name).all()
     
-    # Bulk aggregate counts in 2 single queries instead of N*2 loop queries
-    stud_counts = dict(
-        db.session.query(User.department_id, func.count(User.id))
+    # Bulk aggregate distinct students per department (direct department_id OR via Section -> Batch)
+    from collections import defaultdict
+    dept_students = defaultdict(set)
+    for did, uid in (
+        db.session.query(User.department_id, User.id)
         .filter(User.institution_id == g.institution_id, User.role == 'student', User.department_id.isnot(None))
-        .group_by(User.department_id)
         .all()
-    )
+    ):
+        dept_students[did].add(uid)
+    for did, uid in (
+        db.session.query(Batch.department_id, SectionStudent.student_id)
+        .join(Section, Section.batch_id == Batch.id)
+        .join(SectionStudent, SectionStudent.section_id == Section.id)
+        .filter(Batch.institution_id == g.institution_id, Batch.department_id.isnot(None))
+        .all()
+    ):
+        dept_students[did].add(uid)
+    stud_counts = {did: len(uids) for did, uids in dept_students.items()}
     subj_counts = dict(
         db.session.query(Subject.department_id, func.count(Subject.id))
         .filter(Subject.institution_id == g.institution_id, Subject.department_id.isnot(None))

@@ -24,7 +24,10 @@ from app.models.knowledge import ConceptMastery
 from app.models.scheduled_announcement import ScheduledAnnouncement
 from app.institution.audit import write_audit
 _write_audit = write_audit
-from app.institution.quota import student_quota, student_headroom, instructor_headroom, subject_headroom
+from app.institution.quota import (
+    student_quota, student_headroom, instructor_quota, instructor_headroom,
+    subject_headroom, enroll_students_in_section,
+)
 from datetime import datetime, timedelta
 # pyrefly: ignore [missing-import]
 from sqlalchemy import func, or_, case, text as sa_text
@@ -396,9 +399,15 @@ def create_user():
     section_id = (raw_section_id or '').strip() or None
     sec = None
     if section_id and role == 'student':
-        sec = Section.query.filter_by(id=section_id, institution_id=g.institution_id).first()
+        sec = Section.query.filter_by(id=section_id, institution_id=g.institution_id).with_for_update().first()
         if not sec:
             return jsonify({'error': 'Section not found in this institution'}), 404
+        if not sec.is_active:
+            return jsonify({'error': 'Cannot enroll students into an inactive section.'}), 400
+        _cur_cnt = SectionStudent.query.filter_by(section_id=sec.id).count()
+        _cap = sec.max_students if sec.max_students is not None else 60
+        if _cur_cnt >= _cap:
+            return jsonify({'error': f'Section "{sec.name}" is at full capacity ({_cap}).', 'code': 'section_capacity_exceeded'}), 409
 
     user = User(
         institution_id=g.institution_id,
@@ -486,24 +495,27 @@ def update_user(user_id):
             user.email = new_email
             changed.append('email')
 
-    # Student section assignment update
+    # Student section assignment update — enforces capacity and preserves secondary memberships
+    # unless replace_sections=True is explicitly requested.
     if 'section_id' in data and user.role == 'student':
         new_sec_id = data['section_id']
+        replace_all = bool(data.get('replace_sections', False))
         if new_sec_id:
             if not isinstance(new_sec_id, str):
                 return jsonify({'error': 'section_id must be a string'}), 400
-            sec = Section.query.filter_by(id=new_sec_id, institution_id=g.institution_id).first()
-            if not sec:
-                return jsonify({'error': 'Selected section was not found.'}), 404
-            existing_links = SectionStudent.query.filter_by(student_id=user.id).all()
-            for link in existing_links:
-                db.session.delete(link)
-            new_link = SectionStudent(student_id=user.id, section_id=new_sec_id)
-            db.session.add(new_link)
+            _, _, cap_err = enroll_students_in_section(new_sec_id, [user.id], g.institution_id)
+            if cap_err:
+                status_code = cap_err.pop('status', 409)
+                return jsonify(cap_err), status_code
+            if replace_all:
+                for link in SectionStudent.query.filter(
+                    SectionStudent.student_id == user.id,
+                    SectionStudent.section_id != new_sec_id,
+                ).all():
+                    db.session.delete(link)
             changed.append('section_id')
-        else:
-            existing_links = SectionStudent.query.filter_by(student_id=user.id).all()
-            for link in existing_links:
+        elif replace_all:
+            for link in SectionStudent.query.filter_by(student_id=user.id).all():
                 db.session.delete(link)
             changed.append('section_id')
 
@@ -558,9 +570,15 @@ def change_user_role(user_id):
         quota_err = student_headroom(g.institution_id, adding=1)
         if quota_err:
             return jsonify(quota_err), 403
+    elif new_role == 'instructor' and user.role != 'instructor':
+        quota_err = instructor_headroom(g.institution_id, adding=1)
+        if quota_err:
+            return jsonify(quota_err), 403
 
     old_role = user.role
     user.role = new_role
+    if old_role == 'student' and new_role != 'student':
+        SectionStudent.query.filter_by(student_id=user.id).delete(synchronize_session=False)
     db.session.commit()
     _write_audit(g.user_id, g.institution_id, 'change_user_role', 'user', user_id,
                  detail=f'{old_role} -> {new_role}')
@@ -669,9 +687,12 @@ def bulk_upload_users():
 
     # Plan cap is checked per row so a 500-row CSV fills the remaining seats
     # instead of being rejected wholesale.
-    quota     = student_quota(g.institution_id)
-    seats     = quota['remaining']          # None => uncapped
+    quota       = student_quota(g.institution_id)
+    seats       = quota['remaining']          # None => uncapped
+    instr_quota = instructor_quota(g.institution_id)
+    instr_seats = instr_quota['remaining']    # None => uncapped
     new_students = 0
+    new_instructors = 0
 
     for idx, row in enumerate(reader, start=2):   # start=2 → row 1 is the header
         email = (row.get('email') or '').lower().strip()
@@ -691,6 +712,9 @@ def bulk_upload_users():
             continue
 
         if role == 'student' and seats is not None and new_students >= seats:
+            rejected.append(email)
+            continue
+        if role == 'instructor' and instr_seats is not None and new_instructors >= instr_seats:
             rejected.append(email)
             continue
 
@@ -731,6 +755,8 @@ def bulk_upload_users():
             created_creds.append({'email': email, 'temp_password': temp_password})
             if role == 'student':
                 new_students += 1
+            elif role == 'instructor':
+                new_instructors += 1
         except Exception as exc:
             # One malformed row (duplicate roll_number, too-long field, …)
             # must not 500 the whole upload — reject that row and continue.
@@ -764,6 +790,10 @@ def toggle_user_active(user_id):
     # Re-activating a student consumes a seat, so it goes through the same cap.
     if not user.is_active and user.role == 'student':
         blocked = student_headroom(g.institution_id, adding=1)
+        if blocked:
+            return jsonify(blocked), 409
+    elif not user.is_active and user.role == 'instructor':
+        blocked = instructor_headroom(g.institution_id, adding=1)
         if blocked:
             return jsonify(blocked), 409
 
@@ -1591,6 +1621,7 @@ def enroll_students(section_id):
     ).all()}
     rejected = [sid for sid in unique_ids if sid not in valid]
 
+    section = Section.query.filter_by(id=section_id, institution_id=g.institution_id).with_for_update().first() or section
     existing_ids = {
         r[0] for r in db.session.query(SectionStudent.student_id)
         .filter(SectionStudent.section_id == section_id)
@@ -1713,6 +1744,7 @@ def transfer_students(section_id):
             SectionStudent.student_id.in_(unique_ids or ['-']),
         ).all()
     }
+    dest = Section.query.filter_by(id=dest_id, institution_id=g.institution_id).with_for_update().first() or dest
     dest_existing = {
         r[0] for r in db.session.query(SectionStudent.student_id)
         .filter(SectionStudent.section_id == dest_id)
@@ -2462,6 +2494,17 @@ def request_environment_profile():
     )
     db.session.add(profile)
     db.session.commit()
+    try:
+        from app.notifications import notify_platform_admins
+        inst = Institution.query.get(g.institution_id)
+        notify_platform_admins(
+            notif_type='environment',
+            title=f'New Environment Request: {profile.display_name}',
+            message=f'{inst.name if inst else "Institution"} requested custom image {profile.docker_image}.',
+            commit=True,
+        )
+    except Exception:
+        pass
     _write_audit(g.user_id, g.institution_id, 'request_environment_profile',
                  'environment_profile', profile.id,
                  f'Requested profile {profile.display_name}; no image build is available.')
@@ -2616,7 +2659,8 @@ def institution_dashboard():
         sess_base = sess_base.filter(LabSession.section_subject_id.in_(dept_ss_ids)) if dept_ss_ids else sess_base.filter(False)
 
     live_sessions = sess_base.filter(LabSession.status.in_(['active', 'live'])).count()
-    active_sessions = sess_base.filter(LabSession.status.in_(['active', 'live', 'scheduled'])).count()
+    scheduled_sessions = sess_base.filter(LabSession.status == 'scheduled').count()
+    active_sessions = live_sessions + scheduled_sessions
 
     # Growth Chart Data (Last 6 Months progression batched into one query, scoped to dept_id)
     now = datetime.utcnow()
@@ -2835,6 +2879,7 @@ def institution_dashboard():
             "subjects_delta": _dash_stat_delta(subjects_this_month, total_subjects, "subject"),
             "active_sessions": active_sessions,
             "live_sessions": live_sessions,
+            "scheduled_sessions": scheduled_sessions,
         },
         "growth_chart": growth_chart,
         "session_activity": session_activity,
@@ -4973,11 +5018,29 @@ def analytics_attendance():
         (13, '1PM'), (14, '2PM'), (15, '3PM'), (16, '4PM'), (17, '5PM')
     ]
 
+    import re as _re
+    from datetime import timezone as _tz
+    from zoneinfo import ZoneInfo as _ZoneInfo
+    from app.models.institution import Institution as _InstModel
+
+    inst_obj = _InstModel.query.get(iid)
+    raw_tz = (inst_obj.get_operational_settings().get('default_timezone') if inst_obj else None) or 'Asia/Kolkata'
+    tz_match = _re.search(r'([A-Za-z]+/[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)?)', str(raw_tz))
+    tz_name = tz_match.group(1) if tz_match else 'Asia/Kolkata'
+    try:
+        inst_tz = _ZoneInfo(tz_name)
+    except Exception:
+        inst_tz = _ZoneInfo('Asia/Kolkata')
+
     sess_by_dow_hour = defaultdict(list)
     for s in sessions:
         if s.scheduled_at:
-            dow = s.scheduled_at.weekday()  # 0=Mon, 5=Sat
-            hr = s.scheduled_at.hour
+            dt = s.scheduled_at
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=_tz.utc)
+            local_dt = dt.astimezone(inst_tz)
+            dow = local_dt.weekday()  # 0=Mon, 5=Sat
+            hr = local_dt.hour
             sess_by_dow_hour[(dow, hr)].append(s.id)
 
     att_by_sess = defaultdict(list)
@@ -7140,6 +7203,15 @@ def bulk_user_action():
                     'code': 'quota_exceeded',
                     'quota': q,
                 }), 403
+        inactive_instructors = [u for u in users if u.role == 'instructor' and not u.is_active]
+        if inactive_instructors:
+            iq = instructor_quota(g.institution_id)
+            if iq['remaining'] is not None and len(inactive_instructors) > iq['remaining']:
+                return jsonify({
+                    'error': f"Activating {len(inactive_instructors)} instructor(s) exceeds your plan limit ({iq['remaining']} seat(s) remaining).",
+                    'code': 'quota_exceeded',
+                    'quota': iq,
+                }), 403
         for user in users:
             user.is_active = True
             processed += 1
@@ -7165,10 +7237,23 @@ def bulk_user_action():
                         'code': 'quota_exceeded',
                         'quota': q,
                     }), 403
+        elif new_role == 'instructor':
+            converting = [u for u in users if u.id != g.user_id and u.role != 'instructor']
+            if converting:
+                iq = instructor_quota(g.institution_id)
+                if iq['remaining'] is not None and len(converting) > iq['remaining']:
+                    return jsonify({
+                        'error': f"Converting {len(converting)} user(s) to instructor exceeds your plan limit ({iq['remaining']} seat(s) remaining).",
+                        'code': 'quota_exceeded',
+                        'quota': iq,
+                    }), 403
         for user in users:
             if user.id == g.user_id:
                 skipped += 1; continue
+            old_role = user.role
             user.role = new_role
+            if old_role == 'student' and new_role != 'student':
+                SectionStudent.query.filter_by(student_id=user.id).delete(synchronize_session=False)
             processed += 1
 
     elif action == 'section_assign':
@@ -7176,17 +7261,22 @@ def bulk_user_action():
         if not section_id:
             return jsonify({'error': 'section_id is required for section_assign'}), 400
         _own_section(section_id)
+        eligible_ids = []
         for user in users:
             if user.role != 'student':
                 errors.append({'user_id': user.id, 'reason': 'Not a student'})
                 skipped += 1; continue
-            if not SectionStudent.query.filter_by(
-                section_id=section_id, student_id=user.id
-            ).first():
-                db.session.add(SectionStudent(section_id=section_id, student_id=user.id))
-                processed += 1
-            else:
-                skipped += 1
+            if not user.is_active:
+                errors.append({'user_id': user.id, 'reason': 'Inactive student'})
+                skipped += 1; continue
+            eligible_ids.append(user.id)
+        if eligible_ids:
+            added_ids, already_ids, cap_err = enroll_students_in_section(section_id, eligible_ids, g.institution_id)
+            if cap_err:
+                status_code = cap_err.pop('status', 409)
+                return jsonify(cap_err), status_code
+            processed += len(added_ids)
+            skipped += len(already_ids)
 
     elif action == 'delete':
         from sqlalchemy.exc import IntegrityError
@@ -8539,16 +8629,27 @@ def update_billing_plan():
 
     current_plan = (inst.plan or 'free').lower()
     if new_plan is not None:
-        if not isinstance(new_plan, str) or new_plan.lower() not in PLAN_CATALOG_DEFAULTS:
+        if not isinstance(new_plan, str):
             return jsonify({'error': f'Invalid plan. Choose from: {list(PLAN_CATALOG_DEFAULTS)}'}), 400
-        new_plan = new_plan.lower()
+        new_plan_l = new_plan.lower()
+        valid_plan_keys = set(PLAN_CATALOG_DEFAULTS.keys())
+        try:
+            from app.models.plan_catalog import PlanTier
+            db_tiers = PlanTier.query.filter_by(scope='institution', is_active=True).all()
+            if db_tiers:
+                valid_plan_keys = {t.key.lower() for t in db_tiers if t.key}
+        except Exception:
+            pass
+        if new_plan_l not in valid_plan_keys:
+            return jsonify({'error': f'Invalid plan. Choose from: {sorted(valid_plan_keys)}'}), 400
+        new_plan = new_plan_l
     if new_cycle is not None and new_cycle not in ('monthly', 'yearly'):
         return jsonify({'error': 'billing_cycle must be monthly or yearly.'}), 400
 
     target_cycle = new_cycle or getattr(inst, 'billing_cycle', None) or 'monthly'
 
     # Case 1: Changing to a paid tier different from current plan -> create formal PlanChangeRequest
-    if new_plan and new_plan != current_plan and new_plan in ('starter', 'pro', 'enterprise'):
+    if new_plan and new_plan != current_plan and new_plan != 'free':
         existing = PlanChangeRequest.query.filter_by(
             institution_id=g.institution_id, status='pending'
         ).first()
@@ -8571,15 +8672,13 @@ def update_billing_plan():
         db.session.add(req_row)
 
         # Notify active platform admins
-        platform_admins = User.query.filter_by(role='platform_admin', is_active=True).all()
-        for pa in platform_admins:
-            db.session.add(Notification(
-                user_id=pa.id,
-                type='billing',
-                title=f'Plan upgrade request: {inst.name} → {spec["name"]}',
-                message=f'{inst.name} requested a switch from {current_plan} to {spec["name"]} ({target_cycle}). Review in Platform Approvals.',
-            ))
-        db.session.commit()
+        from app.notifications import notify_platform_admins
+        notify_platform_admins(
+            notif_type='billing',
+            title=f'Plan upgrade request: {inst.name} → {spec["name"]}',
+            message=f'{inst.name} requested a switch from {current_plan} to {spec["name"]} ({target_cycle}). Review in Platform Approvals.',
+            commit=True,
+        )
 
         _write_audit(
             actor_id=g.user_id,
@@ -9383,17 +9482,35 @@ def create_support_ticket():
     if len(message) > 5000:
         return jsonify({'error': 'Message must be 5000 characters or fewer.'}), 400
 
-    valid_categories = {'technical', 'billing', 'academic', 'general', 'security', 'ai', 'account'}
+    valid_categories = {'technical', 'billing', 'academic', 'general', 'security', 'ai', 'account', 'bug', 'feature_request'}
     valid_priorities = {'low', 'medium', 'high', 'urgent'}
     if category not in valid_categories:
         return jsonify({'error': f'Invalid category. Allowed: {", ".join(sorted(valid_categories))}'}), 400
     if priority not in valid_priorities:
         return jsonify({'error': f'Invalid priority. Allowed: {", ".join(sorted(valid_priorities))}'}), 400
 
-    year = datetime.utcnow().year
+    from app.models.help import compute_sla_deadlines
+    now = datetime.utcnow()
+    sla_fr, sla_res = compute_sla_deadlines(priority, created_at=now)
+
+    attachments = data.get('attachments')
+    attachments_json = None
+    if isinstance(attachments, list):
+        attachments_json = json.dumps(attachments[:10])
+    elif isinstance(data.get('attachments_json'), str):
+        attachments_json = data.get('attachments_json')
+
+    context_payload = data.get('context')
+    context_json = None
+    if isinstance(context_payload, (dict, list)):
+        context_json = json.dumps(context_payload)
+    elif isinstance(data.get('context_json'), str):
+        context_json = data.get('context_json')
+
+    year = now.year
     ticket_num = f"TICK-{year}-{uuid.uuid4().hex[:6].upper()}"
 
-    ticket = SupportTicket(
+    ticket_kwargs = dict(
         ticket_number=ticket_num,
         institution_id=g.institution_id,
         user_id=g.user_id,
@@ -9402,7 +9519,16 @@ def create_support_ticket():
         priority=priority,
         message=message,
         status='open',
+        sla_first_response_due=sla_fr,
+        sla_resolution_due=sla_res,
+        attachments_json=attachments_json,
     )
+    if hasattr(SupportTicket, 'requester_role'):
+        ticket_kwargs['requester_role'] = 'institution_admin'
+    if hasattr(SupportTicket, 'context_json') and context_json is not None:
+        ticket_kwargs['context_json'] = context_json
+
+    ticket = SupportTicket(**ticket_kwargs)
     db.session.add(ticket)
     db.session.commit()
 
@@ -9413,7 +9539,7 @@ def create_support_ticket():
         notif_type='support',
         title=f'New Support Ticket #{ticket_num} ({priority.upper()})',
         message=f'{inst_name}: {subject}',
-        commit=False,
+        commit=True,
     )
 
     _write_audit(

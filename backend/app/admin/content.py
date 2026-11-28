@@ -155,6 +155,7 @@ def _course_row(c, exercise_counts=None, solve_counts=None):
         'id': c.id, 'slug': c.slug, 'title': c.title, 'description': c.description,
         'difficulty': c.difficulty, 'language': c.language, 'tags': c.tags or [],
         'is_published': bool(c.is_published), 'order_index': c.order_index,
+        'free_preview_count': c.free_preview_count if c.free_preview_count is not None else 3,
         'exercise_count': exercise_counts.get(c.id, 0),
         'solves_count': solve_counts.get(c.id, 0),
         'created_at': c.created_at.isoformat() + 'Z' if c.created_at else None,
@@ -251,12 +252,20 @@ def create_course():
     order_value = data.get('order_index', 0)
     if not _is_ascii_int(order_value, allow_neg=False) or int(order_value) > 2147483647:
         return jsonify({'error': 'order_index must be an integer between 0 and 2147483647.'}), 400
+    raw_fpc = data.get('free_preview_count', 3)
+    if raw_fpc is None:
+        free_preview_count = 3
+    elif isinstance(raw_fpc, bool) or not isinstance(raw_fpc, int):
+        return jsonify({'error': 'free_preview_count must be an integer.'}), 400
+    else:
+        free_preview_count = min(max(raw_fpc, 0), 50)
     if PlatformCourse.query.filter_by(slug=slug).first():
         return jsonify({'error': 'Slug already exists.'}), 409
     course = PlatformCourse(
         slug=slug, title=title, description=data.get('description'),
         difficulty=difficulty, tags=data.get('tags') or [],
         language=language, order_index=int(data.get('order_index') or 0),
+        free_preview_count=free_preview_count,
         is_published=bool(data.get('is_published', False)),
     )
     from sqlalchemy.exc import IntegrityError
@@ -336,11 +345,14 @@ def update_course(course_id):
         course.is_published = data['is_published']; changed.append('is_published')
     if 'free_preview_count' in data:
         fpc = data['free_preview_count']
-        if fpc is not None and (isinstance(fpc, bool) or not isinstance(fpc, int) or fpc < 0):
-            return jsonify({'error': 'free_preview_count must be a non-negative integer or null.'}), 400
-        if hasattr(course, 'free_preview_count'):
-            course.free_preview_count = fpc
-        changed.append(f'free_preview_count={fpc}')
+        if fpc is None:
+            fpc_val = 3
+        elif isinstance(fpc, bool) or not isinstance(fpc, int):
+            return jsonify({'error': 'free_preview_count must be an integer.'}), 400
+        else:
+            fpc_val = min(max(fpc, 0), 50)
+        course.free_preview_count = fpc_val
+        changed.append(f'free_preview_count={fpc_val}')
     if not changed:
         return jsonify({'error': 'Nothing to update.'}), 400
     _audit('admin.content.course_update',
@@ -616,6 +628,42 @@ def update_exercise(exercise_id):
         return jsonify({'error': 'Nothing to update.'}), 400
     _audit('admin.content.exercise_update',
            f'Updated exercise {ex.title!r}: {", ".join(changed)}', 'exercise', ex.id)
+    db.session.commit()
+    return jsonify({'exercise': _ex_row(ex)}), 200
+
+
+@admin_content_bp.route('/content/exercises/<exercise_id>/publish', methods=['PATCH'])
+@require_role('platform_admin')
+def toggle_exercise_publish(exercise_id):
+    ex = PlatformExercise.query.get(exercise_id)
+    if not ex:
+        return jsonify({'error': 'Exercise not found.'}), 404
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'error': 'A JSON object is required.'}), 400
+    if 'is_published' in data:
+        if not isinstance(data['is_published'], bool):
+            return jsonify({'error': 'is_published must be a boolean.'}), 400
+        target = data['is_published']
+    else:
+        target = not bool(ex.is_published)
+    if ex.is_published and not target:
+        course = PlatformCourse.query.get(ex.course_id)
+        remaining = PlatformExercise.query.filter(
+            PlatformExercise.course_id == ex.course_id,
+            PlatformExercise.is_published.is_(True),
+            PlatformExercise.id != ex.id,
+        ).count()
+        if course and course.is_published and remaining == 0:
+            return jsonify({'error': 'Unpublish the course or publish another exercise before unpublishing this one.'}), 409
+    if target:
+        invalid = _validate_exercise(ex)
+        if invalid:
+            return jsonify({'error': invalid}), 400
+    ex.is_published = target
+    _audit('admin.content.exercise_publish' if target else 'admin.content.exercise_unpublish',
+           f'{"Published" if target else "Unpublished"} exercise {ex.title!r}',
+           'exercise', ex.id)
     db.session.commit()
     return jsonify({'exercise': _ex_row(ex)}), 200
 
@@ -999,6 +1047,8 @@ def assign_daily_schedule():
     ).first()
     if not problem:
         return jsonify({'error': 'Problem not found.'}), 404
+    if not problem.is_active:
+        return jsonify({'error': 'Cannot schedule an inactive problem'}), 400
 
     # Clear any previous problem assigned to this date
     prev = Problem.query.filter(Problem.daily_date == target_date, Problem.id != problem.id).all()
@@ -1151,6 +1201,20 @@ def delete_study_plan(plan_id):
     return jsonify({'deleted': True}), 200
 
 
+def _recalculate_study_plan_total(plan_id):
+    from app.models.practice import StudyPlan, StudyPlanSection
+    plan = StudyPlan.query.get(plan_id)
+    if not plan:
+        return
+    sections = StudyPlanSection.query.filter_by(plan_id=plan_id).all()
+    seen = set()
+    for s in sections:
+        for pid in (s.problem_ids or []):
+            if isinstance(pid, str) and pid.strip():
+                seen.add(pid.strip())
+    plan.total_problems = len(seen)
+
+
 @admin_content_bp.route('/content/study-plans/<plan_id>/sections', methods=['POST'])
 @require_role('platform_admin')
 def add_study_plan_section(plan_id):
@@ -1178,6 +1242,7 @@ def add_study_plan_section(plan_id):
     )
     db.session.add(sec)
     db.session.flush()
+    _recalculate_study_plan_total(plan.id)
     _audit('admin.content.study_plan_section_add', f'Added section {title!r} to plan {plan.slug!r}', 'study_plan_section', sec.id)
     db.session.commit()
     return jsonify({'section': sec.to_dict()}), 201
@@ -1192,6 +1257,8 @@ def delete_study_plan_section(plan_id, section_id):
         return jsonify({'error': 'Study plan section not found.'}), 404
     title = sec.title
     db.session.delete(sec)
+    db.session.flush()
+    _recalculate_study_plan_total(plan_id)
     _audit('admin.content.study_plan_section_delete', f'Deleted section {title!r} from plan {plan_id}', 'study_plan_section', section_id)
     db.session.commit()
     return jsonify({'deleted': True}), 200

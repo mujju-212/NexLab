@@ -634,9 +634,12 @@ def suspend_institution(institution_id):
         return jsonify({'error': 'A suspension reason is required.'}), 400
     if inst.is_active:
         inst.is_active = False
+        inst.subscription_status = 'suspended'
         _audit_platform('admin.institution.suspend', 'institution', inst.id,
                         f'Suspended {inst.name!r}: {reason}', 'high')
         db.session.commit()
+        from app.notifications import emit_session_revoked
+        emit_session_revoked(institution_id=inst.id, reason=reason)
     return jsonify({'message': f'{inst.name} suspended', 'reason': reason, 'is_active': False}), 200
 
 
@@ -647,6 +650,8 @@ def activate_institution(institution_id):
     inst = Institution.query.get_or_404(institution_id)
     if not inst.is_active:
         inst.is_active = True
+        if getattr(inst, 'subscription_status', None) == 'suspended':
+            inst.subscription_status = 'active'
         _audit_platform('admin.institution.activate', 'institution', inst.id,
                         f'Reactivated {inst.name!r}', 'medium')
         db.session.commit()
@@ -777,6 +782,7 @@ def update_environment_resources(env_id):
             return jsonify({'error': 'Environment profile not found.'}), 404
         profile = EnvironmentProfile(
             id=env_id,
+            name=env_id,
             display_name=f"{(spec.get('engine') or env_id).upper()} — {spec.get('version_label') or 'Default'}",
             docker_image=spec.get('image') or env_id,
             is_platform_default=True,
@@ -834,14 +840,18 @@ def update_environment_resources(env_id):
         changes.append(f'timeout_sec={v}')
 
     if 'compile_timeout_sec' in data:
-        try:
-            v = int(data['compile_timeout_sec'])
-        except (TypeError, ValueError):
-            return jsonify({'error': 'compile_timeout_sec must be an integer between 1 and 120.'}), 400
-        if v < 1 or v > 120:
-            return jsonify({'error': 'compile_timeout_sec must be between 1 and 120.'}), 400
-        profile.compile_timeout_sec = v
-        changes.append(f'compile_timeout_sec={v}')
+        raw_ct = data['compile_timeout_sec']
+        if raw_ct is None or (isinstance(raw_ct, str) and raw_ct.strip() == ''):
+            pass  # leave unchanged when omitted or empty
+        else:
+            try:
+                v = int(raw_ct)
+            except (TypeError, ValueError):
+                return jsonify({'error': 'compile_timeout_sec must be an integer between 1 and 120.'}), 400
+            if v < 1 or v > 120:
+                return jsonify({'error': 'compile_timeout_sec must be between 1 and 120.'}), 400
+            profile.compile_timeout_sec = v
+            changes.append(f'compile_timeout_sec={v}')
 
     if 'pids_limit' in data:
         try:
@@ -870,6 +880,13 @@ def update_environment_resources(env_id):
         f'Updated resources for {profile.display_name}: {", ".join(changes)}',
     )
     db.session.commit()
+    try:
+        from app.exec_engine.runner import invalidate_env_limit_cache
+        invalidate_env_limit_cache(profile.id)
+        if profile.name and profile.name != profile.id:
+            invalidate_env_limit_cache(profile.name)
+    except Exception:
+        pass
     return jsonify({'environment': profile.to_dict(), 'updated': changes}), 200
 
 
@@ -1135,6 +1152,21 @@ def platform_announcement():
             }), 409
 
     now = datetime.utcnow()
+    inst_pref_cache = {}
+    created_notifs = []
+    final_recipients = []
+    for usr in recipients:
+        if usr.role == 'institution_admin' and usr.institution_id:
+            if usr.institution_id not in inst_pref_cache:
+                inst = Institution.query.get(usr.institution_id)
+                inst_pref_cache[usr.institution_id] = (
+                    inst.get_in_app_alert_prefs().get('announcements', True)
+                    if inst else True
+                )
+            if not inst_pref_cache[usr.institution_id]:
+                continue
+        final_recipients.append(usr)
+
     ann = PlatformAnnouncement(
         title=clean_title,
         body=clean_body,
@@ -1144,14 +1176,16 @@ def platform_announcement():
         status='sent',
         scheduled_for=scheduled_for,
         sent_at=now,
-        recipient_count=len(recipients),
+        recipient_count=len(final_recipients),
         created_by=g.user_id,
     )
     db.session.add(ann)
-    for usr in recipients:
-        db.session.add(Notification(
+    for usr in final_recipients:
+        n = Notification(
             user_id=usr.id, type='announcement', title=clean_title, message=clean_body,
-        ))
+        )
+        db.session.add(n)
+        created_notifs.append((usr.id, n))
     db.session.add(AuditLog(
         institution_id=None, actor_id=g.user_id, action='admin.platform.announcement',
         target_type='platform_announcement', target_id=ann.id,
@@ -1160,14 +1194,40 @@ def platform_announcement():
             'message': clean_body,
             'audience_type': audience_type,
             'priority': priority,
-            'sent_to': len(recipients),
+            'sent_to': len(final_recipients),
         }),
         module='Platform Administration', severity='medium', ip_address=request.remote_addr or '',
     ))
     db.session.commit()
+    from app.notifications import emit_notifications
+    emit_notifications(created_notifs)
+    try:
+        from app.extensions import socketio
+        ann_payload = {
+            'id': ann.id,
+            'title': clean_title,
+            'message': clean_body,
+            'body': clean_body,
+            'priority': priority,
+            'category': 'platform',
+            'source': 'platform',
+            'scope': 'platform',
+            'is_pinned': False,
+            'author': 'NexLab Platform',
+            'author_role': 'platform_admin',
+            'target': audience_type,
+            'timestamp': now.isoformat() + 'Z',
+        }
+        for usr in final_recipients:
+            try:
+                socketio.emit('new_announcement', ann_payload, room=f"user_{usr.id}")
+            except Exception:
+                pass
+    except Exception:
+        pass
     return jsonify({
         'announcement': ann.to_dict(),
-        'sent_to': len(recipients),
+        'sent_to': len(final_recipients),
         'title': clean_title,
         'message': 'Platform announcement sent.',
     }), 201
@@ -1187,20 +1247,35 @@ def retry_platform_announcement(announcement_id):
     ann.retry_count = int(ann.retry_count or 0) + 1
     try:
         recipients = _resolve_announcement_recipients(ann.audience_type, ann.get_target_filter()).all()
+        inst_pref_cache = {}
+        created_notifs = []
         for usr in recipients:
-            db.session.add(Notification(
+            if usr.role == 'institution_admin' and usr.institution_id:
+                if usr.institution_id not in inst_pref_cache:
+                    inst = Institution.query.get(usr.institution_id)
+                    inst_pref_cache[usr.institution_id] = (
+                        inst.get_in_app_alert_prefs().get('announcements', True)
+                        if inst else True
+                    )
+                if not inst_pref_cache[usr.institution_id]:
+                    continue
+            n = Notification(
                 user_id=usr.id, type='announcement', title=ann.title, message=ann.body,
-            ))
+            )
+            db.session.add(n)
+            created_notifs.append((usr.id, n))
         ann.status = 'sent'
         ann.sent_at = datetime.utcnow()
-        ann.recipient_count = len(recipients)
+        ann.recipient_count = len(created_notifs)
         ann.last_error = None
         _audit_platform(
             'admin.platform.announcement_retry', 'platform_announcement', ann.id,
-            f'Retried announcement "{ann.title}" -> sent to {len(recipients)} recipients.',
+            f'Retried announcement "{ann.title}" -> sent to {len(created_notifs)} recipients.',
         )
         db.session.commit()
-        return jsonify({'announcement': ann.to_dict(), 'sent_to': len(recipients)}), 200
+        from app.notifications import emit_notifications
+        emit_notifications(created_notifs)
+        return jsonify({'announcement': ann.to_dict(), 'sent_to': len(created_notifs)}), 200
     except Exception as exc:
         db.session.rollback()
         ann = PlatformAnnouncement.query.get(announcement_id)
@@ -1268,6 +1343,14 @@ def _ticket_dict_with_reply_count(ticket, reply_count: int, include_internal=Tru
                 attachments = parsed
         except Exception:
             attachments = []
+    context = {}
+    if getattr(ticket, 'context_json', None):
+        try:
+            parsed_ctx = json.loads(ticket.context_json)
+            if isinstance(parsed_ctx, dict):
+                context = parsed_ctx
+        except Exception:
+            context = {}
     return {
         'id':                     ticket.id,
         'ticket_number':          ticket.ticket_number,
@@ -1289,6 +1372,8 @@ def _ticket_dict_with_reply_count(ticket, reply_count: int, include_internal=Tru
         'sla_status':             ticket.compute_sla_status(),
         'attachments':            attachments,
         'attachments_json':       ticket.attachments_json,
+        'context':                context,
+        'context_json':           getattr(ticket, 'context_json', None),
         'created_at':             ticket.created_at.isoformat() + 'Z' if ticket.created_at else None,
         'updated_at':             ticket.updated_at.isoformat() + 'Z' if ticket.updated_at else None,
         'formatted_date':         date_str,
@@ -1321,25 +1406,40 @@ def _enrich_support_ticket(ticket, include_replies=False, include_internal=True,
 
 
 def _notify_ticket_requester(ticket, title, message):
-    """Notify the ticket requester directly, falling back to institution admins if tenant-scoped."""
+    """Notify the ticket requester directly, falling back to institution admins if tenant-scoped.
+    Returns a list of (user_id, Notification) tuples so callers can emit Socket.IO events after commit."""
     from app.models.feedback import Notification
+    created = []
     if ticket.user_id and (ticket.requester_role in ('platform_user', 'instructor', 'student') or not ticket.institution_id):
-        db.session.add(Notification(
+        n = Notification(
             user_id=ticket.user_id,
             type='support',
             title=title,
             message=message,
-        ))
-    elif ticket.institution_id:
-        from app.notifications import notify_institution_admins
-        notify_institution_admins(
-            ticket.institution_id,
-            'support',
-            title,
-            message,
-            pref_key='support_updates',
-            commit=False,
         )
+        db.session.add(n)
+        created.append((ticket.user_id, n))
+    elif ticket.institution_id:
+        inst = Institution.query.get(ticket.institution_id)
+        if inst and inst.get_in_app_alert_prefs().get('support_updates', True):
+            admins = User.query.filter_by(
+                institution_id=ticket.institution_id,
+                role='institution_admin',
+                is_active=True,
+            ).all()
+            now = datetime.utcnow()
+            for admin in admins:
+                n = Notification(
+                    user_id=admin.id,
+                    type='support',
+                    title=title[:200],
+                    message=(message or '')[:500],
+                    is_read=False,
+                    created_at=now,
+                )
+                db.session.add(n)
+                created.append((admin.id, n))
+    return created
 
 
 def _generate_ticket_number():
@@ -1429,10 +1529,25 @@ def admin_list_support_tickets():
             query = query.filter(SupportTicket.assigned_to_user_id.is_(None))
         else:
             query = query.filter(SupportTicket.assigned_to_user_id == assigned_to)
+    _overdue_cond = or_(
+        SupportTicket.sla_breached == True,  # noqa: E712
+        and_(
+            SupportTicket.first_responded_at.is_(None),
+            SupportTicket.sla_first_response_due.isnot(None),
+            SupportTicket.sla_first_response_due < now,
+        ),
+        and_(
+            SupportTicket.sla_resolution_due.isnot(None),
+            SupportTicket.sla_resolution_due < now,
+        ),
+    )
     if sla_breached_raw in ('true', '1', 'yes'):
-        query = query.filter(SupportTicket.sla_breached == True)  # noqa: E712
+        query = query.filter(
+            SupportTicket.status.in_(['open', 'in_progress']),
+            _overdue_cond,
+        )
     elif sla_breached_raw in ('false', '0', 'no'):
-        query = query.filter(SupportTicket.sla_breached == False)  # noqa: E712
+        query = query.filter(~_overdue_cond)
     if institution_id:
         query = query.filter(SupportTicket.institution_id == institution_id)
     if search_q:
@@ -1526,6 +1641,7 @@ def admin_reply_support_ticket(ticket_id):
     )
     db.session.add(reply)
 
+    pending_notifs = []
     if not is_internal:
         if not ticket.first_responded_at:
             ticket.first_responded_at = now
@@ -1535,7 +1651,7 @@ def admin_reply_support_ticket(ticket_id):
             ticket.status = 'in_progress'
         if not ticket.assigned_to_user_id:
             ticket.assigned_to_user_id = g.user_id
-        _notify_ticket_requester(
+        pending_notifs = _notify_ticket_requester(
             ticket,
             f'Support Reply on #{ticket.ticket_number}',
             f'{ticket.subject}: {body[:140]}',
@@ -1547,6 +1663,9 @@ def admin_reply_support_ticket(ticket_id):
         f'Posted {"internal note" if is_internal else "public reply"} on ticket #{ticket.ticket_number}',
     )
     db.session.commit()
+    if pending_notifs:
+        from app.notifications import emit_notifications
+        emit_notifications(pending_notifs)
 
     d = _enrich_support_ticket(ticket, include_replies=True, include_internal=True)
     return jsonify({'message': 'Reply saved.', 'reply': reply.to_dict(), 'ticket': d}), 201
@@ -1615,9 +1734,6 @@ def admin_update_support_ticket(ticket_id):
         ticket.resolution_note = note or None
         changes.append('resolution_note')
 
-    if 'assigned_to_user_id' not in data and not ticket.assigned_to_user_id:
-        ticket.assigned_to_user_id = g.user_id
-
     # Recompute SLA breach flag if open and past due
     if ticket.status in ('open', 'in_progress'):
         if (not ticket.first_responded_at and ticket.sla_first_response_due and now > ticket.sla_first_response_due):
@@ -1627,12 +1743,13 @@ def admin_update_support_ticket(ticket_id):
 
     ticket.updated_at = now
 
+    pending_notifs = []
     if ticket.status != prev_status:
         status_label = ticket.status.replace('_', ' ').title()
         msg = f'Your ticket "{ticket.subject}" is now {status_label}.'
         if ticket.resolution_note and ticket.status in ('resolved', 'closed'):
             msg += f' Note: {ticket.resolution_note[:160]}'
-        _notify_ticket_requester(
+        pending_notifs = _notify_ticket_requester(
             ticket,
             f'Ticket #{ticket.ticket_number} {status_label}',
             msg,
@@ -1643,6 +1760,9 @@ def admin_update_support_ticket(ticket_id):
         f'Updated ticket #{ticket.ticket_number}: {", ".join(changes) if changes else "reviewed"}',
     )
     db.session.commit()
+    if pending_notifs:
+        from app.notifications import emit_notifications
+        emit_notifications(pending_notifs)
 
     d = _enrich_support_ticket(ticket, include_replies=True, include_internal=True)
     return jsonify({'message': 'Ticket updated.', 'ticket': d}), 200
@@ -1788,7 +1908,7 @@ def portal_list_my_tickets():
 def portal_create_ticket():
     """Submit a new support ticket with SLA due timestamps auto-populated by priority."""
     import json
-    from app.models.help import SupportTicket, compute_sla_deadlines
+    from app.models.help import SupportTicket, ALLOWED_SUPPORT_CATEGORIES, compute_sla_deadlines
 
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -1796,6 +1916,8 @@ def portal_create_ticket():
     subject = (data.get('subject') or '').strip()
     message = (data.get('message') or data.get('body') or '').strip()
     category = (data.get('category') or 'general').strip().lower()[:50]
+    if category not in ALLOWED_SUPPORT_CATEGORIES:
+        category = 'general'
     priority = (data.get('priority') or 'medium').strip().lower()
     if priority == 'normal':
         priority = 'medium'
@@ -1808,6 +1930,8 @@ def portal_create_ticket():
 
     attachments = data.get('attachments')
     attachments_json = json.dumps(attachments) if isinstance(attachments, list) else None
+    context = data.get('context')
+    context_json = json.dumps(context, default=str)[:8000] if isinstance(context, dict) else None
 
     usr = User.query.get(g.user_id)
     now = datetime.utcnow()
@@ -1826,11 +1950,23 @@ def portal_create_ticket():
         sla_resolution_due=res_due,
         sla_breached=False,
         attachments_json=attachments_json,
+        context_json=context_json,
         created_at=now,
         updated_at=now,
     )
     db.session.add(ticket)
     db.session.commit()
+    try:
+        from app.notifications import notify_platform_admins
+        notify_platform_admins(
+            notif_type='support',
+            title=f'New Ticket #{ticket.ticket_number} ({category})',
+            message=f'{subject}: {message[:160]}',
+            exclude_user_id=g.user_id,
+            commit=True,
+        )
+    except Exception:
+        pass
     return jsonify({'ticket': ticket.to_dict(include_replies=False, include_internal=False)}), 201
 
 
@@ -1876,7 +2012,66 @@ def portal_reply_ticket(ticket_id):
     if ticket.status == 'resolved':
         ticket.status = 'open'
     db.session.commit()
+    try:
+        from app.notifications import notify_platform_admins
+        notify_platform_admins(
+            notif_type='support',
+            title=f'Requester Reply on #{ticket.ticket_number}',
+            message=f'{ticket.subject}: {body[:160]}',
+            exclude_user_id=g.user_id,
+            commit=True,
+        )
+    except Exception:
+        pass
     return jsonify({
         'reply': reply.to_dict(),
         'ticket': ticket.to_dict(include_replies=True, include_internal=False),
     }), 201
+
+
+@support_portal_bp.route('/tickets/<ticket_id>/status', methods=['PATCH'])
+@require_role('platform_user', 'student', 'instructor', 'institution_admin', 'platform_admin')
+def portal_update_ticket_status(ticket_id):
+    """Allow ticket requester (or platform_admin) to close or reopen their ticket."""
+    from app.models.help import SupportTicket
+    ticket = SupportTicket.query.get_or_404(ticket_id)
+    if ticket.user_id != g.user_id and getattr(g, 'role', None) != 'platform_admin':
+        return jsonify({'error': 'Access denied.'}), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    st = str(data.get('status') or '').strip().lower()
+    if st not in ('open', 'closed'):
+        return jsonify({'error': 'status must be "open" or "closed".'}), 400
+    now = datetime.utcnow()
+    ticket.status = st
+    ticket.resolved_at = now if st == 'closed' else None
+    ticket.updated_at = now
+    db.session.commit()
+    return jsonify({
+        'ticket': ticket.to_dict(include_replies=False, include_internal=False),
+    }), 200
+
+
+# ── Universal Help Center FAQs (all authenticated roles) ──────────────────────
+
+help_bp = Blueprint('help_portal', __name__, url_prefix='/api/help')
+
+
+@help_bp.route('/faqs', methods=['GET'])
+def list_help_faqs():
+    """Return published Help FAQs for any authenticated user."""
+    from flask_jwt_extended import verify_jwt_in_request
+    verify_jwt_in_request()
+
+    from app.models.help import FAQArticle
+    from app.institution.routes import _ensure_default_faqs
+
+    _ensure_default_faqs()
+    articles = (
+        FAQArticle.query.filter_by(is_published=True)
+        .order_by(FAQArticle.order.asc(), FAQArticle.helpful_count.desc())
+        .all()
+    )
+    return jsonify({'faqs': [a.to_dict() for a in articles]}), 200
+

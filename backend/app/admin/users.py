@@ -589,6 +589,8 @@ def suspend_user(user_id):
            + (f' (until {until.isoformat()}Z)' if until else ''),
            severity='high')
     db.session.commit()
+    from app.notifications import emit_session_revoked
+    emit_session_revoked(user_id=user.id, reason=reason)
     return jsonify({'user': _dir_row(user), 'suspended': True}), 200
 
 
@@ -659,6 +661,8 @@ def force_logout_user(user_id):
     _audit('admin.user.force_logout', user,
            f'Force-logged-out all sessions for {user.email}', severity='medium')
     db.session.commit()
+    from app.notifications import emit_session_revoked
+    emit_session_revoked(user_id=user.id, reason='Force logged out by platform administrator')
     return jsonify({'forced': True}), 200
 
 

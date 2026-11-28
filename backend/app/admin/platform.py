@@ -129,14 +129,15 @@ def _generate_invoice_number():
     return f"{prefix}{uuid.uuid4().hex[:6].upper()}"
 
 
-def _notify_institution_admins(institution_id, title, message, notif_type='billing'):
-    admins = User.query.filter_by(
-        institution_id=institution_id, role='institution_admin', is_active=True
-    ).all()
-    for admin in admins:
-        db.session.add(Notification(
-            user_id=admin.id, type=notif_type, title=title, message=message,
-        ))
+def _notify_institution_admins(institution_id, title, message, notif_type='billing', commit=False):
+    from app.notifications import notify_institution_admins
+    return notify_institution_admins(
+        institution_id=institution_id,
+        notif_type=notif_type,
+        title=title,
+        message=message,
+        commit=commit,
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1110,15 +1111,23 @@ def toggle_feature(flag):
 # ══════════════════════════════════════════════════════════════════════════════
 
 def _ensure_plan_catalog_seeded():
+    from sqlalchemy.exc import IntegrityError
     from app.models.plan_catalog import PlanTier, seed_default_plan_tiers
     if PlanTier.query.count() == 0:
-        seed_default_plan_tiers()
+        try:
+            seed_default_plan_tiers()
+        except IntegrityError:
+            db.session.rollback()
 
 
 def _ensure_gateways_seeded():
+    from sqlalchemy.exc import IntegrityError
     from app.models.plan_catalog import PaymentGatewayConfig, seed_default_gateways
     if PaymentGatewayConfig.query.count() == 0:
-        seed_default_gateways()
+        try:
+            seed_default_gateways()
+        except IntegrityError:
+            db.session.rollback()
 
 
 @platform_bp.route('/billing/plans', methods=['GET'])
@@ -1304,7 +1313,8 @@ def delete_billing_plan(plan_id):
     if not tier:
         return jsonify({'error': 'Plan tier not found.'}), 404
 
-    in_use = Institution.query.filter_by(plan=tier.key).count() if tier.scope == 'institution' else 0
+    from app.models.certificates import UserSubscription
+    in_use = Institution.query.filter_by(plan=tier.key).count() if tier.scope == 'institution' else UserSubscription.query.filter_by(plan_key=tier.key).count()
     if in_use > 0:
         return jsonify({
             'error': f'Cannot delete plan "{tier.key}" while {in_use} institution(s) are on it. Reassign or deactivate instead.'
@@ -1379,9 +1389,24 @@ def billing_summary():
     overdue_total = float(inv_agg[2] or 0.0)
     overdue_count = int(inv_agg[3] or 0)
 
+    from app.models.certificates import UserSubscription
+    ind_tiers = {t.key: t for t in PlanTier.query.filter_by(scope='individual', is_active=True).all()}
+    ind_subs = UserSubscription.query.filter(UserSubscription.status.in_(['active', 'trialing'])).all()
+    ind_mrr = 0.0
+    ind_dist = {}
+    for usub in ind_subs:
+        pk = {'individual_free': 'basic', 'free': 'basic', 'individual_pro': 'pro', 'individual_ultra': 'ultimate'}.get((usub.plan_key or 'basic').lower(), (usub.plan_key or 'basic').lower())
+        ind_dist[pk] = ind_dist.get(pk, 0) + 1
+        t = ind_tiers.get(pk)
+        if t:
+            ind_mrr += float((t.price_yearly if usub.billing_cycle == 'yearly' else t.price_monthly) or 0.0)
+    total_mrr = mrr + ind_mrr
     return jsonify({
+        'individual_mrr': round(ind_mrr, 2),
+        'individual_active_count': len(ind_subs),
+        'individual_plan_distribution': ind_dist,
         'mrr': round(mrr, 2),
-        'arr': round(mrr * 12, 2),
+        'arr': round(total_mrr * 12, 2),
         'collected_total': round(collected_total, 2),
         'pending_total': round(pending_total, 2),
         'overdue_total': round(overdue_total, 2),
@@ -1398,6 +1423,7 @@ def billing_summary():
 def global_billing_invoices():
     """Paginated global cross-tenant invoice ledger with status, institution, search, and overdue filters."""
     status_filter = (request.args.get('status') or '').strip().lower()
+    scope_filter = (request.args.get('scope') or 'all').strip().lower()
     institution_id = (request.args.get('institution_id') or '').strip()
     search = (request.args.get('search') or '').strip()
     overdue_only = str(request.args.get('overdue_only') or '').strip().lower() in ('true', '1', 'yes')
@@ -1405,6 +1431,10 @@ def global_billing_invoices():
     per_page = _safe_int(request.args.get('per_page'), 25, 1, 100)
 
     q = Invoice.query
+    if scope_filter == 'institution':
+        q = q.filter(db.or_(Invoice.billing_scope == 'institution', db.and_(Invoice.billing_scope.is_(None), Invoice.institution_id.isnot(None))))
+    elif scope_filter == 'individual':
+        q = q.filter(db.or_(Invoice.billing_scope == 'individual', Invoice.user_id.isnot(None)))
     if status_filter and status_filter != 'all':
         q = q.filter(Invoice.status == status_filter)
     if institution_id:
@@ -1418,23 +1448,26 @@ def global_billing_invoices():
                 db.or_(Institution.name.ilike(like), Institution.code.ilike(like))
             ).all()
         ]
+        matching_user_ids = [
+            row.id for row in User.query.with_entities(User.id).filter(
+                db.or_(User.full_name.ilike(like), User.email.ilike(like))
+            ).all()
+        ]
+        conds = [
+            Invoice.invoice_number.ilike(like),
+            Invoice.plan.ilike(like),
+        ]
         if matching_inst_ids:
-            q = q.filter(db.or_(
-                Invoice.invoice_number.ilike(like),
-                Invoice.plan.ilike(like),
-                Invoice.institution_id.in_(matching_inst_ids),
-            ))
-        else:
-            q = q.filter(db.or_(
-                Invoice.invoice_number.ilike(like),
-                Invoice.plan.ilike(like),
-            ))
+            conds.append(Invoice.institution_id.in_(matching_inst_ids))
+        if matching_user_ids:
+            conds.append(Invoice.user_id.in_(matching_user_ids))
+        q = q.filter(db.or_(*conds))
 
     total = q.count()
     paginated = q.order_by(Invoice.billing_date.desc(), Invoice.created_at.desc()).paginate(
         page=page, per_page=per_page, error_out=False
     )
-    inst_ids = {inv.institution_id for inv in paginated.items}
+    inst_ids = {inv.institution_id for inv in paginated.items if inv.institution_id}
     inst_map = {
         i.id: i.name for i in Institution.query.filter(Institution.id.in_(inst_ids)).all()
     } if inst_ids else {}
@@ -1443,7 +1476,10 @@ def global_billing_invoices():
     items = []
     for inv in paginated.items:
         d = inv.to_dict()
-        d['institution_name'] = inst_map.get(inv.institution_id, 'Unknown')
+        if inv.institution_id:
+            d['institution_name'] = inst_map.get(inv.institution_id, 'Unknown')
+        else:
+            d['institution_name'] = None
         d['is_overdue'] = bool(inv.status == 'pending' and inv.due_date and inv.due_date < now)
         items.append(d)
 
@@ -1453,6 +1489,7 @@ def global_billing_invoices():
         'page': page,
         'per_page': per_page,
         'pages': max(1, paginated.pages),
+        'scope': scope_filter,
     }), 200
 
 
@@ -1492,7 +1529,24 @@ def list_payment_gateways():
     from app.models.plan_catalog import PaymentGatewayConfig
     _ensure_gateways_seeded()
     rows = PaymentGatewayConfig.query.order_by(PaymentGatewayConfig.provider.asc()).all()
-    return jsonify({'gateways': [r.to_dict() for r in rows]}), 200
+    gateways = []
+    for r in rows:
+        d = r.to_dict()
+        if r.provider == 'manual':
+            instr = None
+            if hasattr(r, 'config_json') and r.config_json:
+                try:
+                    cfg = _json.loads(r.config_json)
+                    if isinstance(cfg, dict) and cfg.get('manual_instructions') is not None:
+                        instr = cfg.get('manual_instructions')
+                except (ValueError, TypeError):
+                    instr = None
+            if instr is None:
+                instr = d.get('manual_instructions') or PlatformConfig.get('payment_manual_instructions', '') or ''
+            d['manual_instructions'] = instr
+            d['payment_instructions'] = instr
+        gateways.append(d)
+    return jsonify({'gateways': gateways}), 200
 
 
 @platform_bp.route('/billing/gateways', methods=['PATCH'])
@@ -1557,8 +1611,8 @@ def update_payment_gateway():
         gw.supported_currencies = _json.dumps([str(c).strip().upper()[:10] for c in data['supported_currencies'] if c])
 
     manual_instructions_out = None
-    if provider == 'manual' and 'manual_instructions' in data:
-        raw_instr = data['manual_instructions']
+    if provider == 'manual' and ('manual_instructions' in data or 'payment_instructions' in data):
+        raw_instr = data['manual_instructions'] if 'manual_instructions' in data else data['payment_instructions']
         if raw_instr is not None and not isinstance(raw_instr, str):
             return jsonify({'error': 'manual_instructions must be text or null.'}), 400
         instr = raw_instr.strip()[:4000] if isinstance(raw_instr, str) else ''
@@ -1581,11 +1635,22 @@ def update_payment_gateway():
                     f'Updated payment gateway {provider} (enabled={gw.is_enabled}, mode={gw.mode}).', severity='high')
     db.session.commit()
     gw_dict = gw.to_dict()
-    if provider == 'manual' and 'manual_instructions' not in gw_dict:
+    if provider == 'manual':
         if manual_instructions_out is not None:
-            gw_dict['manual_instructions'] = manual_instructions_out
+            instr_val = manual_instructions_out
         else:
-            gw_dict['manual_instructions'] = PlatformConfig.get('payment_manual_instructions', '')
+            instr_val = None
+            if hasattr(gw, 'config_json') and gw.config_json:
+                try:
+                    cfg = _json.loads(gw.config_json)
+                    if isinstance(cfg, dict) and cfg.get('manual_instructions') is not None:
+                        instr_val = cfg.get('manual_instructions')
+                except (ValueError, TypeError):
+                    instr_val = None
+            if instr_val is None:
+                instr_val = gw_dict.get('manual_instructions') or PlatformConfig.get('payment_manual_instructions', '') or ''
+        gw_dict['manual_instructions'] = instr_val
+        gw_dict['payment_instructions'] = instr_val
     return jsonify({'message': f'Gateway "{provider}" updated.', 'gateway': gw_dict}), 200
 
 
@@ -1793,6 +1858,16 @@ def bulk_institution_status():
         detail += f' Reason: {reason}'
     _audit_platform(f'admin.institution.bulk_{action}', 'institution', None, detail, severity='high')
     db.session.commit()
+    if action == 'suspend':
+        try:
+            from app.notifications import emit_session_revoked
+            for iid in updated_ids:
+                try:
+                    emit_session_revoked(institution_id=iid)
+                except Exception:
+                    pass
+        except ImportError:
+            pass
     return jsonify({
         'message': detail,
         'action': action,

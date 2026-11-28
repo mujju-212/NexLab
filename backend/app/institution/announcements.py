@@ -116,6 +116,14 @@ def _emit_announcement_to_users(announcement, recipients, author_label='Institut
         uid = u.id if hasattr(u, 'id') else u
         try:
             socketio.emit('new_announcement', payload, room=f"user_{uid}")
+            socketio.emit('new_notification', {
+                'id': announcement.id,
+                'type': 'announcement',
+                'title': announcement.title,
+                'message': (announcement.message or '')[:200],
+                'is_read': False,
+                'created_at': payload['timestamp'],
+            }, room=f"user_{uid}")
         except Exception:
             pass
 
@@ -646,6 +654,9 @@ def update_announcement(announcement_id):
     if new_status is not None and new_status not in ('sent', 'scheduled', 'draft'):
         db.session.rollback()
         return jsonify({'error': 'status must be sent, scheduled, or draft.'}), 400
+    if ann.status == 'sent' and new_status in ('draft', 'scheduled'):
+        db.session.rollback()
+        return jsonify({'error': 'Cannot revert a sent announcement back to draft or scheduled.'}), 400
     effective_status = new_status or ann.status
     if effective_status in ('sent', 'scheduled') and ann.target == 'custom' and not any((ann.department_id, ann.academic_year, ann.batch_id, ann.section_id)):
         db.session.rollback()
@@ -663,6 +674,9 @@ def update_announcement(announcement_id):
         if not parsed_dt:
             db.session.rollback()
             return jsonify({'error': 'Invalid send_at format, use ISO datetime'}), 400
+        if parsed_dt <= datetime.utcnow():
+            db.session.rollback()
+            return jsonify({'error': 'send_at must be in the future for scheduled announcements'}), 400
         ann.send_at = parsed_dt
 
     recipients_to_emit = None
@@ -675,17 +689,23 @@ def update_announcement(announcement_id):
             )
             ann.reach_count = len(recipients)
             for u in recipients:
-                db.session.add(Notification(
+                notif_kwargs = dict(
                     user_id=u.id,
                     type='announcement',
                     title=ann.title,
                     message=(ann.message or '')[:200],
-                ))
+                )
+                if hasattr(Notification, 'reference_id'):
+                    notif_kwargs['reference_id'] = str(ann.id)
+                db.session.add(Notification(**notif_kwargs))
             recipients_to_emit = recipients
         elif new_status == 'scheduled':
             if not ann.send_at:
                 db.session.rollback()
                 return jsonify({'error': 'send_at datetime is required for scheduled announcements'}), 400
+            if ann.send_at <= datetime.utcnow():
+                db.session.rollback()
+                return jsonify({'error': 'send_at must be in the future for scheduled announcements'}), 400
             ann.status = 'scheduled'
         elif new_status == 'draft':
             ann.status = 'draft'
