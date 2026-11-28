@@ -340,9 +340,13 @@ def plagiarism_check():
         return jsonify({'error': 'Request body must be a JSON object'}), 400
     session_id = data.get('session_id')
     experiment_id = data.get('experiment_id')
-    if not isinstance(session_id, str) or not isinstance(experiment_id, str):
-        return jsonify({'error': 'session_id and experiment_id must be strings'}), 400
+    if not isinstance(session_id, str):
+        return jsonify({'error': 'session_id must be a string'}), 400
     sess = LabSession.query.get_or_404(session_id)
+    if not experiment_id:
+        experiment_id = sess.experiment_id
+    if not isinstance(experiment_id, str):
+        return jsonify({'error': 'experiment_id is required (session has no linked experiment)'}), 400
     exp = Experiment.query.get_or_404(experiment_id)
     if not _require_tenant_match(sess.institution_id) or not _require_tenant_match(exp.institution_id):
         return jsonify({'error': 'Resource not found'}), 404

@@ -118,3 +118,29 @@ def engine_health():
         'docker_languages':  docker_count,
         'overrides':         overrides,
     }), 200
+
+
+@exec_v2_bp.route('/capability-status', methods=['GET'])
+@require_role('instructor', 'institution_admin', 'platform_admin')
+def capability_status():
+    """Minimal read-only execution capability status for staff (no internal Docker diagnostics)."""
+    enabled = execution_is_enabled()
+    ready = False
+    if enabled:
+        docker_bin = current_app.config.get('DOCKER_BIN', 'docker')
+        try:
+            r = subprocess.run(
+                [docker_bin, 'version', '--format', '{{.Server.Version}}'],
+                capture_output=True, timeout=5,
+            )
+            ready = (r.returncode == 0)
+        except Exception:
+            ready = False
+        # Allow local fallback mode if explicitly configured
+        if not ready and current_app.config.get('LOCAL_EXEC_FALLBACK'):
+            ready = True
+    return jsonify({
+        'enabled': enabled,
+        'ready': bool(enabled and ready),
+        'status': 'available' if (enabled and ready) else 'unavailable',
+    }), 200

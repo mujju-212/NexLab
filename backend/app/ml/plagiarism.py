@@ -161,17 +161,28 @@ def check_session_plagiarism(session_id: str, experiment_id: str,
     for i, j, _ in candidates:
         tfidf_sim = sim_matrix[i][j]
         if tfidf_sim >= threshold:
-            flag = PlagiarismFlag(
-                institution_id=institution_id,
-                experiment_id=experiment_id,
+            sa, sb = sorted([sids[i], sids[j]])
+            existing = PlagiarismFlag.query.filter_by(
                 session_id=session_id,
-                student_a_id=sids[i],
-                student_b_id=sids[j],
-                similarity_pct=round(tfidf_sim * 100, 1),
-                detected_at=datetime.utcnow(),
-                status='pending'
-            )
-            db.session.add(flag)
+                experiment_id=experiment_id,
+                student_a_id=sa,
+                student_b_id=sb,
+            ).first()
+            if existing:
+                existing.similarity_pct = round(tfidf_sim * 100, 1)
+                existing.detected_at = datetime.utcnow()
+            else:
+                flag = PlagiarismFlag(
+                    institution_id=institution_id,
+                    experiment_id=experiment_id,
+                    session_id=session_id,
+                    student_a_id=sa,
+                    student_b_id=sb,
+                    similarity_pct=round(tfidf_sim * 100, 1),
+                    detected_at=datetime.utcnow(),
+                    status='pending'
+                )
+                db.session.add(flag)
             flagged.append({
                 'student_a':      sids[i],
                 'student_b':      sids[j],

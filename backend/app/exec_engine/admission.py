@@ -117,6 +117,11 @@ class AdmissionControl:
             # Global queue cap
             with self._queue_lock:
                 if self._queue_size >= self._queue_max:
+                    _report_admission_saturation(
+                        'Execution queue saturated',
+                        f'Queue reached max capacity ({self._queue_max}).',
+                        self.stats(),
+                    )
                     raise AdmissionError(
                         "The lab is busy. Please try again in a few seconds.",
                         retry_after=10
@@ -126,6 +131,11 @@ class AdmissionControl:
                 # Wait for a concurrency slot
                 acquired = self._sem.acquire(timeout=self._wait_timeout)
                 if not acquired:
+                    _report_admission_saturation(
+                        'Execution admission wait timeout',
+                        f'Request waited {self._wait_timeout}s without obtaining a runner slot.',
+                        self.stats(),
+                    )
                     raise AdmissionError(
                         "The lab is busy. Please try again in a few seconds.",
                         retry_after=self._wait_timeout
@@ -153,13 +163,33 @@ class AdmissionError(Exception):
         self.retry_after = retry_after
 
 
+def _report_admission_saturation(title: str, detail: str, stats: dict) -> None:
+    try:
+        from app.services.incidents import report_incident
+        report_incident(
+            source='docker_runner',
+            severity='high',
+            title=title,
+            detail=detail,
+            fingerprint=f'docker_runner:admission:{title.lower().replace(" ", "_")}',
+            metadata=stats,
+        )
+    except Exception:
+        pass
+
+
 # Module-level singleton, initialised by reaper.init_app()
 _admission: AdmissionControl | None = None
 
 
 def get() -> AdmissionControl:
+    global _admission
     if _admission is None:
-        raise RuntimeError("AdmissionControl not initialised — call admission.init_app(app) first")
+        import os
+        if os.environ.get('NEXLAB_LOCAL_EXEC_FALLBACK', '').lower() in ('1', 'true', 'yes'):
+            _admission = AdmissionControl(max_concurrent=4, queue_max=12, per_user=2, wait_timeout=20)
+        else:
+            raise RuntimeError("AdmissionControl not initialised — call admission.init_app(app) first")
     return _admission
 
 

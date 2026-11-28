@@ -455,9 +455,30 @@ def enforce_ai_policy_and_quota(
             except AIQuotaExceeded:
                 raise
             except Exception as exc:
-                log.warning('[ai.gate] AIUserQuota check failed (fail-open): %s', exc)
+                log.error('[ai.gate] AIUserQuota check failed (fail-closed): %s', exc)
+                raise AIDisabled(reason='Unable to verify AI quota policy.')
     elif user_id and user_role not in ('platform_admin', 'admin'):
-        individual_quota = _platform_user_daily_tokens()
+        from app.extensions import db
+        from app.platform_user.routes import _user_has_pro_access, resolve_user_ai_daily_limit
+        from app.models.ai_usage import AIUsageLog
+        has_pro = _user_has_pro_access(user_id)
+        daily_call_limit = int(resolve_user_ai_daily_limit(user_id) or (100 if has_pro else 15))
+        today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        calls_today = int(
+            db.session.query(db.func.count(AIUsageLog.id))
+            .filter(AIUsageLog.user_id == user_id, AIUsageLog.created_at >= today_start)
+            .scalar()
+            or 0
+        )
+        if daily_call_limit > 0 and calls_today >= daily_call_limit:
+            tier_name = 'Pro Plan' if has_pro else 'Free Plan'
+            raise AIQuotaExceeded(
+                reason=f'Daily AI Coach limit ({daily_call_limit} calls/day on {tier_name}) reached. Resets at midnight UTC.',
+                quota=daily_call_limit,
+                used=calls_today,
+            )
+        base_token_quota = _platform_user_daily_tokens()
+        individual_quota = (base_token_quota * 4) if has_pro else base_token_quota
         user_used = _user_tokens_today(user_id)
         if individual_quota and user_used >= individual_quota:
             raise AIQuotaExceeded(

@@ -824,10 +824,10 @@ def _check_quota(institution_id: str) -> bool:
     if not institution_id:
         # ── Platform-user meter (per-user, from the usage log we already write) ──
         try:
-            from app.models.institution import PlatformConfig
+            from app.platform_user.routes import resolve_user_ai_daily_limit
             from app.models.ai_usage import AIUsageLog
             from sqlalchemy import func
-            limit = int(PlatformConfig.get('platform_user_daily_ai_calls', 10))
+            limit = resolve_user_ai_daily_limit(g.user_id)
             day_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
             used = db.session.query(func.count(AIUsageLog.id)).filter(
                 AIUsageLog.user_id == g.user_id,
@@ -1669,7 +1669,7 @@ def resume_harness_run(run_id):
     if g.role in ('student', 'platform_user'):
         return jsonify({'error': 'Students cannot execute administrative write actions.'}), 403
 
-    run = HarnessRun.query.filter_by(id=run_id, user_id=g.user_id).first()
+    run = HarnessRun.query.filter_by(id=run_id, user_id=g.user_id).with_for_update().first()
     if not run:
         return jsonify({'error': 'Harness run not found.'}), 404
     if run.status != 'awaiting_confirmation' or not isinstance(run.pending_action, dict):
@@ -2043,3 +2043,12 @@ def download_generated_document(doc_id):
     # Fallback to serving content_text from DB
     buf = io.BytesIO((doc.content_text or '').encode('utf-8'))
     return send_file(buf, mimetype=mimetype, as_attachment=True, download_name=dl_name)
+
+
+@ai_bp.route('/harness/quota', methods=['GET'])
+@require_auth
+def get_harness_quota():
+    """Return live AI Coach daily call/token quota for the authenticated learner."""
+    from app.ai.platform_mentor_tools import platform_get_my_ai_quota_and_plan
+    info = platform_get_my_ai_quota_and_plan(g.user_id, getattr(g, 'institution_id', None))
+    return jsonify(info), 200

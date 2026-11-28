@@ -1,3 +1,4 @@
+import os
 from flask import Blueprint, request, jsonify, current_app, g
 from app.auth.utils import require_auth
 from app.extensions import db, limiter
@@ -70,15 +71,16 @@ def _enforce_live_session_rules(session_id):
         id=session_id, institution_id=g.institution_id).first()
     if not sess:
         return jsonify({'error': 'Session not found in your institution.'}), 404
-    if sess.status != 'active':
-        return None   # ended/scheduled → normal rules (catch-up, practice)
 
-    # a) Enrollment
+    # a) Enrollment — enforced regardless of session status
     ss = SectionSubject.query.get(sess.section_subject_id)
     enrolled = ss and SectionStudent.query.filter_by(
         section_id=ss.section_id, student_id=g.user_id).first()
     if not enrolled:
         return jsonify({'error': 'You are not enrolled in this session.'}), 403
+
+    if sess.status != 'active':
+        return None   # ended/scheduled → normal rules (catch-up, practice)
 
     # b) Mode capability matrix — 'working' is the only exec-friendly phase
     mode = sess.current_mode or 'briefing'
@@ -98,6 +100,114 @@ def _enforce_live_session_rules(session_id):
     return None
 
 
+
+
+def _authorize_experiment_execution(user_id, role, institution_id, experiment_id,
+                                    session_id=None, check_live_mode=False):
+    """
+    Centralized server-side authorization guard for experiment execution, auto-save,
+    and test-case grading. Enforces tenant isolation, published/launched state,
+    section/subject enrollment, and session-experiment alignment.
+    Returns (exp, sess, error_tuple_or_None).
+    """
+    from app.models.experiment import Experiment
+    from app.models.session import LabSession
+    from app.models.academic import SectionSubject, SectionStudent
+
+    exp = Experiment.query.get(experiment_id)
+    if not exp:
+        return None, None, (jsonify({'error': 'Experiment not found'}), 404)
+
+    if role != 'platform_admin' and exp.institution_id != institution_id:
+        return None, None, (jsonify({'error': 'Experiment not found'}), 404)
+
+    sess = None
+    if session_id:
+        sess = LabSession.query.get(session_id)
+        if not sess or (role != 'platform_admin' and sess.institution_id != institution_id):
+            return None, None, (jsonify({'error': 'Session not found in your institution.'}), 404)
+        if sess.experiment_id is not None and sess.experiment_id != exp.id:
+            return None, None, (jsonify({'error': 'Session does not match this experiment.'}), 403)
+        if sess.experiment_id is None and role == 'student':
+            return None, None, (jsonify({'error': 'Session has no attached experiment.'}), 403)
+
+    if role == 'platform_admin':
+        return exp, sess, None
+
+    if role == 'institution_admin':
+        return exp, sess, None
+
+    if role == 'instructor':
+        if sess is not None:
+            assigned_ss = SectionSubject.query.filter(
+                SectionSubject.id == sess.section_subject_id,
+                SectionSubject.institution_id == exp.institution_id,
+                db.or_(
+                    SectionSubject.instructor_id == user_id,
+                    SectionSubject.co_instructor_id == user_id,
+                ),
+            ).first()
+            if not assigned_ss:
+                return None, None, (jsonify({'error': 'Not authorized for this session.'}), 403)
+            return exp, sess, None
+        owns_exp = (exp.instructor_id == user_id)
+        assigned_ss = SectionSubject.query.filter(
+            SectionSubject.institution_id == exp.institution_id,
+            SectionSubject.subject_id == exp.subject_id,
+            db.or_(
+                SectionSubject.instructor_id == user_id,
+                SectionSubject.co_instructor_id == user_id,
+            ),
+        ).first()
+        if not owns_exp and not assigned_ss:
+            return None, None, (jsonify({'error': 'Not authorized for this experiment.'}), 403)
+        return exp, sess, None
+
+    if role == 'student':
+        # Must be published OR actively launched in the provided session
+        is_launched_here = bool(sess and sess.status == 'active' and sess.experiment_id == exp.id)
+        if not exp.is_published and not is_launched_here:
+            return None, None, (jsonify({'error': 'Experiment is not published or launched.'}), 403)
+
+        # Enrollment check
+        if sess is not None:
+            ss = SectionSubject.query.get(sess.section_subject_id)
+            enrolled = bool(
+                ss and SectionStudent.query.filter_by(
+                    section_id=ss.section_id, student_id=user_id
+                ).first()
+            )
+        else:
+            enrolled = bool(
+                db.session.query(SectionStudent.student_id)
+                .join(SectionSubject, SectionSubject.section_id == SectionStudent.section_id)
+                .filter(
+                    SectionStudent.student_id == user_id,
+                    SectionSubject.institution_id == exp.institution_id,
+                    SectionSubject.subject_id == exp.subject_id,
+                )
+                .first()
+            )
+        if not enrolled:
+            return None, None, (jsonify({'error': 'You are not enrolled in this experiment.'}), 403)
+
+        if check_live_mode and sess is not None and sess.status == 'active':
+            mode = sess.current_mode or 'briefing'
+            MODE_BLOCK = {
+                'briefing':    'the instructor has not opened the working phase yet',
+                'quiz_active': 'a quiz is active — the editor is locked',
+                'paused':      'the session is paused by the instructor',
+                'debrief':     'the working phase is over — editor is read-only',
+                'ended':       'the session has ended',
+            }
+            if mode in MODE_BLOCK:
+                return None, None, (jsonify({'error': f'Code execution is disabled: {MODE_BLOCK[mode]}.'}), 403)
+
+        return exp, sess, None
+
+    return None, None, (jsonify({'error': 'Not authorized to execute this experiment.'}), 403)
+
+
 @execution_bp.route('/run', methods=['POST'])
 @require_auth
 @limiter.limit("10 per minute")   # prevent Run-button spam
@@ -106,7 +216,9 @@ def run_code():
     Execute student code in the Docker sandbox.
     Stores every attempt (even failed/non-compiling) per srcML-DKT paper.
     """
-    data          = request.get_json()
+    data          = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
     code_files    = data.get('files', {})       # {"main": "code..."} or multi-file
     language      = data.get('language', 'python')
     stdin         = data.get('stdin', '')
@@ -123,11 +235,20 @@ def run_code():
     if not execution_is_enabled():
         return jsonify({'error': 'Code execution engine is not enabled on this server.'}), 503
 
-    # Live-session rules: enrollment + mode matrix + pre-lab gate, enforced
-    # server-side so a modified client can't bypass them (D2 / Stage 0).
-    blocked = _enforce_live_session_rules(session_id)
-    if blocked:
-        return blocked
+    # Centralized tenant, publication, enrollment, and session authorization.
+    if experiment_id:
+        _auth_exp, _, auth_err = _authorize_experiment_execution(
+            g.user_id, g.role, g.institution_id, experiment_id,
+            session_id=session_id, check_live_mode=True,
+        )
+        if auth_err:
+            return auth_err
+        if is_submit and _auth_exp and (getattr(_auth_exp, 'delivery_mode', None) or '').lower() == 'exam':
+            return jsonify({'error': 'Exam experiments cannot be finalized via /run. Use the exam submission endpoint.'}), 403
+    elif session_id:
+        blocked = _enforce_live_session_rules(session_id)
+        if blocked:
+            return blocked
 
     # For single execution, use main file
     primary_code = code_files.get('main', next(iter(code_files.values()), ''))
@@ -293,7 +414,7 @@ def run_code():
                 passed_cases = attempt.test_cases_passed or 0
                 total_cases = attempt.test_cases_total or 0
                 if total_cases > 0:
-                    grade_val = round((passed_cases / total_cases) * 100.0, 1)
+                    grade_val = round(float(tc_weighted_score), 1) if tc_weighted_score is not None else round((passed_cases / total_cases) * 100.0, 1)
                 else:
                     grade_val = float(quality_score) if quality_score is not None else (100.0 if result.get('status') == 'success' else 0.0)
 
@@ -352,11 +473,23 @@ def run_code():
 @require_auth
 def auto_save():
     """Auto-save code version every 30 seconds"""
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
+    experiment_id = data.get('experiment_id')
+    session_id = data.get('session_id')
+    if not experiment_id:
+        return jsonify({'error': 'experiment_id is required'}), 400
+    _, _, auth_err = _authorize_experiment_execution(
+        g.user_id, g.role, g.institution_id, experiment_id,
+        session_id=session_id, check_live_mode=False,
+    )
+    if auth_err:
+        return auth_err
     _save_code_version(
         student_id=g.user_id,
-        experiment_id=data.get('experiment_id'),
-        session_id=data.get('session_id'),
+        experiment_id=experiment_id,
+        session_id=session_id,
         files=data.get('files', {}),
         save_type='auto'
     )
@@ -377,9 +510,19 @@ def grade_against_test_cases(code, language, experiment_id, student_id, session_
     Falls back to no-op when the experiment has no TestCase rows (embedded
     content_data cases are handled by the caller).
     """
-    from app.models.experiment import TestCase
+    from app.models.experiment import Experiment, TestCase
     from app.models.submission import CodeAttempt as _CA
     from app.models.conductor import CheckpointProgress, Checkpoint, TestCaseResult
+
+    exp = Experiment.query.get(experiment_id)
+    if not exp:
+        return None
+    _, _, auth_err = _authorize_experiment_execution(
+        student_id, 'student', exp.institution_id, experiment_id,
+        session_id=session_id, check_live_mode=False,
+    )
+    if auth_err:
+        return None
 
     cases = TestCase.query.filter_by(experiment_id=experiment_id).all()
     if not cases:
@@ -700,6 +843,120 @@ def _generate_ai_execution_trace(code: str, language: str, stdin: str = '', actu
     }
 
 
+def _run_python_local_trace(code: str, stdin: str = '', max_steps: int = 60) -> dict | None:
+    """Deterministic Python step-by-step execution tracer using sys.settrace in a bounded subprocess."""
+    import subprocess, tempfile, json as _json
+    tracer_script = r"""
+import sys, io, json
+
+code = sys.stdin.buffer.read().decode('utf-8')
+payload = json.loads(code)
+src = payload['code']
+stdin_data = payload.get('stdin', '')
+max_steps = int(payload.get('max_steps', 60))
+
+sys.stdin = io.StringIO(stdin_data)
+out_buf = io.StringIO()
+old_stdout = sys.stdout
+sys.stdout = out_buf
+
+steps = []
+last_out_len = 0
+src_lines = src.splitlines()
+
+def _fmt(v):
+    try:
+        r = repr(v)
+        return r if len(r) <= 80 else r[:77] + '...'
+    except Exception:
+        return '<unprintable>'
+
+def _collect_scopes(frame):
+    scopes = []
+    cur = frame
+    while cur is not None:
+        if cur.f_code.co_filename == '<user_code>':
+            name = 'Global' if cur.f_code.co_name == '<module>' else cur.f_code.co_name
+            vdict = {}
+            for k, val in cur.f_locals.items():
+                if k.startswith('__') or callable(val) or type(val).__name__ == 'module':
+                    continue
+                vdict[k] = _fmt(val)
+            scopes.append({'name': name, 'vars': vdict})
+        cur = cur.f_back
+    scopes.reverse()
+    return scopes or [{'name': 'Global', 'vars': {}}]
+
+def _tracer(frame, event, arg):
+    global last_out_len
+    if frame.f_code.co_filename != '<user_code>':
+        return None
+    if event not in ('line', 'call', 'return'):
+        return _tracer
+    if len(steps) >= max_steps:
+        return None
+    cur_out = out_buf.getvalue()
+    delta = cur_out[last_out_len:]
+    last_out_len = len(cur_out)
+    lineno = frame.f_lineno
+    line_txt = src_lines[lineno - 1].strip() if 1 <= lineno <= len(src_lines) else ''
+    if event == 'call':
+        expl = f"Calling {frame.f_code.co_name}()" if frame.f_code.co_name != '<module>' else "Starting program execution"
+    elif event == 'return':
+        expl = f"Returning {_fmt(arg)}" if frame.f_code.co_name != '<module>' else "Program finished"
+    else:
+        expl = f"Executing: {line_txt[:70]}" if line_txt else f"Line {lineno}"
+    steps.append({
+        'line': lineno,
+        'event': event,
+        'out': delta,
+        'scopes': _collect_scopes(frame),
+        'ret': _fmt(arg) if event == 'return' and frame.f_code.co_name != '<module>' else None,
+        'explanation': expl,
+    })
+    return _tracer
+
+err_msg = ''
+try:
+    compiled = compile(src, '<user_code>', 'exec')
+    ns = {'__name__': '__main__'}
+    sys.settrace(_tracer)
+    exec(compiled, ns, ns)
+    sys.settrace(None)
+except Exception as e:
+    sys.settrace(None)
+    err_msg = f"{type(e).__name__}: {e}"
+finally:
+    sys.stdout = old_stdout
+
+cur_out = out_buf.getvalue()
+tail = cur_out[last_out_len:]
+if err_msg and not steps:
+    steps.append({
+        'line': 1,
+        'event': 'line',
+        'out': '',
+        'scopes': [{'name': 'Global', 'vars': {}}],
+        'ret': None,
+        'explanation': err_msg,
+    })
+print(json.dumps({'steps': steps, 'tail': tail, 'error': err_msg or None}))
+"""
+    try:
+        res = subprocess.run(
+            ['python3', '-I', '-c', tracer_script],
+            input=_json.dumps({'code': code, 'stdin': stdin, 'max_steps': max_steps}).encode('utf-8'),
+            capture_output=True,
+            timeout=3,
+        )
+        if res.returncode == 0 and res.stdout:
+            data = _json.loads(res.stdout.decode('utf-8', errors='replace'))
+            if isinstance(data.get('steps'), list) and len(data['steps']) > 0:
+                return {'steps': data['steps'], 'tail': data.get('tail', '')}
+    except Exception:
+        pass
+    return None
+
 @execution_bp.route('/trace', methods=['POST', 'OPTIONS'])
 @require_auth
 @limiter.limit("20 per minute")
@@ -730,8 +987,16 @@ def playground_trace():
     if len(stdin) > MAX_STDIN_CHARS:
         return jsonify({'error': f'Input is too large (limit {MAX_STDIN_CHARS:,} characters).'}), 413
 
+    # Deterministic Python local trace ONLY when explicit dev fallback flag is enabled
+    if spec['id'] == 'python' and os.environ.get('NEXLAB_LOCAL_EXEC_FALLBACK', '').lower() in ('1', 'true', 'yes'):
+        local_trace = _run_python_local_trace(code=code, stdin=stdin, max_steps=60)
+        if local_trace and local_trace.get('steps'):
+            return jsonify(local_trace), 200
+
     actual_stdout = ''
     compile_err = ''
+    execution_skipped = False
+    execution_note = None
 
     # If Docker runner is available, execute to obtain real stdout or compilation errors
     if execution_is_enabled():
@@ -742,6 +1007,9 @@ def playground_trace():
             if result.get('is_compile_error') or result.get('compile_output'):
                 compile_err = result.get('compile_output') or result.get('stderr') or 'Compilation error'
             actual_stdout = result.get('stdout') or ''
+    else:
+        execution_skipped = True
+        execution_note = 'Server-side execution is disabled; trace was generated without running code in the sandbox.'
 
     from app.ai.gate import AIDisabled, AIQuotaExceeded
     try:
@@ -759,4 +1027,7 @@ def playground_trace():
         return jsonify({'error': str(exc)}), 403
     except AIQuotaExceeded as exc:
         return jsonify({'error': str(exc)}), 429
+    if execution_skipped and isinstance(trace_data, dict):
+        trace_data['execution_skipped'] = True
+        trace_data['execution_note'] = execution_note
     return jsonify(trace_data), 200

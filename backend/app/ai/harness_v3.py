@@ -30,7 +30,7 @@ from flask import g
 from app.ai.claw_runtime import QueryEngineConfig, UsageSummary, match_slash_command
 
 ENGINE_CONFIG = QueryEngineConfig()
-from app.ai.gate import guarded_ai_complete, guarded_ai_stream
+from app.ai.gate import enforce_ai_policy_and_quota, guarded_ai_complete, guarded_ai_stream
 from app.ai.tool_schemas import (
     build_openai_tool_schema,
     classify_tool_risk,
@@ -68,19 +68,22 @@ def _format_screen_context_block(page_context: dict[str, Any] | None) -> str:
         parts.append(f"Page: {page_context['page_title']}")
     if page_context.get('active_tab'):
         parts.append(f"Active Tab: {page_context['active_tab']}")
-    for k in ('experiment_id', 'exam_id', 'session_id', 'section_id', 'student_id', 'subject_id', 'problem_slug', 'selected_block_id'):
+    for k in ('experiment_id', 'exam_id', 'session_id', 'section_id', 'student_id', 'subject_id', 'course_slug', 'exercise_id', 'exercise_title', 'problem_slug', 'problem_title', 'difficulty', 'selected_block_id'):
         if page_context.get(k):
             parts.append(f"{k}: {page_context[k]}")
     if page_context.get('language'):
         parts.append(f"Editor Language: {page_context['language']}")
-    if page_context.get('editor_code'):
-        code_snip = str(page_context['editor_code'])[:2500]
+    live_code = page_context.get('editor_code') or page_context.get('code')
+    if live_code:
+        code_snip = str(live_code)[:2500]
         parts.append(f"Live Editor Code:\n```\n{code_snip}\n```")
-    if page_context.get('compiler_stderr') or page_context.get('error'):
-        err_snip = str(page_context.get('compiler_stderr') or page_context.get('error'))[:1000]
+    live_err = page_context.get('compiler_stderr') or page_context.get('last_error') or page_context.get('error')
+    if live_err:
+        err_snip = str(live_err)[:1000]
         parts.append(f"Live Compiler/Runtime Error:\n{err_snip}")
-    if page_context.get('compiler_stdout'):
-        out_snip = str(page_context['compiler_stdout'])[:800]
+    live_out = page_context.get('compiler_stdout') or page_context.get('last_output')
+    if live_out:
+        out_snip = str(live_out)[:800]
         parts.append(f"Live Output:\n{out_snip}")
     if page_context.get('visible_errors'):
         parts.append(f"Visible UI Errors: {str(page_context['visible_errors'])[:400]}")
@@ -269,7 +272,16 @@ def stream_harness_turn(
         slash_matched=bool(matched_cmd and matched_cmd.target_tool == 'build_complete_experiment_suite'),
     )
 
-    # Fast greeting bypass
+    # Enforce AI policy & quota gate unconditionally BEFORE any greeting/fast-path bypass.
+    # Lets AIDisabled (403) / AIQuotaExceeded (429) propagate without persisting a turn.
+    enforce_ai_policy_and_quota(
+        gate_feature,
+        institution_id=institution_id,
+        user_id=user_id,
+        role=role_key,
+    )
+
+    # Fast greeting bypass (policy & quota already verified above)
     is_pure_convo = False
     if mode == 'chat' and not matched_cmd and not doc_id and not web_search_enabled and not attached_text:
         trimmed = p_lower.strip(' ?.!/,')
@@ -280,7 +292,7 @@ def stream_harness_turn(
     planner_unavailable = False
     forced_experiment_build = False
     validation_retries = 0
-    turn_limit = 3 if mode == 'chat' else max(ENGINE_CONFIG.max_turns, 8)
+    turn_limit = 5 if mode == 'chat' else max(ENGINE_CONFIG.max_turns, 8)
 
     # 4. Native Multi-Turn Tool-Calling Loop
     if not is_pure_convo:
@@ -503,16 +515,23 @@ def stream_harness_turn(
 
     # 5. Synthesis (Streamed token-by-token when possible)
     answer = ''
+    emitted_tokens = False
     if pending_action and not direct_answer:
         title = pending_action.get('title') or humanize_tool_label(pending_action.get('action', 'action'))
         answer = f"I've prepared **{title}** for your review. Please confirm or adjust the details below to continue."
-        yield {'event': 'token', 'data': {'delta': answer}}
+        if role_key not in ('student', 'platform_user'):
+            yield {'event': 'token', 'data': {'delta': answer}}
+            emitted_tokens = True
     elif direct_answer and not tool_calls:
         answer = direct_answer
-        yield {'event': 'token', 'data': {'delta': answer}}
+        if role_key not in ('student', 'platform_user'):
+            yield {'event': 'token', 'data': {'delta': answer}}
+            emitted_tokens = True
     elif planner_unavailable and not tool_calls:
         answer = "I couldn't reach a configured AI provider right now, so no tools or database actions were run. Please verify your Platform Admin AI provider settings or try again later."
-        yield {'event': 'token', 'data': {'delta': answer}}
+        if role_key not in ('student', 'platform_user'):
+            yield {'event': 'token', 'data': {'delta': answer}}
+            emitted_tokens = True
     else:
         obs_summary = '\n\n'.join(
             f"Tool '{c['tool']}' -> " + _truncate(c.get('result') if 'result' in c else {'error': c.get('error')})
@@ -593,7 +612,9 @@ def stream_harness_turn(
     socratic_filtered = False
     if role_key in ('student', 'platform_user'):
         answer, socratic_filtered = enforce_socratic_guardrail(answer, role_key)
-        yield {'event': 'token', 'data': {'delta': answer}}
+        if not emitted_tokens:
+            yield {'event': 'token', 'data': {'delta': answer}}
+            emitted_tokens = True
 
     # Strip hallucinated confirmation language when no pending_action exists
     if not pending_action and answer:

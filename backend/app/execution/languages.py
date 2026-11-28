@@ -196,7 +196,7 @@ LANGUAGES = [
         'engine': 'docker',   # nexlab runner: nexlab/csharp:10 top-level statements
         'editor_mode': 'clike', 'filename': 'Main.cs',
         'line_comment': '//', 'group': 'Popular', 'aliases': ['cs', 'c#'],
-        'hint': 'Top-level statements — no class or Main method wrapper needed.',
+        'hint': 'Entry point is Program.Main() — top-level statements are also supported on .NET 10.',
     },
     {
         'id': 'javascript', 'label': 'JavaScript', 'version': 'Node.js 24',

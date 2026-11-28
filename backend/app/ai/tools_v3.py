@@ -60,23 +60,33 @@ def _require_tenant() -> tuple[str, str, str]:
     return uid, role, iid
 
 
-def _audit(action: str, target_type: str, target_id: str | None = None, detail: dict | None = None, severity: str = 'info'):
+def _audit(action: str, target_type: str, target_id: str | None = None, detail: dict | None = None,
+           severity: str = 'info', commit: bool = True, raise_on_error: bool = False):
     try:
+        import json as _json
         from app.institution.audit import write_audit
         iid = getattr(g, 'institution_id', None)
         uid = getattr(g, 'user_id', None)
-        if iid and uid:
-            write_audit(
-                institution_id=iid,
-                actor_id=uid,
-                action=action,
-                target_type=target_type,
-                target_id=str(target_id or ''),
-                detail=detail or {},
-                module='ai_harness',
-                severity=severity,
-            )
+        if not (iid and uid):
+            if raise_on_error:
+                raise RuntimeError('Missing institution_id or actor user_id for audit log')
+            return
+        detail_str = _json.dumps(detail or {}, default=str) if isinstance(detail, (dict, list)) else str(detail or '')
+        write_audit(
+            institution_id=iid,
+            actor_id=uid,
+            action=action,
+            target_type=target_type,
+            target_id=str(target_id or ''),
+            detail=detail_str,
+            module='ai_harness',
+            severity=severity,
+            commit=commit,
+            raise_on_error=raise_on_error,
+        )
     except Exception as exc:
+        if raise_on_error:
+            raise
         log.debug('[tools_v3.audit] skipped: %s', exc)
 
 
@@ -997,25 +1007,85 @@ def instructor_grade_submission(
     if not student:
         raise ToolSecurityError(f"Student matching '{sref}' not found in your institution.")
 
+    # Verify student is enrolled in a section for this experiment (and assigned to instructor)
+    if role == 'instructor':
+        assigned_ss = _instructor_section_subjects(uid, iid)
+        allowed_sec_ids = [
+            ss.section_id for ss in assigned_ss
+            if not exp.subject_id or ss.subject_id == exp.subject_id
+        ]
+        if not allowed_sec_ids or not SectionStudent.query.filter(
+            SectionStudent.student_id == student.id,
+            SectionStudent.section_id.in_(allowed_sec_ids),
+        ).first():
+            raise ToolSecurityError(
+                f"Student '{student.full_name}' is not enrolled in any of your assigned sections for '{exp.title}'."
+            )
+    else:
+        if exp.subject_id:
+            subj_sec_ids = [
+                ss.section_id for ss in SectionSubject.query.filter_by(
+                    institution_id=iid, subject_id=exp.subject_id
+                ).all()
+            ]
+            if not subj_sec_ids or not SectionStudent.query.filter(
+                SectionStudent.student_id == student.id,
+                SectionStudent.section_id.in_(subj_sec_ids),
+            ).first():
+                raise ToolSecurityError(
+                    f"Student '{student.full_name}' is not enrolled in any section for '{exp.title}'."
+                )
+
+    # Require at least one attempt (or existing grade record) before creating a new grade
     gr = Grade.query.filter_by(student_id=student.id, experiment_id=exp.id).first()
-    if not gr:
-        gr = Grade(student_id=student.id, experiment_id=exp.id)
-        db.session.add(gr)
-    if manual_grade is not None:
-        gr.manual_grade = max(0.0, min(100.0, float(manual_grade)))
-    if viva_grade is not None:
-        gr.viva_grade = max(0.0, min(100.0, float(viva_grade)))
-    if feedback is not None:
-        gr.manual_feedback = str(feedback).strip()
-    if lock_grade:
-        gr.is_locked = True
-    parts = [v for v in (gr.auto_grade, gr.manual_grade, gr.viva_grade) if v is not None]
-    if parts:
-        gr.final_grade = max(0.0, round(sum(parts) / len(parts) - float(gr.hint_deduction or 0.0), 1))
-    gr.graded_by = uid
-    gr.graded_at = datetime.utcnow()
-    db.session.commit()
-    _audit('grade.updated', 'grade', gr.id, {'student_id': student.id, 'experiment_id': exp.id, 'final_grade': gr.final_grade})
+    has_attempt = CodeAttempt.query.filter_by(student_id=student.id, experiment_id=exp.id).first()
+    if not gr and not has_attempt:
+        raise ToolSecurityError(
+            f"No submission attempt found for {student.full_name} on '{exp.title}'."
+        )
+    if gr and gr.is_locked:
+        raise ToolSecurityError(
+            f"Grade for {student.full_name} on '{exp.title}' is locked and cannot be overwritten."
+        )
+
+    try:
+        from app.services.grading_service import sync_student_experiment_grade
+        clamped_manual = max(0.0, min(100.0, float(manual_grade))) if manual_grade is not None else None
+        clamped_viva = max(0.0, min(100.0, float(viva_grade))) if viva_grade is not None else None
+        comp_scores = {'viva': clamped_viva} if clamped_viva is not None else None
+        gr = sync_student_experiment_grade(
+            student_id=student.id,
+            experiment_id=exp.id,
+            manual_grade=clamped_manual,
+            manual_feedback=str(feedback).strip() if feedback is not None else None,
+            graded_by=uid,
+            component_scores=comp_scores,
+        ) or gr
+        if not gr:
+            gr = Grade(student_id=student.id, experiment_id=exp.id)
+            db.session.add(gr)
+        if lock_grade:
+            gr.is_locked = True
+        gr.graded_by = uid
+        gr.graded_at = datetime.utcnow()
+        db.session.flush()
+        _audit(
+            'grade.updated', 'grade', gr.id,
+            {
+                'student_id': student.id,
+                'experiment_id': exp.id,
+                'manual_grade': gr.manual_grade,
+                'viva_grade': gr.viva_grade,
+                'final_grade': gr.final_grade,
+                'is_locked': gr.is_locked,
+            },
+            commit=False,
+            raise_on_error=True,
+        )
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
     return {
         'success': True,
         'grade_id': gr.id,
@@ -1041,8 +1111,9 @@ def instructor_control_live_session(
     q = LabSession.query.filter_by(institution_id=iid)
     if role == 'instructor':
         ss_ids = [ss.id for ss in _instructor_section_subjects(uid, iid)]
-        if ss_ids:
-            q = q.filter(LabSession.section_subject_id.in_(ss_ids))
+        if not ss_ids:
+            raise ToolSecurityError('You have no assigned classes for live session control.')
+        q = q.filter(LabSession.section_subject_id.in_(ss_ids))
     sess = q.filter(or_(LabSession.id == ref, LabSession.title.ilike(f'%{ref}%'))).order_by(LabSession.scheduled_at.desc()).first()
     if not sess:
         raise ToolSecurityError(f"No authorized session found matching '{ref}'.")
@@ -1062,8 +1133,18 @@ def instructor_control_live_session(
     if mode:
         sess.current_mode = mode.strip()
     if act != 'status' or mode:
-        db.session.commit()
-        _audit(f'session.{act}', 'lab_session', sess.id, {'status': sess.status, 'mode': sess.current_mode})
+        try:
+            db.session.flush()
+            _audit(
+                f'session.{act}', 'lab_session', sess.id,
+                {'status': sess.status, 'mode': sess.current_mode},
+                commit=False,
+                raise_on_error=True,
+            )
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            raise
 
     return {
         'success': True,

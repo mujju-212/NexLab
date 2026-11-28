@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 import bcrypt
 import random
 import re
+import secrets
 import uuid
 
 from app.extensions import db, limiter
@@ -797,8 +798,6 @@ def verify_otp():
 
     if not otp:
         return jsonify({'error': 'No verification code was requested for this email'}), 400
-    if otp.verified and otp.is_verification_still_fresh:
-        return jsonify({'verified': True, 'message': 'Already verified'}), 200
     if otp.is_expired:
         return jsonify({'error': 'Verification code expired. Please request a new one.'}), 400
     if otp.attempts >= OTP_MAX_ATTEMPTS:
@@ -810,10 +809,16 @@ def verify_otp():
         remaining = max(0, OTP_MAX_ATTEMPTS - otp.attempts)
         return jsonify({'error': 'Incorrect code', 'attempts_remaining': remaining}), 400
 
-    otp.verified    = True
-    otp.verified_at = datetime.utcnow()
+    receipt = secrets.token_urlsafe(32)
+    otp.verified     = True
+    otp.verified_at  = datetime.utcnow()
+    otp.receipt_hash = EmailOTP.hash_receipt(receipt)
     db.session.commit()
-    return jsonify({'verified': True, 'message': 'Email verified successfully'}), 200
+    return jsonify({
+        'verified': True,
+        'otp_receipt': receipt,
+        'message': 'Email verified successfully',
+    }), 200
 
 
 @auth_bp.route('/register', methods=['POST'])
@@ -882,11 +887,14 @@ def register():
     if User.query.filter_by(email=email).first():
         return jsonify({'error': 'An account with this email already exists'}), 409
 
-    # ── OTP gate — email must have been verified for this exact purpose ───────
+    # ── OTP gate — require verifier-bound single-use receipt under row lock ──
+    raw_receipt = data.get('otp_receipt')
+    if not isinstance(raw_receipt, str) or not raw_receipt.strip():
+        return jsonify({'error': 'Please verify your email with the OTP sent to it before continuing'}), 403
     otp = EmailOTP.query.filter_by(email=email, purpose=purpose).order_by(
         EmailOTP.created_at.desc()
-    ).first()
-    if not otp or not otp.is_verification_still_fresh:
+    ).with_for_update().first()
+    if not otp or not otp.is_verification_still_fresh or not otp.check_receipt(raw_receipt):
         return jsonify({'error': 'Please verify your email with the OTP sent to it before continuing'}), 403
 
     if is_institution:

@@ -24,6 +24,13 @@ def create_app(config_name=None):
     # ── Initialize extensions ─────────────────────────────────────────────
     db.init_app(app)
 
+    # PostgreSQL Row-Level Security (RLS) tenant context hooks
+    try:
+        from app.db_rls import register_rls_hooks
+        register_rls_hooks(app, db)
+    except Exception:
+        pass
+
     # Analytics caches are invalidated by the writes themselves (see
     # app/analytics/freshness.py) so no read can serve a pre-write number.
     try:
@@ -184,6 +191,8 @@ def create_app(config_name=None):
     @app.route('/api/uploads/<path:key>', methods=['GET'])
     def serve_local_upload(key):
         from flask import send_from_directory, abort
+        from flask_jwt_extended import verify_jwt_in_request, get_jwt
+        from app.auth.utils import _is_force_logged_out
         from app.services.storage import UPLOAD_ROOT
         if not key or '\x00' in key:
             abort(400)
@@ -192,10 +201,63 @@ def create_app(config_name=None):
             inside = os.path.commonpath((str(UPLOAD_ROOT), str(resolved))) == str(UPLOAD_ROOT)
         except ValueError:
             inside = False
-        if not inside or not resolved.is_file():
+        if not inside:
             abort(404)
+
+        norm_key = key.replace('\\', '/').lstrip('/')
+        parts = [seg for seg in norm_key.split('/') if seg]
         ext = resolved.suffix.lower().lstrip('.')
-        as_attach = ext not in {'png', 'jpg', 'jpeg', 'gif', 'webp'}
+        image_exts = {'png', 'jpg', 'jpeg', 'gif', 'webp'}
+
+        # Public image-only prefixes rendered directly via <img> tags
+        is_public_image = (
+            ext in image_exts and (
+                (len(parts) >= 2 and parts[0] in {'logos', 'avatars', 'icons'})
+                or (len(parts) >= 4 and parts[0] == 'institutions' and parts[2] == 'subjects')
+            )
+        )
+
+        if not is_public_image:
+            # Fail closed: require valid authenticated JWT for non-public/temp uploads
+            try:
+                verify_jwt_in_request()
+                claims = get_jwt() or {}
+            except Exception:
+                abort(401)
+            if _is_force_logged_out(claims):
+                abort(401)
+            role = claims.get('role')
+            uid = claims.get('sub')
+            inst_id = claims.get('institution_id')
+            if role != 'platform_admin':
+                if parts and parts[0] == 'institutions' and len(parts) >= 2:
+                    if inst_id != parts[1]:
+                        abort(403)
+                elif parts and parts[0] == 'certificates':
+                    # Allow certificate owner or same-institution staff
+                    allowed_cert = False
+                    try:
+                        from app.models.certificate import Certificate
+                        cert_url = f'/api/uploads/{norm_key}'
+                        cert = Certificate.query.filter(
+                            Certificate.pdf_url == cert_url
+                        ).first()
+                        if cert and (
+                            cert.user_id == uid
+                            or (role in ('institution_admin', 'instructor') and cert.institution_id == inst_id)
+                        ):
+                            allowed_cert = True
+                    except Exception:
+                        allowed_cert = False
+                    if not allowed_cert:
+                        abort(403)
+                else:
+                    # Unclassified or temporary upload keys are admin-only
+                    abort(403)
+
+        if not resolved.is_file():
+            abort(404)
+        as_attach = ext not in image_exts
         resp = send_from_directory(str(resolved.parent), resolved.name, as_attachment=as_attach)
         resp.headers['X-Content-Type-Options'] = 'nosniff'
         return resp
@@ -203,7 +265,8 @@ def create_app(config_name=None):
 
     # ── Register blueprints ───────────────────────────────────────────────
     from app.auth.routes import auth_bp
-    from app.admin.routes import admin_bp, support_portal_bp
+    from app.admin.routes import admin_bp, support_portal_bp, help_bp
+    from app.admin.incidents import admin_incidents_bp
     from app.admin.certificates import admin_certs_bp, public_certs_bp
     from app.admin.ai_providers import admin_ai_providers_bp
     from app.admin.platform import platform_bp
@@ -251,9 +314,11 @@ def create_app(config_name=None):
     app.register_blueprint(admin_growth_bp,       url_prefix='/api/admin')
     app.register_blueprint(admin_metrics_bp,      url_prefix='/api/admin')
     app.register_blueprint(admin_governance_bp,   url_prefix='/api/admin')
+    app.register_blueprint(admin_incidents_bp)
     app.register_blueprint(admin_certs_bp)
     app.register_blueprint(public_certs_bp)
     app.register_blueprint(support_portal_bp)
+    app.register_blueprint(help_bp)
     app.register_blueprint(tutor_bp,             url_prefix='/api/ai')
     app.register_blueprint(platform_bp,           url_prefix='/api/platform')
     app.register_blueprint(platform_public_bp,    url_prefix='/api/platform')
@@ -330,6 +395,11 @@ def create_app(config_name=None):
         except Exception:
             pass
         try:
+            from app.models.platform_ops import PlatformIncident
+            PlatformIncident.__table__.create(bind=db.engine, checkfirst=True)
+        except Exception:
+            pass
+        try:
             from sqlalchemy import text as _sa_text
             _SCHEMA_AND_INDEX_DDL = [
                 # AI Harness Phase 1 & 2 schema upgrades (safe idempotent column additions)
@@ -384,6 +454,8 @@ def create_app(config_name=None):
                 "ALTER TABLE invoices ADD COLUMN billing_cycle VARCHAR(20) DEFAULT 'monthly'",
                 "ALTER TABLE invoices ADD COLUMN due_date TIMESTAMP",
                 "ALTER TABLE invoices ADD COLUMN notes TEXT",
+                "ALTER TABLE experiments ADD COLUMN prerequisites TEXT",
+                "ALTER TABLE experiments ADD COLUMN learning_outcomes TEXT",
                 "ALTER TABLE invoices ADD COLUMN issued_by_user_id VARCHAR(36)",
                 "ALTER TABLE institutions ADD COLUMN operational_settings TEXT",
                 "ALTER TABLE support_tickets ADD COLUMN assigned_to_user_id VARCHAR(36)",
@@ -405,6 +477,12 @@ def create_app(config_name=None):
                 "ALTER TABLE support_tickets ADD COLUMN sla_resolution_due TIMESTAMP",
                 "ALTER TABLE support_tickets ADD COLUMN sla_breached BOOLEAN DEFAULT FALSE",
                 "ALTER TABLE support_tickets ADD COLUMN attachments_json TEXT",
+                "ALTER TABLE support_tickets ADD COLUMN context_json TEXT",
+                "ALTER TABLE platform_courses ADD COLUMN free_preview_count INTEGER DEFAULT 3",
+                "ALTER TABLE invoices ADD COLUMN user_id VARCHAR(36)",
+                "ALTER TABLE invoices ADD COLUMN billing_scope VARCHAR(20) DEFAULT 'institution'",
+                "ALTER TABLE invoices ADD COLUMN payment_provider VARCHAR(32)",
+                "ALTER TABLE invoices ADD COLUMN provider_reference VARCHAR(128)",
                 # Track B1: PlanTier compute & resource limits (SQLite & Postgres compatible)
                 "ALTER TABLE plan_tiers ADD COLUMN cpu_limit_per_run FLOAT DEFAULT 1.0",
                 "ALTER TABLE plan_tiers ADD COLUMN memory_mb_per_run INTEGER DEFAULT 256",
@@ -425,6 +503,21 @@ def create_app(config_name=None):
                 "ALTER TABLE environment_profiles ADD COLUMN pids_limit INTEGER DEFAULT 64",
                 "ALTER TABLE environment_profiles ADD COLUMN allow_network BOOLEAN DEFAULT FALSE",
                 "ALTER TABLE environment_profiles ADD COLUMN min_plan_key VARCHAR(50)",
+            "ALTER TABLE certificate_templates ADD COLUMN layout_style VARCHAR(40) DEFAULT 'executive_parchment'",
+            "ALTER TABLE user_subscriptions ADD COLUMN trial_ends_at TIMESTAMP",
+            "ALTER TABLE user_subscriptions ADD COLUMN scheduled_plan VARCHAR(50)",
+            "ALTER TABLE user_subscriptions ADD COLUMN billing_notes TEXT",
+            "ALTER TABLE user_subscriptions ADD COLUMN custom_limits_json TEXT",
+            "CREATE INDEX IF NOT EXISTS ix_practice_subs_prob_status_run_dt ON practice_submissions (problem_id, status, is_run, submitted_at)",
+            "ALTER TABLE exams ADD COLUMN grace_seconds INTEGER DEFAULT 15",
+            "ALTER TABLE live_page_states ADD COLUMN launched_exam_id VARCHAR(36)",
+            "ALTER TABLE email_otps ADD COLUMN receipt_hash VARCHAR(64)",
+    "ALTER TABLE exams ADD COLUMN results_released BOOLEAN DEFAULT FALSE",
+    "ALTER TABLE exam_attempts ADD COLUMN grading_status VARCHAR(20) DEFAULT 'graded'",
+    "ALTER TABLE exam_attempts ADD COLUMN grading_error TEXT",
+    "ALTER TABLE grades ADD COLUMN source_attempt_id VARCHAR(36)",
+    "ALTER TABLE grades ADD COLUMN overridden_components JSON",
+    "ALTER TABLE content_progress ADD COLUMN quiz_started_at TIMESTAMP",
             ]
             for _ddl in _SCHEMA_AND_INDEX_DDL:
                 try:
@@ -455,7 +548,10 @@ def create_app(config_name=None):
         _t0 = time.perf_counter_ns()
         try:
             db.session.execute(_sqla_text('SELECT 1'))
-            required_tables = {'institutions', 'users', 'sections', 'section_students'}
+            required_tables = {
+                'institutions', 'users', 'sections', 'section_students',
+                'exams', 'exam_attempts', 'ai_policy', 'ai_usage_log', 'audit_logs',
+            }
             existing_tables = set(_sqla_inspect(db.engine).get_table_names())
             missing_tables = sorted(required_tables - existing_tables)
             db_latency_ms = round((time.perf_counter_ns() - _t0) / 1_000_000, 2)
@@ -561,6 +657,22 @@ def create_app(config_name=None):
         app.logger.exception('Unhandled 500 error (request_id=%s): %s', rid, e)
         try:
             db.session.rollback()
+        except Exception:
+            pass
+        try:
+            from app.services.incidents import report_incident
+            report_incident(
+                source='http_500',
+                severity='critical',
+                title=f'HTTP 500 on {request.method} {request.path}',
+                detail=f'{type(e).__name__}: {e}',
+                metadata={
+                    'request_id': rid,
+                    'method': request.method,
+                    'path': request.path,
+                    'exception': type(e).__name__,
+                },
+            )
         except Exception:
             pass
         return {'error': 'Internal server error', 'request_id': rid}, 500

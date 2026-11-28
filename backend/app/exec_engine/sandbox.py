@@ -13,7 +13,8 @@ def build_flags(image: str, memory_mb: int = 256, env: dict | None = None,
                 fsize_bytes: int = 8388608,
                 allow_network: bool = False,
                 cpus: float = 1.0,
-                pids_limit: int = 64) -> list[str]:
+                pids_limit: int = 64,
+                user: str = "65534:65534") -> list[str]:
     """
     Return the docker-run flag list (not including the image name or command).
 
@@ -53,10 +54,14 @@ def build_flags(image: str, memory_mb: int = 256, env: dict | None = None,
     memory_mb = safe_mem
     mem = f"{safe_mem}m"
     cpus_arg = str(round(safe_cpus, 2))
-    net_arg = "bridge" if allow_network else "none"
+    # Unconditional network isolation: never enable bridge networking for learner code.
+    _ = allow_network
+    safe_user = str(user or "65534:65534").strip()
+    if not safe_user or safe_user in ("0", "root") or safe_user.startswith("0:") or safe_user.startswith("root:"):
+        safe_user = "65534:65534"
     flags = [
         # ── Network ─────────────────────────────────────────────────────────
-        "--network", net_arg,
+        "--network", "none",
 
         # ── Memory ──────────────────────────────────────────────────────────
         "--memory", mem,              # hard RAM cap
@@ -75,10 +80,8 @@ def build_flags(image: str, memory_mb: int = 256, env: dict | None = None,
         # ── Privilege drop ──────────────────────────────────────────────────
         "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges",
-        # Run as nobody (uid 65534) — never root inside the container.
-        # runner.py does chmod(tmpdir, 0o777) so the bind-mounted /work
-        # is writable by uid 65534 even though the host owns it.
-        "--user", "65534:65534",
+        # Run as unprivileged uid:gid — never root inside the container.
+        "--user", safe_user,
 
         # ── Filesystem ──────────────────────────────────────────────────────
         # /work is bind-mounted by runner.py (host temp dir → container /work).

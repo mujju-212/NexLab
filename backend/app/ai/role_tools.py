@@ -3953,6 +3953,18 @@ def autonomous_update_tenant_or_platform_config(
 # Unified Role Tool Catalogs (All Non-Destructive Tools Available in Both Modes!)
 # ══════════════════════════════════════════════════════════════════════════════
 
+from app.ai.platform_mentor_tools import (
+    platform_claim_quest_reward,
+    platform_get_my_ai_quota_and_plan,
+    platform_get_my_certificates,
+    platform_get_my_course_progress,
+    platform_get_my_learning_trends,
+    platform_get_my_quests_and_daily_challenge,
+    platform_get_my_skill_ladder_readiness,
+    platform_get_my_submission_history,
+    platform_list_my_study_plans,
+)
+
 STUDENT_TOOLS = {
     'save_learning_goal': (
         save_learning_goal_tool,
@@ -4019,7 +4031,48 @@ STUDENT_TOOLS = {
         'generate_study_sheet(topic_or_subject?, include_flashcards=True) — Generate a downloadable Markdown study sheet & viva prep guide',
         'both',
     ),
+    'get_my_submission_history': (
+        platform_get_my_submission_history,
+        'get_my_submission_history(limit=12, status?, topic?) — Inspect my recent practice submissions and accuracy patterns',
+        'both',
+    ),
+    'get_my_learning_trends': (
+        platform_get_my_learning_trends,
+        'get_my_learning_trends(days=30) — Analyze my active days, streak, accuracy trend, weak and strong topics',
+        'both',
+    ),
+    'get_my_skill_ladder_readiness': (
+        platform_get_my_skill_ladder_readiness,
+        'get_my_skill_ladder_readiness() — Check my XP, level, rating, and skill ladder unlock gates',
+        'both',
+    ),
+    'get_my_quests_and_daily_challenge': (
+        platform_get_my_quests_and_daily_challenge,
+        'get_my_quests_and_daily_challenge() — View my active Daily/Weekly quests and claimable rewards',
+        'both',
+    ),
+    'claim_quest_reward': (
+        platform_claim_quest_reward,
+        'claim_quest_reward(quest_key) — Claim XP reward for a completed quest',
+        'both',
+    ),
+    'list_my_study_plans': (
+        platform_list_my_study_plans,
+        'list_my_study_plans() — List Study Plans with my progress and enrollment status',
+        'both',
+    ),
+    'get_my_course_progress': (
+        platform_get_my_course_progress,
+        'get_my_course_progress(course_slug?) — Inspect my enrolled interactive courses, completed lessons, and next lesson',
+        'both',
+    ),
+    'get_my_ai_quota_and_plan': (
+        platform_get_my_ai_quota_and_plan,
+        'get_my_ai_quota_and_plan() — Check my active plan tier and remaining daily AI quota',
+        'both',
+    ),
 }
+
 
 PLATFORM_USER_TOOLS = {
     'save_learning_goal': (
@@ -4070,6 +4123,51 @@ PLATFORM_USER_TOOLS = {
     'generate_study_sheet': (
         student_generate_study_sheet,
         'generate_study_sheet(topic_or_subject?, include_flashcards?) — Generate a downloadable algorithm cheat sheet & flashcards (.md)',
+        'both',
+    ),
+    'get_my_submission_history': (
+        platform_get_my_submission_history,
+        'get_my_submission_history(limit=12, status?, topic?) — Inspect my recent practice submissions, accuracy, runtime, and error patterns',
+        'both',
+    ),
+    'get_my_course_progress': (
+        platform_get_my_course_progress,
+        'get_my_course_progress(course_slug?) — View per-course completion %, solved exercises, and next recommended course exercise',
+        'both',
+    ),
+    'get_my_learning_trends': (
+        platform_get_my_learning_trends,
+        'get_my_learning_trends(days=30) — Analyze my active days, streak, accuracy trend, weak topics, and strong topics like an instructor',
+        'both',
+    ),
+    'get_my_skill_ladder_readiness': (
+        platform_get_my_skill_ladder_readiness,
+        'get_my_skill_ladder_readiness() — Check my canonical XP, level, rating, and Medium/Hard/Contests skill ladder unlock gates',
+        'both',
+    ),
+    'get_my_quests_and_daily_challenge': (
+        platform_get_my_quests_and_daily_challenge,
+        'get_my_quests_and_daily_challenge() — View my active Daily/Weekly quests, progress, and claimable XP rewards',
+        'both',
+    ),
+    'claim_quest_reward': (
+        platform_claim_quest_reward,
+        'claim_quest_reward(quest_key) — Claim XP reward for a completed daily, weekly, or achievement quest',
+        'both',
+    ),
+    'list_my_study_plans': (
+        platform_list_my_study_plans,
+        'list_my_study_plans() — List all Study Plans with my real solved progress, enrollment status, and Pro lock status',
+        'both',
+    ),
+    'get_my_certificates': (
+        platform_get_my_certificates,
+        'get_my_certificates() — View my earned NexLab certificates with verification codes and /verify links',
+        'both',
+    ),
+    'get_my_ai_quota_and_plan': (
+        platform_get_my_ai_quota_and_plan,
+        'get_my_ai_quota_and_plan() — Check my active Free/Pro subscription tier, daily AI calls used, limit, and remaining quota',
         'both',
     ),
 }

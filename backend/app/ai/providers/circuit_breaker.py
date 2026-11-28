@@ -108,6 +108,8 @@ def record_failure(
     r = _get_redis()
     if r is not None:
         try:
+            prev_open = r.hget(key, 'open_until')
+            was_open = bool(prev_open and float(prev_open) > now)
             fails = r.hincrby(key, 'failures', 1)
             if immediate or fails >= FAILURE_THRESHOLD:
                 open_until = now + cooldown_seconds
@@ -117,19 +119,49 @@ def record_failure(
                     'updated_at': str(now),
                 })
                 r.expire(key, max(cooldown_seconds + 60, 180))
+                if not was_open:
+                    _report_circuit_open(provider_id, model, cooldown_seconds, reason, fails)
             else:
                 r.expire(key, 120)
             return
         except Exception:
             pass
 
+    opened_now = False
+    fails = 0
     with _lock:
         entry = _mem_circuits.get(key, {'failures': 0, 'open_until': 0.0, 'reason': ''})
+        was_open = entry.get('open_until', 0.0) > now
         entry['failures'] = entry.get('failures', 0) + 1
+        fails = entry['failures']
         entry['reason'] = (reason or '')[:200]
         if immediate or entry['failures'] >= FAILURE_THRESHOLD:
             entry['open_until'] = now + cooldown_seconds
+            opened_now = not was_open
         _mem_circuits[key] = entry
+    if opened_now:
+        _report_circuit_open(provider_id, model, cooldown_seconds, reason, fails)
+
+
+def _report_circuit_open(provider_id: str, model: str, cooldown_seconds: int, reason: str, failures: int) -> None:
+    try:
+        from app.services.incidents import report_incident
+        report_incident(
+            source='ai_provider',
+            severity='high',
+            title=f'AI provider circuit opened: {provider_id}/{model}',
+            detail=(reason or f'Circuit opened for {cooldown_seconds}s after {failures} failure(s).'),
+            fingerprint=f'ai_provider:{provider_id}:{model}',
+            metadata={
+                'provider_id': provider_id,
+                'model': model,
+                'cooldown_seconds': cooldown_seconds,
+                'failures': failures,
+                'reason': (reason or '')[:200],
+            },
+        )
+    except Exception:
+        pass
 
 
 def reset_circuit(provider_id: str, model: str = None) -> None:

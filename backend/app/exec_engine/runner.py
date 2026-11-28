@@ -13,6 +13,8 @@ between `docker run` starting and the container exiting.
 import base64
 import json
 import os
+import re
+import shlex
 import subprocess
 import tempfile
 import threading
@@ -25,6 +27,30 @@ from app.exec_engine.specs import get as get_spec
 from app.exec_engine.verdict import from_meta, internal_error
 
 log = logging.getLogger(__name__)
+
+_MAX_EXTRA_FILES = 16
+_MAX_EXTRA_FILE_BYTES = 256 * 1024
+_SAFE_PKG_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:==[A-Za-z0-9._-]+)?$')
+
+def _sanitize_packages(pkg_list):
+    safe = []
+    for p in (pkg_list or []):
+        token = str(p or '').strip()
+        if token and _SAFE_PKG_RE.match(token):
+            safe.append(token)
+    return safe[:12]
+
+def _safe_read_work_file(tmpdir_path: Path, target: Path, binary: bool = False, max_bytes: int = 5 * 1024 * 1024):
+    base = tmpdir_path.resolve()
+    if not target.exists() or target.is_symlink():
+        return b'' if binary else ''
+    resolved = target.resolve()
+    if resolved != base and base not in resolved.parents:
+        return b'' if binary else ''
+    if not resolved.is_file() or resolved.stat().st_size > max_bytes:
+        return b'' if binary else ''
+    return resolved.read_bytes() if binary else resolved.read_text(encoding='utf-8', errors='replace')
+
 
 # Location of wrapper.sh (same package directory)
 _WRAPPER_SH = Path(__file__).parent / 'wrapper.sh'
@@ -81,6 +107,55 @@ def detect_packages(code: str, language: str, explicit_packages: list | str | No
     return pkgs
 
 
+_ENV_LIMIT_CACHE: dict[str, tuple[float, dict | None]] = {}
+_ENV_LIMIT_CACHE_LOCK = threading.Lock()
+_ENV_LIMIT_CACHE_TTL_SEC = 30.0
+
+
+def invalidate_env_limit_cache(env_id: str | None = None) -> None:
+    """Clear cached EnvironmentProfile runtime limits (single env_id or all)."""
+    with _ENV_LIMIT_CACHE_LOCK:
+        if env_id:
+            _ENV_LIMIT_CACHE.pop(str(env_id), None)
+        else:
+            _ENV_LIMIT_CACHE.clear()
+
+
+def _get_env_limits(language: str, spec: dict) -> dict:
+    """Return cached EnvironmentProfile overrides for a language/env_id (30s TTL)."""
+    import time as _time
+    cache_key = str(language or spec.get('id') or '')
+    now = _time.monotonic()
+    with _ENV_LIMIT_CACHE_LOCK:
+        entry = _ENV_LIMIT_CACHE.get(cache_key)
+        if entry and entry[0] > now:
+            return entry[1] or {}
+
+    limits: dict = {}
+    try:
+        from app.models.subject import EnvironmentProfile
+        profile = EnvironmentProfile.query.filter(
+            (EnvironmentProfile.id == cache_key) | (EnvironmentProfile.name == cache_key)
+        ).first()
+        if profile:
+            if getattr(profile, 'memory_mb', None) is not None:
+                limits['memory_mb'] = int(profile.memory_mb)
+            if getattr(profile, 'cpu_limit', None) is not None:
+                limits['cpu_limit'] = float(profile.cpu_limit)
+            if getattr(profile, 'pids_limit', None) is not None:
+                limits['pids_limit'] = int(profile.pids_limit)
+            if getattr(profile, 'timeout_sec', None) is not None:
+                limits['timeout_sec'] = int(profile.timeout_sec)
+            if getattr(profile, 'compile_timeout_sec', None) is not None:
+                limits['compile_timeout_sec'] = int(profile.compile_timeout_sec)
+    except Exception:
+        limits = {}
+
+    with _ENV_LIMIT_CACHE_LOCK:
+        _ENV_LIMIT_CACHE[cache_key] = (now + _ENV_LIMIT_CACHE_TTL_SEC, limits)
+    return limits
+
+
 def run(code: str, language: str, stdin: str = '', packages: list | str | None = None, extra_files: dict | None = None) -> dict:
     """
     Execute `code` in the language's Docker container.
@@ -97,6 +172,18 @@ def run(code: str, language: str, stdin: str = '', packages: list | str | None =
     if spec['engine'] == 'browser':
         return internal_error("Browser languages are rendered client-side.") | _empty_io()
 
+    from app.exec_engine.availability import local_fallback_enabled
+    try:
+        from flask import current_app as _ca
+        _docker_on = bool(_ca.config.get('DOCKER_RUNNER_ENABLED', False))
+        _local_timeout = int(_ca.config.get('EXEC_RUN_TIMEOUT_SEC', 4))
+    except RuntimeError:
+        _docker_on = False
+        _local_timeout = 4
+    if not _docker_on and local_fallback_enabled():
+        return _run_local_fallback(code, spec, stdin, _local_timeout, extra_files=extra_files)
+
+    env_limits = _get_env_limits(language, spec)
     try:
         from flask import current_app
         cfg = current_app.config
@@ -104,73 +191,61 @@ def run(code: str, language: str, stdin: str = '', packages: list | str | None =
         # Compile-heavy toolchains (kotlinc, dotnet build) need far more RAM to
         # COMPILE than to run — a spec can raise the whole-container cap via
         # 'memory_mb'. Simple/interpreted languages keep the tight default.
-        memory_mb       = spec.get('memory_mb') or cfg.get('EXEC_MEMORY_MB', 256)
-        compile_timeout = spec['compile_timeout'] or cfg.get('EXEC_COMPILE_TIMEOUT_SEC', 10)
-        run_timeout     = cfg.get('EXEC_RUN_TIMEOUT_SEC', 5)
+        memory_mb       = env_limits.get('memory_mb') or spec.get('memory_mb') or cfg.get('EXEC_MEMORY_MB', 256)
+        compile_timeout = env_limits.get('compile_timeout_sec') or spec['compile_timeout'] or cfg.get('EXEC_COMPILE_TIMEOUT_SEC', 10)
+        run_timeout     = env_limits.get('timeout_sec') or cfg.get('EXEC_RUN_TIMEOUT_SEC', 5)
+        cpus            = env_limits.get('cpu_limit') or spec.get('cpu_limit', 1.0)
+        pids_limit      = env_limits.get('pids_limit') or spec.get('pids_limit', 64)
     except RuntimeError:
         docker_bin      = 'docker'
-        memory_mb       = spec.get('memory_mb') or 256
-        compile_timeout = spec['compile_timeout'] or 10
-        run_timeout     = 5
+        memory_mb       = env_limits.get('memory_mb') or spec.get('memory_mb') or 256
+        compile_timeout = env_limits.get('compile_timeout_sec') or spec['compile_timeout'] or 10
+        run_timeout     = env_limits.get('timeout_sec') or 5
+        cpus            = env_limits.get('cpu_limit') or spec.get('cpu_limit', 1.0)
+        pids_limit      = env_limits.get('pids_limit') or spec.get('pids_limit', 64)
 
     pkg_list = detect_packages(code, language, packages)
     compile_cmd = spec['compile_cmd'] or ''
     allow_network = False
 
     PREINSTALLED_PKGS = {'matplotlib', 'numpy', 'pandas', 'scipy', 'requests', 'pillow', 'w1thermsensor'}
-    if language == 'python' and pkg_list:
-        needed_pkgs = [p for p in pkg_list if p.lower() not in PREINSTALLED_PKGS]
-        if needed_pkgs:
-            pip_cmd = f"pip install --cache-dir /pip_cache --prefer-binary --no-cache-dir --disable-pip-version-check --no-warn-script-location {' '.join(needed_pkgs)}"
-            compile_cmd = f"{pip_cmd} && {compile_cmd}" if compile_cmd else pip_cmd
-            allow_network = True
-            compile_timeout = max(compile_timeout or 300, 300)
-            memory_mb = max(memory_mb, 768)
-        else:
-            pkg_list = []
-
-    # JavaScript: npm packages are installed at run time into the writable
-    # workdir (network-enabled), mirroring the pip path for Python.
-    if language == 'javascript' and pkg_list:
-        npm_cmd = ('npm install --no-audit --no-fund --loglevel=error --cache ./.npm_cache -- '
-                   + ' '.join(pkg_list))
-        compile_cmd = f'{npm_cmd} && {compile_cmd}' if compile_cmd else npm_cmd
-        allow_network = True
-        compile_timeout = max(compile_timeout or 120, 120)
+    pkg_list = _sanitize_packages(pkg_list)
+    # Runtime network package installs (pip/npm) are disabled to enforce --network none.
+    # Only packages pre-baked into the immutable container image are available.
+    allow_network = False
 
     # Hard deadline = compile + run + 3 s grace
     hard_deadline = compile_timeout + run_timeout + 3
 
-    # Ensure host persistent pip cache dir exists
-    host_pip_cache_dir = (Path(__file__).parent.parent.parent / '.pip_cache').resolve()
-    try:
-        host_pip_cache_dir.mkdir(parents=True, exist_ok=True)
-        os.chmod(host_pip_cache_dir, 0o777)
-    except Exception:
-        pass
-
     with tempfile.TemporaryDirectory(prefix='nexlab_run_') as tmpdir:
         tmpdir_path = Path(tmpdir)
 
-        # Make the work dir world-writable so uid 65534 (nobody) inside the
-        # container can write meta.json / compile.txt back to the host mount.
-        # On Windows / WSL2 this is a no-op for host security (NTFS ACLs own
-        # the permissions), but it lets Linux containers honour the mode.
+        # Restrict host staging dir to owner-only (0o700); container uid is mapped safely below.
         try:
-            os.chmod(tmpdir, 0o777)
+            os.chmod(tmpdir, 0o700)
         except OSError:
-            pass  # Windows — NTFS doesn't map Unix modes, but Docker handles it
+            pass
 
         # Write extra dataset/workspace files (e.g. CSVs, JSON, helper scripts) into /work
         if extra_files and isinstance(extra_files, dict):
+            base_dir = tmpdir_path.resolve()
+            written_extra = 0
             for fname, content in extra_files.items():
-                if fname not in ('main', spec['filename']):
-                    extra_path = tmpdir_path / fname
-                    extra_path.parent.mkdir(parents=True, exist_ok=True)
-                    if isinstance(content, bytes):
-                        extra_path.write_bytes(content)
-                    else:
-                        extra_path.write_text(str(content or ''), encoding='utf-8')
+                if written_extra >= 32:
+                    break
+                if not isinstance(fname, str) or not fname.strip() or fname in ('main', spec['filename']):
+                    continue
+                if Path(fname).is_absolute() or '..' in Path(fname).parts:
+                    raise _DockerError("Invalid extra_files path.")
+                extra_path = (base_dir / fname).resolve()
+                if extra_path == base_dir or base_dir not in extra_path.parents:
+                    raise _DockerError("Invalid extra_files path.")
+                extra_path.parent.mkdir(parents=True, exist_ok=True)
+                raw = content if isinstance(content, bytes) else str(content or '').encode('utf-8')
+                if len(raw) > 2 * 1024 * 1024:
+                    raise _DockerError("extra_files entry exceeds 2 MB limit.")
+                extra_path.write_bytes(raw)
+                written_extra += 1
 
         # Write source, stdin, wrapper into the temp dir
         code_to_write = code
@@ -209,27 +284,40 @@ def run(code: str, language: str, stdin: str = '', packages: list | str | None =
         # (not just the host-side backstop). Values are whole seconds.
         env['RUN_TIMEOUT'] = str(run_timeout)
         env['COMPILE_TIMEOUT'] = str(compile_timeout)
-        if allow_network or pkg_list:
-            env['PIP_CACHE_DIR'] = '/pip_cache'
         # Per-language env overrides (e.g. C# needs HOME=/tmp). Applied last so
         # a spec can override the sandbox default HOME=/work.
         env.update(spec.get('env_extra') or {})
 
-        # Get security flags. Some languages need a writable in-memory /tmp
-        # (e.g. .NET) even though the rootfs is --read-only; specs opt in via
-        # a 'tmpfs' list. A few also need a higher single-file write ceiling
-        # (e.g. .NET's mmap'd GC heap or package downloads) via 'fsize_bytes'.
-        fsize_bytes = 67108864 if (allow_network or pkg_list) else spec.get('fsize_bytes', 8388608)
+        # Align container uid with 0o700 staging dir without ever running as root inside container.
+        host_uid = os.getuid() if hasattr(os, 'getuid') else 65534
+        host_gid = os.getgid() if hasattr(os, 'getgid') else 65534
+        if host_uid == 0:
+            container_user = '65534:65534'
+            try:
+                os.chown(tmpdir, 65534, 65534)
+                for root_d, dirs, files in os.walk(tmpdir):
+                    for dname in dirs:
+                        os.chown(os.path.join(root_d, dname), 65534, 65534)
+                    for fname_w in files:
+                        os.chown(os.path.join(root_d, fname_w), 65534, 65534)
+            except OSError:
+                pass
+        else:
+            container_user = f'{host_uid}:{host_gid}'
+
+        # Get security flags. Network is unconditionally disabled (--network none).
+        fsize_bytes = spec.get('fsize_bytes', 8388608)
         flags = build_flags(spec['image'], memory_mb, env,
                              tmpfs=spec.get('tmpfs'),
                              fsize_bytes=fsize_bytes,
-                             allow_network=allow_network)
+                             allow_network=False,
+                             cpus=cpus,
+                             pids_limit=pids_limit,
+                             user=container_user)
 
-        # Bind-mount the temp dir as /work and host .pip_cache as /pip_cache
-        # On Docker Desktop for Windows, forward slashes work in volume paths.
+        # Bind-mount only the isolated per-run temp dir as /work (no shared /pip_cache).
         host_path = str(tmpdir_path).replace('\\', '/')
-        host_pip_path = str(host_pip_cache_dir).replace('\\', '/')
-        volume_flag = ['-v', f'{host_path}:/work', '-v', f'{host_pip_path}:/pip_cache']
+        volume_flag = ['-v', f'{host_path}:/work']
 
         # Unique container name so we can kill THIS run on host-deadline without
         # touching another student's container (the old label lookup grabbed the
@@ -254,13 +342,13 @@ def run(code: str, language: str, stdin: str = '', packages: list | str | None =
             # Either way we surface a timeout; timeout.txt also tells us the phase.
             timeout_phase = 'run'
             timeout_file = tmpdir_path / 'timeout.txt'
-            container_timed_out = timeout_file.exists()
+            container_timed_out = timeout_file.exists() and not timeout_file.is_symlink()
             if container_timed_out:
-                timeout_phase = timeout_file.read_text().strip() or 'run'
+                timeout_phase = _safe_read_work_file(tmpdir_path, timeout_file, binary=False, max_bytes=64 * 1024).strip() or 'run'
             elif timed_out:
                 phase_file = tmpdir_path / 'phase.txt'
-                if phase_file.exists():
-                    timeout_phase = phase_file.read_text().strip() or 'run'
+                if phase_file.exists() and not phase_file.is_symlink():
+                    timeout_phase = _safe_read_work_file(tmpdir_path, phase_file, binary=False, max_bytes=64 * 1024).strip() or 'run'
 
             effective_timeout = timed_out or container_timed_out
 
@@ -269,7 +357,9 @@ def run(code: str, language: str, stdin: str = '', packages: list | str | None =
             meta_file = tmpdir_path / 'meta.json'
             if meta_file.exists():
                 try:
-                    meta = json.loads(meta_file.read_text())
+                    raw_meta = _safe_read_work_file(tmpdir_path, meta_file, binary=False, max_bytes=64 * 1024)
+                    if raw_meta:
+                        meta = json.loads(raw_meta)
                 except Exception:
                     pass
 
@@ -286,10 +376,7 @@ def run(code: str, language: str, stdin: str = '', packages: list | str | None =
                 pass
 
             # Read compile output
-            compile_out = ''
-            compile_file = tmpdir_path / 'compile.txt'
-            if compile_file.exists():
-                compile_out = compile_file.read_text(encoding='utf-8', errors='replace')
+            compile_out = _safe_read_work_file(tmpdir_path, tmpdir_path / 'compile.txt', binary=False, max_bytes=256 * 1024)
 
             verdict = from_meta(meta, oom_killed=oom_killed,
                                  timed_out=effective_timeout, timeout_phase=timeout_phase)
@@ -303,11 +390,12 @@ def run(code: str, language: str, stdin: str = '', packages: list | str | None =
             images = []
             try:
                 for img_path in sorted(tmpdir_path.glob('*')):
-                    if img_path.is_file() and img_path.suffix.lower() in ('.png', '.jpg', '.jpeg', '.svg', '.webp'):
-                        if img_path.stat().st_size <= 5 * 1024 * 1024:  # 5MB cap
+                    if not img_path.is_symlink() and img_path.is_file() and img_path.suffix.lower() in ('.png', '.jpg', '.jpeg', '.svg', '.webp'):
+                        raw_img = _safe_read_work_file(tmpdir_path, img_path, binary=True, max_bytes=5 * 1024 * 1024)
+                        if raw_img:
                             ext = img_path.suffix.lower().lstrip('.')
                             mime = 'image/svg+xml' if ext == 'svg' else ('image/jpeg' if ext in ('jpg', 'jpeg') else f'image/{ext}')
-                            b64 = base64.b64encode(img_path.read_bytes()).decode('ascii')
+                            b64 = base64.b64encode(raw_img).decode('ascii')
                             images.append(f"data:{mime};base64,{b64}")
             except Exception as exc:
                 log.warning("Failed to collect generated images: %s", exc)
@@ -327,6 +415,18 @@ def run(code: str, language: str, stdin: str = '', packages: list | str | None =
 
         except _DockerError as exc:
             log.error("Docker engine error for %s: %s", language, exc)
+            try:
+                from app.services.incidents import report_incident
+                report_incident(
+                    source='docker_runner',
+                    severity='high',
+                    title=f'Docker runner error ({language})',
+                    detail=str(exc),
+                    fingerprint=f'docker_runner:error:{language}',
+                    metadata={'language': language, 'image': spec.get('image')},
+                )
+            except Exception:
+                pass
             return internal_error(str(exc)) | _empty_io()
 
         finally:
@@ -446,4 +546,99 @@ def _empty_io() -> dict:
         'stdout': '', 'stderr': '', 'compile_output': '',
         'time_ms': 0, 'compile_ms': 0, 'memory_kb': None,
         'truncated': False, 'engine': 'docker', 'image': '',
+    }
+
+
+def _run_local_fallback(code: str, spec: dict, stdin: str, run_timeout: int, extra_files: dict | None = None) -> dict:
+    """Bounded local subprocess execution used ONLY when NEXLAB_LOCAL_EXEC_FALLBACK=true and Docker is off."""
+    import time
+    lang = spec['id']
+    filename = spec.get('filename') or ('main.py' if lang == 'python' else 'main.js')
+    cap = _get_output_cap()
+
+    with tempfile.TemporaryDirectory(prefix='nexlab_local_') as tmpdir:
+        src_path = Path(tmpdir) / filename
+        src_path.write_text(code, encoding='utf-8')
+        if extra_files and isinstance(extra_files, dict):
+            _root_resolved = Path(tmpdir).resolve()
+            _written = 0
+            for fname, fcontent in extra_files.items():
+                if _written >= _MAX_EXTRA_FILES:
+                    break
+                if (
+                    not isinstance(fname, str)
+                    or not fname
+                    or '\x00' in fname
+                    or '/' in fname
+                    or '\\' in fname
+                    or fname.startswith('.')
+                    or '..' in fname
+                ):
+                    continue
+                _target = (_root_resolved / fname).resolve()
+                try:
+                    _target.relative_to(_root_resolved)
+                except ValueError:
+                    continue
+                if _target == _root_resolved:
+                    continue
+                _payload = str(fcontent or '')
+                if len(_payload.encode('utf-8', errors='ignore')) > _MAX_EXTRA_FILE_BYTES:
+                    continue
+                _target.write_text(_payload, encoding='utf-8')
+                _written += 1
+
+        if lang == 'python':
+            cmd = ['python3', '-I', str(src_path)]
+        elif lang in ('javascript', 'node'):
+            cmd = ['node', str(src_path)]
+        elif lang == 'bash':
+            cmd = ['bash', str(src_path)]
+        else:
+            return internal_error(f"Local fallback only supports Python, JavaScript, and Bash (got {lang}).") | _empty_io()
+
+        t0 = time.perf_counter()
+        timed_out = False
+        exit_code = 0
+        stdout_b = b''
+        stderr_b = b''
+        try:
+            res = subprocess.run(
+                cmd,
+                input=(stdin or '').encode('utf-8'),
+                capture_output=True,
+                timeout=max(1, min(int(run_timeout or 4), 6)),
+                cwd=tmpdir,
+            )
+            exit_code = res.returncode
+            stdout_b = res.stdout or b''
+            stderr_b = res.stderr or b''
+        except subprocess.TimeoutExpired as exc:
+            timed_out = True
+            exit_code = 124
+            stdout_b = exc.stdout or b''
+            stderr_b = (exc.stderr or b'') + b'\nTime Limit Exceeded'
+        except FileNotFoundError:
+            return internal_error(f"Runtime binary for {lang} not found on host.") | _empty_io()
+        elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
+
+    meta = {
+        'phase': 'run',
+        'exit_code': exit_code,
+        'timed_out': timed_out,
+        'oom_killed': False,
+        'time_ms': elapsed_ms,
+        'compile_ms': 0,
+    }
+    verdict = from_meta(meta)
+    return verdict | {
+        'stdout': _decode_truncate(stdout_b, cap),
+        'stderr': _decode_truncate(stderr_b, cap),
+        'compile_output': '',
+        'time_ms': elapsed_ms,
+        'compile_ms': 0,
+        'memory_kb': 12800,
+        'truncated': len(stdout_b) > cap or len(stderr_b) > cap,
+        'engine': 'local',
+        'image': 'host-local',
     }
