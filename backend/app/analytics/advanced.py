@@ -352,8 +352,13 @@ def forecast_student_trajectory(
             'student_id': student_id,
             'trajectory': 'insufficient_data',
             'current_avg': 0.0,
+            'current_average': 0.0,
+            'trend_slope_per_assignment': 0.0,
+            'trajectory_slope': 0.0,
             'projected_final': 0.0,
-            'confidence_interval': [0.0, 0.0],
+            'confidence_interval': {'lower_95': 0.0, 'upper_95': 0.0},
+            'historical_points': [],
+            'projection_points': [],
             'sample_size': 0,
             'is_sufficient': False,
         }
@@ -378,6 +383,26 @@ def forecast_student_trajectory(
     lower_bound = round(max(0.0, projected - margin), 1)
     upper_bound = round(min(100.0, projected + margin), 1)
 
+    historical_points = [
+        {
+            'week': i + 1,
+            'grade': round(v, 1),
+            'label': f'G{i + 1}',
+        }
+        for i, v in enumerate(vals)
+    ]
+    projection_points = []
+    for step in range(1, 6):
+        step_proj = round(max(0.0, min(100.0, vals[-1] + slope * step)), 1)
+        step_margin = margin * (step / 5.0)
+        projection_points.append({
+            'week': n + step,
+            'projected': step_proj,
+            'lower': round(max(0.0, step_proj - step_margin), 1),
+            'upper': round(min(100.0, step_proj + step_margin), 1),
+            'label': f'+{step}',
+        })
+
     if slope >= 1.5:
         traj = 'accelerating'
     elif slope <= -1.5:
@@ -385,14 +410,19 @@ def forecast_student_trajectory(
     else:
         traj = 'steady'
 
+    slope_rounded = round(slope, 2)
     return {
         'student_id': student_id,
         'student_name': user.name if user else 'Student',
         'trajectory': traj,
-        'trend_slope_per_assignment': round(slope, 2),
+        'trend_slope_per_assignment': slope_rounded,
+        'trajectory_slope': slope_rounded,
         'current_avg': current_avg,
+        'current_average': current_avg,
         'projected_final': projected,
-        'confidence_interval': [lower_bound, upper_bound],
+        'confidence_interval': {'lower_95': lower_bound, 'upper_95': upper_bound},
+        'historical_points': historical_points,
+        'projection_points': projection_points,
         'sample_size': n,
         'is_sufficient': bool(n >= 3),
     }

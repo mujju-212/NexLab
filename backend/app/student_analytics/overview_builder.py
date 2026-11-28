@@ -103,9 +103,14 @@ def build_learning_trend_12_weeks(
         grade_q = Grade.query.filter(db.literal(False))
     grades = grade_q.order_by(Grade.created_at.asc()).all()
 
+    grade_exp_ids = list({g.experiment_id for g in grades if g.experiment_id})
+    exp_map_weekly = {
+        e.id: e for e in Experiment.query.filter(Experiment.id.in_(grade_exp_ids)).all()
+    } if grade_exp_ids else {}
+
     weekly_grades = defaultdict(list)
     for grade in grades:
-        exp = db.session.get(Experiment, grade.experiment_id) if grade.experiment_id else None
+        exp = exp_map_weekly.get(grade.experiment_id) if grade.experiment_id else None
         if not exp or not exp.grade_scale or not exp.weightage or exp.grade_scale <= 0 or exp.weightage <= 0:
             continue
         pct = max(0.0, min(100.0, float(grade.final_grade)))
@@ -160,9 +165,45 @@ def build_recent_activity(student_id: str, period: str = '30d') -> List[Dict[str
     if cutoff:
         grades_q = grades_q.filter(Grade.created_at >= cutoff)
     grades = grades_q.order_by(Grade.created_at.desc()).limit(10).all()
+
+    # 2. Fetch real recent Practice Submissions
+    practice_subs_q = PracticeSubmission.query.filter(PracticeSubmission.student_id == student_id, PracticeSubmission.is_run.is_(False))
+    if cutoff:
+        practice_subs_q = practice_subs_q.filter(PracticeSubmission.submitted_at >= cutoff)
+    practice_subs = practice_subs_q.order_by(PracticeSubmission.submitted_at.desc()).limit(10).all()
+
+    # 3. Fetch real pending CodeAttempt submissions
+    graded_experiment_ids = {g.experiment_id for g in grades if g.experiment_id}
+    pending_q = CodeAttempt.query.filter(CodeAttempt.student_id == student_id, CodeAttempt.is_final_submission.is_(True))
+    if cutoff is not None:
+        pending_q = pending_q.filter(CodeAttempt.submitted_at >= cutoff)
+    pending_attempts = (
+        pending_q
+        .order_by(CodeAttempt.submitted_at.desc())
+        .limit(3)
+        .all()
+    )
+
+    # Batch-load Experiment, Subject, and Problem maps once
+    all_exp_ids = list(
+        {g.experiment_id for g in grades if g.experiment_id}
+        | {a.experiment_id for a in pending_attempts if a.experiment_id}
+    )
+    exp_map = {
+        e.id: e for e in Experiment.query.filter(Experiment.id.in_(all_exp_ids)).all()
+    } if all_exp_ids else {}
+    all_subj_ids = list({e.subject_id for e in exp_map.values() if e.subject_id})
+    subj_map = {
+        s.id: s for s in Subject.query.filter(Subject.id.in_(all_subj_ids)).all()
+    } if all_subj_ids else {}
+    all_prob_ids = list({p.problem_id for p in practice_subs if p.problem_id})
+    prob_map = {
+        pr.id: pr for pr in Problem.query.filter(Problem.id.in_(all_prob_ids)).all()
+    } if all_prob_ids else {}
+
     for g in grades:
-        exp = db.session.get(Experiment, g.experiment_id) if g.experiment_id else None
-        subj = db.session.get(Subject, exp.subject_id) if (exp and exp.subject_id) else None
+        exp = exp_map.get(g.experiment_id) if g.experiment_id else None
+        subj = subj_map.get(exp.subject_id) if (exp and exp.subject_id) else None
         if not exp or not exp.grade_scale or exp.grade_scale <= 0 or not exp.weightage or exp.weightage <= 0:
             continue
         subj_name = subj.name if subj else None
@@ -179,13 +220,8 @@ def build_recent_activity(student_id: str, period: str = '30d') -> List[Dict[str
             'timestamp': g.created_at.timestamp() if g.created_at else 0,
         })
 
-    # 2. Fetch real recent Practice Submissions
-    practice_subs_q = PracticeSubmission.query.filter(PracticeSubmission.student_id == student_id, PracticeSubmission.is_run.is_(False))
-    if cutoff:
-        practice_subs_q = practice_subs_q.filter(PracticeSubmission.submitted_at >= cutoff)
-    practice_subs = practice_subs_q.order_by(PracticeSubmission.submitted_at.desc()).limit(10).all()
     for p in practice_subs:
-        prob = db.session.get(Problem, p.problem_id) if p.problem_id else None
+        prob = prob_map.get(p.problem_id) if p.problem_id else None
         prob_title = prob.title if prob else None
         is_acc = p.status == 'Accepted'
         xp_gain = p.xp_earned
@@ -201,22 +237,11 @@ def build_recent_activity(student_id: str, period: str = '30d') -> List[Dict[str
             'timestamp': p.submitted_at.timestamp() if p.submitted_at else 0,
         })
 
-    # 3. Fetch real pending CodeAttempt submissions
-    graded_experiment_ids = {g.experiment_id for g in grades if g.experiment_id}
-    pending_q = CodeAttempt.query.filter(CodeAttempt.student_id == student_id, CodeAttempt.is_final_submission.is_(True))
-    if cutoff is not None:
-        pending_q = pending_q.filter(CodeAttempt.submitted_at >= cutoff)
-    pending_attempts = (
-        pending_q
-        .order_by(CodeAttempt.submitted_at.desc())
-        .limit(3)
-        .all()
-    )
     for a in pending_attempts:
         has_grade = a.experiment_id in graded_experiment_ids
         if not has_grade:
-            exp = db.session.get(Experiment, a.experiment_id) if a.experiment_id else None
-            subj = db.session.get(Subject, exp.subject_id) if (exp and exp.subject_id) else None
+            exp = exp_map.get(a.experiment_id) if a.experiment_id else None
+            subj = subj_map.get(exp.subject_id) if (exp and exp.subject_id) else None
             if not exp:
                 continue
             items.append({

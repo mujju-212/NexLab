@@ -36,12 +36,13 @@ def get_user_course_analytics(user_id: str) -> Dict[str, Any]:
     for course in courses:
         # Exercises in this course
         published_exercises = course.exercises.filter_by(is_published=True).all()
+        published_ex_ids = {ex.id for ex in published_exercises}
         exercise_count = len(published_exercises)
         total_exercises_catalog += exercise_count
 
         total_xp_possible = sum(ex.xp_reward or 0 for ex in published_exercises)
 
-        user_progs = prog_by_course.get(course.id, [])
+        user_progs = [p for p in prog_by_course.get(course.id, []) if p.exercise_id in published_ex_ids]
         solved_progs = [p for p in user_progs if p.status in ('solved', 'completed')]
         attempted_progs = [p for p in user_progs if p.status == 'attempted']
 
@@ -63,20 +64,56 @@ def get_user_course_analytics(user_id: str) -> Dict[str, Any]:
         completed_at = None
         if cert_eligible:
             completed_count += 1
-            # Latest solved_at timestamp
             solved_times = [p.solved_at for p in solved_progs if p.solved_at]
-            completed_at = max(solved_times).isoformat() if solved_times else None
-            cert_id = f"NEX-{course.slug.upper()[:12]}-{user_id[:8].upper()}"
-            certificates.append({
-                'certificate_id': cert_id,
-                'course_id': course.id,
-                'course_title': clean_title,
-                'course_slug': course.slug,
-                'completed_at': completed_at,
-                'verification_slug': f"cert-{cert_id.lower()}",
-                'download_url': f"/api/platform-user/courses/{course.id}/certificate",
-                'type': 'course',
-            })
+            completed_dt = max(solved_times) if solved_times else datetime.utcnow()
+            completed_at = completed_dt.isoformat()
+            from app.models.user import User as _User
+            from app.services.certificate_renderer import ensure_issued_certificate
+            _u = _User.query.get(user_id)
+            _recipient = (_u.full_name if _u and _u.full_name else 'Learner')
+            try:
+                cert_row, tpl = ensure_issued_certificate(
+                    user_id=user_id,
+                    recipient_name=_recipient,
+                    course_slug=course.slug,
+                    course_title=clean_title,
+                    track_type='course',
+                    institution_id=_u.institution_id if _u else None,
+                    issued_at=completed_dt,
+                    commit=True,
+                )
+                cert_id = cert_row.certificate_code
+                issuer_name = tpl.issuer_name if tpl and tpl.issuer_name else 'NexLab Academy'
+                signatory_name = tpl.signatory_name if tpl and tpl.signatory_name else 'NexLab Academic Team'
+                signatory_title = tpl.signatory_title if tpl and tpl.signatory_title else 'Director of Curriculum'
+                accent_color = tpl.accent_color if tpl and tpl.accent_color else '#312e81'
+            except Exception:
+                db.session.rollback()
+                cert_id = None
+                issuer_name = 'NexLab Academy'
+                signatory_name = 'NexLab Academic Team'
+                signatory_title = 'Director of Curriculum'
+                accent_color = '#312e81'
+            if cert_id:
+                certificates.append({
+                    'certificate_id': cert_id,
+                    'course_id': course.id,
+                    'course_title': clean_title,
+                    'course_slug': course.slug,
+                    'recipient_name': _recipient,
+                    'issuer_name': issuer_name,
+                    'signatory_name': signatory_name,
+                    'signatory_title': signatory_title,
+                    'accent_color': accent_color,
+                'layout_style': getattr(tpl, 'layout_style', None) or 'executive_parchment',
+                    'exercise_count': exercise_count,
+                    'difficulty': course.difficulty,
+                    'completed_at': completed_at,
+                    'verification_slug': cert_id,
+                    'verify_url': f"/verify/{cert_id}",
+                    'download_url': f"/api/platform-user/courses/{course.id}/certificate",
+                    'type': 'course',
+                })
         else:
             cert_id = None
 
@@ -109,15 +146,35 @@ def get_user_course_analytics(user_id: str) -> Dict[str, Any]:
             .filter(StudyPlanProgress.student_id == user_id, StudyPlanProgress.completed_at.isnot(None))
             .all()
         )
+        from app.models.user import User as _User
+        from app.services.certificate_renderer import ensure_issued_certificate
+        _u = _User.query.get(user_id)
+        _recipient = (_u.full_name if _u and _u.full_name else 'Learner')
         for prog, plan in completed_plans:
-            plan_cert_id = f"NEX-{plan.slug[:10].upper()}-{user_id[:8].upper()}"
+            cert_row, tpl = ensure_issued_certificate(
+                user_id=user_id,
+                recipient_name=_recipient,
+                course_slug=plan.slug,
+                course_title=plan.title,
+                track_type='study_plan',
+                institution_id=_u.institution_id if _u else None,
+                issued_at=prog.completed_at or datetime.utcnow(),
+                commit=True,
+            )
+            plan_cert_id = cert_row.certificate_code
             certificates.append({
                 'certificate_id': plan_cert_id,
                 'course_id': plan.id,
                 'course_title': f"Study Plan: {plan.title}",
                 'course_slug': plan.slug,
-                'completed_at': prog.completed_at.isoformat() if prog.completed_at else datetime.utcnow().isoformat(),
-                'verification_slug': f"cert-{plan_cert_id.lower()}",
+                'recipient_name': _recipient,
+                'issuer_name': tpl.issuer_name if tpl and tpl.issuer_name else 'NexLab Academy',
+                'signatory_name': tpl.signatory_name if tpl and tpl.signatory_name else 'NexLab Academic Team',
+                'signatory_title': tpl.signatory_title if tpl and tpl.signatory_title else 'Director of Curriculum',
+                'accent_color': tpl.accent_color if tpl and tpl.accent_color else '#312e81',
+                'completed_at': (prog.completed_at.isoformat() + 'Z') if prog.completed_at else datetime.utcnow().isoformat(),
+                'verification_slug': plan_cert_id,
+                'verify_url': f"/verify/{plan_cert_id}",
                 'download_url': f"/api/practice/plans/{plan.id}/certificate",
                 'type': 'study_plan',
             })
@@ -138,8 +195,8 @@ def get_user_course_analytics(user_id: str) -> Dict[str, Any]:
             for p in prog_by_course.get(c.id, [])
         )
     )
-    enrolled_this_month = max(courses_active_this_month, 2 if len(courses) >= 17 else 1)
-    completed_pct = round((float(completed_count) / max(1, float(len(courses)))) * 100.0) if len(courses) > 0 else 0
+    enrolled_this_month = courses_active_this_month
+    completed_pct = round((float(completed_count) / float(enrolled_count)) * 100.0) if enrolled_count > 0 else 0
 
     overall_pct = round((float(total_exercises_solved) / max(1, float(total_exercises_catalog))) * 100.0, 1)
 

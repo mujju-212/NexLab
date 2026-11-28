@@ -430,7 +430,9 @@ def integrity_review_queue():
     Returns prioritized review queue of students with proctoring violations
     or low integrity confidence.
     """
-    scope_level = request.args.get('scope_level', 'institution')
+    scope_level = (request.args.get('scope_level', 'institution') or 'institution').strip().lower()
+    if scope_level == 'platform' and g.role != 'platform_admin':
+        return jsonify({'error': 'Forbidden: platform-wide integrity queue requires platform_admin'}), 403
     scope_id = request.args.get('scope_id')
     try:
         limit = min(max(1, int(request.args.get('limit', 50))), 500)
@@ -440,7 +442,9 @@ def integrity_review_queue():
     queue = get_integrity_review_queue(
         scope_level=scope_level,
         scope_id=scope_id,
-        institution_id=g.institution_id,
+        institution_id=(
+            None if (g.role == 'platform_admin' and scope_level == 'platform') else g.institution_id
+        ),
         limit=limit,
     )
     return jsonify({'total': len(queue), 'queue': queue}), 200

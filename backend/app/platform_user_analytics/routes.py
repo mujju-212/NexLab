@@ -169,8 +169,13 @@ def get_activity():
         days = int(days)
     except (ValueError, TypeError):
         days = 365
+    year_raw = request.args.get('year')
+    try:
+        year = int(year_raw) if year_raw else None
+    except (ValueError, TypeError):
+        year = None
 
-    data = get_platform_user_activity(g.user_id, days=days)
+    data = get_platform_user_activity(g.user_id, days=days, year=year)
     return jsonify(data), 200
 
 
@@ -320,8 +325,22 @@ def get_public_showcase(slug):
     # Badges
     badges = StudentBadge.query.filter_by(student_id=xp.student_id).all()
     badge_details = [
-        {'badge_id': b.badge_id, **(BADGE_CATALOG.get(b.badge_id, {}))}
+        {'badge_id': b.badge_id, **(BADGE_CATALOG.get(b.badge_id.replace('-', '_'), {}))}
         for b in badges
+    ]
+
+    # Active certificates
+    from app.models.certificates import IssuedCertificate
+    certs = IssuedCertificate.query.filter_by(user_id=xp.student_id, status='active') \
+        .order_by(IssuedCertificate.issued_at.desc()).all()
+    cert_details = [
+        {
+            'certificate_code': c.certificate_code,
+            'course_title': c.course_title,
+            'issued_at': c.issued_at.isoformat() + 'Z' if c.issued_at else None,
+            'verify_url': f'/verify/{c.certificate_code}',
+        }
+        for c in certs
     ]
 
     # Topic Strengths (top 5)
@@ -351,24 +370,62 @@ def get_public_showcase(slug):
         for s in recent_subs
     ]
 
+    # Activity heatmap (last 112 days / 16 weeks) + course summary for recruiter portfolio
+    from app.models.practice import LEVELS as _LEVELS
+    cur_lvl_xp = 0
+    next_lvl_xp = 100
+    for idx_l, (lnum, _lname, lreq) in enumerate(_LEVELS):
+        if lnum == standing['level']:
+            cur_lvl_xp = lreq
+            next_lvl_xp = _LEVELS[idx_l + 1][2] if idx_l + 1 < len(_LEVELS) else lreq + 5000
+            break
+
+    activity_112 = get_platform_user_activity(xp.student_id, days=112)
+    course_summary = get_user_course_analytics(xp.student_id)
+    recent_solves_rich = [
+        {
+            'title': problems[s.problem_id].title if s.problem_id in problems else 'Problem',
+            'slug': problems[s.problem_id].slug if s.problem_id in problems else None,
+            'difficulty': problems[s.problem_id].difficulty if s.problem_id in problems else 'Easy',
+            'topic': problems[s.problem_id].nexlab_topic if s.problem_id in problems else None,
+            'time_ms': s.time_ms,
+            'language': s.language,
+            'solved_at': s.submitted_at.isoformat() + 'Z' if s.submitted_at else None,
+        }
+        for s in recent_subs
+    ]
+
     return jsonify({
         'slug': slug,
         'display_name': display_name,
+        'avatar_url': getattr(user, 'avatar_url', None) or getattr(user, 'profile_pic_url', None),
+        'bio': getattr(user, 'bio', None),
+        'location': getattr(user, 'location', None),
+        'website': getattr(user, 'website', None),
         'standing': {
             'rating': standing['rating'],
             'level': standing['level'],
             'level_name': standing['level_name'],
             'total_xp': standing['total_xp'],
+            'current_level_xp': cur_lvl_xp,
+            'next_level_xp': next_lvl_xp,
+            'global_rank': standing.get('global_rank'),
+            'cohort_size': standing.get('cohort_size'),
             'global_percentile': standing['global_percentile'],
             'streak_days': standing['streak_days'],
+            'longest_streak': activity_112['summary'].get('longest_streak', standing['streak_days']),
             'problems_solved': standing['problems_solved'],
             'easy_solved': standing['easy_solved'],
             'medium_solved': standing['medium_solved'],
             'hard_solved': standing['hard_solved'],
+            'courses_completed': course_summary.get('completed_courses', 0),
         },
+        'activity_heatmap': activity_112['heatmap'],
+        'activity_summary': activity_112['summary'],
         'badges': badge_details,
+        'certificates': cert_details,
         'top_topics': top_topics,
-        'recent_solves': recent_solves,
+        'recent_solves': recent_solves_rich,
         'share_url': f"/u/{slug}",
     }), 200
 
@@ -396,7 +453,19 @@ def toggle_showcase():
     make_public = bool(data.get('profile_public', False))
 
     xp = _ensure_user_xp(g.user_id)
-    xp.profile_public = make_public
+    if 'profile_public' in data:
+        xp.profile_public = make_public
+    raw_slug = data.get('profile_slug')
+    if isinstance(raw_slug, str) and raw_slug.strip():
+        clean_slug = re.sub(r'[^a-z0-9-]+', '-', raw_slug.strip().lower()).strip('-')[:36]
+        if clean_slug:
+            conflict = StudentXP.query.filter(
+                StudentXP.profile_slug == clean_slug,
+                StudentXP.student_id != g.user_id,
+            ).first()
+            if conflict:
+                return jsonify({'error': 'This profile URL is already taken. Choose another.'}), 409
+            xp.profile_slug = clean_slug
 
     if make_public and not xp.profile_slug:
         user = User.query.get(g.user_id)

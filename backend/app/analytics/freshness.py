@@ -225,14 +225,20 @@ def install_hooks() -> None:
     @event.listens_for(Session, 'after_flush')
     def _after_flush(session, flush_context):  # noqa: ARG001
         touched = set()
+        req_inst_id = None
+        try:
+            from flask import g, has_request_context
+            if has_request_context():
+                req_inst_id = getattr(g, 'institution_id', None)
+        except Exception:
+            req_inst_id = None
         for obj in list(session.new) + list(session.dirty) + list(session.deleted):
             table = getattr(getattr(obj, '__table__', None), 'name', None)
             if table in _WATCHED_TABLES:
-                touched.add(getattr(obj, 'institution_id', None))
+                inst_id = getattr(obj, 'institution_id', None)
+                touched.add(inst_id if inst_id is not None else req_inst_id)
         for inst_id in touched:
             bump(inst_id)
-        if None in touched:
-            bump(None)
 
     _installed = True
 

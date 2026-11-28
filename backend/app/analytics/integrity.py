@@ -74,12 +74,20 @@ def compute_integrity_confidence(
     plag_flags = []
     max_plagiarism_similarity = 0.0
 
+    other_ids = list({
+        (pf.student_b_id if pf.student_a_id == student_id else pf.student_a_id)
+        for pf in plag_rows
+    })
+    other_users_map = {
+        u.id: u for u in User.query.filter(User.id.in_(other_ids)).all()
+    } if other_ids else {}
+
     for pf in plag_rows:
         sim = float(pf.similarity_pct or 0.0)
         if sim > max_plagiarism_similarity and pf.status != 'cleared':
             max_plagiarism_similarity = sim
         other_id = pf.student_b_id if pf.student_a_id == student_id else pf.student_a_id
-        other_user = User.query.get(other_id)
+        other_user = other_users_map.get(other_id)
         plag_flags.append({
             'id': pf.id,
             'similarity_pct': sim,
@@ -186,23 +194,22 @@ def get_integrity_review_queue(
 
     # Filter to students who have ANY proctor events or plagiarism flags
     flagged_students = set()
-    pe_sids = (
-        db.session.query(ProctorEvent.student_id)
-        .filter(ProctorEvent.student_id.in_(student_ids))
-        .distinct()
-        .all()
+    pe_sids_q = db.session.query(ProctorEvent.student_id).filter(
+        ProctorEvent.student_id.in_(student_ids)
     )
+    if institution_id:
+        pe_sids_q = pe_sids_q.filter(ProctorEvent.institution_id == institution_id)
+    pe_sids = pe_sids_q.distinct().all()
     for row in pe_sids:
         flagged_students.add(row[0])
 
-    pf_rows = (
-        db.session.query(PlagiarismFlag.student_a_id, PlagiarismFlag.student_b_id)
-        .filter(
-            (PlagiarismFlag.student_a_id.in_(student_ids))
-            | (PlagiarismFlag.student_b_id.in_(student_ids))
-        )
-        .all()
+    pf_rows_q = db.session.query(PlagiarismFlag.student_a_id, PlagiarismFlag.student_b_id).filter(
+        (PlagiarismFlag.student_a_id.in_(student_ids))
+        | (PlagiarismFlag.student_b_id.in_(student_ids))
     )
+    if institution_id:
+        pf_rows_q = pf_rows_q.filter(PlagiarismFlag.institution_id == institution_id)
+    pf_rows = pf_rows_q.all()
     st_set = set(student_ids)
     for a_id, b_id in pf_rows:
         if a_id in st_set:
@@ -245,11 +252,12 @@ def get_integrity_review_queue(
     } if all_user_ids else {}
 
     ca_by_student = defaultdict(list)
-    for a in (
-        CodeAttempt.query.filter(CodeAttempt.student_id.in_(flagged_list))
-        .order_by(CodeAttempt.submitted_at.asc())
-        .all()
-    ):
+    ca_q = CodeAttempt.query.filter(CodeAttempt.student_id.in_(flagged_list))
+    if institution_id:
+        ca_q = ca_q.join(User, User.id == CodeAttempt.student_id).filter(
+            User.institution_id == institution_id
+        )
+    for a in ca_q.order_by(CodeAttempt.submitted_at.asc()).all():
         ca_by_student[a.student_id].append(a)
 
     from app.analytics.integrity_score import score_events
@@ -294,13 +302,14 @@ def get_integrity_review_queue(
             })
 
         anomalies = []
-        prev_passed = None
-        prev_total = None
+        prev_by_exp: dict[str, tuple[int, int]] = {}
         for a in attempts:
             passed = a.test_cases_passed or 0
             total = getattr(a, 'test_cases_total', None) or getattr(a, 'total_test_cases', 0) or 0
-            if prev_passed is not None and prev_total is not None and prev_total > 0:
-                if prev_passed == 0 and passed == total and total >= 5:
+            prev = prev_by_exp.get(a.experiment_id)
+            if prev is not None:
+                prev_passed, prev_total = prev
+                if prev_total > 0 and prev_passed == 0 and passed == total and total >= 5:
                     sub_dt = getattr(a, 'submitted_at', getattr(a, 'created_at', None))
                     anomalies.append({
                         'type': 'instant_solution_leap',
@@ -309,8 +318,7 @@ def get_integrity_review_queue(
                         'experiment_id': a.experiment_id,
                         'created_at': sub_dt.isoformat() if sub_dt else None,
                     })
-            prev_passed = passed
-            prev_total = total
+            prev_by_exp[a.experiment_id] = (passed, total)
 
         scored = score_events([{'event_type': ev.event_type, 'severity': ev.severity} for ev in events])
         deduction = scored['penalty'] + (15.0 * len(plag_flags))

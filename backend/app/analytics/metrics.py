@@ -264,15 +264,18 @@ def batch_student_atomic_metrics(
             last_submit_map[r.student_id] = diff_days
 
     # Attempts in window for efficiency
+    attempt_filters = [
+        CodeAttempt.student_id.in_(student_ids),
+        CodeAttempt.submitted_at >= window_start,
+        CodeAttempt.submitted_at <= window_end,
+    ]
+    if experiment_ids is not None:
+        attempt_filters.append(CodeAttempt.experiment_id.in_(experiment_ids) if experiment_ids else db.literal(False))
     attempt_rows = db.session.query(
         CodeAttempt.student_id,
         CodeAttempt.experiment_id,
         func.count(CodeAttempt.id).label('attempt_count'),
-    ).filter(
-        CodeAttempt.student_id.in_(student_ids),
-        CodeAttempt.submitted_at >= window_start,
-        CodeAttempt.submitted_at <= window_end,
-    ).group_by(CodeAttempt.student_id, CodeAttempt.experiment_id).all()
+    ).filter(*attempt_filters).group_by(CodeAttempt.student_id, CodeAttempt.experiment_id).all()
 
     eff_map = defaultdict(list)
     for a in attempt_rows:
@@ -298,14 +301,17 @@ def batch_student_atomic_metrics(
         })
 
     # ── 7. AI Hints / Reliance ────────────────────────────────────────────
-    hint_rows = db.session.query(
-        HintLog.student_id,
-        func.count(HintLog.id).label('hint_count'),
-    ).filter(
+    hint_filters = [
         HintLog.student_id.in_(student_ids),
         HintLog.created_at >= window_start,
         HintLog.created_at <= window_end,
-    ).group_by(HintLog.student_id).all()
+    ]
+    if experiment_ids is not None:
+        hint_filters.append(HintLog.experiment_id.in_(experiment_ids) if experiment_ids else db.literal(False))
+    hint_rows = db.session.query(
+        HintLog.student_id,
+        func.count(HintLog.id).label('hint_count'),
+    ).filter(*hint_filters).group_by(HintLog.student_id).all()
 
     hint_map = {r.student_id: r.hint_count for r in hint_rows}
 

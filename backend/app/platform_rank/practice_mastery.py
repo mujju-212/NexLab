@@ -9,6 +9,40 @@ from app.extensions import db
 from app.models.practice import Problem, PracticeSubmission
 
 
+
+_CANONICAL_TOPIC_ALIASES = {
+    'array': 'Arrays & Strings',
+    'arrays': 'Arrays & Strings',
+    'string': 'Arrays & Strings',
+    'strings': 'Arrays & Strings',
+    'arrays & strings': 'Arrays & Strings',
+    'hash map': 'Hash Maps & Sets',
+    'hashmap': 'Hash Maps & Sets',
+    'hash table': 'Hash Maps & Sets',
+    'hash tables': 'Hash Maps & Sets',
+    'hash maps & sets': 'Hash Maps & Sets',
+    'sql': 'Databases & SQL',
+    'database': 'Databases & SQL',
+    'databases': 'Databases & SQL',
+    'databases & sql': 'Databases & SQL',
+    'dp': 'Dynamic Programming',
+    'dynamic programming': 'Dynamic Programming',
+    'graph': 'Graphs & Trees',
+    'graphs': 'Graphs & Trees',
+    'tree': 'Graphs & Trees',
+    'trees': 'Graphs & Trees',
+    'stack': 'Stacks & Queues',
+    'stacks': 'Stacks & Queues',
+    'queue': 'Stacks & Queues',
+    'queues': 'Stacks & Queues',
+}
+
+def _normalize_topic_name(raw: str) -> str:
+    cleaned = (raw or '').strip()
+    if not cleaned:
+        return ''
+    return _CANONICAL_TOPIC_ALIASES.get(cleaned.lower(), cleaned.title() if cleaned.islower() else cleaned)
+
 def get_practice_topic_mastery(student_id: str, window_start: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """
     Computes difficulty-weighted mastery strength across all practice topics
@@ -40,7 +74,11 @@ def get_practice_topic_mastery(student_id: str, window_start: Optional[datetime]
         db.session.query(PlatformProgress, PlatformExercise, PlatformCourse)
         .join(PlatformExercise, PlatformProgress.exercise_id == PlatformExercise.id)
         .join(PlatformCourse, PlatformProgress.course_id == PlatformCourse.id)
-        .filter(PlatformProgress.user_id == student_id)
+        .filter(
+            PlatformProgress.user_id == student_id,
+            PlatformExercise.is_published.is_(True),
+            PlatformCourse.is_published.is_(True),
+        )
     )
     if window_start is not None:
         course_q = course_records.filter(PlatformProgress.updated_at >= window_start)
@@ -66,7 +104,7 @@ def get_practice_topic_mastery(student_id: str, window_start: Optional[datetime]
 
     # 3a. Process practice library submissions
     for sub, prob in subs:
-        top = (prob.nexlab_topic or '').strip()
+        top = _normalize_topic_name(prob.nexlab_topic or '')
         if not top:
             continue
         diff = (prob.difficulty or '').capitalize()
@@ -94,15 +132,19 @@ def get_practice_topic_mastery(student_id: str, window_start: Optional[datetime]
         diff = (ex.difficulty or '').capitalize()
 
         for tag in course_tags:
-            top_name = str(tag or '').strip().title()
+            top_name = _normalize_topic_name(str(tag or ''))
             if not top_name:
                 continue
             td = topic_data[top_name]
             td['attempted_pids'].add(f"course_ex_{ex.id}")
             attempts = int(prog.attempts or 0)
+            if prog.status == 'solved' and attempts == 0:
+                attempts = 1
             td['total_subs'] += attempts
             if prog.best_score is not None:
-                td['total_passed_cases'] += int(round(float(prog.best_score)))
+                raw_score = float(prog.best_score)
+                pct_score = raw_score * 100.0 if 0 < raw_score <= 1.0 else raw_score
+                td['total_passed_cases'] += int(round(min(100.0, max(0.0, pct_score))))
                 td['total_test_cases'] += 100
 
             if prog.status == 'solved':
@@ -148,7 +190,7 @@ def get_practice_topic_mastery(student_id: str, window_start: Optional[datetime]
         else:
             band = 'Needs Practice'
 
-        acc = round(100.0 * data['accepted_subs'] / data['total_subs'], 1) if data['total_subs'] > 0 else None
+        acc = min(100.0, round(100.0 * data['accepted_subs'] / data['total_subs'], 1)) if data['total_subs'] > 0 else None
 
         result.append({
             'topic': top,

@@ -197,38 +197,49 @@ def student_subjects_analytics():
         .all()
     ) if sec_ids else []
 
+    subject_ids = list({ss.subject_id for ss in sec_subjects if ss.subject_id})
+    subjects_map = {
+        subj.id: subj for subj in Subject.query.filter(Subject.id.in_(subject_ids)).all()
+    } if subject_ids else {}
+
+    all_exps = (
+        Experiment.query
+        .filter(Experiment.subject_id.in_(subject_ids), Experiment.is_published == True)
+        .order_by(Experiment.exp_number.asc())
+        .all()
+    ) if subject_ids else []
+    exps_by_subject = {}
+    all_exp_ids = []
+    for e in all_exps:
+        exps_by_subject.setdefault(e.subject_id, []).append(e)
+        all_exp_ids.append(e.id)
+
+    all_grades_map = {}
+    all_submitted_ids = set()
+    if all_exp_ids:
+        for g_row in Grade.query.filter(
+            Grade.student_id == student_id,
+            Grade.experiment_id.in_(all_exp_ids),
+        ).order_by(Grade.created_at.desc(), Grade.graded_at.desc()).all():
+            all_grades_map.setdefault(g_row.experiment_id, g_row)
+
+        all_submitted_ids = {
+            r[0] for r in db.session.query(CodeAttempt.experiment_id).filter(
+                CodeAttempt.student_id == student_id,
+                CodeAttempt.experiment_id.in_(all_exp_ids),
+                CodeAttempt.is_final_submission == True,
+            ).all()
+        }
+
     subjects_summary = []
     for ss in sec_subjects:
-        subject = Subject.query.get(ss.subject_id)
+        subject = subjects_map.get(ss.subject_id)
         if not subject:
             continue
 
-        exps = (
-            Experiment.query
-            .filter_by(subject_id=subject.id, is_published=True)
-            .order_by(Experiment.exp_number.asc())
-            .all()
-        )
-        exp_ids = [e.id for e in exps]
-
-        # Fetch student grades and submissions for these experiments
-        grades_map = {}
-        if exp_ids:
-            # Most recently-created grade record wins if historical duplicate
-            # rows exist for the same student/experiment.
-            for g_row in Grade.query.filter(
-                Grade.student_id == student_id,
-                Grade.experiment_id.in_(exp_ids),
-            ).order_by(Grade.created_at.desc(), Grade.graded_at.desc()).all():
-                grades_map.setdefault(g_row.experiment_id, g_row)
-
-        submitted_ids = {
-            r[0] for r in db.session.query(CodeAttempt.experiment_id).filter(
-                CodeAttempt.student_id == student_id,
-                CodeAttempt.experiment_id.in_(exp_ids),
-                CodeAttempt.is_final_submission == True,
-            ).all()
-        } if exp_ids else set()
+        exps = exps_by_subject.get(subject.id, [])
+        grades_map = all_grades_map
+        submitted_ids = all_submitted_ids
 
         completed_count = 0
         total_grade_weighted = 0.0

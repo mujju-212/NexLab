@@ -44,14 +44,17 @@ def compute_student_platform_rating(student_id: str, commit: bool = True) -> Dic
         if sub.problem_id not in first_solves:
             first_solves[sub.problem_id] = sub
 
-    # 3. Fetch all solved course exercises from PlatformProgress (Track 2 unified)
-    from app.models.platform_content import PlatformProgress, PlatformExercise
+    # 3. Fetch all solved published course exercises from PlatformProgress (Track 2 unified)
+    from app.models.platform_content import PlatformProgress, PlatformExercise, PlatformCourse
     course_solves = (
         db.session.query(PlatformProgress, PlatformExercise)
         .join(PlatformExercise, PlatformProgress.exercise_id == PlatformExercise.id)
+        .join(PlatformCourse, PlatformProgress.course_id == PlatformCourse.id)
         .filter(
             PlatformProgress.user_id == student_id,
             PlatformProgress.status == 'solved',
+            PlatformExercise.is_published.is_(True),
+            PlatformCourse.is_published.is_(True),
         )
         .all()
     )
@@ -102,9 +105,14 @@ def compute_student_platform_rating(student_id: str, commit: bool = True) -> Dic
         base = DIFFICULTY_BASE.get(diff, 10.0)
 
         # Quality factor: test cases passed ratio + acceptance difficulty scaling
-        passed_ratio = float(sub.passed or 1) / max(1, float(sub.total or 1))
-        # Harder problem (lower acceptance) gives slight bonus up to +20%
+        if sub.passed is not None and sub.total:
+            passed_ratio = float(sub.passed) / max(1.0, float(sub.total))
+        else:
+            passed_ratio = 1.0
+        # Harder problem (lower acceptance) gives slight bonus up to +20%; normalize 0..100 vs 0..1
         acceptance = float(problem.acceptance) if problem.acceptance is not None and problem.acceptance > 0 else None
+        if acceptance is not None and acceptance > 1.0:
+            acceptance = acceptance / 100.0
         acceptance_bonus = max(0.0, min(0.2, (0.7 - acceptance) * 0.4)) if acceptance is not None else 0.0
         quality = max(0.5, min(1.2, passed_ratio + acceptance_bonus))
 
@@ -132,8 +140,8 @@ def compute_student_platform_rating(student_id: str, commit: bool = True) -> Dic
 
         base = DIFFICULTY_BASE.get(diff, 10.0)
 
-        # Quality factor: best score + first-try bonus
-        score = float(prog.best_score or 100.0)
+        # Quality factor: best score + first-try bonus (treat None as 100, preserve explicit 0)
+        score = float(prog.best_score) if prog.best_score is not None else 100.0
         score_ratio = (score / 100.0) if score > 1.0 else max(0.5, score)
         first_try_bonus = 1.1 if (prog.attempts or 1) == 1 else 1.0
         quality = max(0.5, min(1.2, score_ratio * first_try_bonus))
@@ -188,7 +196,7 @@ def compute_student_platform_rating(student_id: str, commit: bool = True) -> Dic
             PlatformRating.problems_solved > 0,
             PlatformRating.rating > total_rating,
         ).count()
-        total_ranked = max(1, PlatformRating.query.filter(PlatformRating.problems_solved > 0).count())
+        total_ranked = max(1, PlatformRating.query.filter(PlatformRating.problems_solved > 0, PlatformRating.rating > 0).count())
         rating_rec.global_rank = higher_cnt + 1
         rating_rec.global_percentile = round(100.0 * (1.0 - (float(higher_cnt) / float(total_ranked))), 1)
     else:
@@ -247,10 +255,9 @@ def get_student_platform_standing(student_id: str) -> Dict[str, Any]:
       - Rank movement delta from previous period
     """
     # Ensure rating is initialized
+    # Always ensure rating is up-to-date so hero standing matches leaderboard table
+    compute_student_platform_rating(student_id, commit=True)
     rating_rec = PlatformRating.query.get(student_id)
-    if not rating_rec or ((rating_rec.problems_solved or 0) == 0 and float(rating_rec.rating or 0.0) != 0.0):
-        compute_student_platform_rating(student_id, commit=True)
-        rating_rec = PlatformRating.query.get(student_id)
 
     # Fallback rank calculation if uncomputed
     if rating_rec and ((rating_rec.problems_solved or 0) == 0 or (rating_rec.rating or 0.0) <= 0):
@@ -270,11 +277,13 @@ def get_student_platform_standing(student_id: str) -> Dict[str, Any]:
     total_xp = int(xp.total_xp or 0) if xp else None
     if xp is not None:
         level, level_name = xp_to_level(total_xp)
+        current_level_xp = next((req for lv, _, req in LEVELS if lv == level), 0)
         next_xp = next((req for _, _, req in LEVELS if req > total_xp), None)
     else:
         # No XP record is an unavailable level/streak observation, not a new
         # student with a fabricated level-1 baseline.
         level = level_name = next_xp = None
+        current_level_xp = None
 
     # Badges earned
     badges = [b.to_dict() for b in StudentBadge.query.filter_by(student_id=student_id).all()]
@@ -292,6 +301,7 @@ def get_student_platform_standing(student_id: str) -> Dict[str, Any]:
         rank_movement = last_period.rank_pos - rating_rec.global_rank
 
     is_unranked = not rating_rec or (rating_rec.problems_solved or 0) == 0 or (rating_rec.rating or 0.0) <= 0
+    cohort_size = PlatformRating.query.filter(PlatformRating.problems_solved > 0, PlatformRating.rating > 0).count()
 
     return {
         'student_id': student_id,
@@ -299,9 +309,11 @@ def get_student_platform_standing(student_id: str) -> Dict[str, Any]:
         'level': level,
         'level_name': level_name,
         'total_xp': total_xp,
+        'current_level_xp': current_level_xp,
         'next_level_xp': next_xp,
         'global_rank': None if is_unranked else rating_rec.global_rank,
-        'global_percentile': None if is_unranked else round(float(rating_rec.global_percentile or 0.0), 1),
+        'cohort_size': cohort_size,
+        'global_percentile': None if (is_unranked or cohort_size < 20) else round(float(rating_rec.global_percentile or 0.0), 1),
         'rank_movement': None if (is_unranked or not last_period or not last_period.rank_pos) else rank_movement,
         'problems_solved': 0 if is_unranked else (rating_rec.problems_solved if rating_rec else 0),
         'easy_solved': 0 if is_unranked else (rating_rec.easy_solved if rating_rec else 0),

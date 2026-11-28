@@ -14,15 +14,23 @@ from app.models.platform_content import PlatformCourse, PlatformExercise, Platfo
 from app.platform_rank.practice_mastery import get_practice_topic_mastery
 
 
-def get_platform_user_activity(user_id: str, days: int = 365) -> Dict[str, Any]:
+def get_platform_user_activity(user_id: str, days: int = 365, year: Optional[int] = None) -> Dict[str, Any]:
     """
     Builds a GitHub-style activity calendar heatmap and solve/XP growth trends
     from practice submissions and course exercise activity.
+    When `year` is supplied, scopes the calendar to Jan 1..Dec 31 of that year (capped at today).
     """
     days = max(30, min(730, int(days)))
     today = date.today()
-    start_date = today - timedelta(days=days - 1)
+    if year is not None and 2020 <= int(year) <= today.year:
+        y = int(year)
+        start_date = date(y, 1, 1)
+        end_date = min(today, date(y, 12, 31))
+    else:
+        start_date = today - timedelta(days=days - 1)
+        end_date = today
     start_dt = datetime.combine(start_date, datetime.min.time())
+    end_dt = datetime.combine(end_date, datetime.max.time())
 
     # 1. Fetch practice submissions in the window
     subs = (
@@ -31,6 +39,7 @@ def get_platform_user_activity(user_id: str, days: int = 365) -> Dict[str, Any]:
             PracticeSubmission.student_id == user_id,
             PracticeSubmission.is_run == False,
             PracticeSubmission.submitted_at >= start_dt,
+            PracticeSubmission.submitted_at <= end_dt,
         )
         .order_by(PracticeSubmission.submitted_at.asc())
         .all()
@@ -41,7 +50,10 @@ def get_platform_user_activity(user_id: str, days: int = 365) -> Dict[str, Any]:
         PlatformProgress.query
         .filter(
             PlatformProgress.user_id == user_id,
-            (PlatformProgress.solved_at >= start_dt) | (PlatformProgress.created_at >= start_dt),
+            (
+                ((PlatformProgress.solved_at >= start_dt) & (PlatformProgress.solved_at <= end_dt))
+                | ((PlatformProgress.created_at >= start_dt) & (PlatformProgress.created_at <= end_dt))
+            ),
         )
         .all()
     )
@@ -74,11 +86,15 @@ def get_platform_user_activity(user_id: str, days: int = 365) -> Dict[str, Any]:
     running_streak = 0
     longest_streak = 0
     max_daily_count = 0
+    max_daily_solves = 0
     most_active_date = None
 
-    while curr <= today:
+    while curr <= end_date:
         d_str = curr.isoformat()
         c = daily_counts.get(d_str, 0)
+        s_cnt = daily_solves.get(d_str, 0)
+        if s_cnt > max_daily_solves:
+            max_daily_solves = s_cnt
 
         if c > 0:
             running_streak += 1
@@ -122,10 +138,11 @@ def get_platform_user_activity(user_id: str, days: int = 365) -> Dict[str, Any]:
             else:
                 break
 
-    # Also compare with StudentXP.streak_days
+    # Only merge StudentXP.streak_days when user is actually active today/yesterday (prevent stale frozen streaks)
     xp_rec = StudentXP.query.filter_by(student_id=user_id).first()
     if xp_rec and xp_rec.streak_days:
-        current_streak = max(current_streak, xp_rec.streak_days)
+        if daily_counts.get(today_str, 0) > 0 or daily_counts.get(yesterday_str, 0) > 0:
+            current_streak = max(current_streak, xp_rec.streak_days)
         longest_streak = max(longest_streak, xp_rec.streak_days)
 
     total_submissions = sum(daily_counts.values())
@@ -139,7 +156,7 @@ def get_platform_user_activity(user_id: str, days: int = 365) -> Dict[str, Any]:
 
     # Collect sampled timeline points (daily when active, or weekly)
     curr = start_date
-    while curr <= today:
+    while curr <= end_date:
         d_str = curr.isoformat()
         ns = daily_solves.get(d_str, 0)
         nxp = daily_xp.get(d_str, 0)
@@ -147,7 +164,7 @@ def get_platform_user_activity(user_id: str, days: int = 365) -> Dict[str, Any]:
         cum_xp += nxp
 
         # Keep datapoints: every 7 days, plus any day with activity, plus last day
-        if ns > 0 or nxp > 0 or (today - curr).days % 7 == 0 or curr == today:
+        if ns > 0 or nxp > 0 or (end_date - curr).days % 7 == 0 or curr == end_date:
             solve_trend.append({
                 'date': d_str,
                 'cumulative_solved': cum_solves,
@@ -168,6 +185,7 @@ def get_platform_user_activity(user_id: str, days: int = 365) -> Dict[str, Any]:
             'current_streak': current_streak,
             'longest_streak': longest_streak,
             'max_daily_count': max_daily_count,
+            'max_daily_solves': max_daily_solves,
             'most_active_date': most_active_date,
         },
         'solve_trend': solve_trend,
@@ -235,12 +253,19 @@ def get_platform_user_accuracy_and_bests(user_id: str, precomputed_activity: Opt
     hard_solved = rating_rec.hard_solved if rating_rec else 0
 
     # 5. Personal bests
-    # Fastest solve runtime
+    # Fastest solve runtime + its actual problem title
     fastest_ms = None
+    fastest_sub = None
     for s in practice_accepted:
         if s.time_ms and s.time_ms > 0:
             if fastest_ms is None or s.time_ms < fastest_ms:
                 fastest_ms = s.time_ms
+                fastest_sub = s
+    fastest_problem = None
+    if fastest_sub:
+        fp = Problem.query.get(fastest_sub.problem_id)
+        if fp:
+            fastest_problem = {'id': fp.id, 'slug': fp.slug, 'title': fp.title, 'time_ms': fastest_ms}
 
     # Hardest problem cracked
     hardest_problem = None
@@ -306,6 +331,7 @@ def get_platform_user_accuracy_and_bests(user_id: str, precomputed_activity: Opt
         'personal_bests': {
             'longest_streak_days': longest_streak,
             'fastest_solve_ms': fastest_ms,
+            'fastest_solve_problem': fastest_problem,
             'hardest_problem_cracked': hardest_problem,
             'most_active_day': most_active_day,
             'peak_rating': round(float(rating_rec.rating or 0.0), 1) if rating_rec else 0.0,

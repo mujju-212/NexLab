@@ -521,11 +521,6 @@ def get_student_all_ranks(student_id: str, institution_id: Optional[str]) -> Dic
     # 4. Platform Rank
     platform_total = User.query.filter_by(role='student', is_active=True).count()
     student_score = ranks.get('institution', {}).get('rank_score')
-    higher_platform = (
-        db.session.query(func.count(User.id))
-        .filter(User.role == 'student', User.is_active == True)
-        .scalar() or 1
-    )
     # Approximate platform rank based on percentile if platform size is large
     inst_pct = ranks.get('institution', {}).get('percentile')
     # No percentile (cohort too small) => no approximated platform position.

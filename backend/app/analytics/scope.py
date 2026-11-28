@@ -340,10 +340,11 @@ def resolve_institution_filters(
         if ay and not bool(ay.is_active):
             is_archived_year = True
 
-    # Base active students in institution
-    all_stu_rows = User.query.filter_by(
-        institution_id=institution_id, role='student', is_active=True
-    ).all()
+    # Base students in institution (include deactivated/graduated students for archived years)
+    stu_query = User.query.filter_by(institution_id=institution_id, role='student')
+    if not is_archived_year:
+        stu_query = stu_query.filter_by(is_active=True)
+    all_stu_rows = stu_query.all()
     stu_ids: Set[str] = {u.id for u in all_stu_rows}
 
     # Base sections in institution

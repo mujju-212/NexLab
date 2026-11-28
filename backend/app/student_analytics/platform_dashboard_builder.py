@@ -263,7 +263,7 @@ def build_platform_dashboard_payload(
     hard_pct = round(100 * hard_solves / diff_total) if diff_total else 0
 
     difficulty_dist = {
-        'total': total_solves,
+        'total': display_solves,
         'easy': {'count': easy_solves, 'pct': easy_pct, 'color': '#10b981'},
         'medium': {'count': med_solves, 'pct': med_pct, 'color': '#f59e0b'},
         'hard': {'count': hard_solves, 'pct': hard_pct, 'color': '#ef4444'},
