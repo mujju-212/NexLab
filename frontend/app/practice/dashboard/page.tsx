@@ -32,6 +32,10 @@ import {
   Layers,
   Trophy,
   RefreshCw,
+  Crown,
+  Compass,
+  Megaphone,
+  X,
 } from 'lucide-react';
 import { DashboardSkeleton } from '@/components/practice/PracticeSkeletons';
 import styles from './page.module.css';
@@ -46,6 +50,15 @@ interface QuestXPData {
   problems_solved: number;
 }
 
+interface AiMeterData {
+  plan_key?: string;
+  used: number;
+  limit: number;
+  remaining: number;
+  tier?: string;
+  plan?: string;
+}
+
 const DEFAULT_RECOMMENDED: RecommendedProblem[] = [];
 
 export default function IndividualDashboardPage() {
@@ -58,14 +71,26 @@ export default function IndividualDashboardPage() {
   const [recs, setRecs] = useState<RecommendedProblem[]>(DEFAULT_RECOMMENDED);
   const [questXP, setQuestXP] = useState<QuestXPData | null>(null);
   const [overview, setOverview] = useState<PlatformAnalyticsOverview | null>(null);
+  const [aiMeter, setAiMeter] = useState<AiMeterData | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [libraryTotal, setLibraryTotal] = useState<number>(0);
+  const [dailyChallenge, setDailyChallenge] = useState<{ slug: string; title: string; difficulty: string; solved?: boolean; xp_reward?: number } | null>(null);
+  const [studyPlans, setStudyPlans] = useState<Array<{ id: string; slug: string; title: string; problem_count?: number; solved_count?: number; difficulty_mix?: string }>>([]);
   const [diffFilter, setDiffFilter] = useState<'All' | 'Easy' | 'Medium' | 'Hard'>('All');
   const [refreshTick, setRefreshTick] = useState(0);
+  const [announcements, setAnnouncements] = useState<Array<{ id: string; title: string; message: string; sent_at?: string | null; created_at?: string | null }>>([]);
+  const [dismissedAnnouncementIds, setDismissedAnnouncementIds] = useState<string[]>([]);
 
   useEffect(() => {
     setMounted(true);
+    try {
+      const saved = window.sessionStorage.getItem('nexlab_dismissed_announcements');
+      if (saved) setDismissedAnnouncementIds(JSON.parse(saved) as string[]);
+    } catch {
+      // ignore storage errors
+    }
   }, []);
 
   const isReady = mounted && (hasHydrated || typeof window !== 'undefined');
@@ -102,8 +127,10 @@ export default function IndividualDashboardPage() {
       practiceExtraService.recommended().catch(() => ({ recommendations: [] })),
       apiClient.get('/practice/quest/stats').catch(() => ({ data: { xp: null } })),
       platformUserService.getPlatformOverview().catch(() => null),
+      practiceExtraService.aiMeter().catch(() => null),
+      apiClient.get<{ announcements?: Array<{ id: string; title: string; message: string; sent_at?: string | null; created_at?: string | null }> }>('/platform-user/announcements').catch(() => ({ data: { announcements: [] } })),
     ])
-      .then(([prog, courseList, recsRes, questRes, ovRes]) => {
+      .then(([prog, courseList, recsRes, questRes, ovRes, meterRes, annRes]) => {
         if (!prog && !courseList && !ovRes) {
           setLoadError(true);
         }
@@ -133,6 +160,12 @@ export default function IndividualDashboardPage() {
         if (ovRes) {
           setOverview(ovRes);
         }
+        if (meterRes) {
+          setAiMeter(meterRes as AiMeterData);
+        }
+        if (Array.isArray(annRes?.data?.announcements)) {
+          setAnnouncements(annRes.data.announcements);
+        }
       })
       .finally(() => {
         setLoading(false);
@@ -161,15 +194,27 @@ export default function IndividualDashboardPage() {
   const coursesInProgress = courseEntries.length;
   const courseMap = Object.fromEntries(courses.map((c) => [c.id, c]));
 
-  // Level & XP math
-  const level = questXP?.level ?? 1;
-  const levelName = questXP?.level_name || 'Apprentice';
-  const currentLevelXp = questXP?.current_level_xp ?? 0;
-  const rawNextLevelXp = questXP ? questXP.next_level_xp : 100;
-  const levelSpan = rawNextLevelXp !== null ? Math.max(rawNextLevelXp - currentLevelXp, 1) : 1;
-  const xpInLevel = rawNextLevelXp !== null ? Math.max(0, totalXp - currentLevelXp) : levelSpan;
+  // Level & XP math (aligned with progress/page.tsx / PlatformOverviewTab)
+  const level = questXP?.level ?? overview?.standing?.level ?? 1;
+  const levelName = questXP?.level_name || overview?.standing?.level_name || 'Newcomer';
+  const rawNextLevelXp = questXP
+    ? questXP.next_level_xp
+    : (overview?.standing?.next_level_xp ?? 100);
+  const currentLevelXp = questXP?.current_level_xp ?? (overview?.standing as { current_level_xp?: number } | undefined)?.current_level_xp ?? 0;
+  const xpForNext = rawNextLevelXp ?? 0;
+  const xpSpan = Math.max(1, xpForNext - currentLevelXp);
   const levelProgressPct =
-    rawNextLevelXp === null ? 100 : Math.min(100, Math.round((xpInLevel / levelSpan) * 100));
+    rawNextLevelXp === null
+      ? 100
+      : xpForNext > currentLevelXp
+        ? Math.min(100, Math.max(0, Math.round(((totalXp - currentLevelXp) / xpSpan) * 100)))
+        : 0;
+
+  // Tier badge & AI daily quota meter
+  const rawPlanKey = (aiMeter?.plan_key || aiMeter?.plan || aiMeter?.tier || '').toLowerCase();
+  const isProPlan = rawPlanKey
+    ? ['pro', 'individual_pro', 'individual_ultra', 'ultra'].includes(rawPlanKey)
+    : Boolean(aiMeter?.limit != null && aiMeter.limit > 25);
 
   // Ring geometry
   const ringRadius = 42;
@@ -198,16 +243,126 @@ export default function IndividualDashboardPage() {
   // Recent activity
   const recentRecords = (progress?.records ?? []).slice(0, 4);
 
+  const visibleAnnouncements = announcements.filter(
+    (a) => a.id && !dismissedAnnouncementIds.includes(a.id),
+  );
+  const activeAnnouncement = visibleAnnouncements[0] || null;
+  const dismissAnnouncement = (id: string) => {
+    setDismissedAnnouncementIds((prev) => {
+      const next = prev.includes(id) ? prev : [...prev, id];
+      try {
+        window.sessionStorage.setItem('nexlab_dismissed_announcements', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
   return (
     <IndividualShell activePage="Dashboard">
       <div className={styles.dashboardContainer}>
+        {activeAnnouncement && (
+          <div
+            role="status"
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              justifyContent: 'space-between',
+              gap: 12,
+              padding: '12px 16px',
+              marginBottom: 16,
+              background: '#f5f3ff',
+              border: '1px solid #ddd6fe',
+              borderRadius: 12,
+              color: '#0f172a',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
+              <div
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 8,
+                  background: '#ede9fe',
+                  color: '#7c3aed',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                  marginTop: 1,
+                }}
+              >
+                <Megaphone size={15} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a', lineHeight: 1.35 }}>
+                  {activeAnnouncement.title}
+                </div>
+                <div style={{ fontSize: 12.5, color: '#475569', marginTop: 2, lineHeight: 1.45 }}>
+                  {activeAnnouncement.message}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => dismissAnnouncement(activeAnnouncement.id)}
+              aria-label="Dismiss announcement"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 26,
+                height: 26,
+                borderRadius: 6,
+                border: 'none',
+                background: 'transparent',
+                color: '#6d28d9',
+                cursor: 'pointer',
+                flexShrink: 0,
+              }}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        )}
         {/* ── 1. Top Row: Unified NexLab Hero + Level Progress Ring ── */}
         <div className={styles.heroRow}>
           <section className={styles.heroBanner}>
             <div className={styles.heroContent}>
-              <div className={styles.heroKicker}>
-                <Sparkles size={13} />
-                <span>NexLab Practice Hub</span>
+              <div className={styles.heroKickerRow}>
+                <div className={styles.heroKicker}>
+                  <Sparkles size={13} />
+                  <span>NexLab Practice Hub</span>
+                </div>
+                {aiMeter && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => router.push('/practice/profile?tab=billing')}
+                      className={`${styles.tierBadge} ${
+                        isProPlan ? styles.tierBadgePro : styles.tierBadgeFree
+                      }`}
+                      style={{ cursor: 'pointer' }}
+                      title="Manage subscription & billing"
+                    >
+                      {isProPlan && <Crown size={11} />}
+                      {isProPlan ? 'Pro Plan' : 'Free Plan · Upgrade'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => router.push('/practice/profile?tab=billing')}
+                      className={`${styles.aiMeterPill} ${
+                        aiMeter.remaining === 0 ? styles.aiMeterPillEmpty : ''
+                      }`}
+                      style={{ cursor: 'pointer' }}
+                      title={`${aiMeter.remaining} AI calls remaining today — click to manage plan`}
+                    >
+                      <Zap size={11} />
+                      {aiMeter.used} / {aiMeter.limit} AI calls today
+                    </button>
+                  </>
+                )}
               </div>
               <h1 className={styles.heroTitle}>
                 {totalXp === 0 && totalSolved === 0
@@ -230,7 +385,7 @@ export default function IndividualDashboardPage() {
                       router.push(`/practice/${c?.slug || topCourseId}`);
                     }}
                   >
-                    <Play size={14} fill="#ffffff" /> Continue Learning
+                    <Play size={14} fill="#ffffff" /> Continue
                   </button>
                 ) : (
                   <button
@@ -253,9 +408,9 @@ export default function IndividualDashboardPage() {
                 <button
                   type="button"
                   className={styles.btnSecondary}
-                  onClick={() => router.push('/practice/courses')}
+                  onClick={() => router.push('/practice')}
                 >
-                  <GraduationCap size={14} /> Browse Courses
+                  <GraduationCap size={14} /> Courses
                 </button>
 
                 <button
@@ -282,11 +437,12 @@ export default function IndividualDashboardPage() {
             role="button"
             tabIndex={0}
             className={styles.levelCard}
-            onClick={() => router.push('/practice/quest')}
+            aria-label={`Level ${level} ${levelName}, ${levelProgressPct}% progress. View quests`}
+            onClick={() => router.push('/practice/library/quest')}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                router.push('/practice/quest');
+                router.push('/practice/library/quest');
               }
             }}
           >
@@ -323,13 +479,17 @@ export default function IndividualDashboardPage() {
               </svg>
               <div className={styles.ringCenter}>
                 <span className={styles.ringPct}>{levelProgressPct}%</span>
-                <span className={styles.ringLabel}>to Lv.{level + 1}</span>
+                <span className={styles.ringLabel}>
+                  {rawNextLevelXp === null ? 'Max Lv.' : `to Lv.${level + 1}`}
+                </span>
               </div>
             </div>
 
             <div className={styles.levelFooter}>
               <span className={styles.levelXpText}>
-                {xpInLevel.toLocaleString()} / {levelSpan.toLocaleString()} XP
+                {rawNextLevelXp === null
+                  ? `${totalXp.toLocaleString()} XP`
+                  : `${totalXp.toLocaleString()} / ${xpForNext.toLocaleString()} XP`}
               </span>
               <span className={styles.streakPill}>
                 <Flame size={12} color="#ea580c" /> {streakDays}d streak
@@ -352,17 +512,50 @@ export default function IndividualDashboardPage() {
           </div>
         )}
 
+        {/* ── Onboarding Strip (new learners) ── */}
+        {totalSolved === 0 && (
+          <section className={styles.onboardingStrip} aria-label="Start here">
+            <div className={styles.onboardingLeft}>
+              <div className={styles.onboardingIcon}>
+                <Compass size={16} />
+              </div>
+              <div className={styles.onboardingText}>
+                <span className={styles.onboardingTitle}>Start here</span>
+                <span className={styles.onboardingDesc}>
+                  Solve your first problem or pick a guided course to unlock XP, streaks, and topic mastery.
+                </span>
+              </div>
+            </div>
+            <div className={styles.onboardingActions}>
+              <button
+                type="button"
+                className={styles.onboardingBtnPrimary}
+                onClick={() => router.push('/practice/library/daily')}
+              >
+                Try Daily Challenge
+              </button>
+              <button
+                type="button"
+                className={styles.onboardingBtnSecondary}
+                onClick={() => router.push('/practice')}
+              >
+                Explore Courses
+              </button>
+            </div>
+          </section>
+        )}
+
         {/* ── 2. 4 Horizontal Pastel-Icon KPI Cards ── */}
         <section className={styles.kpiGrid} aria-label="Practice metrics">
           <div
             role="button"
             tabIndex={0}
             className={styles.kpiCard}
-            onClick={() => router.push('/practice/quest')}
+            onClick={() => router.push('/practice/library/quest')}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                router.push('/practice/quest');
+                router.push('/practice/library/quest');
               }
             }}
           >
@@ -402,11 +595,11 @@ export default function IndividualDashboardPage() {
             role="button"
             tabIndex={0}
             className={styles.kpiCard}
-            onClick={() => router.push('/practice/courses')}
+            onClick={() => router.push('/practice')}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                router.push('/practice/courses');
+                router.push('/practice');
               }
             }}
           >
@@ -438,12 +631,89 @@ export default function IndividualDashboardPage() {
               <Trophy size={20} />
             </div>
             <div className={styles.kpiBody}>
-              <div className={styles.kpiValue}>{recs.length > 0 ? `${recs.length}+` : 'Open'}</div>
+              <div className={styles.kpiValue}>{libraryTotal > 0 ? libraryTotal.toLocaleString() : 'Open'}</div>
               <div className={styles.kpiLabel}>Practice Library</div>
               <div className={styles.kpiSub}>DSA, SQL &amp; study plans →</div>
             </div>
           </div>
         </section>
+
+        {/* ── 2b. Daily Challenge & Study Plans Spotlight ── */}
+        {(dailyChallenge || studyPlans.length > 0) && (
+          <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 16 }}>
+            {dailyChallenge && (
+              <div
+                className={styles.panelCard}
+                style={{ margin: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14, borderLeft: '4px solid #f59e0b' }}
+              >
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                    <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#b45309' }}>
+                      Daily Challenge Spotlight
+                    </span>
+                    <span style={{ fontSize: 11.5, fontWeight: 700, padding: '2px 9px', borderRadius: 999, background: dailyChallenge.solved ? '#ecfdf5' : '#fef3c7', color: dailyChallenge.solved ? '#047857' : '#92400e' }}>
+                      {dailyChallenge.solved ? 'Completed Today ✓' : `+${dailyChallenge.xp_reward ?? 15} XP`}
+                    </span>
+                  </div>
+                  <h3 style={{ margin: '0 0 4px', fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+                    {dailyChallenge.title}
+                  </h3>
+                  <p style={{ margin: 0, fontSize: 12.5, color: '#64748b' }}>
+                    Difficulty: <strong>{dailyChallenge.difficulty}</strong> · Keep your daily coding streak alive.
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => router.push(`/practice/library/${dailyChallenge.slug}`)}
+                    style={{ padding: '8px 14px', borderRadius: 9, border: 'none', background: '#4f46e5', color: '#fff', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
+                  >
+                    {dailyChallenge.solved ? 'Review Solution' : 'Solve Daily Challenge'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => router.push('/practice/library/daily')}
+                    style={{ padding: '8px 12px', borderRadius: 9, border: '1px solid #e2e8f0', background: '#f8fafc', color: '#334155', fontWeight: 600, fontSize: 12.5, cursor: 'pointer' }}
+                  >
+                    Calendar
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {studyPlans.length > 0 && (
+              <div className={styles.panelCard} style={{ margin: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#4338ca' }}>
+                    Structured Study Plans
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => router.push('/practice/library/study-plans')}
+                    style={{ border: 'none', background: 'transparent', color: '#4f46e5', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}
+                  >
+                    View all →
+                  </button>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {studyPlans.map((plan) => (
+                    <button
+                      key={plan.id}
+                      type="button"
+                      onClick={() => router.push(`/practice/library/study-plans/${plan.slug}`)}
+                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '9px 12px', borderRadius: 10, border: '1px solid #e2e8f0', background: '#f8fafc', cursor: 'pointer', textAlign: 'left', width: '100%' }}
+                    >
+                      <span style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>{plan.title}</span>
+                      <span style={{ fontSize: 11.5, fontWeight: 600, color: '#64748b' }}>
+                        {plan.problem_count ? `${plan.solved_count ?? 0}/${plan.problem_count}` : (plan.difficulty_mix || 'Open')}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* ── 3. Recommended Next Section (Card Surface with Difficulty Filters) ── */}
         <section className={styles.panelCard}>
@@ -664,7 +934,7 @@ export default function IndividualDashboardPage() {
                       <div className={styles.topicTrack}>
                         <div
                           className={styles.topicFill}
-                          style={{ width: `${Math.max(4, pct)}%`, background: color }}
+                          style={{ width: `${pct}%`, background: color }}
                         />
                       </div>
                       <span className={styles.topicRatio}>
@@ -790,7 +1060,7 @@ export default function IndividualDashboardPage() {
               <button
                 type="button"
                 className={styles.panelLink}
-                onClick={() => router.push('/practice/courses')}
+                onClick={() => router.push('/practice')}
               >
                 Browse All →
               </button>

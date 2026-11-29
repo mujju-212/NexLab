@@ -2,7 +2,7 @@
 .dashboardContainer {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
   max-width: 1280px;
   margin: 0 auto;
   width: 100%;
@@ -14,7 +14,7 @@
 .heroRow {
   display: grid;
   grid-template-columns: minmax(0, 1.75fr) minmax(260px, 1fr);
-  gap: 18px;
+  gap: 16px;
   align-items: stretch;
 }
 
@@ -22,11 +22,11 @@
   background: linear-gradient(135deg, #f5f0ff 0%, #ede6ff 55%, #f3e8ff 100%);
   border: 1px solid rgba(124, 58, 237, 0.14);
   border-radius: 20px;
-  padding: 26px 28px;
+  padding: 20px 22px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
+  gap: 16px;
   position: relative;
   overflow: hidden;
   box-shadow: 0 8px 28px rgba(124, 58, 237, 0.06);
@@ -36,10 +36,17 @@
 .heroContent {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
   min-width: 0;
   flex: 1;
   z-index: 1;
+}
+
+.heroKickerRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .heroKicker {
@@ -55,6 +62,51 @@
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+.tierBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.tierBadgeFree {
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(124, 58, 237, 0.2);
+  color: #4c1d95;
+}
+
+.tierBadgePro {
+  background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+  color: #ffffff;
+  border: 1px solid rgba(217, 119, 6, 0.4);
+  box-shadow: 0 2px 6px rgba(217, 119, 6, 0.22);
+}
+
+.aiMeterPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  color: #047857;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.aiMeterPillEmpty {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
 }
 
 .heroTitle {
@@ -81,19 +133,22 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-top: 6px;
+  margin-top: 4px;
 }
 
 .btnPrimary {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 9px 16px;
-  border-radius: 11px;
-  border: none;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 1px solid transparent;
   background: #7c3aed;
   color: #ffffff;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
   box-shadow: 0 4px 12px rgba(124, 58, 237, 0.25);
@@ -110,13 +165,16 @@
 .btnSecondary {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 13px;
-  border-radius: 11px;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 11px;
+  border-radius: 10px;
   border: 1px solid rgba(124, 58, 237, 0.2);
   background: rgba(255, 255, 255, 0.88);
   color: #4c1d95;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
   transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease;
@@ -131,8 +189,8 @@
 
 .heroVisual {
   flex-shrink: 0;
-  width: 170px;
-  height: 150px;
+  width: 142px;
+  height: 128px;
   border-radius: 16px;
   overflow: hidden;
   border: 2px solid rgba(255, 255, 255, 0.85);
@@ -299,7 +357,7 @@
 /* ── 2. 4 Horizontal Pastel-Icon KPI Cards ──────────────────────────────── */
 .kpiGrid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: 14px;
 }
 
@@ -529,7 +587,7 @@
 /* ── Recommended Problem Cards Grid ─────────────────────────────────────── */
 .recGrid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: 14px;
 }
 
@@ -912,8 +970,123 @@
   color: #6d28d9;
 }
 
+/* ── Onboarding Strip (new learners) ────────────────────────────────────── */
+.onboardingStrip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 18px;
+  border-radius: 14px;
+  background: linear-gradient(90deg, #faf5ff 0%, #f5f3ff 100%);
+  border: 1px solid rgba(124, 58, 237, 0.2);
+}
+
+.onboardingLeft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.onboardingIcon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: #ede9fe;
+  color: #6d28d9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.onboardingText {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.onboardingTitle {
+  font-size: 13px;
+  font-weight: 800;
+  color: #1e1b4b;
+  white-space: nowrap;
+}
+
+.onboardingDesc {
+  font-size: 12.5px;
+  color: #4c1d95;
+  opacity: 0.88;
+}
+
+.onboardingActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.onboardingBtnPrimary {
+  padding: 7px 14px;
+  border-radius: 9px;
+  border: none;
+  background: #7c3aed;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease;
+}
+
+.onboardingBtnPrimary:hover {
+  background: #6d28d9;
+}
+
+.onboardingBtnSecondary {
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(124, 58, 237, 0.25);
+  background: #ffffff;
+  color: #4c1d95;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease;
+}
+
+.onboardingBtnSecondary:hover {
+  border-color: rgba(124, 58, 237, 0.45);
+}
+
+/* ── Focus Visible Rings ────────────────────────────────────────────────── */
+.btnPrimary:focus-visible,
+.btnSecondary:focus-visible,
+.levelCard:focus-visible,
+.kpiCard:focus-visible,
+.diffPill:focus-visible,
+.iconActionBtn:focus-visible,
+.panelLink:focus-visible,
+.problemCard:focus-visible,
+.topicRow:focus-visible,
+.timelineItem:focus-visible,
+.courseCard:focus-visible,
+.retryBtn:focus-visible,
+.onboardingBtnPrimary:focus-visible,
+.onboardingBtnSecondary:focus-visible {
+  outline: 2px solid #7c3aed;
+  outline-offset: 2px;
+}
+
 /* ── Responsive Breakpoints ─────────────────────────────────────────────── */
 @media (max-width: 1120px) {
+  .heroActions {
+    flex-wrap: wrap;
+  }
   .recGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -932,6 +1105,10 @@
   .bottomGrid {
     grid-template-columns: 1fr;
   }
+  .onboardingStrip {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
 @media (max-width: 640px) {
@@ -945,6 +1122,7 @@
     display: none;
   }
   .heroActions {
+    flex-wrap: wrap;
     gap: 7px;
   }
   .btnPrimary,
@@ -968,4 +1146,11 @@
     grid-template-columns: 30px minmax(80px, 110px) 1fr auto;
     gap: 8px;
   }
+}
+
+/* Wave 9: Hero CTA spacing */
+.heroActions .btnPrimary,
+.heroActions .btnSecondary {
+  padding: 8px 12px;
+  font-size: 12.5px;
 }

@@ -16,7 +16,6 @@ import { promptDialog } from '@/components/ui/confirm';
 import TwoFactorSetupModal from '@/components/shared/TwoFactorSetupModal';
 import { apiClient } from '@/services/api-client';
 import { platformUserService, type PlatformAnalyticsOverview } from '@/services/platform-user.service';
-import { practiceExtraService } from '@/services/practice-extra.service';
 import styles from './profile.module.css';
 import {
   User, Mail, Phone, Lock, Save, LogOut,
@@ -26,7 +25,7 @@ import {
   Clock, XCircle, ShieldCheck, CreditCard, Check,
   Download, Sliders, ChevronRight, Copy, FileText,
   CheckCheck, Edit3, X, Laptop, Award,
-  Sprout, Flame, Gem, Timer, ShieldAlert
+  Sprout, Flame, Gem, Timer, ShieldAlert, Crown
 } from 'lucide-react';
 import { ProfileSkeleton } from '@/components/practice/PracticeSkeletons';
 import Cookies from 'js-cookie';
@@ -38,6 +37,22 @@ export default function ProfilePage() {
   const { user, setUser, clearAuth, isAuthenticated, hasHydrated } = useAuthStore();
   const [mounted, setMounted] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('Overview');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const rawTab = new URLSearchParams(window.location.search).get('tab')?.toLowerCase();
+    const tabMap: Record<string, TabKey> = {
+      overview: 'Overview',
+      achievements: 'Achievements',
+      activity: 'Activity',
+      preferences: 'Preferences',
+      security: 'Security',
+      billing: 'Billing',
+    };
+    if (rawTab && tabMap[rawTab]) {
+      setActiveTab(tabMap[rawTab]);
+    }
+  }, []);
 
   // Overview / Backend Data
   const [analytics, setAnalytics] = useState<PlatformAnalyticsOverview | null>(null);
@@ -72,6 +87,39 @@ export default function ProfilePage() {
   const [editLocation, setEditLocation] = useState('');
   const [editWebsite, setEditWebsite] = useState('');
   const [billingInvoices, setBillingInvoices] = useState<Array<{ id: string; date: string; description: string; amount: string; status: string }>>([]);
+  const [subscription, setSubscription] = useState<{
+    plan_key?: string;
+    status?: string;
+    billing_cycle?: 'monthly' | 'yearly' | string;
+    current_period_start?: string | null;
+    current_period_end?: string | null;
+    auto_renew?: boolean;
+    custom_ai_daily_calls?: number | null;
+  } | null>(null);
+  const [availablePlans, setAvailablePlans] = useState<Array<{
+    key?: string;
+    plan_key: string;
+    name: string;
+    description?: string | null;
+    price_monthly_inr?: number;
+    price_yearly_inr?: number;
+    price_yearly_total_inr?: number;
+    ai_daily_calls?: number;
+    daily_exec_runs_limit?: number | null;
+    storage_gb_limit?: number | null;
+    features?: string[];
+  }>>([]);
+  const [hasPendingUpgrade, setHasPendingUpgrade] = useState(false);
+  const [planRequests, setPlanRequests] = useState<Array<{
+    id: string;
+    current_plan?: string;
+    requested_plan?: string;
+    billing_cycle?: string;
+    status?: string;
+    created_at?: string | null;
+    admin_note?: string | null;
+  }>>([]);
+  const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
   const [upgradeBusy, setUpgradeBusy] = useState(false);
   const [upgradeMsg, setUpgradeMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [editSaving, setEditSaving] = useState(false);
@@ -83,6 +131,7 @@ export default function ProfilePage() {
   const [confirmPw, setConfirmPw] = useState('');
   const [showCurrentPw, setShowCurrentPw] = useState(false);
   const [showNewPw, setShowNewPw] = useState(false);
+  const [showConfirmPw, setShowConfirmPw] = useState(false);
   const [pwSaving, setPwSaving] = useState(false);
   const [pwMsg, setPwMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -143,6 +192,24 @@ export default function ProfilePage() {
     }
   }, [user]);
 
+  // Hydrate preferences from localStorage
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('nexlab_prefs');
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (saved && typeof saved === 'object') {
+        if (typeof saved.prefLang === 'string') setPrefLang(saved.prefLang);
+        if (typeof saved.prefTheme === 'string') setPrefTheme(saved.prefTheme);
+        if (typeof saved.prefFontSize === 'string') setPrefFontSize(saved.prefFontSize);
+        if (typeof saved.prefAiLevel === 'string') setPrefAiLevel(saved.prefAiLevel);
+        if (typeof saved.prefDailyNotif === 'boolean') setPrefDailyNotif(saved.prefDailyNotif);
+        else if (typeof saved.daily_notif === 'boolean') setPrefDailyNotif(saved.daily_notif);
+        if (typeof saved.prefStreakNotif === 'boolean') setPrefStreakNotif(saved.prefStreakNotif);
+      }
+    } catch { /* storage unavailable */ }
+  }, []);
+
   // Fetch real analytics and submission history
   useEffect(() => {
     if (!user) return;
@@ -167,8 +234,20 @@ export default function ProfilePage() {
       if (coursesData) {
         setCourseCertificates(coursesData.certificates || []);
       }
-      if (billingData && Array.isArray(billingData.invoices)) {
-        setBillingInvoices(billingData.invoices);
+      if (billingData) {
+        if (Array.isArray(billingData.invoices)) {
+          setBillingInvoices(billingData.invoices);
+        }
+        if (billingData.subscription) {
+          setSubscription(billingData.subscription);
+        }
+        if (Array.isArray(billingData.available_plans)) {
+          setAvailablePlans(billingData.available_plans);
+        }
+        setHasPendingUpgrade(Boolean(billingData.has_pending_upgrade));
+        if (Array.isArray(billingData.requests)) {
+          setPlanRequests(billingData.requests);
+        }
       }
     }).finally(() => {
       setLoading(false);
@@ -397,20 +476,90 @@ export default function ProfilePage() {
     earnedList.map((b) => [b.badge_id, b.earned_at ?? undefined]),
   );
 
-  // 52-week heatmap grid generator (from real analytics.activity.heatmap or fallback)
+  // Derived plan & billing helpers (Basic default, Pro, Ultimate)
+  const rawPlanKey = (subscription?.plan_key || 'basic').toLowerCase();
+  const normalizedPlanKey =
+    rawPlanKey === 'individual_ultra' || rawPlanKey === 'ultimate'
+      ? 'ultimate'
+      : rawPlanKey === 'individual_pro' || rawPlanKey === 'pro'
+      ? 'pro'
+      : 'basic';
+  const isPro = (normalizedPlanKey === 'pro' || normalizedPlanKey === 'ultimate') && (subscription?.status === 'active' || subscription?.status === 'trialing' || !subscription?.status);
+  const basicPlan = availablePlans.find((p) => ['basic', 'individual_free', 'free'].includes((p.plan_key || p.key || '').toLowerCase()));
+  const proPlan = availablePlans.find((p) => ['pro', 'individual_pro'].includes((p.plan_key || p.key || '').toLowerCase()));
+  const ultimatePlan = availablePlans.find((p) => ['ultimate', 'individual_ultra'].includes((p.plan_key || p.key || '').toLowerCase()));
+  const freeAiQuota = basicPlan?.ai_daily_calls ?? 15;
+  const proMonthlyPrice = proPlan?.price_monthly_inr ?? 499;
+  const proYearlyPrice = proPlan?.price_yearly_total_inr ?? ((proPlan?.price_yearly_inr ?? 399) * 12);
+  const proAiQuota = proPlan?.ai_daily_calls ?? 100;
+  const ultimateMonthlyPrice = ultimatePlan?.price_monthly_inr ?? 999;
+  const ultimateYearlyPrice = ultimatePlan?.price_yearly_total_inr ?? ((ultimatePlan?.price_yearly_inr ?? 799) * 12);
+  const ultimateAiQuota = ultimatePlan?.ai_daily_calls ?? 300;
+  const renewalDateLabel = subscription?.current_period_end
+    ? new Date(subscription.current_period_end).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    : null;
+
+  // Filter overview metrics by selected overviewRange
+  const overviewMetrics = useMemo(() => {
+    if (overviewRange === 'All Time') {
+      return {
+        easy: easySolved,
+        med: medSolved,
+        hard: hardSolved,
+        totalSolved: solvedTotal,
+        submissionsCount: totalSubmissions,
+        acceptance: acceptanceRate,
+      };
+    }
+    const daysBack = overviewRange === 'Last 30 Days' ? 30 : 90;
+    const cutoff = Date.now() - daysBack * 24 * 60 * 60 * 1000;
+    const windowed = submissions.filter((s) => {
+      if (!s.submitted_at) return false;
+      const t = new Date(s.submitted_at).getTime();
+      return !Number.isNaN(t) && t >= cutoff;
+    });
+    const solvedInWindow = windowed.filter((s) => s.is_solved);
+    const uniqueByProblem = new Map<string, string>();
+    solvedInWindow.forEach((s) => {
+      const key = s.problem_id || s.slug || s.title;
+      if (!uniqueByProblem.has(key)) uniqueByProblem.set(key, (s.difficulty || '').toLowerCase());
+    });
+    let easy = 0;
+    let med = 0;
+    let hard = 0;
+    uniqueByProblem.forEach((d) => {
+      if (d === 'easy') easy += 1;
+      else if (d === 'medium') med += 1;
+      else if (d === 'hard') hard += 1;
+    });
+    const total = easy + med + hard;
+    const acc = windowed.length > 0 ? Math.min(100, Math.round((solvedInWindow.length / windowed.length) * 100)) : 0;
+    return {
+      easy,
+      med,
+      hard,
+      totalSolved: total,
+      submissionsCount: windowed.length,
+      acceptance: acc,
+    };
+  }, [overviewRange, submissions, easySolved, medSolved, hardSolved, solvedTotal, totalSubmissions, acceptanceRate]);
+
+  const overviewShare = (n: number) => (overviewMetrics.totalSolved > 0 ? Math.round((n / overviewMetrics.totalSolved) * 100) : 0);
+
+  // Heatmap generator respecting heatmapRange (12 vs 6 months)
+  const heatmapWeekCount = heatmapRange === 'Past 6 Months' ? 26 : 52;
   const heatmapWeeks = useMemo(() => {
     const raw = analytics?.activity?.heatmap || [];
-    const totalDays = 52 * 7; // 364 days
+    const totalDays = heatmapWeekCount * 7;
     const days = [...raw];
 
-    // Ensure we have 364 days
     while (days.length < totalDays) {
       days.unshift({ date: '', count: 0, level: 0 });
     }
     const sliced = days.slice(-totalDays);
 
     const weeks = [];
-    for (let w = 0; w < 52; w++) {
+    for (let w = 0; w < heatmapWeekCount; w++) {
       const weekDays = [];
       for (let d = 0; d < 7; d++) {
         const item = sliced[w * 7 + d] || { date: '', count: 0, level: 0 };
@@ -419,9 +568,10 @@ export default function ProfilePage() {
       weeks.push(weekDays);
     }
     return weeks;
-  }, [analytics]);
+  }, [analytics, heatmapWeekCount]);
 
-  const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const allMonthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const monthLabels = heatmapRange === 'Past 6 Months' ? allMonthLabels.slice(-6) : allMonthLabels;
   const dayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
   // SVG Radial circle helper (radius = 34, circum = 213.6)
@@ -493,6 +643,21 @@ export default function ProfilePage() {
             <div className={styles.heroMeta}>
               <div className={styles.heroNameRow}>
                 <h1 className={styles.heroName}>{user.full_name || 'Platform Learner'}</h1>
+                <span
+                  className={isPro ? styles.proPlanBadge : styles.freePlanBadge}
+                  title={isPro ? 'Active NexLab Pro Subscription' : 'Free Plan'}
+                >
+                  {isPro ? <Crown size={12} /> : <Sparkles size={12} />}
+                  <span>{isPro ? 'Pro Plan' : 'Free Plan'}</span>
+                </span>
+                <button
+                  type="button"
+                  className={styles.editBtnMobile}
+                  onClick={() => setIsEditModalOpen(true)}
+                >
+                  <Edit3 size={13} />
+                  <span>Edit Profile</span>
+                </button>
               </div>
 
               <div className={styles.handleBadgeRow}>
@@ -539,10 +704,12 @@ export default function ProfilePage() {
           </div>
 
           <div className={styles.heroRight}>
-            <img
-              src="/images/profile-banner.jpg"
-              alt="Profile Milestone Banner"
+            <div
               className={styles.bannerBg}
+              aria-hidden="true"
+              style={{
+                background: 'radial-gradient(circle at 80% 20%, rgba(124, 58, 237, 0.14), transparent 55%), radial-gradient(circle at 20% 80%, rgba(79, 70, 229, 0.10), transparent 55%)',
+              }}
             />
 
             <button
@@ -589,11 +756,11 @@ export default function ProfilePage() {
               <div className={styles.statTopRow}>
                 <span className={styles.statValue}>{problemsSolved}</span>
               </div>
-              <span className={styles.statLabel}>Problems Solved</span>
+              <span className={styles.statLabel}>Unique Problems Solved</span>
             </div>
           </div>
 
-          {/* Card 3: Problems Attempted */}
+          {/* Card 3: In Progress / Attempted */}
           <div className={styles.statCard}>
             <div className={`${styles.statIconBox} ${styles.statIconBoxPurple}`}>
               <Target size={22} />
@@ -602,11 +769,11 @@ export default function ProfilePage() {
               <div className={styles.statTopRow}>
                 <span className={styles.statValue}>{problemsAttempted}</span>
               </div>
-              <span className={styles.statLabel}>Problems Attempted</span>
+              <span className={styles.statLabel}>Unsolved Attempts</span>
             </div>
           </div>
 
-          {/* Card 4: Total Submissions */}
+          {/* Card 4: Practice Submissions */}
           <div className={styles.statCard}>
             <div className={`${styles.statIconBox} ${styles.statIconBoxBlue}`}>
               <TrendingUp size={22} />
@@ -615,7 +782,7 @@ export default function ProfilePage() {
               <div className={styles.statTopRow}>
                 <span className={styles.statValue}>{totalSubmissions}</span>
               </div>
-              <span className={styles.statLabel}>Total Submissions</span>
+              <span className={styles.statLabel}>Practice Submissions</span>
             </div>
           </div>
         </section>
@@ -650,7 +817,7 @@ export default function ProfilePage() {
                     <div className={styles.headerIconBox}>
                       <Sliders size={18} />
                     </div>
-                    <div>
+                    <div className={styles.cardHeaderText}>
                       <h3 className={styles.cardTitle}>Progress Overview</h3>
                       <p className={styles.cardSubtitle}>Your overall learning progress and performance</p>
                     </div>
@@ -659,6 +826,7 @@ export default function ProfilePage() {
                     className={styles.cardSelect}
                     value={overviewRange}
                     onChange={(e) => setOverviewRange(e.target.value)}
+                    aria-label="Progress Overview Time Range"
                   >
                     <option>Last 30 Days</option>
                     <option>Last 90 Days</option>
@@ -667,10 +835,10 @@ export default function ProfilePage() {
                 </div>
 
                 <div className={styles.radialGaugesRow}>
-                  {renderCircleGauge(shareOfSolved(easySolved), '#10b981', 'Easy', `${easySolved} solved`)}
-                  {renderCircleGauge(shareOfSolved(medSolved), '#f59e0b', 'Medium', `${medSolved} solved`)}
-                  {renderCircleGauge(shareOfSolved(hardSolved), '#ef4444', 'Hard', `${hardSolved} solved`)}
-                  {renderCircleGauge(acceptanceRate, '#6366f1', 'Acceptance Rate', `${totalSubmissions} submissions`)}
+                  {renderCircleGauge(overviewShare(overviewMetrics.easy), '#10b981', 'Easy', `${overviewMetrics.easy} solved`)}
+                  {renderCircleGauge(overviewShare(overviewMetrics.med), '#f59e0b', 'Medium', `${overviewMetrics.med} solved`)}
+                  {renderCircleGauge(overviewShare(overviewMetrics.hard), '#ef4444', 'Hard', `${overviewMetrics.hard} solved`)}
+                  {renderCircleGauge(overviewMetrics.acceptance, '#6366f1', 'Acceptance Rate', `${overviewMetrics.submissionsCount} submissions`)}
                 </div>
               </div>
 
@@ -681,15 +849,20 @@ export default function ProfilePage() {
                     <div className={styles.headerIconBox}>
                       <Calendar size={18} />
                     </div>
-                    <div>
+                    <div className={styles.cardHeaderText}>
                       <h3 className={styles.cardTitle}>Activity Heatmap</h3>
-                      <p className={styles.cardSubtitle}>Your problem solving activity over the past year</p>
+                      <p className={styles.cardSubtitle}>
+                        {heatmapRange === 'Past 6 Months'
+                          ? 'Your problem solving activity over the past 6 months'
+                          : 'Your problem solving activity over the past year'}
+                      </p>
                     </div>
                   </div>
                   <select
                     className={styles.cardSelect}
                     value={heatmapRange}
                     onChange={(e) => setHeatmapRange(e.target.value)}
+                    aria-label="Activity Heatmap Time Range"
                   >
                     <option>Past 12 Months</option>
                     <option>Past 6 Months</option>
@@ -873,6 +1046,17 @@ export default function ProfilePage() {
 
                   <div className={styles.infoRow}>
                     <div className={styles.infoRowLeft}>
+                      {isPro ? <Crown size={15} /> : <CreditCard size={15} />}
+                      <span>Subscription Plan</span>
+                    </div>
+                    <span className={isPro ? styles.proPlanBadge : styles.freePlanBadge}>
+                      {isPro ? <Crown size={11} /> : <Sparkles size={11} />}
+                      <span>{isPro ? 'Pro Plan' : 'Free Plan'}</span>
+                    </span>
+                  </div>
+
+                  <div className={styles.infoRow}>
+                    <div className={styles.infoRowLeft}>
                       <Calendar size={15} />
                       <span>Member Since</span>
                     </div>
@@ -946,29 +1130,39 @@ export default function ProfilePage() {
                     onChange={async (e) => {
                       const on = e.target.checked;
                       try {
-                        const res = await practiceExtraService.toggleShowcase(on);
+                        const res = await platformUserService.toggleShowcase(on);
                         setShowcase(res);
-                      } catch { /* retain */ }
+                        toast.success(on ? 'Public showcase profile enabled.' : 'Public showcase profile set to private.');
+                      } catch {
+                        toast.error('Failed to update public showcase setting.');
+                      }
                     }}
                   />
                   <span className={styles.slider} />
                 </label>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#f8fafc', padding: '12px 16px', borderRadius: 10 }}>
-                <code style={{ fontSize: 13, color: '#334155', flex: 1 }}>
-                  {typeof window !== 'undefined' ? window.location.origin : 'https://nexlab.io'}/u/{showcase?.profile_slug || 'platform-learner'}
-                </code>
-                <button
-                  type="button"
-                  className={styles.saveBtn}
-                  style={{ margin: 0, padding: '7px 14px', fontSize: 12 }}
-                  onClick={handleCopyShowcase}
-                >
-                  {copiedLink ? <CheckCheck size={14} /> : <Copy size={14} />}
-                  {copiedLink ? 'Copied!' : 'Copy Link'}
-                </button>
-              </div>
+              {showcase?.profile_public ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#f8fafc', padding: '12px 16px', borderRadius: 10 }}>
+                  <code style={{ fontSize: 13, color: '#334155', flex: 1 }}>
+                    {typeof window !== 'undefined' ? window.location.origin : 'https://nexlab.io'}/u/{showcase?.profile_slug || 'platform-learner'}
+                  </code>
+                  <button
+                    type="button"
+                    className={styles.saveBtn}
+                    style={{ margin: 0, padding: '7px 14px', fontSize: 12 }}
+                    onClick={handleCopyShowcase}
+                  >
+                    {copiedLink ? <CheckCheck size={14} /> : <Copy size={14} />}
+                    {copiedLink ? 'Copied!' : 'Copy Link'}
+                  </button>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: '#f8fafc', padding: '12px 16px', borderRadius: 10, color: '#475569', fontSize: 13 }}>
+                  <Lock size={14} />
+                  <span>Your public showcase link is currently disabled. Turn on the toggle above to share your profile.</span>
+                </div>
+              )}
             </div>
 
             {/* Badges Collection */}
@@ -1056,7 +1250,7 @@ export default function ProfilePage() {
                           a.remove();
                           URL.revokeObjectURL(blobUrl);
                         } catch {
-                          setEditMsg({ type: 'error', text: 'Unable to download certificate right now.' });
+                          toast.error('Unable to download certificate right now.');
                         }
                       }}
                     >
@@ -1292,7 +1486,12 @@ export default function ProfilePage() {
               onClick={() => {
                 try {
                   localStorage.setItem('nexlab_prefs', JSON.stringify({
-                    daily_notif: prefDailyNotif,
+                    prefLang,
+                    prefTheme,
+                    prefFontSize,
+                    prefAiLevel,
+                    prefDailyNotif,
+                    prefStreakNotif,
                   }));
                 } catch { /* storage unavailable */ }
                 setPrefSavedToast(true);
@@ -1367,16 +1566,27 @@ export default function ProfilePage() {
                     </div>
                   </div>
 
-                  <div className={styles.formGroup} style={{ gridColumn: 'span 2' }}>
+                  <div className={`${styles.formGroup} ${styles.formSpanFull}`}>
                     <label className={styles.formLabel}>Confirm New Password</label>
-                    <input
-                      type="password"
-                      className={styles.formInput}
-                      value={confirmPw}
-                      onChange={(e) => setConfirmPw(e.target.value)}
-                      placeholder="Repeat new password"
-                      required
-                    />
+                    <div style={{ position: 'relative' }}>
+                      <input
+                        type={showConfirmPw ? 'text' : 'password'}
+                        className={styles.formInput}
+                        style={{ width: '100%' }}
+                        value={confirmPw}
+                        onChange={(e) => setConfirmPw(e.target.value)}
+                        placeholder="Repeat new password"
+                        required
+                      />
+                      <button
+                        type="button"
+                        aria-label={showConfirmPw ? 'Hide confirm password' : 'Show confirm password'}
+                        style={{ position: 'absolute', right: 12, top: 12, background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+                        onClick={() => setShowConfirmPw(!showConfirmPw)}
+                      >
+                        {showConfirmPw ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -1424,6 +1634,8 @@ export default function ProfilePage() {
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: 6,
+                      marginTop: 14,
+                      width: 'fit-content',
                       background: twoFactorEnabled ? '#ecfdf5' : '#f1f5f9',
                       color: twoFactorEnabled ? '#059669' : '#475569',
                       borderColor: twoFactorEnabled ? '#a7f3d0' : '#cbd5e1',
@@ -1493,89 +1705,297 @@ export default function ProfilePage() {
             ══════════════════════════════════════════════════════════════════════ */}
         {activeTab === 'Billing' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-            <div className={styles.billingGrid}>
-              {/* Current Plan */}
-              <div className={`${styles.sectionCard} ${styles.planCardCurrent}`}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span className={styles.roleBadge} style={{ background: '#6366f1', color: '#ffffff', border: 'none' }}>
-                    Active Plan
-                  </span>
-                  <span style={{ fontSize: 12, color: '#6b7280' }}>Free Forever</span>
+            {hasPendingUpgrade && !isPro && (
+              <div
+                role="status"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '12px 16px',
+                  borderRadius: 12,
+                  background: '#fffbeb',
+                  border: '1px solid #fde68a',
+                  color: '#92400e',
+                  fontSize: 13.5,
+                  fontWeight: 600,
+                }}
+              >
+                <Clock size={16} />
+                <span>
+                  Your NexLab Pro upgrade request is pending review.
+                  {planRequests[0]?.billing_cycle ? ` (${planRequests[0].billing_cycle} billing)` : ''}
+                  {' '}We will notify you by email once it is activated.
+                </span>
+              </div>
+            )}
+
+            {/* Top Billing Cycle & Active Status Bar */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 12,
+                padding: '14px 18px',
+                borderRadius: 14,
+                background: '#ffffff',
+                border: '1px solid #e2e8f0',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 800, color: '#0f172a' }}>
+                  Individual Subscription Plans
                 </div>
-                <h3 style={{ fontSize: 22, fontWeight: 800, margin: '12px 0 0', color: '#111827' }}>NexLab Platform Tier</h3>
-                <div className={styles.planPrice}>$0 <span style={{ fontSize: 14, fontWeight: 500, color: '#6b7280' }}>/ month</span></div>
-
-                <ul className={styles.planFeatures}>
-                  <li><Check size={16} color="#16a34a" /> Access to the curated algorithmic problem library</li>
-                  <li><Check size={16} color="#16a34a" /> 10 Daily AI debugging calls</li>
-                  <li><Check size={16} color="#16a34a" /> Public achievement profile &amp; showcase URL</li>
-                  <li><Check size={16} color="#16a34a" /> Standard curated study plans &amp; daily streak</li>
-                  <li><Check size={16} color="#16a34a" /> Interactive course modules &amp; simulations</li>
-                </ul>
-
+                <div style={{ fontSize: 12.5, color: '#64748b', marginTop: 2 }}>
+                  Current plan:{' '}
+                  <strong style={{ color: '#4f46e5', textTransform: 'capitalize' }}>
+                    NexLab {normalizedPlanKey}
+                  </strong>
+                  {renewalDateLabel ? ` · Renews ${renewalDateLabel}` : ' · Free Forever on Basic'}
+                </div>
+              </div>
+              <div className={styles.billingCycleToggle} role="group" aria-label="Billing cycle">
                 <button
                   type="button"
-                  style={{
-                    padding: '10px 16px',
-                    borderRadius: 10,
-                    background: '#ede9fe',
-                    color: '#6366f1',
-                    border: 'none',
-                    fontWeight: 700,
-                    cursor: 'default',
-                    marginTop: 'auto'
-                  }}
+                  className={`${styles.cycleBtn} ${billingCycle === 'monthly' ? styles.cycleBtnActive : ''}`}
+                  onClick={() => setBillingCycle('monthly')}
                 >
-                  Current Membership
+                  Monthly
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.cycleBtn} ${billingCycle === 'yearly' ? styles.cycleBtnActive : ''}`}
+                  onClick={() => setBillingCycle('yearly')}
+                >
+                  Yearly <span style={{ color: billingCycle === 'yearly' ? '#bbf7d0' : '#059669', fontWeight: 800, marginLeft: 4 }}>Save 20%</span>
                 </button>
               </div>
+            </div>
 
-              {/* NexLab Pro Upgrade Card */}
-              <div className={styles.sectionCard} style={{ background: 'linear-gradient(145deg, #ffffff 0%, #faf5ff 100%)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span className={styles.roleBadge} style={{ background: '#fef3c7', color: '#b45309', border: '1px solid #fde68a' }}>
-                    ⭐ Recommended
-                  </span>
-                  <span style={{ fontSize: 12, color: '#7c3aed', fontWeight: 600 }}>Save 20% Annually</span>
-                </div>
-                <h3 style={{ fontSize: 22, fontWeight: 800, margin: '12px 0 0', color: '#111827' }}>NexLab Pro</h3>
-                <div className={styles.planPrice}>$12 <span style={{ fontSize: 14, fontWeight: 500, color: '#6b7280' }}>/ month</span></div>
+            {upgradeMsg && (
+              <div
+                role="status"
+                style={{
+                  padding: '11px 16px',
+                  borderRadius: 12,
+                  fontSize: 13,
+                  fontWeight: 600,
+                  background: upgradeMsg.type === 'success' ? '#ecfdf5' : '#fef2f2',
+                  border: `1px solid ${upgradeMsg.type === 'success' ? '#a7f3d0' : '#fecaca'}`,
+                  color: upgradeMsg.type === 'success' ? '#047857' : '#b91c1c',
+                }}
+              >
+                {upgradeMsg.text}
+              </div>
+            )}
 
-                <ul className={styles.planFeatures}>
-                  <li><Check size={16} color="#6366f1" /> Unlimited 24/7 AI pair programming mentor</li>
-                  <li><Check size={16} color="#6366f1" /> Full hidden test cases &amp; custom test case builder</li>
-                  <li><Check size={16} color="#6366f1" /> Mock FAANG technical interview simulations</li>
-                  <li><Check size={16} color="#6366f1" /> Dedicated low-latency cloud sandbox execution</li>
-                  <li><Check size={16} color="#6366f1" /> Verified digital completion certificates with QR</li>
-                </ul>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 18 }}>
+              {[
+                {
+                  key: 'basic',
+                  name: basicPlan?.name || 'NexLab Basic',
+                  badge: normalizedPlanKey === 'basic' ? 'Active Plan' : 'Free Tier',
+                  sub: 'Free Forever',
+                  monthly: 0,
+                  yearlyTotal: 0,
+                  aiQuota: freeAiQuota,
+                  runsLimit: basicPlan?.daily_exec_runs_limit ?? 60,
+                  features: basicPlan?.features?.length
+                    ? basicPlan.features
+                    : [
+                        'Full access to curated courses & practice library',
+                        `${freeAiQuota} AI Coach calls/day for hints & debugging`,
+                        'Public developer portfolio & verified certificates',
+                        'Daily challenges, quests & standard study plans',
+                      ],
+                  accent: '#475569',
+                  highlight: false,
+                },
+                {
+                  key: 'pro',
+                  name: proPlan?.name || 'NexLab Pro',
+                  badge: normalizedPlanKey === 'pro' ? 'Active Pro Plan' : 'Most Popular',
+                  sub: billingCycle === 'yearly' ? `Save ₹${Math.max(0, proMonthlyPrice * 12 - proYearlyPrice).toLocaleString('en-IN')}/yr` : 'Billed monthly',
+                  monthly: proMonthlyPrice,
+                  yearlyTotal: proYearlyPrice,
+                  aiQuota: proAiQuota,
+                  runsLimit: proPlan?.daily_exec_runs_limit ?? 300,
+                  features: proPlan?.features?.length
+                    ? proPlan.features
+                    : [
+                        `${proAiQuota} AI Coach calls/day for deep code reviews`,
+                        'All Pro curated study plans & company tracks',
+                        'Priority sandbox execution & 300 runs/day',
+                        'All 4 executive certificate styles & QR verification',
+                      ],
+                  accent: '#4f46e5',
+                  highlight: true,
+                },
+                {
+                  key: 'ultimate',
+                  name: ultimatePlan?.name || 'NexLab Ultimate',
+                  badge: normalizedPlanKey === 'ultimate' ? 'Active Ultimate' : 'Power Learners',
+                  sub: billingCycle === 'yearly' ? `Save ₹${Math.max(0, ultimateMonthlyPrice * 12 - ultimateYearlyPrice).toLocaleString('en-IN')}/yr` : 'Billed monthly',
+                  monthly: ultimateMonthlyPrice,
+                  yearlyTotal: ultimateYearlyPrice,
+                  aiQuota: ultimateAiQuota,
+                  runsLimit: ultimatePlan?.daily_exec_runs_limit ?? 1000,
+                  features: ultimatePlan?.features?.length
+                    ? ultimatePlan.features
+                    : [
+                        `${ultimateAiQuota} AI Coach calls/day + interview coaching`,
+                        '1,000 high-priority sandbox runs/day & 10 GB storage',
+                        'Unlimited custom workspaces & mock assessments',
+                        'Dedicated priority support & early feature access',
+                      ],
+                  accent: '#0f172a',
+                  highlight: false,
+                },
+              ].map((tier) => {
+                const isCurrent = normalizedPlanKey === tier.key;
+                const priceDisplay =
+                  tier.monthly === 0
+                    ? '₹0'
+                    : billingCycle === 'yearly'
+                    ? `₹${Math.round(tier.yearlyTotal / 12).toLocaleString('en-IN')}`
+                    : `₹${tier.monthly.toLocaleString('en-IN')}`;
+                return (
+                  <div
+                    key={tier.key}
+                    className={`${styles.sectionCard} ${isCurrent ? styles.planCardCurrent : ''}`}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      border: tier.highlight && !isCurrent ? '1.5px solid #6366f1' : undefined,
+                      background: tier.highlight ? 'linear-gradient(155deg, #ffffff 0%, #f5f3ff 100%)' : '#ffffff',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <span
+                        className={styles.roleBadge}
+                        style={
+                          isCurrent
+                            ? { background: '#4f46e5', color: '#ffffff', border: 'none' }
+                            : tier.highlight
+                            ? { background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a' }
+                            : { background: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1' }
+                        }
+                      >
+                        {isCurrent && <Crown size={12} />} {tier.badge}
+                      </span>
+                      <span style={{ fontSize: 11.5, color: tier.monthly > 0 && billingCycle === 'yearly' ? '#059669' : '#64748b', fontWeight: 700 }}>
+                        {tier.sub}
+                      </span>
+                    </div>
 
-                <button
-                  type="button"
-                  className={styles.saveBtn}
-                  disabled={upgradeBusy}
-                  style={{ width: '100%', justifyContent: 'center', marginTop: 'auto' }}
-                  onClick={async () => {
-                    setUpgradeBusy(true);
-                    setUpgradeMsg(null);
-                    try {
-                      const { data } = await apiClient.post('/platform-user/billing/upgrade-request', { plan: 'pro', billing_cycle: 'monthly' });
-                      setUpgradeMsg({ type: 'success', text: data.message || 'Pro upgrade request submitted! We will contact you shortly.' });
-                    } catch (err: unknown) {
-                      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error ?? 'Could not submit upgrade request.';
-                      setUpgradeMsg({ type: 'error', text: msg });
-                    } finally {
-                      setUpgradeBusy(false);
-                    }
-                  }}
-                >
-                  <Sparkles size={16} /> {upgradeBusy ? 'Submitting…' : 'Request Upgrade to Pro'}
-                </button>
-                {upgradeMsg && (
-                  <div style={{ marginTop: 10, fontSize: 12.5, color: upgradeMsg.type === 'success' ? '#15803d' : '#b91c1c', fontWeight: 600 }}>
-                    {upgradeMsg.text}
+                    <h3 style={{ fontSize: 20, fontWeight: 800, margin: '12px 0 0', color: '#0f172a' }}>{tier.name}</h3>
+                    <div className={styles.planPrice}>
+                      {priceDisplay} <span style={{ fontSize: 13.5, fontWeight: 500, color: '#64748b' }}>/ month</span>
+                    </div>
+                    {tier.monthly > 0 && billingCycle === 'yearly' && (
+                      <div style={{ fontSize: 11.5, color: '#64748b', marginTop: -4, marginBottom: 6 }}>
+                        Billed ₹{tier.yearlyTotal.toLocaleString('en-IN')} annually
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', gap: 8, margin: '8px 0 12px', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 999, background: '#eef2ff', color: '#4338ca' }}>
+                        {tier.aiQuota} AI calls/day
+                      </span>
+                      <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 999, background: '#f1f5f9', color: '#334155' }}>
+                        {tier.runsLimit} runs/day
+                      </span>
+                    </div>
+
+                    <ul className={styles.planFeatures} style={{ flex: 1 }}>
+                      {tier.features.slice(0, 5).map((feat, idx) => (
+                        <li key={idx}>
+                          <Check size={15} color={tier.highlight ? '#4f46e5' : '#16a34a'} /> {feat}
+                        </li>
+                      ))}
+                    </ul>
+
+                    {isCurrent ? (
+                      <button
+                        type="button"
+                        disabled
+                        style={{
+                          padding: '10px 14px',
+                          borderRadius: 10,
+                          background: '#ede9fe',
+                          color: '#4f46e5',
+                          border: 'none',
+                          fontWeight: 700,
+                          cursor: 'default',
+                          marginTop: 14,
+                        }}
+                      >
+                        Current Active Plan
+                      </button>
+                    ) : tier.key === 'basic' ? (
+                      <button
+                        type="button"
+                        disabled
+                        style={{
+                          padding: '10px 14px',
+                          borderRadius: 10,
+                          background: '#f1f5f9',
+                          color: '#64748b',
+                          border: 'none',
+                          fontWeight: 700,
+                          cursor: 'default',
+                          marginTop: 14,
+                        }}
+                      >
+                        Included Base Tier
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={styles.saveBtn}
+                        disabled={upgradeBusy || hasPendingUpgrade}
+                        style={{ width: '100%', justifyContent: 'center', marginTop: 14 }}
+                        onClick={async () => {
+                          setUpgradeBusy(true);
+                          setUpgradeMsg(null);
+                          try {
+                            const { data } = await apiClient.post('/platform-user/billing/upgrade-request', {
+                              requested_plan: tier.key,
+                              billing_cycle: billingCycle,
+                            });
+                            setUpgradeMsg({
+                              type: 'success',
+                              text: data.message || `${tier.name} upgrade request submitted! We will notify you once activated.`,
+                            });
+                            setHasPendingUpgrade(true);
+                            const refreshed = await apiClient.get('/platform-user/billing/invoices').then((r) => r.data).catch(() => null);
+                            if (refreshed) {
+                              if (Array.isArray(refreshed.invoices)) setBillingInvoices(refreshed.invoices);
+                              if (refreshed.subscription) setSubscription(refreshed.subscription);
+                              if (Array.isArray(refreshed.requests)) setPlanRequests(refreshed.requests);
+                              setHasPendingUpgrade(Boolean(refreshed.has_pending_upgrade));
+                            }
+                          } catch (err: unknown) {
+                            const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error ?? 'Could not submit upgrade request.';
+                            setUpgradeMsg({ type: 'error', text: msg });
+                          } finally {
+                            setUpgradeBusy(false);
+                          }
+                        }}
+                      >
+                        <Sparkles size={15} />
+                        {hasPendingUpgrade
+                          ? 'Upgrade Pending'
+                          : upgradeBusy
+                          ? 'Submitting…'
+                          : `Request ${tier.name}`}
+                      </button>
+                    )}
                   </div>
-                )}
-              </div>
+                );
+              })}
             </div>
 
             {/* Billing Receipts & Payment Methods */}
@@ -1584,8 +2004,8 @@ export default function ProfilePage() {
                 <div className={styles.cardHeaderLeft}>
                   <div className={styles.headerIconBox}><CreditCard size={18} /></div>
                   <div>
-                    <h3 className={styles.cardTitle}>Invoices &amp; Receipts</h3>
-                    <p className={styles.cardSubtitle}>Download your past billing records and receipts.</p>
+                    <h3 className={styles.cardTitle}>Invoices &amp; Upgrade Requests</h3>
+                    <p className={styles.cardSubtitle}>Track your billing records and plan change requests.</p>
                   </div>
                 </div>
               </div>
@@ -1604,18 +2024,65 @@ export default function ProfilePage() {
                   <tbody>
                     {billingInvoices.length === 0 ? (
                       <tr>
-                        <td colSpan={5} style={{ textAlign: 'center', color: '#9ca3af', padding: '18px 8px', fontSize: 13 }}>
-                          No invoices yet — your account is on the free Platform tier.
+                        <td colSpan={5} style={{ textAlign: 'center', color: '#475569', padding: '18px 8px', fontSize: 13 }}>
+                          {isPro
+                            ? 'No invoices recorded yet for your active Pro subscription.'
+                            : 'No invoices yet — your account is on the free Platform tier.'}
                         </td>
                       </tr>
                     ) : (
                       billingInvoices.map((inv) => (
                         <tr key={inv.id}>
-                          <td>{inv.date}</td>
+                          <td>{inv.date ? new Date(inv.date).toLocaleDateString() : '—'}</td>
                           <td>{inv.description}</td>
                           <td>{inv.amount}</td>
-                          <td>{inv.status}</td>
-                          <td>—</td>
+                          <td style={{ textTransform: 'capitalize', fontWeight: 600 }}>{inv.status}</td>
+                          <td>
+                            {inv.id ? (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    const res = await apiClient.get(
+                                      `/platform-user/billing/invoices/${encodeURIComponent(inv.id)}/download`,
+                                      { responseType: 'text' },
+                                    );
+                                    const blob = new Blob([res.data], { type: 'text/html;charset=utf-8' });
+                                    const url = URL.createObjectURL(blob);
+                                    const opened = window.open(url, '_blank', 'noopener,noreferrer');
+                                    if (!opened) {
+                                      const a = document.createElement('a');
+                                      a.href = url;
+                                      a.download = `invoice-${inv.id}.html`;
+                                      document.body.appendChild(a);
+                                      a.click();
+                                      a.remove();
+                                    }
+                                    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                                  } catch {
+                                    toast.error('Could not download invoice. Please try again.');
+                                  }
+                                }}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 5,
+                                  padding: '5px 10px',
+                                  fontSize: 12,
+                                  fontWeight: 600,
+                                  color: '#6d28d9',
+                                  background: '#f5f3ff',
+                                  border: '1px solid #ddd6fe',
+                                  borderRadius: 7,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <Download size={13} /> Download
+                              </button>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
                         </tr>
                       ))
                     )}

@@ -16,14 +16,29 @@ import {
 } from 'lucide-react';
 import IndividualShell from '@/components/layout/IndividualShell';
 import { ProgressSkeleton } from '@/components/practice/PracticeSkeletons';
-import {
-  PlatformOverviewTab,
-  PlatformLadderTab,
-  PlatformSkillsTab,
-  PlatformActivityTab,
-  PlatformCoursesTab,
-  ShowcaseModal,
-} from '@/components/platform-analytics';
+import dynamic from 'next/dynamic';
+import { PlatformOverviewTab } from '@/components/platform-analytics/PlatformOverviewTab';
+
+const PlatformLadderTab = dynamic(
+  () => import('@/components/platform-analytics/PlatformLadderTab').then((m) => m.PlatformLadderTab),
+  { ssr: false }
+);
+const PlatformSkillsTab = dynamic(
+  () => import('@/components/platform-analytics/PlatformSkillsTab').then((m) => m.PlatformSkillsTab),
+  { ssr: false }
+);
+const PlatformActivityTab = dynamic(
+  () => import('@/components/platform-analytics/PlatformActivityTab').then((m) => m.PlatformActivityTab),
+  { ssr: false }
+);
+const PlatformCoursesTab = dynamic(
+  () => import('@/components/platform-analytics/PlatformCoursesTab').then((m) => m.PlatformCoursesTab),
+  { ssr: false }
+);
+const ShowcaseModal = dynamic(
+  () => import('@/components/platform-analytics/ShowcaseModal').then((m) => m.ShowcaseModal),
+  { ssr: false }
+);
 import { platformUserService } from '@/services/platform-user.service';
 import { useAuthStore } from '@/store/auth-store';
 import styles from '@/components/platform-analytics/platform-analytics.module.css';
@@ -125,26 +140,24 @@ function ProgressPageContent() {
     <IndividualShell activePage="progress">
       <div className={styles.container}>
         
-        {/* ══ TOP HERO HEADER (Only on non-courses tabs) ══ */}
-        {activeTab !== 'courses' && (
-          <div className={styles.topHeaderBar}>
-            <div className={styles.topHeaderLeft}>
-              <div className={styles.topHeaderIconBadge}>
-                <BarChart3 size={24} />
-              </div>
-              <div>
-                <h1 className={styles.pageTitle}>My Growth</h1>
-                <p className={styles.pageSubtitle}>
-                  Track your progress, improve your skills, and climb the global leaderboard.
-                </p>
-              </div>
+        {/* ══ TOP HERO HEADER ══ */}
+        <div className={styles.topHeaderBar}>
+          <div className={styles.topHeaderLeft}>
+            <div className={styles.topHeaderIconBadge}>
+              <BarChart3 size={24} />
+            </div>
+            <div>
+              <h1 className={styles.pageTitle}>My Progress</h1>
+              <p className={styles.pageSubtitle}>
+                Track your progress, improve your skills, and climb the global leaderboard.
+              </p>
             </div>
           </div>
-        )}
+        </div>
 
         {/* ══ NAVIGATION TABS PILLS + USER PROFILE BADGE ══ */}
         <div className={styles.tabsNavRow}>
-          <div className={styles.tabsNavPills}>
+          <div className={styles.tabsNavPills} role="tablist" aria-label="Progress sections">
             {[
               { id: 'overview', label: 'Overview', icon: Sparkles },
               { id: 'ladder', label: 'Ladder & Ranks', icon: Trophy },
@@ -158,7 +171,7 @@ function ProgressPageContent() {
                 <button
                   key={tab.id}
                   onClick={() => handleTabChange(tab.id)}
-                  className={`${styles.tabPillBtn} ${isActive ? styles.tabPillBtnActive : ''}`}
+                  role="tab" aria-selected={isActive} tabIndex={isActive ? 0 : -1} className={`${styles.tabPillBtn} ${isActive ? styles.tabPillBtnActive : ''}`}
                 >
                   <Icon size={15} />
                   <span>{tab.label}</span>
@@ -168,7 +181,17 @@ function ProgressPageContent() {
           </div>
 
           <div className={styles.userProfilePillHeader}>
-            <div className={styles.userAvatarSm}>FL</div>
+            <div className={styles.userAvatarSm}>
+              {user?.full_name
+                ? user.full_name
+                    .trim()
+                    .split(/\s+/)
+                    .map((n) => n[0])
+                    .join('')
+                    .toUpperCase()
+                    .slice(0, 2) || 'NL'
+                : 'NL'}
+            </div>
             <div className={styles.userNameBlock}>
               <span className={styles.userFullNameText}>{user?.full_name || 'Platform Learner'}</span>
               <span className={styles.userHandleText}>@{(user?.full_name || "learner").toLowerCase().replace(/\s+/g, "")}</span>

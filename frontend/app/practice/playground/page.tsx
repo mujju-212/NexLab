@@ -18,6 +18,7 @@ import {
   Box, Keyboard, Zap,
 } from 'lucide-react';
 import IndividualShell from '@/components/layout/IndividualShell';
+import { setCopilotScreenContext, clearCopilotScreenContext } from '@/lib/copilot-context';
 import CodeEditor from '@/components/editor/code-editor';
 import CodeVisualizer from '@/components/student/CodeVisualizer';
 import { executionService, type CompilerLanguage, type PlaygroundResult } from '@/services/execution.service';
@@ -98,6 +99,8 @@ export default function PlaygroundPage() {
 
   // ── Execution Result ───────────────────────────────────────────────────
   const [running, setRunning] = useState(false);
+  const [dockerRunnerEnabled, setDockerRunnerEnabled] = useState<boolean | null>(null);
+  const [mobileFilesOpen, setMobileFilesOpen] = useState(false);
   const [result, setResult] = useState<PlaygroundResult | null>(null);
   const [runError, setRunError] = useState('');
   const [typedLines, setTypedLines] = useState<string[]>([]);
@@ -105,6 +108,7 @@ export default function PlaygroundPage() {
   const [phase, setPhase] = useState<'idle' | 'compiling' | 'running' | 'done' | 'failed'>('idle');
   const typeTimerRef = useRef<number | null>(null);
   const termBodyRef = useRef<HTMLDivElement | null>(null);
+  const runAbortRef = useRef<AbortController | null>(null);
 
   // ── Live Browser Preview (HTML/CSS) ────────────────────────────────────
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
@@ -122,11 +126,17 @@ export default function PlaygroundPage() {
   const [fileMenuOpenId, setFileMenuOpenId] = useState<string | null>(null);
 
   // ── Left Files Panel: Resizing & Collapse ──────────────────────────────
-  const [filesWidth, setFilesWidth] = useState<number>(250);
+  const [filesWidth, setFilesWidth] = useState<number>(200);
   const [filesCollapsed, setFilesCollapsed] = useState<boolean>(false);
   const [isDraggingFilesResizer, setIsDraggingFilesResizer] = useState<boolean>(false);
   const startFilesDragX = useRef<number>(0);
-  const startFilesWidth = useRef<number>(250);
+  const startFilesWidth = useRef<number>(200);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1380) {
+      setFilesCollapsed(true);
+    }
+  }, []);
 
   const handleMouseDownFilesResizer = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -158,13 +168,39 @@ export default function PlaygroundPage() {
   }, [isDraggingFilesResizer]);
 
   // ── Right Inspector Panel: Tabs & Features ─────────────────────────────
-  const [activeRightTab, setActiveRightTab] = useState<'visualization' | 'input' | 'performance'>('visualization');
+  const [activeRightTab, setActiveRightTab] = useState<'visualization' | 'input' | 'performance'>('input');
   const [vizOpen, setVizOpen] = useState(false);
-  const [inspectorWidth, setInspectorWidth] = useState<number>(390);
+  const [inspectorWidth, setInspectorWidth] = useState<number>(310);
   const [inspectorCollapsed, setInspectorCollapsed] = useState<boolean>(false);
+
+  // Auto-collapse right Inspector when docked AI Coach opens on < 1600px viewports so the editor stays spacious
+  useEffect(() => {
+    const onCopilot = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ open?: boolean }>).detail;
+      if (detail?.open && typeof window !== 'undefined' && window.innerWidth < 1600) {
+        setInspectorCollapsed(true);
+      }
+    };
+    window.addEventListener('nexlab:copilot-state', onCopilot as EventListener);
+    return () => window.removeEventListener('nexlab:copilot-state', onCopilot as EventListener);
+  }, []);
+
+  // Keep AI Coach / Copilot synced with active Playground file, code, and output
+  useEffect(() => {
+    setCopilotScreenContext({
+      route: '/practice/playground',
+      page_title: fileTitle ? `Playground · ${fileTitle}` : 'Code Playground',
+      language: langId || 'python',
+      editor_code: code.slice(0, 6000),
+      last_error: runError || (result?.stderr ? result.stderr.slice(0, 1500) : undefined),
+      last_output: result?.stdout ? result.stdout.slice(0, 1500) : undefined,
+    });
+  }, [fileTitle, langId, code, runError, result]);
+
+  useEffect(() => () => clearCopilotScreenContext(), []);
   const [isDraggingResizer, setIsDraggingResizer] = useState<boolean>(false);
   const startDragX = useRef<number>(0);
-  const startWidth = useRef<number>(390);
+  const startWidth = useRef<number>(310);
 
   const handleMouseDownResizer = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -233,14 +269,59 @@ export default function PlaygroundPage() {
     toastTimer.current = window.setTimeout(() => setToast(null), err ? 4000 : 2500);
   }, []);
 
-  // ── Load Catalog & Initial File ────────────────────────────────────────
+  // ── Load Catalog & Initial File (plus ?fork=<slug>) ────────────────────
   useEffect(() => {
     let alive = true;
+    const forkSlug = typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('fork')
+      : null;
+
     executionService.listLanguages()
-      .then(({ languages: list, groups: order }) => {
+      .then(async ({ languages: list, groups: order, docker_runner_enabled }) => {
         if (!alive) return;
         setLanguages(list);
         setGroups(order);
+        setDockerRunnerEnabled(docker_runner_enabled !== false);
+
+        if (forkSlug) {
+          const savedLang = readLocal(LANG_KEY);
+          const localLangObj = list.find((l) => l.id === savedLang) ?? list.find((l) => l.id === 'python') ?? list[0];
+          const localDraft = localLangObj ? readLocal(draftKey(localLangObj.id)) : null;
+          const localStdin = localLangObj ? readLocal(stdinKey(localLangObj.id)) : null;
+
+          if (localLangObj && localDraft) {
+            setLangId(localLangObj.id);
+            setCode(localDraft);
+            setStdin(localStdin ?? '');
+            setDirty(true);
+            flash('Forked session loaded into playground!');
+            return;
+          }
+
+          try {
+            const res: any = await practiceExtraService.getSharedPlayground(forkSlug);
+            if (!alive) return;
+            if (res?.session) {
+              const s = res.session;
+              const target = list.find((l) => l.id === s.language) ?? list.find((l) => l.id === 'python') ?? list[0];
+              if (target) {
+                setLangId(target.id);
+                writeLocal(LANG_KEY, target.id);
+                setCode(s.code ?? '');
+                setStdin(s.stdin_data ?? '');
+                writeLocal(draftKey(target.id), s.code ?? '');
+                if (s.stdin_data != null) writeLocal(stdinKey(target.id), s.stdin_data);
+                if (s.title) setFileTitle(s.title);
+                setDirty(true);
+                flash(`Forked “${s.title || 'Shared session'}” into playground!`);
+                return;
+              }
+            }
+          } catch {
+            // Fall through to normal local draft load
+          }
+        }
+
         const saved = readLocal(LANG_KEY);
         const initial = list.find((l) => l.id === saved) ?? list.find((l) => l.id === 'python') ?? list[0];
         if (!initial) return;
@@ -255,7 +336,7 @@ export default function PlaygroundPage() {
         if (alive) setLoadingCatalog(false);
       });
     return () => { alive = false; };
-  }, []);
+  }, [flash]);
 
   // ── Load Cloud Files ───────────────────────────────────────────────────
   const loadFiles = useCallback(async () => {
@@ -349,7 +430,25 @@ export default function PlaygroundPage() {
       }
     });
 
-    const hasRecursion = /def\s+(\w+)/.test(code) && Boolean(code.match(/def\s+(\w+)[\s\S]*?\b\1\s*\(/));
+    // Detect true recursion only when a function calls itself within its own indented body
+    const hasRecursion = (() => {
+      const codeLines = code.split('\n');
+      for (let i = 0; i < codeLines.length; i++) {
+        const m = codeLines[i].match(/^(\s*)def\s+(\w+)\s*\(/);
+        if (!m) continue;
+        const baseIndent = m[1].length;
+        const fnName = m[2];
+        const callRe = new RegExp(`\\b${fnName}\\s*\\(`);
+        for (let j = i + 1; j < codeLines.length; j++) {
+          const ln = codeLines[j];
+          if (!ln.trim() || ln.trim().startsWith('#')) continue;
+          const ind = (ln.match(/^(\s*)/)?.[1] || '').length;
+          if (ind <= baseIndent) break;
+          if (callRe.test(ln)) return true;
+        }
+      }
+      return false;
+    })();
 
     let estimatedTime = 'O(1) Constant';
     if (nestedLoops) estimatedTime = 'O(n²) Quadratic';
@@ -363,7 +462,7 @@ export default function PlaygroundPage() {
 
     let status: 'optimized' | 'moderate' | 'suboptimal' = 'optimized';
     let verdictTitle = 'Highly Optimized';
-    let verdictDesc = 'No redundant overhead detected. Clean algorithmic execution with constant space overhead.';
+    let verdictDesc = hasRecursion ? 'Recursive call structure detected; stack depth scales with recursion depth.' : 'No redundant overhead detected. Clean algorithmic execution with O(1) auxiliary space.';
 
     if (nestedLoops) {
       status = 'moderate';
@@ -417,47 +516,73 @@ export default function PlaygroundPage() {
     if (allLines.length === 0) allLines.push('\x04');
 
     const safeLines = allLines.map(l => (typeof l === 'string' ? l.replace(/\r/g, '') : ''));
-    setTypedLines([]);
-    setTypingDone(false);
+    setTypedLines(safeLines);
+    setTypingDone(true);
     setPhase(result.success ? 'done' : 'failed');
-
-    let i = 0;
-    function tick() {
-      if (i >= safeLines.length) { setTypingDone(true); return; }
-      setTypedLines(prev => [...prev, safeLines[i]]);
-      i++;
-      window.setTimeout(() => {
-        if (termBodyRef.current) termBodyRef.current.scrollTop = termBodyRef.current.scrollHeight;
-      }, 20);
-      typeTimerRef.current = window.setTimeout(tick, i === 1 ? 50 : 20);
-    }
-    typeTimerRef.current = window.setTimeout(tick, 60);
-    return () => { if (typeTimerRef.current) clearTimeout(typeTimerRef.current); };
+    window.setTimeout(() => {
+      if (termBodyRef.current) termBodyRef.current.scrollTop = termBodyRef.current.scrollHeight;
+    }, 20);
   }, [result]);
 
-  // ── Run Code ───────────────────────────────────────────────────────────
+  // ── Run & Stop Code ────────────────────────────────────────────────────
+  const stopRun = useCallback(() => {
+    if (runAbortRef.current) {
+      runAbortRef.current.abort();
+      runAbortRef.current = null;
+    }
+    setRunning(false);
+    setPhase('idle');
+    setRunError('Execution stopped.');
+  }, []);
+
   const run = useCallback(async () => {
     if (!lang || running) return;
     if (isBrowserLang) return;
+    if (dockerRunnerEnabled === false) {
+      setRunError('Server-side execution is unavailable on this environment.');
+      setResult(null);
+      return;
+    }
     if (!code.trim()) {
       setRunError('Write some code before running.');
       setResult(null);
       return;
     }
+    if (runAbortRef.current) {
+      runAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    runAbortRef.current = controller;
+
     setRunning(true);
     setRunError('');
     try {
-      const res = await executionService.runPlayground({
-        code, language: lang.id, stdin: stdin || undefined,
+      const abortPromise = new Promise<never>((_, reject) => {
+        controller.signal.addEventListener('abort', () => {
+          reject(new DOMException('Execution aborted', 'AbortError'));
+        });
       });
+      const res = await Promise.race([
+        executionService.runPlayground({
+          code, language: lang.id, stdin: stdin || undefined,
+        }),
+        abortPromise,
+      ]);
+      if (controller.signal.aborted || runAbortRef.current !== controller) return;
       setResult(res);
     } catch (e) {
+      if (controller.signal.aborted || (e instanceof DOMException && e.name === 'AbortError')) {
+        return;
+      }
       setResult(null);
       setRunError(errMsg(e, 'Execution failed.'));
     } finally {
-      setRunning(false);
+      if (runAbortRef.current === controller) {
+        runAbortRef.current = null;
+        setRunning(false);
+      }
     }
-  }, [code, isBrowserLang, lang, running, stdin]);
+  }, [code, dockerRunnerEnabled, isBrowserLang, lang, running, stdin]);
 
   // ── File Management ────────────────────────────────────────────────────
   const openFile = useCallback(async (id: string) => {
@@ -486,8 +611,9 @@ export default function PlaygroundPage() {
   }, [flash, langId, languages]);
 
   const shareFile = useCallback(async (fileId?: string) => {
-    const targetId = fileId || currentFileId;
-    if (!targetId) {
+    let targetId = fileId || currentFileId;
+    const isSharingCurrent = !fileId || fileId === currentFileId;
+    if (!targetId || (isSharingCurrent && dirty)) {
       if (!lang || !code.trim()) {
         flash('Write some code before sharing.', true);
         return;
@@ -496,26 +622,24 @@ export default function PlaygroundPage() {
         setSaving(true);
         const title = fileTitle || 'main.py';
         const s = await practiceExtraService.savePlaygroundSession({
+          id: targetId ?? undefined,
           title,
           language: lang.id,
           code,
           stdin_data: stdin || undefined,
         });
+        targetId = s.id;
         setCurrentFileId(s.id);
         setFileTitle(s.title || title);
+        setDirty(false);
         setFiles((prev) => [s, ...prev.filter((f) => f.id !== s.id)]);
-        const shareUrl = await practiceExtraService.sharePlaygroundSession(s.id, true);
-        if (shareUrl) {
-          const fullUrl = `${window.location.origin}${shareUrl}`;
-          await navigator.clipboard.writeText(fullUrl);
-          flash('Share link copied to clipboard!');
-        }
       } catch (e) {
-        flash(errMsg(e, 'Failed to share session.'), true);
+        flash(errMsg(e, 'Failed to save session before sharing.'), true);
+        setSaving(false);
+        return;
       } finally {
         setSaving(false);
       }
-      return;
     }
 
     try {
@@ -528,7 +652,7 @@ export default function PlaygroundPage() {
     } catch (e) {
       flash(errMsg(e, 'Failed to share session.'), true);
     }
-  }, [code, currentFileId, fileTitle, flash, lang, stdin]);
+  }, [code, currentFileId, dirty, fileTitle, flash, lang, stdin]);
 
   const saveFile = useCallback(async (opts?: { asNew?: boolean; name?: string }) => {
     if (!lang || !code.trim()) {
@@ -662,34 +786,43 @@ export default function PlaygroundPage() {
   }, [code.length, files]);
 
   return (
-    <IndividualShell activePage="Playground">
-      {/* ═══════════════════════════════════════════════════════════════════
-          1. HEADER ROW WITH BREADCRUMB & INSPIRATIONAL QUOTE
-          ═══════════════════════════════════════════════════════════════════ */}
-      <div className={styles.heroRow}>
-        <div className={styles.heroLeft}>
-          <div className={styles.breadcrumbBar}>
-            <Home size={14} className={styles.breadHome} />
-            <ChevronRight size={12} className={styles.breadSep} />
-            <span>Practice</span>
-            <ChevronRight size={12} className={styles.breadSep} />
-            <span className={styles.breadActive}>Playground</span>
-          </div>
-          <h1 className={styles.playgroundTitle}>Compiler Playground</h1>
-          <p className={styles.playgroundSubtitle}>
-            Write, run and debug your code in 18+ languages — nothing here is graded, so experiment freely.
-          </p>
+    <IndividualShell activePage="Playground" compactContent>
+      <div className={styles.ideCompactHeader}>
+        <div className={styles.ideCompactLeft}>
+          <button
+            type="button"
+            className={styles.mobileFilesToggle}
+            onClick={() => setMobileFilesOpen((v) => !v)}
+            aria-label="Toggle files drawer"
+          >
+            <FolderOpen size={14} />
+            <span>Files</span>
+          </button>
+          <h1 className={styles.ideCompactTitle}>Playground</h1>
+          <span className={styles.ideLangCountBadge}>
+            {languages.length > 0 ? `${languages.length} languages` : 'Multi-language IDE'}
+          </span>
         </div>
-
-        <div className={styles.quoteCard}>
-          <div className={styles.quoteContent}>
-            <p className={styles.quoteText}>&ldquo;Code. Experiment. Learn.<br />No Limits.&rdquo;</p>
-          </div>
-          <div className={styles.quoteIconBadge}>
-            <Code2 size={24} />
-          </div>
+        <div className={styles.ideCompactRight}>
+          <span className={dirty ? styles.ideDirtyPill : styles.ideSavedPill}>
+            {dirty ? 'Unsaved changes' : 'All changes saved'}
+          </span>
         </div>
       </div>
+
+      {dockerRunnerEnabled === false && !isBrowserLang && (
+        <div role="status" style={{
+          display: 'flex', alignItems: 'flex-start', gap: 11, margin: '8px 12px 4px',
+          padding: '10px 14px', borderRadius: 10, background: '#fff7ed',
+          border: '1px solid #fed7aa', color: '#7c2d12', fontSize: 12.5,
+        }}>
+          <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+          <div>
+            <strong style={{ display: 'block', marginBottom: 2 }}>Server-side execution is unavailable</strong>
+            <span>The runner is disabled on this environment. You can still edit, save, or download code; HTML and CSS have browser-based live preview.</span>
+          </div>
+        </div>
+      )}
 
       {/* ═══════════════════════════════════════════════════════════════════
           2. TOP ACTION TOOLBAR
@@ -706,6 +839,7 @@ export default function PlaygroundPage() {
               value={langId}
               onChange={(e) => switchLanguage(e.target.value)}
               disabled={loadingCatalog || languages.length === 0}
+              aria-label="Select programming language"
             >
               {loadingCatalog && <option value="">Loading languages…</option>}
               {groups.map((g) => (
@@ -728,7 +862,8 @@ export default function PlaygroundPage() {
                 ? `<!DOCTYPE html><html><head><style>${code}</style></head><body><h1>NexLab Preview</h1><p>Sample styled text with dynamic CSS.</p><button>Action Button</button></body></html>`
                 : code);
             } : run}
-            disabled={running || !lang}
+            disabled={running || !lang || (dockerRunnerEnabled === false && !isBrowserLang)}
+            title={dockerRunnerEnabled === false && !isBrowserLang ? 'Server-side execution is unavailable' : undefined}
           >
             {running ? (
               <Loader2 size={15} className={styles.spin} />
@@ -757,10 +892,7 @@ export default function PlaygroundPage() {
           {/* Stop Button */}
           <button
             className={styles.stopBtn}
-            onClick={() => {
-              setRunning(false);
-              setResult(null);
-            }}
+            onClick={stopRun}
             disabled={!running}
             title="Stop process"
           >
@@ -788,7 +920,6 @@ export default function PlaygroundPage() {
           >
             {saving ? <Loader2 size={14} className={styles.spin} /> : <Save size={14} />}
             <span>{saving ? 'Saving…' : 'Save'}</span>
-            <ChevronDown size={12} />
           </button>
 
           <button
@@ -799,16 +930,69 @@ export default function PlaygroundPage() {
           >
             <Download size={14} />
             <span>Download</span>
-            <ChevronDown size={12} />
           </button>
 
-          <button
-            className={styles.moreOptionsBtn}
-            onClick={() => setMoreMenuOpen(v => !v)}
-            title="More actions"
-          >
-            <MoreVertical size={16} />
-          </button>
+          <div className={styles.moreMenuWrap}>
+            <button
+              className={styles.moreOptionsBtn}
+              onClick={() => setMoreMenuOpen(v => !v)}
+              title="More actions"
+              aria-label="More actions"
+              aria-expanded={moreMenuOpen}
+              aria-haspopup="menu"
+            >
+              <MoreVertical size={16} />
+            </button>
+            {moreMenuOpen && (
+              <div className={styles.moreMenuPopover} role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.moreMenuItem}
+                  onClick={() => {
+                    void copyCode();
+                    setMoreMenuOpen(false);
+                  }}
+                >
+                  <Copy size={14} />
+                  <span>Copy Code</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.moreMenuItem}
+                  onClick={() => {
+                    if (lang?.starter) {
+                      setCode(lang.starter);
+                      setDirty(true);
+                      flash('Reset to starter code');
+                    }
+                    setMoreMenuOpen(false);
+                  }}
+                >
+                  <RotateCcw size={14} />
+                  <span>Reset to Starter</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={styles.moreMenuItem}
+                  onClick={() => {
+                    if (activeRightTab === 'input' && !inspectorCollapsed) {
+                      setInspectorCollapsed(true);
+                    } else {
+                      setActiveRightTab('input');
+                      setInspectorCollapsed(false);
+                    }
+                    setMoreMenuOpen(false);
+                  }}
+                >
+                  <Layers size={14} />
+                  <span>Toggle Stdin</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -817,17 +1001,14 @@ export default function PlaygroundPage() {
           ═══════════════════════════════════════════════════════════════════ */}
       <div
         className={styles.workspaceLayout}
+        data-files-collapsed={filesCollapsed ? 'true' : 'false'}
+        data-inspector-collapsed={inspectorCollapsed ? 'true' : 'false'}
         style={{
-          gridTemplateColumns: [
-            filesCollapsed ? '48px' : `${filesWidth}px`,
-            !filesCollapsed ? '10px' : null,
-            'minmax(0, 1fr)',
-            !inspectorCollapsed ? '10px' : null,
-            inspectorCollapsed ? '48px' : `${inspectorWidth}px`,
-          ]
-            .filter(Boolean)
-            .join(' '),
-        }}
+          '--files-col': filesCollapsed ? '48px' : `${filesWidth}px`,
+          '--resizer1-col': filesCollapsed ? '0px' : '10px',
+          '--resizer2-col': inspectorCollapsed ? '0px' : '10px',
+          '--inspector-col': inspectorCollapsed ? '48px' : `${inspectorWidth}px`,
+        } as React.CSSProperties}
       >
 
         {/* ── LEFT COLUMN: COLLAPSED DOCK OR RESIZABLE MY FILES ── */}
@@ -837,7 +1018,7 @@ export default function PlaygroundPage() {
             onClick={() => setFilesCollapsed(false)}
             title="Click to expand My Files panel"
           >
-            <button className={styles.dockExpandBtn} title="Expand My Files">
+            <button className={styles.dockExpandBtn} title="Expand My Files" aria-label="Expand My Files panel">
               <ChevronRight size={16} />
             </button>
             <div className={styles.dockLabel}>
@@ -849,7 +1030,7 @@ export default function PlaygroundPage() {
             </div>
           </div>
         ) : (
-          <aside className={styles.filesSidebar} style={{ width: filesWidth }}>
+          <aside className={`${styles.filesSidebar} ${mobileFilesOpen ? styles.filesSidebarMobileOpen : ''}`}>
             <div className={styles.filesHeader}>
               <div className={styles.filesTitleGroup}>
                 <FolderOpen size={16} color="#7c3aed" />
@@ -860,6 +1041,7 @@ export default function PlaygroundPage() {
                   className={styles.filesAddBtn}
                   onClick={() => setNewFilePrompt(true)}
                   title="Create new file"
+                  aria-label="Create new file"
                 >
                   <Plus size={16} strokeWidth={2.5} />
                 </button>
@@ -867,6 +1049,7 @@ export default function PlaygroundPage() {
                   className={styles.collapseToggleBtn}
                   onClick={() => setFilesCollapsed(true)}
                   title="Minimize My Files panel"
+                  aria-label="Minimize My Files panel"
                 >
                   <ChevronLeft size={15} />
                 </button>
@@ -962,6 +1145,7 @@ export default function PlaygroundPage() {
                         setFileMenuOpenId(fileMenuOpenId === file.id ? null : file.id);
                       }}
                       title="File actions"
+                      aria-label={`File actions for ${file.title || 'Untitled'}`}
                     >
                       <MoreHorizontal size={14} />
                     </button>
@@ -1010,7 +1194,7 @@ export default function PlaygroundPage() {
           {/* Storage Quota & Status */}
           <div className={styles.storageSection}>
             <div className={styles.storageTextRow}>
-              <span>{files.length + 1} files</span>
+              <span>{files.length + 1} {files.length + 1 === 1 ? 'file' : 'files'}</span>
               <span>{(totalBytes / 1024).toFixed(1)} KB used</span>
             </div>
             <div className={styles.storageBarTrack}>
@@ -1021,7 +1205,7 @@ export default function PlaygroundPage() {
             </div>
             <div className={styles.autoSaveStatus}>
               <span className={styles.autoSaveDot} />
-              <span>Auto-saved just now</span>
+              <span>{dirty ? 'Unsaved edits' : 'Saved locally'}</span>
             </div>
           </div>
 
@@ -1077,7 +1261,7 @@ export default function PlaygroundPage() {
                     }}
                     title="Click to rename session"
                   />
-                  <button className={styles.tabCloseBtn} onClick={copyCode} title="Copy code">
+                  <button className={styles.tabCloseBtn} onClick={copyCode} title="Copy code" aria-label="Copy code">
                     {copied ? <Check size={12} /> : <Copy size={12} />}
                   </button>
                 </div>
@@ -1085,6 +1269,7 @@ export default function PlaygroundPage() {
                   className={styles.addTabBtn}
                   onClick={() => setNewFilePrompt(true)}
                   title="New Tab"
+                  aria-label="New file tab"
                 >
                   <Plus size={14} />
                 </button>
@@ -1095,10 +1280,10 @@ export default function PlaygroundPage() {
                   <Check size={11} strokeWidth={3} />
                   <span>Auto-saved</span>
                 </div>
-                <button className={styles.tabIconAction} title="Reset starter" onClick={() => setCode(lang?.starter || '')}>
+                <button className={styles.tabIconAction} title="Reset starter" aria-label="Reset to starter code" onClick={() => setCode(lang?.starter || '')}>
                   <RotateCcw size={14} />
                 </button>
-                <button className={styles.tabIconAction} title="Download file" onClick={downloadCode}>
+                <button className={styles.tabIconAction} title="Download file" aria-label="Download file" onClick={downloadCode}>
                   <Download size={14} />
                 </button>
               </div>
@@ -1256,7 +1441,7 @@ export default function PlaygroundPage() {
             onClick={() => setInspectorCollapsed(false)}
             title="Click to expand Inspector panel"
           >
-            <button className={styles.dockExpandBtn} title="Expand Inspector">
+            <button className={styles.dockExpandBtn} title="Expand Inspector" aria-label="Expand Inspector panel">
               <ChevronLeft size={16} />
             </button>
             <div className={styles.dockLabel}>
@@ -1269,7 +1454,7 @@ export default function PlaygroundPage() {
             </div>
           </div>
         ) : (
-          <aside className={styles.inspectorRightCol} style={{ width: inspectorWidth }}>
+          <aside className={styles.inspectorRightCol}>
             {/* Multi-Tool Inspector Card */}
             <div className={styles.inspectorCard}>
               <div className={styles.inspectorCardHeader}>
@@ -1282,23 +1467,26 @@ export default function PlaygroundPage() {
                   <button
                     className={`${styles.inspectorTabBtn} ${activeRightTab === 'visualization' ? styles.inspectorTabActive : ''}`}
                     onClick={() => setActiveRightTab('visualization')}
+                    title="Execution Visualization"
                   >
-                    <Eye size={14} />
-                    <span>Visualization</span>
+                    <Eye size={13} />
+                    <span>Visualize</span>
                   </button>
                   <button
                     className={`${styles.inspectorTabBtn} ${activeRightTab === 'input' ? styles.inspectorTabActive : ''}`}
                     onClick={() => setActiveRightTab('input')}
+                    title="Standard Input (stdin)"
                   >
-                    <Layers size={14} />
+                    <Layers size={13} />
                     <span>Input</span>
                   </button>
                   <button
                     className={`${styles.inspectorTabBtn} ${activeRightTab === 'performance' ? styles.inspectorTabActive : ''}`}
                     onClick={() => setActiveRightTab('performance')}
+                    title="Performance Metrics"
                   >
-                    <Gauge size={14} />
-                    <span>Performance</span>
+                    <Gauge size={13} />
+                    <span>Metrics</span>
                   </button>
                 </div>
 
@@ -1307,6 +1495,7 @@ export default function PlaygroundPage() {
                     className={styles.collapseToggleBtn}
                     onClick={() => setInspectorCollapsed(true)}
                     title="Minimize inspector to sidebar dock"
+                    aria-label="Minimize Inspector panel"
                   >
                     <ChevronRight size={15} />
                   </button>
@@ -1343,7 +1532,7 @@ export default function PlaygroundPage() {
                       <span style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>Standard Input (stdin)</span>
                       <button
                         onClick={() => setStdin('')}
-                        style={{ background: 'none', border: 'none', color: '#94a3b8', fontSize: 11, cursor: 'pointer' }}
+                        style={{ background: 'none', border: 'none', color: '#64748b', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
                       >
                         Clear
                       </button>
@@ -1413,8 +1602,8 @@ export default function PlaygroundPage() {
                             : '—'}
                         </div>
                         {result?.memory_kb != null && (
-                          <div className={result.memory_kb < 30 * 1024 ? styles.perfBadgeSuccess : styles.perfBadgeWarning} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                            <span style={{ width: 6, height: 6, borderRadius: '50%', background: result.memory_kb < 30 * 1024 ? '#16a34a' : '#ca8a04' }} />
+                          <div className={result.memory_kb < 30 * 1024 ? styles.perfBadgeSuccess : styles.perfBadgeWarning} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}>
+                            <span style={{ width: 6, height: 6, borderRadius: '50%', flexShrink: 0, background: result.memory_kb < 30 * 1024 ? '#16a34a' : '#ca8a04' }} />
                             {result.memory_kb < 30 * 1024 ? 'Low RAM (<30MB)' : 'Standard RAM'}
                           </div>
                         )}
@@ -1469,7 +1658,7 @@ export default function PlaygroundPage() {
                             {optimizationData?.nestedLoops
                               ? 'Nested Iteration (O(n²))'
                               : (optimizationData?.loopCount ?? 0) > 0
-                              ? `${optimizationData?.loopCount} Single Loop(s)`
+                              ? `${optimizationData?.loopCount} ${optimizationData?.loopCount === 1 ? 'Single Loop' : 'Single Loops'}`
                               : 'None (Constant O(1))'}
                           </span>
                         </div>
@@ -1516,102 +1705,6 @@ export default function PlaygroundPage() {
           </aside>
         )}
       </div>
-
-      {/* ═══════════════════════════════════════════════════════════════════
-          4. FLOATING AI ASSISTANT POPUP TRIGGER & DRAWER MODAL
-          ═══════════════════════════════════════════════════════════════════ */}
-      <button
-        id="floatingAiBtn"
-        className={styles.floatingAiTrigger}
-        onClick={() => setAiPopupOpen(true)}
-        title="Open AI Coding Companion"
-      >
-        <Sparkles size={16} />
-        <span>AI Assistant</span>
-      </button>
-
-      {/* Full AI Assistant Drawer Modal */}
-      {aiPopupOpen && (
-        <div className={styles.aiModalBackdrop} onClick={() => setAiPopupOpen(false)}>
-          <div className={styles.aiDrawerPanel} onClick={e => e.stopPropagation()}>
-            <div className={styles.aiDrawerHead}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div className={styles.quoteIconBadge} style={{ width: 34, height: 34 }}>
-                  <Bot size={18} />
-                </div>
-                <div>
-                  <h3 style={{ fontSize: 15, fontWeight: 800, margin: 0, color: '#0f172a' }}>NexLab AI Companion</h3>
-                  <span style={{ fontSize: 11, color: '#64748b' }}>Powered by Gemini Intelligent Tutor</span>
-                </div>
-              </div>
-              <button className={styles.aiDrawerClose} onClick={() => setAiPopupOpen(false)}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className={styles.aiDrawerBody}>
-              {aiMessages.map((msg, idx) => (
-                <div
-                  key={idx}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                  }}
-                >
-                  <div
-                    style={{
-                      maxWidth: '85%',
-                      padding: '10px 14px',
-                      borderRadius: 14,
-                      background: msg.role === 'user' ? '#7c3aed' : '#f8fafc',
-                      color: msg.role === 'user' ? '#fff' : '#1e293b',
-                      fontSize: 12.5,
-                      lineHeight: 1.5,
-                      border: msg.role === 'user' ? 'none' : '1px solid #e2e8f0',
-                      boxShadow: '0 2px 6px rgba(0,0,0,0.03)',
-                    }}
-                  >
-                    {msg.text}
-                  </div>
-                  <span style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>{msg.time}</span>
-                </div>
-              ))}
-
-              {assistBusy && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#7c3aed', fontSize: 12 }}>
-                  <Loader2 size={14} className={styles.spin} />
-                  <span>AI is thinking…</span>
-                </div>
-              )}
-            </div>
-
-            <div className={styles.aiDrawerFoot}>
-              <form
-                className={styles.aiChatInputRow}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (question.trim()) askAssist('ask');
-                }}
-              >
-                <input
-                  className={styles.aiChatInput}
-                  placeholder="Ask a question about your code or algorithms…"
-                  value={question}
-                  onChange={e => setQuestion(e.target.value)}
-                />
-                <button
-                  type="submit"
-                  className={styles.aiSendBtn}
-                  disabled={Boolean(assistBusy) || !question.trim()}
-                >
-                  <Send size={13} />
-                </button>
-              </form>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* ═══════════════════════════════════════════════════════════════════
           5. STEP-THROUGH VISUALIZER (ALL LANGUAGES)
