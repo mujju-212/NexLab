@@ -13,6 +13,10 @@ import {
 } from 'lucide-react';
 import { apiClient } from '@/services/api-client';
 import { adminOpsService, type CertificateTemplate } from '@/services/admin.service';
+import {
+  CERTIFICATE_VARIANT_LIST,
+  resolveCertificateVariant,
+} from '@/lib/certificate-variants';
 import userStyles from '../users/page.module.css';
 import certStyles from './page.module.css';
 
@@ -80,6 +84,7 @@ export default function CertificatesPage() {
     slug: '',
     issuer_name: 'NexLab',
     accent_color: '#4f46e5',
+    layout_style: 'executive_parchment' as string,
     description: '',
     signatory_name: '',
     signatory_title: '',
@@ -180,6 +185,7 @@ export default function CertificatesPage() {
           name: tplForm.name.trim(),
           issuer_name: tplForm.issuer_name.trim() || 'NexLab',
           accent_color: tplForm.accent_color || '#4f46e5',
+          layout_style: tplForm.layout_style || 'executive_parchment',
           description: tplForm.description.trim() || null,
           signatory_name: tplForm.signatory_name.trim() || null,
           signatory_title: tplForm.signatory_title.trim() || null,
@@ -192,6 +198,7 @@ export default function CertificatesPage() {
         slug: tplForm.slug.trim().toLowerCase(),
         issuer_name: tplForm.issuer_name.trim() || 'NexLab',
         accent_color: tplForm.accent_color || '#4f46e5',
+        layout_style: tplForm.layout_style || 'executive_parchment',
         description: tplForm.description.trim() || null,
         signatory_name: tplForm.signatory_name.trim() || null,
         signatory_title: tplForm.signatory_title.trim() || null,
@@ -221,6 +228,7 @@ export default function CertificatesPage() {
       slug: '',
       issuer_name: 'NexLab',
       accent_color: '#4f46e5',
+      layout_style: 'executive_parchment' as string,
       description: '',
       signatory_name: '',
       signatory_title: '',
@@ -237,6 +245,7 @@ export default function CertificatesPage() {
       slug: t.slug || '',
       issuer_name: t.issuer_name || 'NexLab',
       accent_color: t.accent_color || '#4f46e5',
+      layout_style: t.layout_style || 'executive_parchment',
       description: t.description || '',
       signatory_name: t.signatory_name || '',
       signatory_title: t.signatory_title || '',
@@ -497,7 +506,11 @@ export default function CertificatesPage() {
                   </div>
                 </div>
                 <div className={certStyles.templateFooter}>
-                  <span style={{ fontSize: 12, color: '#64748b' }}>Accent: <code>{t.accent_color || '#4f46e5'}</code></span>
+                  <span style={{ fontSize: 12, color: '#64748b', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <span>{resolveCertificateVariant(t.layout_style).label}</span>
+                    <span>·</span>
+                    <code>{t.accent_color || '#4f46e5'}</code>
+                  </span>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button type="button" className={userStyles.actionBtn} onClick={() => openEditTemplate(t)}>
                       <Pencil size={13} /> Edit
@@ -642,6 +655,47 @@ export default function CertificatesPage() {
                 <div>
                   <label className={userStyles.fieldLabel} htmlFor="tpl-accent">Accent Color</label>
                   <input id="tpl-accent" type="color" className={userStyles.fieldInput} style={{ height: 39, padding: 4 }} value={tplForm.accent_color} onChange={(e) => setTplForm((f) => ({ ...f, accent_color: e.target.value }))} />
+                </div>
+              </div>
+              <div>
+                <label className={userStyles.fieldLabel}>Executive Layout Style</label>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                  {CERTIFICATE_VARIANT_LIST.map((v) => {
+                    const selected = (tplForm.layout_style || 'executive_parchment') === v.key;
+                    return (
+                      <button
+                        key={v.key}
+                        type="button"
+                        onClick={() => setTplForm((f) => ({ ...f, layout_style: v.key, accent_color: v.accent }))}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          padding: '8px 10px',
+                          borderRadius: 10,
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                          border: selected ? '1.5px solid #4f46e5' : '1px solid #e2e8f0',
+                          background: selected ? '#eef2ff' : '#ffffff',
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: 18,
+                            height: 18,
+                            borderRadius: 6,
+                            background: `linear-gradient(135deg, ${v.sheetBg} 50%, ${v.accent} 50%)`,
+                            border: '1px solid rgba(15,23,42,0.15)',
+                            flexShrink: 0,
+                          }}
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 12, fontWeight: 700, color: '#0f172a' }}>{v.label}</div>
+                          <div style={{ fontSize: 10.5, color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{v.tagline}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
               <div>

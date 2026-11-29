@@ -165,8 +165,8 @@
 }
 .tabBtn:hover { color: #0f172a; }
 .tabBtnActive {
-  color: #4f46e5;
-  border-bottom-color: #4f46e5;
+  color: #7c3aed;
+  border-bottom-color: #7c3aed;
   font-weight: 700;
 }
 
@@ -227,15 +227,15 @@
   gap: 6px;
   padding: 8px 14px;
   border-radius: 8px;
-  border: 1px solid #4f46e5;
-  background: #4f46e5;
+  border: 1px solid #7c3aed;
+  background: #7c3aed;
   color: #ffffff;
   font-size: 0.83rem;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
 }
-.btnPrimary:hover:not(:disabled) { background: #4338ca; }
+.btnPrimary:hover:not(:disabled) { background: #6d28d9; }
 .btnPrimary:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .btnSecondary {
@@ -434,7 +434,7 @@
 .pillAmber   { background: #fffbeb; color: #b45309; border: 1px solid #fde68a; }
 .pillRose    { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
 .pillSlate   { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
-.pillIndigo  { background: #eef2ff; color: #4f46e5; border: 1px solid #c7d2fe; }
+.pillIndigo  { background: #f5f3ff; color: #7c3aed; border: 1px solid #ddd6fe; }
 
 /* ── Gateways Grid ───────────────────────────────────────────────────────── */
 .gatewayGrid {
@@ -544,8 +544,8 @@
 .textarea:focus-visible,
 .select:focus-visible {
   outline: none;
-  border-color: #4f46e5;
-  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.16);
+  border-color: #7c3aed;
+  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.16);
 }
 
 .empty {
@@ -564,9 +564,9 @@
   gap: 8px;
   padding: 11px 14px;
   border-radius: 10px;
-  background: #eef2ff;
-  border: 1px solid #c7d2fe;
-  color: #3730a3;
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  color: #5b21b6;
   font-size: 0.81rem;
   font-weight: 500;
   margin-bottom: 16px;

@@ -45,6 +45,8 @@ interface SupportTicketRow extends AdminSupportTicket {
   sla_first_response_due?: string | null;
   sla_resolution_due?: string | null;
   first_responded_at?: string | null;
+  attachments?: Array<{ name?: string; filename?: string; url?: string; content_type?: string; size?: number } | string>;
+  context?: Record<string, unknown>;
 }
 
 interface SupportListResponse {
@@ -70,7 +72,7 @@ const ROLE_TABS = [
 
 const STATUS_STYLE: Record<string, { bg: string; color: string; border: string }> = {
   open: { bg: '#fffbeb', color: '#b45309', border: '#fde68a' },
-  in_progress: { bg: '#eef2ff', color: '#4338ca', border: '#c7d2fe' },
+  in_progress: { bg: '#f5f3ff', color: '#6d28d9', border: '#ddd6fe' },
   resolved: { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' },
   closed: { bg: '#f8fafc', color: '#475569', border: '#cbd5e1' },
 };
@@ -78,7 +80,7 @@ const STATUS_STYLE: Record<string, { bg: string; color: string; border: string }
 const PRIORITY_STYLE: Record<string, { bg: string; color: string }> = {
   urgent: { bg: '#fef2f2', color: '#b91c1c' },
   high: { bg: '#fff7ed', color: '#c2410c' },
-  medium: { bg: '#eef2ff', color: '#4338ca' },
+  medium: { bg: '#f5f3ff', color: '#6d28d9' },
   low: { bg: '#f1f5f9', color: '#475569' },
 };
 
@@ -126,17 +128,22 @@ function SupportDeskContent() {
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const institutionIdParam = searchParams.get('institution_id') || '';
+  const ticketIdParam = searchParams.get('ticket') || '';
 
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [slaFilter, setSlaFilter] = useState<string>('all');
   const [searchInput, setSearchInput] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [page, setPage] = useState<number>(1);
   const [perPage, setPerPage] = useState<number>(20);
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(ticketIdParam || null);
+  useEffect(() => {
+    if (ticketIdParam) setSelectedId(ticketIdParam);
+  }, [ticketIdParam]);
   const [replyText, setReplyText] = useState('');
   const [isInternal, setIsInternal] = useState(false);
 
@@ -175,7 +182,7 @@ function SupportDeskContent() {
   const ticketsQuery = useQuery<SupportListResponse>({
     queryKey: [
       'admin-support-tickets',
-      { roleFilter, statusFilter, priorityFilter, slaFilter, debouncedSearch, institutionIdParam, page, perPage },
+      { roleFilter, statusFilter, priorityFilter, categoryFilter, slaFilter, debouncedSearch, institutionIdParam, page, perPage },
     ],
     queryFn: async () => {
       const { data } = await apiClient.get<SupportListResponse>('/admin/support/tickets', {
@@ -183,6 +190,7 @@ function SupportDeskContent() {
           requester_role: roleFilter !== 'all' ? roleFilter : undefined,
           status: statusFilter !== 'all' ? statusFilter : undefined,
           priority: priorityFilter !== 'all' ? normalizePriority(priorityFilter) : undefined,
+          category: categoryFilter !== 'all' ? categoryFilter : undefined,
           sla_breached: slaFilter !== 'all' ? slaFilter : undefined,
           institution_id: institutionIdParam || undefined,
           q: debouncedSearch || undefined,
@@ -327,7 +335,7 @@ function SupportDeskContent() {
 
   const kpiCards = useMemo(() => [
     { label: 'Open Tickets', value: counts.open, color: '#b45309', bg: '#fffbeb', icon: <Clock size={16} /> },
-    { label: 'In Progress', value: counts.in_progress, color: '#4f46e5', bg: '#eef2ff', icon: <MessageSquare size={16} /> },
+    { label: 'In Progress', value: counts.in_progress, color: '#7c3aed', bg: '#f5f3ff', icon: <MessageSquare size={16} /> },
     { label: 'SLA Breached', value: counts.sla_breached ?? 0, color: '#dc2626', bg: '#fef2f2', icon: <AlertTriangle size={16} /> },
     { label: 'Resolved / Closed', value: counts.resolved + counts.closed, color: '#059669', bg: '#ecfdf5', icon: <CheckCircle2 size={16} /> },
   ], [counts]);
@@ -351,7 +359,7 @@ function SupportDeskContent() {
             <p style={{ margin: '4px 0 0', fontSize: 13.5, color: '#475569' }}>
               Manage tickets across institutions, instructors, students, and direct users with SLA tracking and canned replies.
               {institutionIdParam ? (
-                <span style={{ marginLeft: 8, padding: '2px 8px', borderRadius: 999, background: '#eef2ff', color: '#4338ca', fontSize: 11.5, fontWeight: 700 }}>
+                <span style={{ marginLeft: 8, padding: '2px 8px', borderRadius: 999, background: '#f5f3ff', color: '#6d28d9', fontSize: 11.5, fontWeight: 700 }}>
                   Institution Filter: {institutionIdParam.slice(0, 12)}
                 </span>
               ) : null}
@@ -414,8 +422,8 @@ function SupportDeskContent() {
                 style={{
                   padding: '7px 14px',
                   borderRadius: 8,
-                  border: `1px solid ${active ? '#4f46e5' : '#e2e8f0'}`,
-                  background: active ? '#4f46e5' : '#ffffff',
+                  border: `1px solid ${active ? '#7c3aed' : '#e2e8f0'}`,
+                  background: active ? '#7c3aed' : '#ffffff',
                   color: active ? '#ffffff' : '#475569',
                   fontSize: 12.5,
                   fontWeight: 600,
@@ -470,6 +478,20 @@ function SupportDeskContent() {
                   <option value="low">Low</option>
                 </select>
                 <select
+                  aria-label="Filter by category"
+                  value={categoryFilter}
+                  onChange={(e) => { setCategoryFilter(e.target.value); setPage(1); }}
+                  style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', fontSize: 12.5, color: '#0f172a' }}
+                >
+                  <option value="all">All Categories</option>
+                  <option value="technical">Technical</option>
+                  <option value="bug">Bug Report</option>
+                  <option value="feature_request">Feature Request</option>
+                  <option value="billing">Billing</option>
+                  <option value="account">Account</option>
+                  <option value="general">General</option>
+                </select>
+                <select
                   aria-label="Filter by SLA"
                   value={slaFilter}
                   onChange={(e) => { setSlaFilter(e.target.value); setPage(1); }}
@@ -522,20 +544,23 @@ function SupportDeskContent() {
                           onClick={() => setSelectedId(t.id)}
                           style={{
                             borderBottom: '1px solid #f1f5f9',
-                            background: isSel ? '#eef2ff' : '#ffffff',
+                            background: isSel ? '#f5f3ff' : '#ffffff',
                             cursor: 'pointer',
                           }}
                         >
                           <td style={{ padding: '12px 14px', minWidth: 220 }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-                              <span style={{ fontSize: 11.5, fontWeight: 700, color: '#4f46e5', fontFamily: 'JetBrains Mono, monospace' }}>
+                              <span style={{ fontSize: 11.5, fontWeight: 700, color: '#7c3aed', fontFamily: 'JetBrains Mono, monospace' }}>
                                 #{t.ticket_number}
                               </span>
                               <span style={{ fontSize: 11, color: '#64748b' }}>· {t.reply_count ?? 0} {(t.reply_count ?? 0) === 1 ? 'reply' : 'replies'}</span>
                             </div>
                             <div style={{ fontWeight: 600, color: '#0f172a', lineHeight: 1.3 }}>{t.subject}</div>
-                            <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>
-                              {t.category} · {t.formatted_date}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5, color: '#64748b', marginTop: 4 }}>
+                              <span style={{ padding: '1px 7px', borderRadius: 999, background: '#f1f5f9', border: '1px solid #e2e8f0', color: '#475569', fontSize: 10.5, fontWeight: 600, textTransform: 'capitalize' }}>
+                                {t.category}
+                              </span>
+                              <span>{t.formatted_date}</span>
                             </div>
                           </td>
                           <td style={{ padding: '12px 12px', minWidth: 150 }}>
@@ -565,7 +590,7 @@ function SupportDeskContent() {
                           <td style={{ padding: '12px 12px', fontSize: 12, color: '#475569', whiteSpace: 'nowrap' }}>
                             {t.assigned_to_name ? (
                               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#0f172a', fontWeight: 500 }}>
-                                <UserCheck size={13} color="#4f46e5" /> {t.assigned_to_name}
+                                <UserCheck size={13} color="#7c3aed" /> {t.assigned_to_name}
                               </span>
                             ) : (
                               <span style={{ color: '#94a3b8' }}>Unassigned</span>
@@ -585,7 +610,7 @@ function SupportDeskContent() {
               pageSize={perPage}
               onPageChange={setPage}
               onPageSizeChange={(size) => { setPerPage(size); setPage(1); }}
-              itemLabel="tickets"
+              itemLabel={totalItems === 1 ? 'ticket' : 'tickets'}
             />
           </section>
 
@@ -593,7 +618,7 @@ function SupportDeskContent() {
           {selectedId && (
             <aside style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
               {detailQuery.isLoading ? (
-                <div style={{ padding: 36, textAlign: 'center', color: '#4f46e5' }}>
+                <div style={{ padding: 36, textAlign: 'center', color: '#7c3aed' }}>
                   <Loader2 size={22} className="animate-spin" style={{ margin: '0 auto 8px' }} />
                   <p style={{ fontSize: 12.5, color: '#475569', margin: 0 }}>Loading ticket thread…</p>
                 </div>
@@ -606,7 +631,7 @@ function SupportDeskContent() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                     <div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                        <span style={{ fontSize: 12, fontWeight: 700, color: '#4f46e5', fontFamily: 'JetBrains Mono, monospace' }}>
+                        <span style={{ fontSize: 12, fontWeight: 700, color: '#7c3aed', fontFamily: 'JetBrains Mono, monospace' }}>
                           #{selected.ticket_number}
                         </span>
                         {(() => {
@@ -624,7 +649,7 @@ function SupportDeskContent() {
                       </div>
                       {selected.institution_name && (
                         <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>
-                          {selected.institution_name} ({selected.institution_code})
+                          {selected.institution_name}{selected.institution_code ? ` (${selected.institution_code})` : ''}
                         </div>
                       )}
                     </div>
@@ -642,6 +667,60 @@ function SupportDeskContent() {
                   <div style={{ padding: '12px 14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: 13, color: '#0f172a', lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>
                     {selected.message}
                   </div>
+
+                  {/* Attachments */}
+                  {Array.isArray(selected.attachments) && selected.attachments.length > 0 && (
+                    <div style={{ padding: '10px 12px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        Attachments ({selected.attachments.length})
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                        {selected.attachments.map((att, idx) => {
+                          const isStr = typeof att === 'string';
+                          const label = isStr ? att : (att.name || att.filename || att.url || `Attachment ${idx + 1}`);
+                          const url = isStr ? (att.startsWith('http') || att.startsWith('/') ? att : null) : (att.url || null);
+                          return url ? (
+                            <a
+                              key={idx}
+                              href={url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{ fontSize: 12.5, color: '#6d28d9', fontWeight: 600, textDecoration: 'underline', wordBreak: 'break-all' }}
+                            >
+                              {label}
+                            </a>
+                          ) : (
+                            <span key={idx} style={{ fontSize: 12.5, color: '#334155', wordBreak: 'break-all' }}>{label}</span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Auto-attached Diagnostics Context */}
+                  {selected.context && typeof selected.context === 'object' && Object.keys(selected.context).length > 0 && (
+                    <div style={{ padding: '10px 12px', borderRadius: 10, background: '#f5f3ff', border: '1px solid #ddd6fe', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: '#5b21b6', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        Diagnostics Context
+                      </div>
+                      <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: '115px minmax(0, 1fr)', gap: '4px 8px', fontSize: 12 }}>
+                        {Object.entries(selected.context).map(([k, v]) => {
+                          if (v == null || v === '') return null;
+                          const displayVal = typeof v === 'object' ? JSON.stringify(v) : String(v);
+                          return (
+                            <div key={k} style={{ display: 'contents' }}>
+                              <dt style={{ color: '#6d28d9', fontWeight: 600, textTransform: 'capitalize' }}>
+                                {k.replace(/_/g, ' ')}
+                              </dt>
+                              <dd style={{ margin: 0, color: '#1e293b', fontFamily: 'JetBrains Mono, monospace', fontSize: 11.5, wordBreak: 'break-word' }}>
+                                {displayVal}
+                              </dd>
+                            </div>
+                          );
+                        })}
+                      </dl>
+                    </div>
+                  )}
 
                   {/* Controls */}
                   <div style={{ padding: 14, borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -688,7 +767,7 @@ function SupportDeskContent() {
                       type="button"
                       disabled={updateMetaMutation.isPending}
                       onClick={() => updateMetaMutation.mutate()}
-                      style={{ padding: '8px 12px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#ffffff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                      style={{ padding: '8px 12px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#ffffff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
                     >
                       {updateMetaMutation.isPending ? 'Saving…' : 'Update Ticket'}
                     </button>
@@ -708,8 +787,8 @@ function SupportDeskContent() {
                           style={{
                             padding: '10px 12px',
                             borderRadius: 10,
-                            background: r.is_internal ? '#fffbeb' : r.sender_role === 'platform_admin' ? '#eef2ff' : '#f8fafc',
-                            border: `1px solid ${r.is_internal ? '#fde68a' : r.sender_role === 'platform_admin' ? '#c7d2fe' : '#e2e8f0'}`,
+                            background: r.is_internal ? '#fffbeb' : r.sender_role === 'platform_admin' ? '#f5f3ff' : '#f8fafc',
+                            border: `1px solid ${r.is_internal ? '#fde68a' : r.sender_role === 'platform_admin' ? '#ddd6fe' : '#e2e8f0'}`,
                           }}
                         >
                           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginBottom: 4 }}>
@@ -769,7 +848,7 @@ function SupportDeskContent() {
                       <button
                         type="submit"
                         disabled={replyMutation.isPending || !replyText.trim()}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, border: 'none', background: isInternal ? '#b45309' : '#4f46e5', color: '#ffffff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, border: 'none', background: isInternal ? '#b45309' : '#7c3aed', color: '#ffffff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
                       >
                         {replyMutation.isPending ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
                         {isInternal ? 'Save Note' : 'Send Reply'}
@@ -847,7 +926,7 @@ function SupportDeskContent() {
                   type="button"
                   disabled={saveCannedMutation.isPending || !cannedTitle.trim() || !cannedBody.trim()}
                   onClick={() => saveCannedMutation.mutate()}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 14px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#fff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 14px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#fff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
                 >
                   <Plus size={14} /> {editingReply ? 'Update Template' : 'Add Template'}
                 </button>
@@ -864,7 +943,7 @@ function SupportDeskContent() {
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
                         <strong style={{ fontSize: 13, color: '#0f172a' }}>{r.title}</strong>
-                        <span style={{ fontSize: 11, padding: '1px 7px', borderRadius: 999, background: '#eef2ff', color: '#4338ca', fontWeight: 600 }}>
+                        <span style={{ fontSize: 11, padding: '1px 7px', borderRadius: 999, background: '#f5f3ff', color: '#6d28d9', fontWeight: 600 }}>
                           {r.category || 'general'}
                         </span>
                       </div>

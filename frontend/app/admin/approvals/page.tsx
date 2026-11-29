@@ -16,12 +16,12 @@ import {
 } from '@/services/admin-billing.service';
 import { useAuthStore } from '@/store/auth-store';
 import {
-  AlertTriangle, Check, CreditCard, Loader2, RefreshCw,
+  AlertTriangle, Boxes, Check, CreditCard, Loader2, RefreshCw,
   ShieldCheck, X, UserCheck, Building2, ChevronRight,
 } from 'lucide-react';
 import styles from './page.module.css';
 
-type ApprovalTab = 'plan' | 'individual' | 'access' | 'onboarding';
+type ApprovalTab = 'plan' | 'individual' | 'access' | 'onboarding' | 'environments';
 
 const fmtDate = (iso: string | null | undefined) => {
   if (!iso) return '—';
@@ -76,9 +76,16 @@ export default function AccessApprovalsPage() {
     queryFn: () => adminBillingService.listUserChangeRequests('pending'),
   });
 
+  const [envStatus, setEnvStatus] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
+
   const { data: pendingOnboardingData, isLoading: loadingOnboarding, refetch: refetchOnboarding } = useQuery({
     queryKey: ['admin', 'approvals', 'onboarding'],
     queryFn: () => adminBillingService.listPendingInstitutions(),
+  });
+
+  const { data: envData, isLoading: loadingEnvs, refetch: refetchEnvs } = useQuery({
+    queryKey: ['admin', 'approvals', 'environments', envStatus],
+    queryFn: () => adminService.getPendingEnvironments(envStatus),
   });
 
   const { data: institutions = [] } = useQuery({
@@ -171,6 +178,20 @@ export default function AccessApprovalsPage() {
     onError: (err) => setError(getApiErrorMessage(err, 'Could not process change request.')),
   });
 
+  const envDecisionMut = useMutation({
+    mutationFn: async ({ id, action, note }: { id: string; action: 'approve' | 'reject'; note: string }) =>
+      action === 'approve'
+        ? adminService.approveEnvironment(id, note)
+        : adminService.rejectEnvironment(id, note),
+    onSuccess: (res, vars) => {
+      setNotice(res.message || `Environment request ${vars.action}d.`);
+      setError('');
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'approvals', 'environments'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-environments'] });
+    },
+    onError: (err) => setError(getApiErrorMessage(err, 'Could not process environment request.')),
+  });
+
   const badgeClass = (s: string) =>
     s === 'pending' ? styles.badgePending : s === 'approved' ? styles.badgeApproved : styles.badgeRejected;
 
@@ -178,6 +199,8 @@ export default function AccessApprovalsPage() {
   const indivPendingCount = indivPendingCountData?.total ?? 0;
   const accessPendingCount = (accessPendingCountData?.requests || []).length;
   const onboardingPendingCount = pendingOnboardingData?.count ?? 0;
+  const envCounts = envData?.counts || { pending: 0, approved: 0, rejected: 0 };
+  const envPendingCount = envCounts.pending ?? 0;
 
   const decidePlan = async (item: PlanChangeRequest, decision: 'approve' | 'reject', createInvoice = false) => {
     const note = await promptDialog({
@@ -236,11 +259,26 @@ export default function AccessApprovalsPage() {
     accessDecisionMut.mutate({ item, decision, note });
   };
 
+  const decideEnv = async (item: { id: string; display_name: string; institution_name?: string }, action: 'approve' | 'reject') => {
+    const note = await promptDialog({
+      title: action === 'approve' ? 'Approve environment request?' : 'Reject environment request?',
+      message: `${action === 'approve' ? 'Approve' : 'Reject'} "${item.display_name}" for ${item.institution_name || 'this institution'}?`,
+      label: 'Review note (optional)',
+      placeholder: action === 'approve' ? 'e.g. Approved for lab track…' : 'e.g. Unsupported base image…',
+      confirmLabel: action === 'approve' ? 'Approve' : 'Reject',
+      danger: action === 'reject',
+      required: false,
+    });
+    if (note === null) return;
+    envDecisionMut.mutate({ id: item.id, action, note });
+  };
+
   const refreshAll = () => {
     void refetchPlans();
     void refetchIndiv();
     void refetchAccess();
     void refetchOnboarding();
+    void refetchEnvs();
   };
 
   const activeInstitutions = institutions.filter(i => i.is_active);
@@ -248,6 +286,19 @@ export default function AccessApprovalsPage() {
   const indivRequests = indivData?.requests || [];
   const accessRequests = accessData?.requests || [];
   const pendingInsts = pendingOnboardingData?.pending || [];
+  const envRequests = (envData?.environments || envData?.pending || []) as Array<{
+    id: string;
+    name: string;
+    display_name: string;
+    docker_image: string;
+    institution_name?: string;
+    requester_name?: string;
+    build_status: string;
+    pip_packages?: string[];
+    apt_packages?: string[];
+    review_note?: string;
+    created_at?: string | null;
+  }>;
 
   return (
     <AdminShell activePage="Access Approvals">
@@ -280,6 +331,10 @@ export default function AccessApprovalsPage() {
           <button type="button" role="tab" aria-selected={tab === 'onboarding'} className={`${styles.tabBtn} ${tab === 'onboarding' ? styles.tabBtnActive : ''}`} onClick={() => setTab('onboarding')}>
             <Building2 size={15} /> Pending Onboarding
             {onboardingPendingCount > 0 && <span className={styles.countBadge}>{onboardingPendingCount}</span>}
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'environments'} className={`${styles.tabBtn} ${tab === 'environments' ? styles.tabBtnActive : ''}`} onClick={() => setTab('environments')}>
+            <Boxes size={15} /> Custom Environments
+            {envPendingCount > 0 && <span className={styles.countBadge}>{envPendingCount}</span>}
           </button>
         </div>
 
@@ -547,6 +602,71 @@ export default function AccessApprovalsPage() {
                         <button type="button" className={styles.btnPrimary} onClick={() => router.push(`/admin/institutions/${inst.id}`)}>
                           Review Onboarding <ChevronRight size={14} />
                         </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ── Tab 5: Custom Environments ── */}
+        {tab === 'environments' && (
+          <section>
+            <div className={styles.queueHeader}>
+              <h2 className={styles.queueTitle}>Custom Docker environment requests</h2>
+              <select value={envStatus} onChange={e => setEnvStatus(e.target.value as 'pending' | 'approved' | 'rejected' | 'all')} className={styles.selectCompact}>
+                <option value="pending">Pending ({envCounts.pending ?? 0})</option>
+                <option value="approved">Approved ({envCounts.approved ?? 0})</option>
+                <option value="rejected">Rejected ({envCounts.rejected ?? 0})</option>
+                <option value="all">All requests</option>
+              </select>
+            </div>
+            {loadingEnvs ? (
+              <RouteSkeleton label="Loading environment requests…" variant="table" />
+            ) : envRequests.length === 0 ? (
+              <div className={styles.empty}>No custom environment requests in this view.</div>
+            ) : (
+              <div className={styles.requestList}>
+                {envRequests.map(item => {
+                  const rowBusy = envDecisionMut.isPending && envDecisionMut.variables?.id === item.id;
+                  return (
+                    <article key={item.id} className={styles.card}>
+                      <div className={styles.requestTop}>
+                        <div>
+                          <strong className={styles.requestName}>{item.display_name}</strong>
+                          <div className={styles.requestMeta}>
+                            {item.name} · {item.institution_name || 'Platform request'}
+                            {item.requester_name ? ` · by ${item.requester_name}` : ''}
+                          </div>
+                        </div>
+                        <span className={badgeClass(item.build_status)}>{item.build_status}</span>
+                      </div>
+                      <p className={styles.requestMove} style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 12.5 }}>
+                        {item.docker_image}
+                      </p>
+                      {(item.pip_packages?.length || item.apt_packages?.length) ? (
+                        <p className={styles.requestReason}>
+                          {item.pip_packages?.length ? `pip: ${item.pip_packages.join(', ')}` : ''}
+                          {item.pip_packages?.length && item.apt_packages?.length ? ' · ' : ''}
+                          {item.apt_packages?.length ? `apt: ${item.apt_packages.join(', ')}` : ''}
+                        </p>
+                      ) : null}
+                      <div className={styles.requestFooter}>
+                        <span className={styles.requestTimestamp}>
+                          Submitted {fmtDate(item.created_at)}{item.review_note ? ` · Note: ${item.review_note}` : ''}
+                        </span>
+                        {item.build_status === 'pending' && (
+                          <div className={styles.actions}>
+                            <button type="button" disabled={rowBusy} onClick={() => void decideEnv(item, 'reject')} className={styles.btnDanger}>
+                              {rowBusy ? <Loader2 size={14} className={styles.spin} /> : <X size={14} />} Reject
+                            </button>
+                            <button type="button" disabled={rowBusy} onClick={() => void decideEnv(item, 'approve')} className={styles.btnPrimary}>
+                              {rowBusy ? <Loader2 size={14} className={styles.spin} /> : <Check size={14} />} Approve
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </article>
                   );

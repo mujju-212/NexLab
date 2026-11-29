@@ -104,8 +104,8 @@
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
 }
 .statPillActive {
-  border-color: #4f46e5;
-  background: #eef2ff;
+  border-color: #7c3aed;
+  background: #f5f3ff;
 }
 
 .statPillVal {
@@ -215,8 +215,8 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  background: #4f46e5;
-  border: 1px solid #4f46e5;
+  background: #7c3aed;
+  border: 1px solid #7c3aed;
   border-radius: 9px;
   padding: 9px 16px;
   color: #ffffff;
@@ -226,7 +226,7 @@
   transition: background 0.15s;
   white-space: nowrap;
 }
-.btnCreate:hover:not(:disabled) { background: #4338ca; }
+.btnCreate:hover:not(:disabled) { background: #6d28d9; }
 .btnCreate:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .btnSecondary {

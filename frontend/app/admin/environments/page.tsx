@@ -47,7 +47,7 @@ function EditResourcesModal({
         : '',
   );
   const [compileTimeoutSec, setCompileTimeoutSec] = useState(
-    env.compile_timeout_sec != null ? String(env.compile_timeout_sec) : '',
+    String(env.compile_timeout_sec ?? 10),
   );
   const [pidsLimit, setPidsLimit] = useState(env.pids_limit != null ? String(env.pids_limit) : '');
   const [error, setError] = useState<string | null>(null);
@@ -74,14 +74,19 @@ function EditResourcesModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const payload: EnvironmentResourcesPayload = {
-      cpu_limit: parseOpt(cpuLimit),
-      memory_mb: parseOpt(memoryMb),
-      disk_mb: parseOpt(diskMb),
-      timeout_sec: parseOpt(timeoutSec),
-      compile_timeout_sec: parseOpt(compileTimeoutSec),
-      pids_limit: parseOpt(pidsLimit),
-    };
+    const payload: EnvironmentResourcesPayload = {};
+    const cpuVal = parseOpt(cpuLimit);
+    const memVal = parseOpt(memoryMb);
+    const diskVal = parseOpt(diskMb);
+    const timeoutVal = parseOpt(timeoutSec);
+    const compileVal = parseOpt(compileTimeoutSec);
+    const pidsVal = parseOpt(pidsLimit);
+    if (cpuVal != null) payload.cpu_limit = cpuVal;
+    if (memVal != null) payload.memory_mb = memVal;
+    if (diskVal != null) payload.disk_mb = diskVal;
+    if (timeoutVal != null) payload.timeout_sec = timeoutVal;
+    if (compileVal != null) payload.compile_timeout_sec = compileVal;
+    if (pidsVal != null) payload.pids_limit = pidsVal;
     if (payload.cpu_limit != null && payload.cpu_limit <= 0) {
       setError('CPU limit must be greater than 0.');
       return;
@@ -203,7 +208,7 @@ function EditResourcesModal({
             <button
               type="submit"
               disabled={mutation.isPending}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#ffffff', fontSize: 13, fontWeight: 600, cursor: 'pointer', opacity: mutation.isPending ? 0.6 : 1 }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#ffffff', fontSize: 13, fontWeight: 600, cursor: 'pointer', opacity: mutation.isPending ? 0.6 : 1 }}
             >
               {mutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
               Save Limits
@@ -249,7 +254,10 @@ export default function AdminEnvironmentsPage() {
   const allEnvs = allEnvsQuery.data?.environments || [];
   const specDefaults = ((allEnvsQuery.data as unknown as { default_runtimes?: EnvironmentProfile[] })?.default_runtimes || []);
   const dbDefaults = allEnvs.filter((e) => e.is_platform_default);
-  const defaultRuntimes = dbDefaults.length > 0 ? dbDefaults : specDefaults;
+  const mergedDefaultsMap = new Map<string, EnvironmentProfile>();
+  for (const s of specDefaults) mergedDefaultsMap.set(s.id, s);
+  for (const d of dbDefaults) mergedDefaultsMap.set(d.id, d);
+  const defaultRuntimes = Array.from(mergedDefaultsMap.values());
   const requests = (envsQuery.data?.environments || envsQuery.data?.pending || []) as EnvironmentRequest[];
   const counts = envsQuery.data?.counts || { pending: 0, approved: 0, rejected: 0 };
 
@@ -319,11 +327,11 @@ export default function AdminEnvironmentsPage() {
         <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Server size={18} color="#4f46e5" />
+              <Server size={18} color="#7c3aed" />
               <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#0f172a' }}>
                 Platform Default Runtimes
               </h2>
-              <span style={{ padding: '2px 8px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, background: '#eef2ff', color: '#4f46e5', fontVariantNumeric: 'tabular-nums' }}>
+              <span style={{ padding: '2px 8px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, background: '#f5f3ff', color: '#7c3aed', fontVariantNumeric: 'tabular-nums' }}>
                 {defaultRuntimes.length}
               </span>
             </div>
@@ -362,7 +370,14 @@ export default function AdminEnvironmentsPage() {
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 14.5, fontWeight: 700, color: '#0f172a' }}>{env.display_name}</div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 14.5, fontWeight: 700, color: '#0f172a' }}>{env.display_name || env.name}</span>
+                          {env.name && env.display_name && env.name !== env.display_name && (
+                            <span style={{ fontSize: 10.5, fontWeight: 600, fontFamily: 'JetBrains Mono, monospace', color: '#475569', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 5, padding: '1px 6px' }}>
+                              {env.name}
+                            </span>
+                          )}
+                        </div>
                         <div style={{ fontSize: 11.5, color: '#64748b', fontFamily: 'JetBrains Mono, monospace', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {env.docker_image}
                         </div>
@@ -374,7 +389,7 @@ export default function AdminEnvironmentsPage() {
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                       <span style={resourceBadgeStyle}>
-                        <Cpu size={12} color="#4f46e5" />
+                        <Cpu size={12} color="#7c3aed" />
                         {env.cpu_limit != null ? `${env.cpu_limit} CPU` : 'CPU: default'}
                       </span>
                       <span style={resourceBadgeStyle}>
@@ -429,7 +444,7 @@ export default function AdminEnvironmentsPage() {
         {/* ── Section 2: Custom Institution Environment Requests ── */}
         <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Boxes size={18} color="#4f46e5" />
+            <Boxes size={18} color="#7c3aed" />
             <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#0f172a' }}>
               Custom Institution Environment Requests
             </h2>
@@ -451,8 +466,8 @@ export default function AdminEnvironmentsPage() {
                   style={{
                     padding: '7px 14px',
                     borderRadius: 8,
-                    border: `1px solid ${active ? '#4f46e5' : '#e2e8f0'}`,
-                    background: active ? '#4f46e5' : '#ffffff',
+                    border: `1px solid ${active ? '#7c3aed' : '#e2e8f0'}`,
+                    background: active ? '#7c3aed' : '#ffffff',
                     color: active ? '#ffffff' : '#475569',
                     fontSize: 12.5,
                     fontWeight: 600,
@@ -488,7 +503,7 @@ export default function AdminEnvironmentsPage() {
                   <article key={request.id} style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div style={{ width: 34, height: 34, borderRadius: 9, background: '#eef2ff', color: '#4f46e5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <div style={{ width: 34, height: 34, borderRadius: 9, background: '#f5f3ff', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                           <Boxes size={17} />
                         </div>
                         <div>
@@ -539,7 +554,7 @@ export default function AdminEnvironmentsPage() {
                           type="button"
                           disabled={busy}
                           onClick={() => void handleDecide(request, 'approve')}
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 13px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#ffffff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 13px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#ffffff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
                         >
                           {busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Approve Request
                         </button>

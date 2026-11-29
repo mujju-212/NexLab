@@ -19,14 +19,15 @@ import {
   type InvoiceStatus,
   type GatewayMode,
 } from '@/services/admin-billing.service';
+import { adminOpsService, type UserSubscriptionRow } from '@/services/admin.service';
 import {
   IndianRupee, TrendingUp, CheckCircle2, Clock, AlertTriangle, CalendarClock,
   Plus, Pencil, Trash2, RefreshCw, CreditCard, Receipt, ShieldCheck, Layers,
-  Check, X, Search, CalendarPlus, Info,
+  Check, X, Search, CalendarPlus, Info, Users,
 } from 'lucide-react';
 import styles from './page.module.css';
 
-type BillingTab = 'catalog' | 'requests' | 'invoices' | 'gateways';
+type BillingTab = 'catalog' | 'users' | 'requests' | 'invoices' | 'gateways';
 
 const fmtINR = (val: number | null | undefined, currency = 'INR') => {
   if (val == null) return 'Custom';
@@ -313,7 +314,7 @@ function ApproveInstRequestModal({
                   </label>
                   <label className={styles.label}>Invoice Status
                     <select className={styles.select} value={invoiceStatus} onChange={e => setInvoiceStatus(e.target.value as InvoiceStatus)}>
-                      <option value="pending">Pending Invoices</option>
+                      <option value="pending">Pending</option>
                       <option value="paid">Paid</option>
                     </select>
                   </label>
@@ -347,13 +348,14 @@ function GatewayCard({
   onSave,
   saving,
 }: {
-  gw: PaymentGatewayConfig;
+  gw: PaymentGatewayConfig & { manual_instructions?: string | null };
   onSave: (payload: {
     provider: PaymentGatewayConfig['provider'];
     is_enabled: boolean;
     mode: GatewayMode;
     public_key_hint: string | null;
     webhook_url: string | null;
+    manual_instructions?: string | null;
     payment_instructions?: string | null;
   }) => void;
   saving: boolean;
@@ -362,14 +364,14 @@ function GatewayCard({
   const [mode, setMode] = useState<GatewayMode>(gw.mode || 'test');
   const [keyHint, setKeyHint] = useState(gw.public_key_hint || '');
   const [webhookUrl, setWebhookUrl] = useState(gw.webhook_url || '');
-  const [paymentInstructions, setPaymentInstructions] = useState(gw.payment_instructions || '');
+  const [paymentInstructions, setPaymentInstructions] = useState(gw.manual_instructions ?? gw.payment_instructions ?? '');
 
   useEffect(() => {
     setEnabled(gw.is_enabled);
     setMode(gw.mode || 'test');
     setKeyHint(gw.public_key_hint || '');
     setWebhookUrl(gw.webhook_url || '');
-    setPaymentInstructions(gw.payment_instructions || '');
+    setPaymentInstructions(gw.manual_instructions ?? gw.payment_instructions ?? '');
   }, [gw]);
 
   return (
@@ -385,7 +387,7 @@ function GatewayCard({
       </div>
 
       <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, color: '#0f172a', cursor: 'pointer' }}>
-        <input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />
+        <input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} style={{ accentColor: '#7c3aed' }} />
         Accept payments via {gw.display_name}
       </label>
 
@@ -424,14 +426,17 @@ function GatewayCard({
           type="button"
           className={styles.btnPrimary}
           disabled={saving}
-          onClick={() => onSave({
-            provider: gw.provider,
-            is_enabled: enabled,
-            mode,
-            public_key_hint: keyHint.trim() || null,
-            webhook_url: webhookUrl.trim() || null,
-            ...(gw.provider === 'manual' ? { payment_instructions: paymentInstructions.trim() || null } : {}),
-          })}
+          onClick={() => {
+            const trimmedInstr = paymentInstructions.trim() || null;
+            onSave({
+              provider: gw.provider,
+              is_enabled: enabled,
+              mode,
+              public_key_hint: keyHint.trim() || null,
+              webhook_url: webhookUrl.trim() || null,
+              ...(gw.provider === 'manual' ? { manual_instructions: trimmedInstr, payment_instructions: trimmedInstr } : {}),
+            });
+          }}
         >
           <Check size={14} /> Save
         </button>
@@ -455,10 +460,25 @@ export default function AdminBillingPage() {
 
   // Invoices filters
   const [invPage, setInvPage] = useState(1);
+  const [invScope, setInvScope] = useState<'all' | 'institution' | 'individual'>('all');
   const [invStatus, setInvStatus] = useState('all');
   const [invOverdueOnly, setInvOverdueOnly] = useState(false);
   const [invSearchRaw, setInvSearchRaw] = useState('');
   const [invSearch, setInvSearch] = useState('');
+
+  useEffect(() => {
+    const rawTab = new URLSearchParams(window.location.search).get('tab');
+    if (!rawTab) return;
+    if (rawTab === 'individual-requests') {
+      setTab('requests');
+      setReqSubTab('individual');
+    } else if (rawTab === 'requests') {
+      setTab('requests');
+      setReqSubTab('institution');
+    } else if (rawTab === 'catalog' || rawTab === 'users' || rawTab === 'invoices' || rawTab === 'gateways') {
+      setTab(rawTab);
+    }
+  }, []);
 
   // Trial extend modal (quick action from Invoices & Trials tab)
   const [showTrialModal, setShowTrialModal] = useState(false);
@@ -471,8 +491,29 @@ export default function AdminBillingPage() {
   const [indivNote, setIndivNote] = useState('');
   const [indivAmount, setIndivAmount] = useState('');
 
+  // Individual User Subscriptions tab state
+  const [userSubPage, setUserSubPage] = useState(1);
+  const [userSubPlan, setUserSubPlan] = useState('all');
+  const [userSubStatus, setUserSubStatus] = useState('all');
+  const [userSubType, setUserSubType] = useState<'all' | 'direct' | 'institutional'>('all');
+  const [userSubSearchRaw, setUserSubSearchRaw] = useState('');
+  const [userSubSearch, setUserSubSearch] = useState('');
+  const [editingUserSub, setEditingUserSub] = useState<UserSubscriptionRow | null>(null);
+  const [editSubForm, setEditSubForm] = useState({
+    plan_key: 'basic',
+    status: 'active',
+    billing_cycle: 'monthly',
+    expires_at: '',
+    billing_notes: '',
+  });
+
   // Banners
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => { setUserSubSearch(userSubSearchRaw.trim()); setUserSubPage(1); }, 300);
+    return () => window.clearTimeout(t);
+  }, [userSubSearchRaw]);
 
   useEffect(() => {
     const t = window.setTimeout(() => { setInvSearch(invSearchRaw.trim()); setInvPage(1); }, 300);
@@ -491,6 +532,39 @@ export default function AdminBillingPage() {
     enabled: tab === 'catalog',
   });
 
+  const { data: userSubsData, isLoading: userSubsLoading } = useQuery({
+    queryKey: ['admin', 'billing', 'user-subscriptions', { userSubPage, userSubPlan, userSubStatus, userSubType, userSubSearch }],
+    queryFn: () => adminOpsService.getUserSubscriptions({
+      page: userSubPage,
+      per_page: 20,
+      plan: userSubPlan === 'all' ? undefined : userSubPlan,
+      status: userSubStatus === 'all' ? undefined : userSubStatus,
+      account_type: userSubType,
+      search: userSubSearch || undefined,
+    }),
+    enabled: tab === 'users',
+  });
+
+  const saveUserSubMut = useMutation({
+    mutationFn: async () => {
+      if (!editingUserSub) return;
+      return adminOpsService.overrideUserSubscription(editingUserSub.user_id, {
+        plan_key: editSubForm.plan_key,
+        plan: editSubForm.plan_key,
+        status: editSubForm.status,
+        billing_cycle: editSubForm.billing_cycle,
+        expires_at: editSubForm.expires_at ? new Date(editSubForm.expires_at).toISOString() : null,
+        billing_notes: editSubForm.billing_notes.trim() || null,
+      });
+    },
+    onSuccess: () => {
+      setBanner({ type: 'success', text: `Updated subscription for ${editingUserSub?.full_name || 'user'}.` });
+      setEditingUserSub(null);
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'billing'] });
+    },
+    onError: (e) => setBanner({ type: 'error', text: getApiErrorMessage(e, 'Could not update user subscription.') }),
+  });
+
   const { data: instReqData, isLoading: instReqLoading } = useQuery({
     queryKey: ['admin', 'billing', 'requests', reqStatus],
     queryFn: () => adminBillingService.listPlanRequests({ status: reqStatus }),
@@ -507,14 +581,15 @@ export default function AdminBillingPage() {
   });
 
   const { data: invoicesData, isLoading: invoicesLoading } = useQuery({
-    queryKey: ['admin', 'billing', 'invoices', invPage, invStatus, invOverdueOnly, invSearch],
+    queryKey: ['admin', 'billing', 'invoices', invPage, invScope, invStatus, invOverdueOnly, invSearch],
     queryFn: () => adminBillingService.listGlobalInvoices({
       page: invPage,
       per_page: 20,
       status: invStatus === 'all' ? undefined : invStatus,
       overdue_only: invOverdueOnly,
       search: invSearch || undefined,
-    }),
+      ...(invScope !== 'all' ? { scope: invScope } : {}),
+    } as Parameters<typeof adminBillingService.listGlobalInvoices>[0] & { scope?: string }),
     enabled: tab === 'invoices',
   });
 
@@ -569,6 +644,8 @@ export default function AdminBillingPage() {
       setIndivAmount('');
       void queryClient.invalidateQueries({ queryKey: ['admin', 'billing', 'individual-requests'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'billing', 'individual-requests-pending-count'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'billing', 'summary'] });
+      void refetchSummary();
     },
     onError: (err) => setBanner({ type: 'error', text: getApiErrorMessage(err, 'Action failed.') }),
   });
@@ -641,7 +718,7 @@ export default function AdminBillingPage() {
         {/* 6 Revenue & Billing KPI Cards */}
         <div className={styles.kpiGrid}>
           {[
-            { label: 'MRR', value: summaryLoading ? '…' : fmtINR(summary?.mrr ?? 0, summary?.currency), sub: `${summary?.total_institutions ?? 0} total institutions`, icon: IndianRupee, color: '#4f46e5', bg: '#eef2ff' },
+            { label: 'MRR', value: summaryLoading ? '…' : fmtINR((summary?.mrr ?? 0) + Number((summary as any)?.individual_mrr ?? 0), summary?.currency), sub: `${summary?.total_institutions ?? 0} inst · ${fmtINR(Number((summary as any)?.individual_mrr ?? 0), summary?.currency)} indiv`, icon: IndianRupee, color: '#7c3aed', bg: '#f5f3ff' },
             { label: 'ARR', value: summaryLoading ? '…' : fmtINR(summary?.arr ?? 0, summary?.currency), sub: 'Annualized run rate', icon: TrendingUp, color: '#059669', bg: '#ecfdf5' },
             { label: 'Collected', value: summaryLoading ? '…' : fmtINR(summary?.collected_total ?? 0, summary?.currency), sub: 'Paid invoices', icon: CheckCircle2, color: '#059669', bg: '#ecfdf5' },
             { label: 'Pending', value: summaryLoading ? '…' : fmtINR(summary?.pending_total ?? 0, summary?.currency), sub: 'Awaiting settlement', icon: Clock, color: '#d97706', bg: '#fffbeb' },
@@ -666,6 +743,9 @@ export default function AdminBillingPage() {
         <div className={styles.tabBar} role="tablist">
           <button type="button" role="tab" aria-selected={tab === 'catalog'} className={`${styles.tabBtn} ${tab === 'catalog' ? styles.tabBtnActive : ''}`} onClick={() => setTab('catalog')}>
             <Layers size={15} /> Plan Catalog
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'users'} className={`${styles.tabBtn} ${tab === 'users' ? styles.tabBtnActive : ''}`} onClick={() => setTab('users')}>
+            <Users size={15} /> User Subscriptions
           </button>
           <button type="button" role="tab" aria-selected={tab === 'requests'} className={`${styles.tabBtn} ${tab === 'requests' ? styles.tabBtnActive : ''}`} onClick={() => setTab('requests')}>
             <ShieldCheck size={15} /> Upgrade Requests
@@ -776,6 +856,191 @@ export default function AdminBillingPage() {
           </section>
         )}
 
+        {/* ── Tab 1B: Individual User Subscriptions ── */}
+        {tab === 'users' && (
+          <section>
+            <div className={styles.toolbar} style={{ flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: 320 }}>
+                <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+                <input
+                  type="text"
+                  className={styles.input}
+                  style={{ paddingLeft: 32, width: '100%' }}
+                  placeholder="Search user name or email…"
+                  value={userSubSearchRaw}
+                  onChange={(e) => setUserSubSearchRaw(e.target.value)}
+                />
+              </div>
+              <div className={styles.segmented}>
+                {([
+                  { id: 'all', label: 'All Learners' },
+                  { id: 'direct', label: 'Direct Users' },
+                  { id: 'institutional', label: 'Inst. Students' },
+                ] as const).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`${styles.segBtn} ${userSubType === opt.id ? styles.segBtnActive : ''}`}
+                    onClick={() => { setUserSubType(opt.id); setUserSubPage(1); }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <select className={styles.select} style={{ width: 140 }} value={userSubPlan} onChange={(e) => { setUserSubPlan(e.target.value); setUserSubPage(1); }}>
+                <option value="all">All Plans</option>
+                <option value="basic">Basic (Free)</option>
+                <option value="pro">Pro</option>
+                <option value="ultimate">Ultimate</option>
+              </select>
+              <select className={styles.select} style={{ width: 140 }} value={userSubStatus} onChange={(e) => { setUserSubStatus(e.target.value); setUserSubPage(1); }}>
+                <option value="all">All Statuses</option>
+                <option value="active">Active</option>
+                <option value="trialing">Trialing</option>
+                <option value="cancelled">Cancelled</option>
+                <option value="expired">Expired</option>
+              </select>
+            </div>
+
+            {userSubsLoading ? (
+              <RouteSkeleton label="Loading user subscriptions…" variant="table" />
+            ) : (userSubsData?.subscriptions || []).length === 0 ? (
+              <div className={styles.empty}>No user subscriptions match these filters.</div>
+            ) : (
+              <div className={styles.tableWrap}>
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th>Learner</th>
+                      <th>Account</th>
+                      <th>Plan</th>
+                      <th>Cycle</th>
+                      <th>Status</th>
+                      <th>Expires</th>
+                      <th style={{ textAlign: 'right' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(userSubsData?.subscriptions || []).map((row) => (
+                      <tr key={row.user_id}>
+                        <td>
+                          <div style={{ fontWeight: 700, color: '#0f172a' }}>{row.full_name}</div>
+                          <div style={{ fontSize: 12, color: '#64748b' }}>{row.email}</div>
+                        </td>
+                        <td>
+                          <span className={`${styles.pill} ${row.account_type === 'direct' ? styles.pillIndigo : styles.pillSlate}`}>
+                            {row.account_type === 'direct' ? 'Direct User' : (row.institution_name || 'Institutional')}
+                          </span>
+                        </td>
+                        <td>
+                          <span className={`${styles.pill} ${row.plan_key === 'ultimate' ? styles.pillAmber : row.plan_key === 'pro' ? styles.pillIndigo : styles.pillSlate}`} style={{ textTransform: 'capitalize' }}>
+                            {row.plan_key}
+                          </span>
+                        </td>
+                        <td style={{ textTransform: 'capitalize', fontSize: 13 }}>{row.billing_cycle || 'monthly'}</td>
+                        <td>
+                          <span className={`${styles.pill} ${row.status === 'active' || row.status === 'trialing' ? styles.pillEmerald : styles.pillRose}`} style={{ textTransform: 'capitalize' }}>
+                            {row.status}
+                          </span>
+                        </td>
+                        <td style={{ fontSize: 12.5, color: '#475569' }}>{fmtDate(row.expires_at)}</td>
+                        <td style={{ textAlign: 'right' }}>
+                          <button
+                            type="button"
+                            className={styles.btnSecondary}
+                            onClick={() => {
+                              setEditingUserSub(row);
+                              setEditSubForm({
+                                plan_key: row.plan_key || 'basic',
+                                status: row.status || 'active',
+                                billing_cycle: row.billing_cycle || 'monthly',
+                                expires_at: row.expires_at ? row.expires_at.slice(0, 10) : '',
+                                billing_notes: row.billing_notes || '',
+                              });
+                            }}
+                          >
+                            <Pencil size={13} /> Manage
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <TablePagination
+                  page={userSubPage}
+                  pageSize={20}
+                  totalItems={userSubsData?.total ?? 0}
+                  onPageChange={setUserSubPage}
+                  onPageSizeChange={() => {}}
+                  pageSizeOptions={[20]}
+                  itemLabel="subscriptions"
+                />
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Edit User Subscription Modal */}
+        {editingUserSub && (
+          <div className={styles.modalBackdrop} onClick={() => !saveUserSubMut.isPending && setEditingUserSub(null)}>
+            <div className={styles.modal} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
+              <div className={styles.modalHeader}>
+                <div>
+                  <h2 className={styles.modalTitle}>Manage User Subscription</h2>
+                  <p style={{ margin: '2px 0 0', fontSize: 12.5, color: '#64748b' }}>
+                    {editingUserSub.full_name} ({editingUserSub.email})
+                  </p>
+                </div>
+                <button type="button" className={styles.btnSecondary} onClick={() => setEditingUserSub(null)}><X size={14} /></button>
+              </div>
+              <form onSubmit={(e) => { e.preventDefault(); saveUserSubMut.mutate(); }} style={{ display: 'grid', gap: 12, padding: '0 20px 20px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div>
+                    <label className={styles.label}>Plan Tier</label>
+                    <select className={styles.select} value={editSubForm.plan_key} onChange={(e) => setEditSubForm((f) => ({ ...f, plan_key: e.target.value }))}>
+                      <option value="basic">Basic (Free)</option>
+                      <option value="pro">Pro</option>
+                      <option value="ultimate">Ultimate</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className={styles.label}>Status</label>
+                    <select className={styles.select} value={editSubForm.status} onChange={(e) => setEditSubForm((f) => ({ ...f, status: e.target.value }))}>
+                      <option value="active">Active</option>
+                      <option value="trialing">Trialing</option>
+                      <option value="cancelled">Cancelled</option>
+                      <option value="expired">Expired</option>
+                    </select>
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div>
+                    <label className={styles.label}>Billing Cycle</label>
+                    <select className={styles.select} value={editSubForm.billing_cycle} onChange={(e) => setEditSubForm((f) => ({ ...f, billing_cycle: e.target.value }))}>
+                      <option value="monthly">Monthly</option>
+                      <option value="yearly">Yearly</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className={styles.label}>Expires On (optional)</label>
+                    <input type="date" className={styles.input} value={editSubForm.expires_at} onChange={(e) => setEditSubForm((f) => ({ ...f, expires_at: e.target.value }))} />
+                  </div>
+                </div>
+                <div>
+                  <label className={styles.label}>Admin Billing Notes</label>
+                  <textarea className={styles.input} rows={2} value={editSubForm.billing_notes} onChange={(e) => setEditSubForm((f) => ({ ...f, billing_notes: e.target.value }))} placeholder="e.g. Scholarship grant, promotional comp, or payment reference" />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+                  <button type="button" className={styles.btnSecondary} onClick={() => setEditingUserSub(null)}>Cancel</button>
+                  <button type="submit" className={styles.btnPrimary} disabled={saveUserSubMut.isPending}>
+                    <Check size={14} /> {saveUserSubMut.isPending ? 'Saving…' : 'Save Subscription'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
         {/* ── Tab 2: Upgrade Requests ── */}
         {tab === 'requests' && (
           <section>
@@ -791,7 +1056,7 @@ export default function AdminBillingPage() {
                 </button>
               </div>
               <select className={styles.select} style={{ width: 160 }} value={reqStatus} onChange={e => setReqStatus(e.target.value)}>
-                <option value="pending">Pending Invoices</option>
+                <option value="pending">Pending Requests</option>
                 <option value="approved">Approved</option>
                 <option value="rejected">Rejected</option>
                 <option value="all">All</option>
@@ -891,6 +1156,11 @@ export default function AdminBillingPage() {
                   <Search size={14} color="#94a3b8" style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)' }} />
                   <input className={styles.input} style={{ paddingLeft: 34 }} placeholder="Search invoice #, institution, or plan…" value={invSearchRaw} onChange={e => setInvSearchRaw(e.target.value)} />
                 </div>
+                <select className={styles.select} style={{ width: 145 }} value={invScope} onChange={e => { setInvScope(e.target.value as 'all' | 'institution' | 'individual'); setInvPage(1); }}>
+                  <option value="all">All Scopes</option>
+                  <option value="institution">Institutional</option>
+                  <option value="individual">Individual</option>
+                </select>
                 <select className={styles.select} style={{ width: 140 }} value={invStatus} onChange={e => { setInvStatus(e.target.value); setInvPage(1); }}>
                   <option value="all">All Statuses</option>
                   <option value="pending">Pending Invoices</option>
@@ -919,7 +1189,7 @@ export default function AdminBillingPage() {
                     <thead>
                       <tr>
                         <th>Invoice #</th>
-                        <th>Institution</th>
+                        <th>Customer / Institution</th>
                         <th>Plan / Cycle</th>
                         <th>Amount</th>
                         <th>Due Date</th>
@@ -928,12 +1198,24 @@ export default function AdminBillingPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {(invoicesData?.invoices || []).map(inv => {
+                      {(invoicesData?.invoices || []).map(rawInv => {
+                        const inv = rawInv as typeof rawInv & { user_name?: string | null; user_email?: string | null; billing_scope?: string | null; user_id?: string | null };
+                        const isIndividual = inv.billing_scope === 'individual' || (!inv.institution_id && Boolean(inv.user_id || inv.user_email || inv.user_name));
+                        const customerLabel = isIndividual
+                          ? (inv.user_name || inv.user_email || 'Individual User')
+                          : (inv.institution_name || '—');
                         const cls = inv.status === 'paid' ? styles.pillEmerald : inv.is_overdue ? styles.pillRose : inv.status === 'pending' ? styles.pillAmber : styles.pillSlate;
                         return (
                           <tr key={inv.id}>
                             <td style={{ fontFamily: 'ui-monospace, monospace', fontWeight: 700, color: '#0f172a' }}>{inv.invoice_number}</td>
-                            <td style={{ fontWeight: 600, color: '#0f172a' }}>{inv.institution_name}</td>
+                            <td>
+                              <div style={{ fontWeight: 600, color: '#0f172a' }}>{customerLabel}</div>
+                              {isIndividual && (
+                                <div style={{ fontSize: 11.5, color: '#64748b' }}>
+                                  Individual{inv.user_email && inv.user_name ? ` · ${inv.user_email}` : ''}
+                                </div>
+                              )}
+                            </td>
                             <td>{inv.plan || '—'} · <span style={{ color: '#64748b' }}>{inv.billing_cycle || 'monthly'}</span></td>
                             <td style={{ fontWeight: 700, color: '#0f172a' }}>{fmtINR(inv.amount, inv.currency)}</td>
                             <td>{fmtDate(inv.due_date)}</td>
@@ -957,7 +1239,7 @@ export default function AdminBillingPage() {
                                     onClick={async () => {
                                       const ok = await confirmDialog({
                                         title: `Void invoice ${inv.invoice_number}?`,
-                                        message: `This will mark the invoice for ${inv.institution_name} (${fmtINR(inv.amount, inv.currency)}) as void. This cannot be easily undone.`,
+                                        message: `This will mark the invoice for ${customerLabel} (${fmtINR(inv.amount, inv.currency)}) as void. This cannot be easily undone.`,
                                         confirmLabel: 'Void Invoice',
                                         danger: true,
                                       });

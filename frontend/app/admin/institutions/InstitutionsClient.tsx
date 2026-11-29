@@ -22,8 +22,8 @@ import styles from './institutions.module.css';
 
 const PLAN_META: Record<string, { label: string; color: string; bg: string; border: string; icon: typeof Shield }> = {
   free:       { label: 'Free',       color: '#475569', bg: '#f1f5f9', border: '#cbd5e1', icon: Shield },
-  starter:    { label: 'Starter',    color: '#1d4ed8', bg: '#eff6ff', border: '#bfdbfe', icon: Layers },
-  pro:        { label: 'Pro',        color: '#4f46e5', bg: '#eef2ff', border: '#c7d2fe', icon: Zap },
+  starter:    { label: 'Starter',    color: '#0f766e', bg: '#f0fdfa', border: '#99f6e4', icon: Layers },
+  pro:        { label: 'Pro',        color: '#7c3aed', bg: '#f5f3ff', border: '#ddd6fe', icon: Zap },
   enterprise: { label: 'Enterprise', color: '#b45309', bg: '#fffbeb', border: '#fde68a', icon: Crown },
 };
 
@@ -607,8 +607,8 @@ export default function InstitutionsClient() {
             { label: 'Active',     value: activeCount,           color: '#059669', onClick: () => setStatusFilter(s => s === 'active' ? '' : 'active'), active: statusFilter === 'active' },
             { label: 'Inactive',   value: total - activeCount,   color: '#dc2626', onClick: () => setStatusFilter(s => s === 'inactive' ? '' : 'inactive'), active: statusFilter === 'inactive' },
             { label: 'Free',       value: byPlan.free,           color: '#475569', onClick: () => setPlanFilter(p => p === 'free' ? '' : 'free'), active: planFilter === 'free' },
-            { label: 'Starter',    value: byPlan.starter,        color: '#1d4ed8', onClick: () => setPlanFilter(p => p === 'starter' ? '' : 'starter'), active: planFilter === 'starter' },
-            { label: 'Pro',        value: byPlan.pro,            color: '#4f46e5', onClick: () => setPlanFilter(p => p === 'pro' ? '' : 'pro'), active: planFilter === 'pro' },
+            { label: 'Starter',    value: byPlan.starter,        color: '#0f766e', onClick: () => setPlanFilter(p => p === 'starter' ? '' : 'starter'), active: planFilter === 'starter' },
+            { label: 'Pro',        value: byPlan.pro,            color: '#7c3aed', onClick: () => setPlanFilter(p => p === 'pro' ? '' : 'pro'), active: planFilter === 'pro' },
             { label: 'Enterprise', value: byPlan.enterprise,     color: '#b45309', onClick: () => setPlanFilter(p => p === 'enterprise' ? '' : 'enterprise'), active: planFilter === 'enterprise' },
           ].map(s => (
             <button

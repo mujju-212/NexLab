@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
@@ -20,8 +21,11 @@ import {
   Plus,
   Radio,
   RefreshCw,
+  RotateCcw,
   Server,
+  ShieldAlert,
   StopCircle,
+  Ticket,
   Users,
   Video,
   XCircle,
@@ -30,7 +34,7 @@ import {
 import AdminShell from '@/components/layout/AdminShell';
 import RouteSkeleton from '@/components/layout/RouteSkeleton';
 import { toast } from '@/components/ui/toast';
-import { confirmDialog } from '@/components/ui/confirm';
+import { confirmDialog, promptDialog } from '@/components/ui/confirm';
 import { apiClient } from '@/services/api-client';
 import {
   adminGovernanceService,
@@ -39,9 +43,10 @@ import {
   type HostTelemetry,
   type JobsMonitor,
   type LiveSessionOpsRow,
+  type PlatformIncidentsResponse,
 } from '@/services/admin.service';
 
-type MonitoringTab = 'health' | 'ai' | 'sessions' | 'jobs';
+type MonitoringTab = 'health' | 'incidents' | 'ai' | 'sessions' | 'jobs';
 
 interface HealthPayload {
   health: {
@@ -142,6 +147,18 @@ export default function MonitoringPage() {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<MonitoringTab>('health');
 
+  // Incidents filter state
+  const [incStatus, setIncStatus] = useState<string>('all');
+  const [incSeverity, setIncSeverity] = useState<string>('all');
+  const [incSource, setIncSource] = useState<string>('all');
+
+  useEffect(() => {
+    const rawTab = new URLSearchParams(window.location.search).get('tab');
+    if (rawTab === 'health' || rawTab === 'incidents' || rawTab === 'ai' || rawTab === 'sessions' || rawTab === 'jobs') {
+      setTab(rawTab);
+    }
+  }, []);
+
   // New/Edit pricing row state
   const [newProvider, setNewProvider] = useState('groq');
   const [newModel, setNewModel] = useState('');
@@ -156,6 +173,25 @@ export default function MonitoringPage() {
       return { health: data.health, latency_ms: Math.round(performance.now() - start) };
     },
     refetchInterval: 60_000,
+  });
+
+  const incidentsCountQuery = useQuery<PlatformIncidentsResponse>({
+    queryKey: ['admin-incidents-counts'],
+    queryFn: () => adminOpsService.listIncidents({ page: 1, per_page: 1 }),
+    refetchInterval: 30_000,
+  });
+
+  const incidentsQuery = useQuery<PlatformIncidentsResponse>({
+    queryKey: ['admin-incidents', { incStatus, incSeverity, incSource }],
+    queryFn: () => adminOpsService.listIncidents({
+      status: incStatus !== 'all' ? incStatus : undefined,
+      severity: incSeverity !== 'all' ? incSeverity : undefined,
+      source: incSource !== 'all' ? incSource : undefined,
+      page: 1,
+      per_page: 50,
+    }),
+    enabled: tab === 'incidents',
+    refetchInterval: tab === 'incidents' ? 30_000 : false,
   });
 
   const telemetryQuery = useQuery<HostTelemetry>({
@@ -203,6 +239,47 @@ export default function MonitoringPage() {
     queryKey: ['admin-jobs'],
     queryFn: () => adminGovernanceService.getJobsMonitor(),
     enabled: tab === 'jobs',
+  });
+
+  const acknowledgeMutation = useMutation({
+    mutationFn: (id: string) => adminOpsService.acknowledgeIncident(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin-incidents'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-incidents-counts'] });
+      toast.success('Incident acknowledged.');
+    },
+    onError: () => toast.error('Could not acknowledge incident.'),
+  });
+
+  const resolveMutation = useMutation({
+    mutationFn: ({ id, note }: { id: string; note?: string }) => adminOpsService.resolveIncident(id, note),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin-incidents'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-incidents-counts'] });
+      toast.success('Incident resolved.');
+    },
+    onError: () => toast.error('Could not resolve incident.'),
+  });
+
+  const reopenMutation = useMutation({
+    mutationFn: (id: string) => adminOpsService.reopenIncident(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin-incidents'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-incidents-counts'] });
+      toast.success('Incident reopened.');
+    },
+    onError: () => toast.error('Could not reopen incident.'),
+  });
+
+  const createTicketMutation = useMutation({
+    mutationFn: (id: string) => adminOpsService.createTicketFromIncident(id),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['admin-incidents'] });
+      toast.success(res.already_linked
+        ? `Already linked to ticket #${res.ticket.ticket_number}.`
+        : `Created support ticket #${res.ticket.ticket_number}.`);
+    },
+    onError: () => toast.error('Could not create support ticket from incident.'),
   });
 
   const upsertPricingMutation = useMutation({
@@ -275,8 +352,16 @@ export default function MonitoringPage() {
     { key: 'gemini', label: 'Gemini' },
   ];
 
-  const tabs: { id: MonitoringTab; label: string; Icon: typeof Activity }[] = [
+  const incidentCounts = incidentsQuery.data?.counts ?? incidentsCountQuery.data?.counts ?? {
+    open: 0,
+    acknowledged: 0,
+    resolved: 0,
+    critical_open: 0,
+  };
+
+  const tabs: { id: MonitoringTab; label: string; Icon: typeof Activity; badge?: number }[] = [
     { id: 'health', label: 'Health & Providers', Icon: Activity },
+    { id: 'incidents', label: 'Live Incidents', Icon: ShieldAlert, badge: incidentCounts.open > 0 ? incidentCounts.open : undefined },
     { id: 'ai', label: 'AI Gateway, Pricing & Agent Runs', Icon: Brain },
     { id: 'sessions', label: 'Live Sessions & Execution', Icon: Radio },
     { id: 'jobs', label: 'Background Jobs', Icon: Cpu },
@@ -286,6 +371,10 @@ export default function MonitoringPage() {
     if (tab === 'health') {
       void healthQuery.refetch();
       void telemetryQuery.refetch();
+    }
+    if (tab === 'incidents') {
+      void incidentsQuery.refetch();
+      void incidentsCountQuery.refetch();
     }
     if (tab === 'ai') {
       void pricingQuery.refetch();
@@ -341,8 +430,8 @@ export default function MonitoringPage() {
                   gap: 6,
                   padding: '8px 14px',
                   borderRadius: 8,
-                  border: `1px solid ${active ? '#4f46e5' : '#e2e8f0'}`,
-                  background: active ? '#4f46e5' : '#ffffff',
+                  border: `1px solid ${active ? '#7c3aed' : '#e2e8f0'}`,
+                  background: active ? '#7c3aed' : '#ffffff',
                   color: active ? '#ffffff' : '#475569',
                   fontSize: 12.5,
                   fontWeight: 600,
@@ -350,10 +439,275 @@ export default function MonitoringPage() {
                 }}
               >
                 <Icon size={14} /> {t.label}
+                {t.badge != null && t.badge > 0 && (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      minWidth: 18,
+                      height: 18,
+                      padding: '0 6px',
+                      borderRadius: 999,
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      background: active ? '#ffffff' : '#fef2f2',
+                      color: active ? '#7c3aed' : '#b91c1c',
+                      border: active ? 'none' : '1px solid #fecaca',
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    {t.badge}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
+
+        {/* Tab: Live Incidents */}
+        {tab === 'incidents' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {/* Severity KPI Strip */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 12 }}>
+              {[
+                { label: 'Open', value: incidentCounts.open, color: '#b45309', bg: '#fffbeb', border: '#fde68a' },
+                { label: 'Critical Open', value: incidentCounts.critical_open, color: '#b91c1c', bg: '#fef2f2', border: '#fecaca' },
+                { label: 'Acknowledged', value: incidentCounts.acknowledged, color: '#6d28d9', bg: '#f5f3ff', border: '#ddd6fe' },
+                { label: 'Resolved', value: incidentCounts.resolved, color: '#047857', bg: '#ecfdf5', border: '#a7f3d0' },
+              ].map((kpi) => (
+                <div
+                  key={kpi.label}
+                  style={{
+                    background: '#ffffff',
+                    border: `1px solid ${kpi.value > 0 && kpi.label === 'Critical Open' ? '#fca5a5' : '#e2e8f0'}`,
+                    borderRadius: 12,
+                    padding: '14px 16px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>{kpi.label}</div>
+                    <div style={{ fontSize: 24, fontWeight: 800, color: kpi.value > 0 ? kpi.color : '#0f172a', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
+                      {kpi.value}
+                    </div>
+                  </div>
+                  <span style={{ padding: '4px 10px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: kpi.bg, color: kpi.color, border: `1px solid ${kpi.border}` }}>
+                    Live
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Filters */}
+            <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden' }}>
+              <div style={{ padding: '12px 16px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                  <select
+                    aria-label="Filter incidents by status"
+                    value={incStatus}
+                    onChange={(e) => setIncStatus(e.target.value)}
+                    style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontSize: 12.5, color: '#0f172a' }}
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="open">Open</option>
+                    <option value="acknowledged">Acknowledged</option>
+                    <option value="resolved">Resolved</option>
+                  </select>
+                  <select
+                    aria-label="Filter incidents by severity"
+                    value={incSeverity}
+                    onChange={(e) => setIncSeverity(e.target.value)}
+                    style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontSize: 12.5, color: '#0f172a' }}
+                  >
+                    <option value="all">All Severities</option>
+                    <option value="critical">Critical</option>
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                  </select>
+                  <select
+                    aria-label="Filter incidents by source"
+                    value={incSource}
+                    onChange={(e) => setIncSource(e.target.value)}
+                    style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontSize: 12.5, color: '#0f172a' }}
+                  >
+                    <option value="all">All Sources</option>
+                    <option value="http_500">HTTP 500</option>
+                    <option value="docker_runner">Docker Runner</option>
+                    <option value="docker_daemon">Docker Daemon</option>
+                    <option value="ai_provider">AI Provider</option>
+                    <option value="ai_quota">AI Quota</option>
+                    <option value="exam_session">Exam Session</option>
+                    <option value="host_resource">Host Resource</option>
+                    <option value="job_failure">Job Failure</option>
+                  </select>
+                </div>
+                <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>
+                  {incidentsQuery.data?.total ?? 0} total incident{(incidentsQuery.data?.total ?? 0) === 1 ? '' : 's'}
+                </span>
+              </div>
+
+              {incidentsQuery.isLoading ? (
+                <div style={{ padding: 24 }}>
+                  <RouteSkeleton label="Loading live incidents…" variant="table" />
+                </div>
+              ) : incidentsQuery.isError ? (
+                <div style={{ padding: 36, textAlign: 'center', color: '#b91c1c', fontSize: 13 }}>
+                  Could not load platform incidents.
+                </div>
+              ) : (incidentsQuery.data?.incidents ?? []).length === 0 ? (
+                <div style={{ padding: 48, textAlign: 'center' }}>
+                  <CheckCircle2 size={28} color="#059669" style={{ margin: '0 auto 10px' }} />
+                  <div style={{ fontSize: 14.5, fontWeight: 700, color: '#0f172a' }}>No incidents match these filters</div>
+                  <p style={{ margin: '4px 0 0', fontSize: 12.5, color: '#475569' }}>All monitored systems look quiet right now.</p>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                  {(incidentsQuery.data?.incidents ?? []).map((inc) => {
+                    const sev = (inc.severity || 'high').toLowerCase();
+                    const sevStyle = sev === 'critical'
+                      ? { bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' }
+                      : sev === 'high'
+                        ? { bg: '#fff7ed', color: '#c2410c', border: '#fed7aa' }
+                        : sev === 'medium'
+                          ? { bg: '#f5f3ff', color: '#6d28d9', border: '#ddd6fe' }
+                          : { bg: '#f1f5f9', color: '#475569', border: '#cbd5e1' };
+                    const st = (inc.status || 'open').toLowerCase();
+                    const stStyle = st === 'resolved'
+                      ? { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' }
+                      : st === 'acknowledged'
+                        ? { bg: '#f5f3ff', color: '#6d28d9', border: '#ddd6fe' }
+                        : { bg: '#fffbeb', color: '#b45309', border: '#fde68a' };
+                    const metaEntries = Object.entries(inc.metadata || {}).slice(0, 6);
+                    return (
+                      <article
+                        key={inc.id}
+                        style={{
+                          padding: '16px 18px',
+                          borderBottom: '1px solid #f1f5f9',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 10,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0, flex: 1 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span style={{ padding: '2px 8px', borderRadius: 999, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', background: sevStyle.bg, color: sevStyle.color, border: `1px solid ${sevStyle.border}` }}>
+                                {sev}
+                              </span>
+                              <span style={{ padding: '2px 8px', borderRadius: 999, fontSize: 10.5, fontWeight: 700, background: '#f1f5f9', color: '#334155', fontFamily: 'JetBrains Mono, monospace' }}>
+                                {inc.source}
+                              </span>
+                              <span style={{ padding: '2px 8px', borderRadius: 999, fontSize: 10.5, fontWeight: 700, textTransform: 'capitalize', background: stStyle.bg, color: stStyle.color, border: `1px solid ${stStyle.border}` }}>
+                                {st}
+                              </span>
+                              <span style={{ fontSize: 11.5, fontWeight: 700, color: '#475569', fontVariantNumeric: 'tabular-nums' }}>
+                                ×{inc.occurrence_count} occurrence{inc.occurrence_count === 1 ? '' : 's'}
+                              </span>
+                            </div>
+                            <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 700, color: '#0f172a' }}>{inc.title}</h3>
+                            {inc.detail && (
+                              <p style={{ margin: 0, fontSize: 12.5, color: '#334155', lineHeight: 1.45, whiteSpace: 'pre-wrap' }}>
+                                {inc.detail}
+                              </p>
+                            )}
+                          </div>
+                          <div style={{ fontSize: 11.5, color: '#64748b', textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                            <div>First: {inc.first_seen_at ? new Date(inc.first_seen_at).toLocaleString() : '—'}</div>
+                            <div>Last: {inc.last_seen_at ? new Date(inc.last_seen_at).toLocaleString() : '—'}</div>
+                          </div>
+                        </div>
+
+                        {metaEntries.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '8px 10px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: 11.5, fontFamily: 'JetBrains Mono, monospace', color: '#334155' }}>
+                            {metaEntries.map(([k, v]) => (
+                              <span key={k}>
+                                <strong style={{ color: '#64748b' }}>{k}:</strong>{' '}
+                                {typeof v === 'object' ? JSON.stringify(v) : String(v)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {inc.status === 'resolved' && inc.resolution_note && (
+                          <div style={{ fontSize: 12, color: '#047857', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 8, padding: '7px 10px' }}>
+                            <strong>Resolution note:</strong> {inc.resolution_note}
+                          </div>
+                        )}
+
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                          {inc.linked_ticket_id ? (
+                            <Link
+                              href={`/admin/support?ticket=${encodeURIComponent(inc.linked_ticket_id)}`}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 11px', borderRadius: 7, border: '1px solid #ddd6fe', background: '#f5f3ff', color: '#5b21b6', fontSize: 12, fontWeight: 600, textDecoration: 'none' }}
+                            >
+                              <Ticket size={13} /> View Linked Ticket
+                            </Link>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={createTicketMutation.isPending}
+                              onClick={() => createTicketMutation.mutate(inc.id)}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 11px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                            >
+                              <Ticket size={13} /> Create Support Ticket
+                            </button>
+                          )}
+
+                          {st === 'open' && (
+                            <button
+                              type="button"
+                              disabled={acknowledgeMutation.isPending}
+                              onClick={() => acknowledgeMutation.mutate(inc.id)}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 11px', borderRadius: 7, border: '1px solid #ddd6fe', background: '#f5f3ff', color: '#6d28d9', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                            >
+                              Acknowledge
+                            </button>
+                          )}
+
+                          {st !== 'resolved' ? (
+                            <button
+                              type="button"
+                              disabled={resolveMutation.isPending}
+                              onClick={async () => {
+                                const note = await promptDialog({
+                                  title: 'Resolve incident?',
+                                  message: `Mark "${inc.title}" as resolved.`,
+                                  label: 'Resolution note (optional)',
+                                  placeholder: 'e.g. Restarted worker container / quota adjusted…',
+                                  confirmLabel: 'Resolve',
+                                  required: false,
+                                });
+                                if (note === null) return;
+                                resolveMutation.mutate({ id: inc.id, note });
+                              }}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 11px', borderRadius: 7, border: 'none', background: '#7c3aed', color: '#ffffff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                            >
+                              <CheckCircle2 size={13} /> Resolve
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={reopenMutation.isPending}
+                              onClick={() => reopenMutation.mutate(inc.id)}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 11px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                            >
+                              <RotateCcw size={13} /> Reopen
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
 
         {/* Tab 1: Health & Providers */}
         {tab === 'health' && (
@@ -371,7 +725,7 @@ export default function MonitoringPage() {
                     return (
                       <div key={svc.key} style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                          <div style={{ width: 36, height: 36, borderRadius: 10, background: '#eef2ff', color: '#4f46e5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <div style={{ width: 36, height: 36, borderRadius: 10, background: '#f5f3ff', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                             <Icon size={18} />
                           </div>
                           <StatusPill status={svc.status} />
@@ -433,13 +787,13 @@ export default function MonitoringPage() {
                         <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, color: '#0f172a' }}>
-                              <Cpu size={15} color="#4f46e5" /> Host CPU
+                              <Cpu size={15} color="#7c3aed" /> Host CPU
                             </span>
                             <span style={{ fontSize: 15, fontWeight: 800, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
                               {cpuPct.toFixed(1)}%
                             </span>
                           </div>
-                          <TelemetryBar percent={cpuPct} color="#4f46e5" />
+                          <TelemetryBar percent={cpuPct} color="#7c3aed" />
                           <div style={{ fontSize: 11.5, color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>
                             {cpuCount != null ? `${cpuCount} vCPU cores` : 'Logical cores'}
                             {loadAvg.length > 0 ? ` · Load ${loadAvg.map((v) => Number(v).toFixed(2)).join(' / ')}` : ''}
@@ -523,7 +877,7 @@ export default function MonitoringPage() {
                         <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 14, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                           <span style={{ fontSize: 12, fontWeight: 700, color: '#475569' }}>Active runs by institution:</span>
                           {perInstEntries.map(([instKey, count]) => (
-                            <span key={instKey} style={{ padding: '3px 9px', borderRadius: 999, background: '#eef2ff', border: '1px solid #c7d2fe', color: '#3730a3', fontSize: 11.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                            <span key={instKey} style={{ padding: '3px 9px', borderRadius: 999, background: '#f5f3ff', border: '1px solid #ddd6fe', color: '#5b21b6', fontSize: 11.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
                               {instKey}: {count}
                             </span>
                           ))}
@@ -546,7 +900,7 @@ export default function MonitoringPage() {
                       <div key={p.key} style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                            <Zap size={16} color="#4f46e5" />
+                            <Zap size={16} color="#7c3aed" />
                             <strong style={{ fontSize: 14.5, color: '#0f172a' }}>{p.label}</strong>
                           </div>
                           <StatusPill status={info?.status || 'not_configured'} />
@@ -623,7 +977,7 @@ export default function MonitoringPage() {
                     completion_cost_per_1m: Number(newCompletionCost) || 0,
                     is_active: true,
                   })}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 12px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#fff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 12px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#fff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
                 >
                   <Plus size={14} /> Add Model
                 </button>
@@ -680,7 +1034,7 @@ export default function MonitoringPage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
               <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden' }}>
                 <div style={{ padding: '14px 18px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Bot size={16} color="#4f46e5" />
+                  <Bot size={16} color="#7c3aed" />
                   <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>Recent AI Agent Runs</h2>
                 </div>
                 <div style={{ overflowX: 'auto' }}>
@@ -720,7 +1074,7 @@ export default function MonitoringPage() {
 
               <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden' }}>
                 <div style={{ padding: '14px 18px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Users size={16} color="#4f46e5" />
+                  <Users size={16} color="#7c3aed" />
                   <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>Top AI Consumers (30d)</h2>
                 </div>
                 <div style={{ overflowX: 'auto' }}>
@@ -767,7 +1121,7 @@ export default function MonitoringPage() {
                 <h2 style={{ margin: 0, fontSize: 15.5, fontWeight: 700, color: '#0f172a' }}>Active LiveKit & Lab Sessions</h2>
                 <p style={{ margin: '2px 0 0', fontSize: 12, color: '#475569' }}>Cross-tenant emergency stop console for active classroom sessions.</p>
               </div>
-              <span style={{ fontSize: 12, fontWeight: 700, color: '#4f46e5', background: '#eef2ff', padding: '4px 10px', borderRadius: 999 }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: '#7c3aed', background: '#f5f3ff', padding: '4px 10px', borderRadius: 999 }}>
                 {(sessionsQuery.data?.sessions ?? []).length} active
               </span>
             </div>
@@ -866,7 +1220,7 @@ export default function MonitoringPage() {
                               type="button"
                               disabled={runJobMutation.isPending}
                               onClick={() => runJobMutation.mutate(j.id)}
-                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 7, border: 'none', background: '#4f46e5', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 7, border: 'none', background: '#7c3aed', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
                             >
                               <Play size={12} /> Run Now
                             </button>

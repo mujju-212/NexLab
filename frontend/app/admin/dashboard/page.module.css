@@ -53,14 +53,14 @@
 }
 
 .btnPrimary {
-  border: 1px solid #4f46e5;
-  background: #4f46e5;
+  border: 1px solid #7c3aed;
+  background: #7c3aed;
   color: #ffffff;
 }
 
 .btnPrimary:hover {
-  background: #4338ca;
-  border-color: #4338ca;
+  background: #6d28d9;
+  border-color: #6d28d9;
 }
 
 .btnSecondary {
@@ -146,7 +146,7 @@
 }
 
 .kpiCard:hover {
-  border-color: #c7d2fe;
+  border-color: #ddd6fe;
   box-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.08);
 }
 
@@ -173,7 +173,7 @@
   flex-shrink: 0;
 }
 
-.iconIndigo { background: #eef2ff; color: #4f46e5; }
+.iconIndigo { background: #f5f3ff; color: #7c3aed; }
 .iconEmerald { background: #ecfdf5; color: #059669; }
 .iconViolet { background: #f5f3ff; color: #7c3aed; }
 .iconSky { background: #f0f9ff; color: #0284c7; }
@@ -235,7 +235,7 @@
 }
 
 .healthTitleIcon {
-  color: #4f46e5;
+  color: #7c3aed;
 }
 
 .healthItems {
@@ -339,7 +339,7 @@
   gap: 3px;
   border: 0;
   background: transparent;
-  color: #4f46e5;
+  color: #7c3aed;
   font-size: 12.5px;
   font-weight: 700;
   font-family: inherit;
@@ -349,7 +349,7 @@
 }
 
 .linkBtn:hover {
-  background: #eef2ff;
+  background: #f5f3ff;
 }
 
 /* ── Action Queue ── */
@@ -378,8 +378,8 @@
 
 .queueRow:hover,
 .instRow:hover {
-  border-color: #c7d2fe;
-  background: #eef2ff;
+  border-color: #ddd6fe;
+  background: #f5f3ff;
 }
 
 .queueIcon {
@@ -388,7 +388,7 @@
   border-radius: 8px;
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  color: #4f46e5;
+  color: #7c3aed;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -438,7 +438,7 @@
 }
 
 .queueCountActive {
-  background: #4f46e5;
+  background: #7c3aed;
   color: #ffffff;
 }
 
@@ -527,16 +527,16 @@
 }
 
 .quickTile:hover {
-  border-color: #c7d2fe;
-  background: #eef2ff;
+  border-color: #ddd6fe;
+  background: #f5f3ff;
 }
 
 .quickTileIcon {
   width: 34px;
   height: 34px;
   border-radius: 9px;
-  background: #eef2ff;
-  color: #4f46e5;
+  background: #f5f3ff;
+  color: #7c3aed;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -580,12 +580,16 @@
   }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 640px) {
+  .page {
+    overflow-x: hidden;
+  }
   .kpiGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }
   .kpiCard {
+    min-width: 0;
     padding: 12px 13px;
     gap: 6px;
   }
@@ -599,6 +603,16 @@
     font-size: 11px;
   }
   .quickGrid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .quickTile {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+  .card {
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: hidden;
   }
 }

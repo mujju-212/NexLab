@@ -276,16 +276,18 @@ export default function AdminDashboardPage() {
 
           <button type="button" className={styles.kpiCard} onClick={() => router.push('/admin/billing')}>
             <div className={styles.kpiTop}>
-              <span className={styles.kpiLabel}>Monthly Recurring Revenue</span>
+              <span className={styles.kpiLabel}>Assigned Plan Run Rate (Est. MRR)</span>
               <span className={`${styles.kpiIcon} ${styles.iconViolet}`}><IndianRupee size={16} /></span>
             </div>
             <div className={styles.kpiValue}>
-              {unitEconQuery.data ? formatInr(unitEconQuery.data.mrr_inr) : '—'}
+              {unitEconQuery.data
+                ? formatInr(unitEconQuery.data.assigned_plan_mrr_inr ?? unitEconQuery.data.mrr_inr)
+                : '—'}
             </div>
             <p className={styles.kpiMeta}>
               <span>
                 {unitEconQuery.data
-                  ? `${unitEconQuery.data.active_institutions} active billed plans`
+                  ? `${unitEconQuery.data.billed_institutions ?? 0} assigned paid plans · ${formatInr(unitEconQuery.data.invoiced_paid_inr_window ?? 0)} invoiced (${unitEconQuery.data.window_days}d)`
                   : 'Revenue summary unavailable'}
               </span>
             </p>

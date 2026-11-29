@@ -644,17 +644,29 @@ export default function AdminAnalyticsPage() {
           <div className={styles.tabContent}>
             <div className={styles.kpiRow4}>
               <div className={styles.kpiCard}>
-                <span className={styles.kpiLabel}>MRR (INR)</span>
-                <span className={styles.kpiValue}>{unitEconQuery.data ? formatInr(unitEconQuery.data.mrr_inr) : '—'}</span>
+                <span className={styles.kpiLabel}>Assigned Plan Run Rate (Est. MRR)</span>
+                <span className={styles.kpiValue}>
+                  {unitEconQuery.data
+                    ? formatInr(unitEconQuery.data.assigned_plan_mrr_inr ?? unitEconQuery.data.mrr_inr)
+                    : '—'}
+                </span>
                 <span className={styles.kpiMeta}>
-                  {unitEconQuery.data ? formatUsd(unitEconQuery.data.mrr_usd) : 'USD eq.'}
+                  {unitEconQuery.data
+                    ? `${unitEconQuery.data.billed_institutions ?? 0} assigned paid plans · ${formatUsd(unitEconQuery.data.mrr_usd)}`
+                    : 'USD eq.'}
                 </span>
               </div>
               <div className={styles.kpiCard}>
-                <span className={styles.kpiLabel}>ARR (INR)</span>
-                <span className={styles.kpiValue}>{unitEconQuery.data ? formatInr(unitEconQuery.data.arr_inr) : '—'}</span>
+                <span className={styles.kpiLabel}>Invoiced Collected ({days}d)</span>
+                <span className={styles.kpiValue}>
+                  {unitEconQuery.data
+                    ? formatInr(unitEconQuery.data.invoiced_paid_inr_window ?? 0)
+                    : '—'}
+                </span>
                 <span className={styles.kpiMeta}>
-                  {unitEconQuery.data ? formatUsd(unitEconQuery.data.arr_usd) : 'Annualized run rate'}
+                  {unitEconQuery.data
+                    ? `Est. ARR ${formatInr(unitEconQuery.data.assigned_plan_arr_inr ?? unitEconQuery.data.arr_inr)}`
+                    : 'Annualized run rate'}
                 </span>
               </div>
               <div className={styles.kpiCard}>
@@ -667,12 +679,12 @@ export default function AdminAnalyticsPage() {
                 </span>
               </div>
               <div className={styles.kpiCard}>
-                <span className={styles.kpiLabel}>Est. Gross Margin</span>
+                <span className={styles.kpiLabel}>Est. Run-Rate Less AI Cost</span>
                 <span className={styles.kpiValue}>
                   {unitEconQuery.data ? `${unitEconQuery.data.estimated_gross_margin_pct.toFixed(1)}%` : '—'}
                 </span>
                 <span className={styles.kpiMeta}>
-                  {unitEconQuery.data ? formatUsd(unitEconQuery.data.estimated_gross_margin_usd) : 'Revenue minus AI cost'}
+                  {unitEconQuery.data ? formatUsd(unitEconQuery.data.estimated_gross_margin_usd) : 'Run rate minus AI cost'}
                 </span>
               </div>
             </div>
