@@ -267,7 +267,11 @@ def test_admin_and_instructor_v3_tools_and_socratic_guardrail(phase3_env):
         assert roster['count'] == 1
         ann = instructor_post_class_announcement(title='Lab Tomorrow', message='Bring laptops', section_name='CSE-A')
         assert ann['success'] is True
+        import uuid as _uuid
+        from app.models.submission import CodeAttempt
+        phase3_env['db'].session.add(CodeAttempt(id=str(_uuid.uuid4()), student_id=stu_a.id, experiment_id=exp_a.id, attempt_number=1, language='python', files={'main.py': 'print(6)'}, compile_status='success'))
+        phase3_env['db'].session.commit()
         gr = instructor_grade_submission(experiment_title_or_id=exp_a.id, student_name_or_email=stu_a.email, manual_grade=92, viva_grade=88, feedback='Clean recursion')
-        assert gr['final_grade'] == 90.0
+        assert gr['final_grade'] == 90.67
         ls = instructor_control_live_session(session_id_or_title=sess_a.id, action='start', mode='coding')
         assert ls['status'] == 'active'

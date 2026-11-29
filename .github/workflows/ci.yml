@@ -1,0 +1,115 @@
+name: NexLab CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  backend:
+    name: Backend Tests & Migrations
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      FLASK_APP: run.py
+      FLASK_ENV: testing
+      TEST_DATABASE_URL: sqlite:///:memory:
+      SECRET_KEY: ci-only-secret-key-not-for-production-32bytes
+      JWT_SECRET_KEY: ci-only-jwt-secret-key-not-for-production-32bytes
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verify single Alembic migration head
+        run: |
+          HEADS="$(flask db heads | wc -l | tr -d ' ')"
+          echo "Alembic head count: ${HEADS}"
+          flask db heads
+          test "${HEADS}" -eq 1
+
+      - name: Verify Alembic upgrade on fresh SQLite DB
+        env:
+          DATABASE_URL: sqlite:///ci_migrate_check.db
+          FLASK_ENV: development
+        run: |
+          flask db upgrade
+          rm -f ci_migrate_check.db
+
+      - name: Run pytest suite
+        run: |
+          pytest tests/test_phase5_creator_workspace.py -v
+
+  frontend:
+    name: Frontend Typecheck & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies (strict npm ci)
+        run: npm ci
+
+      - name: TypeScript type check
+        run: npx tsc --noEmit
+
+      - name: Production build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run build
+
+  guardrails:
+    name: Simulation Zero-CDN & Content Guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check simulations have zero external CDN references
+        run: |
+          SIM_DIR="frontend/public/simulations"
+          if [ -d "${SIM_DIR}" ]; then
+            if grep -rnE "https?://(cdn\.|unpkg\.com|cdnjs\.|fonts\.googleapis\.com|fonts\.gstatic\.com|ajax\.googleapis\.com)" "${SIM_DIR}"; then
+              echo "ERROR: External CDN reference detected in ${SIM_DIR}"
+              exit 1
+            fi
+            echo "OK: Zero external CDN references in ${SIM_DIR}"
+          else
+            echo "INFO: ${SIM_DIR} not present, skipping CDN check."
+          fi
+
+      - name: Check zero LeetCode references in Practice Creator & Simulations
+        run: |
+          TARGETS="backend/app/models/creator.py backend/app/practice/creator_routes.py frontend/app/practice/create"
+          if [ -d "frontend/public/simulations" ]; then
+            TARGETS="${TARGETS} frontend/public/simulations"
+          fi
+          if grep -rniE "leetcode" ${TARGETS}; then
+            echo "ERROR: Forbidden LeetCode reference detected."
+            exit 1
+          fi
+          echo "OK: Zero LeetCode references in checked paths."

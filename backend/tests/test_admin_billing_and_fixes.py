@@ -23,6 +23,7 @@ from app.extensions import db, jwt, limiter
 from app.models.institution import Institution, PlatformConfig
 from app.models.user import User
 from app.models.academic import AuditLog
+from app.models import Notification
 from app.models.subject import Subject
 from app.models.billing import Invoice, PlanChangeRequest
 from app.models.ai_usage import AIPolicy, AIUsageLog
@@ -72,17 +73,18 @@ def ctx(test_app):
     with test_app.app_context():
         # Clean mutable tables between tests for isolation
         for model in (
+            Notification,
             AuditLog,
             Invoice,
             PlanChangeRequest,
             AIUsageLog,
             AIPolicy,
             Subject,
-            User,
-            Institution,
-            PlanTier,
             PaymentGatewayConfig,
             PlatformConfig,
+            PlanTier,
+            User,
+            Institution,
         ):
             model.query.delete()
         db.session.commit()
@@ -125,10 +127,10 @@ def _make_inst(name="Alpha University", code=None, plan="free", **kwargs):
 
 
 def test_plan_catalog_and_gateway_seeding_idempotent(ctx):
-    assert seed_default_plan_tiers() == 6
+    assert seed_default_plan_tiers() == 7
     assert seed_default_plan_tiers() == 0
     assert PlanTier.query.filter_by(scope="institution").count() == 4
-    assert PlanTier.query.filter_by(scope="individual").count() == 2
+    assert PlanTier.query.filter_by(scope="individual").count() == 3
 
     assert seed_default_gateways() == 3
     assert seed_default_gateways() == 0
@@ -290,11 +292,11 @@ def test_global_billing_plans_summary_invoices_trials_gateways(ctx):
     # Auto-seed on GET
     plans_resp = client.get("/api/admin/billing/plans", headers=sa_h)
     assert plans_resp.status_code == 200
-    assert len(plans_resp.get_json()["plans"]) == 6
+    assert len(plans_resp.get_json()["plans"]) == 7
 
     ind_resp = client.get("/api/admin/billing/plans?scope=individual", headers=sa_h)
     assert ind_resp.status_code == 200
-    assert len(ind_resp.get_json()["plans"]) == 2
+    assert len(ind_resp.get_json()["plans"]) == 3
 
     # Create / Patch / Delete custom plan
     create_resp = client.post(
