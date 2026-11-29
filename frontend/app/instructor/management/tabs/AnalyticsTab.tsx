@@ -60,7 +60,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
     { bracket: '0-20', min: 0, fill: '#ef4444' },
     { bracket: '20-40', min: 20, fill: '#f97316' },
     { bracket: '40-60', min: 40, fill: '#f59e0b' },
-    { bracket: '60-80', min: 60, fill: '#3b82f6' },
+    { bracket: '60-80', min: 60, fill: '#7c3aed' },
     { bracket: '80-100', min: 80, fill: '#10b981' },
   ];
   const gradeDistData = bucketDefs.map((b, i) => ({
@@ -76,7 +76,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
     bucket.total += 1;
     if (score < 40) bucket.struggling += 1;
   });
-  const strugglePalette = ['#ef4444', '#f97316', '#f59e0b', '#6366f1', '#3b82f6', '#10b981', '#9333ea', '#0891b2'];
+  const strugglePalette = ['#ef4444', '#f97316', '#f59e0b', '#7c3aed', '#8b5cf6', '#10b981', '#9333ea', '#0891b2'];
   const difficultyData = Object.entries(byExperiment)
     .map(([concept, { total, struggling }]) => ({
       concept,
@@ -95,7 +95,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
           <h4 className={styles.cardTitle}>Performance Trend</h4>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', fontSize: '0.72rem' }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#6366f1' }} /> Class avg
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#7c3aed' }} /> Class avg
             </span>
             <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#f97316' }} /> At-risk avg
@@ -112,7 +112,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
               <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} tickLine={false} />
               <YAxis stroke="#94a3b8" fontSize={11} tickLine={false} domain={[0, 100]} />
               <Tooltip contentStyle={{ background: '#ffffff', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: '0.78rem' }} />
-              <Line type="monotone" dataKey="classAvg" stroke="#6366f1" strokeWidth={2.5} dot={{ r: 3 }} />
+              <Line type="monotone" dataKey="classAvg" stroke="#7c3aed" strokeWidth={2.5} dot={{ r: 3 }} />
               <Line type="monotone" dataKey="atRiskAvg" stroke="#f97316" strokeDasharray="4 4" strokeWidth={2} dot={{ r: 3 }} />
               <Line type="monotone" dataKey="topQuartile" stroke="#10b981" strokeWidth={1.5} dot={{ r: 2.5 }} />
             </LineChart>

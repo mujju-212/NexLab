@@ -161,17 +161,48 @@ export function ExperimentsTab({ data, onSelectExperiment }: ExperimentsTabProps
     }));
   }, [data.score_by_experiment]);
 
-  // Filter Item Discrimination table rows
+  const [sortKey, setSortKey] = useState<'num' | 'title' | 'avg_score' | 'completion' | 'avg_attempts' | 'sample_size'>('num');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+
+  const handleMetricSort = (key: 'num' | 'title' | 'avg_score' | 'completion' | 'avg_attempts' | 'sample_size') => {
+    if (sortKey === key) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(key);
+      setSortDir(key === 'title' || key === 'num' ? 'asc' : 'desc');
+    }
+  };
+
+  // Filter & Sort Item Discrimination table rows
   const filteredMetrics = useMemo(() => {
-    const list = data.item_metrics || [];
-    if (!searchQuery.trim()) return list;
-    const q = searchQuery.toLowerCase();
-    return list.filter((item) =>
-      item.title.toLowerCase().includes(q) ||
-      item.difficulty_badge.label.toLowerCase().includes(q) ||
-      String(item.num).includes(q)
-    );
-  }, [data.item_metrics, searchQuery]);
+    let list = data.item_metrics || [];
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      list = list.filter((item) =>
+        item.title.toLowerCase().includes(q) ||
+        item.difficulty_badge.label.toLowerCase().includes(q) ||
+        String(item.num).includes(q)
+      );
+    }
+    const parseNum = (v: string | number) => {
+      if (typeof v === 'number') return v;
+      const n = parseFloat(String(v).replace(/[^0-9.-]/g, ''));
+      return Number.isFinite(n) ? n : 0;
+    };
+    return [...list].sort((a, b) => {
+      let cmp = 0;
+      if (sortKey === 'title') {
+        cmp = (a.title || '').localeCompare(b.title || '');
+      } else if (sortKey === 'num') {
+        cmp = (a.num || 0) - (b.num || 0);
+      } else if (sortKey === 'sample_size') {
+        cmp = (a.sample_size || 0) - (b.sample_size || 0);
+      } else {
+        cmp = parseNum((a as any)[sortKey]) - parseNum((b as any)[sortKey]);
+      }
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [data.item_metrics, searchQuery, sortKey, sortDir]);
 
   // Client-side pagination for item discrimination table
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -179,7 +210,7 @@ export function ExperimentsTab({ data, onSelectExperiment }: ExperimentsTabProps
 
   React.useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery]);
+  }, [searchQuery, sortKey, sortDir]);
 
   const totalPages = Math.max(1, Math.ceil(filteredMetrics.length / pageSize));
   const startIndex = (currentPage - 1) * pageSize;
@@ -310,11 +341,16 @@ export function ExperimentsTab({ data, onSelectExperiment }: ExperimentsTabProps
         </div>
 
         {/* KPI 4: Experiments Need Review */}
+        {(() => {
+          const reviewCountZero = String(data.kpis.experiments_need_review.value || '').trim().startsWith('0');
+          const reviewAccent = reviewCountZero ? '#16a34a' : '#ef4444';
+          const reviewBg = reviewCountZero ? '#f0fdf4' : '#fef2f2';
+          return (
         <div className={styles.kpiCard}>
           <div className={styles.kpiTopRow}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div className={styles.kpiIconWrapper} style={{ background: '#fef2f2', color: '#ef4444' }}>
-                <AlertTriangle size={20} />
+              <div className={styles.kpiIconWrapper} style={{ background: reviewBg, color: reviewAccent }}>
+                {reviewCountZero ? <CheckCircle2 size={20} /> : <AlertTriangle size={20} />}
               </div>
               <span className={styles.kpiLabel}>Experiments Need Review</span>
             </div>
@@ -344,17 +380,19 @@ export function ExperimentsTab({ data, onSelectExperiment }: ExperimentsTabProps
                   fontSize: '0.75rem',
                   fontWeight: 600,
                   marginTop: 6,
-                  color: '#ef4444',
+                  color: reviewAccent,
                 }}
               >
                 {data.kpis.experiments_need_review.delta}
               </div>
             </div>
             <div className={styles.kpiSparkline}>
-              <MiniSparkline points={data.kpis.experiments_need_review.sparkline} color="#ef4444" />
+              <MiniSparkline points={data.kpis.experiments_need_review.sparkline} color={reviewAccent} />
             </div>
           </div>
         </div>
+          );
+        })()}
       </div>
 
       {/* ────────────────────────────────────────────────────────────────────────
@@ -638,14 +676,26 @@ export function ExperimentsTab({ data, onSelectExperiment }: ExperimentsTabProps
           <table className={styles.metricsTable}>
             <thead>
               <tr>
-                <th style={{ width: 44 }}>#</th>
-                <th>Experiment Title</th>
-                <th>Avg Score</th>
-                <th>Completion</th>
-                <th>Avg Attempts</th>
+                <th style={{ width: 44, cursor: 'pointer', userSelect: 'none' }} onClick={() => handleMetricSort('num')}>
+                  # {sortKey === 'num' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                </th>
+                <th style={{ cursor: 'pointer', userSelect: 'none' }} onClick={() => handleMetricSort('title')}>
+                  Experiment Title {sortKey === 'title' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                </th>
+                <th style={{ cursor: 'pointer', userSelect: 'none' }} onClick={() => handleMetricSort('avg_score')}>
+                  Avg Score {sortKey === 'avg_score' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                </th>
+                <th style={{ cursor: 'pointer', userSelect: 'none' }} onClick={() => handleMetricSort('completion')}>
+                  Completion {sortKey === 'completion' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                </th>
+                <th style={{ cursor: 'pointer', userSelect: 'none' }} onClick={() => handleMetricSort('avg_attempts')}>
+                  Avg Attempts {sortKey === 'avg_attempts' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                </th>
                 <th>Avg Execution Time</th>
                 <th>Difficulty / Discrimination</th>
-                <th>Sample Size</th>
+                <th style={{ cursor: 'pointer', userSelect: 'none' }} onClick={() => handleMetricSort('sample_size')}>
+                  Sample Size {sortKey === 'sample_size' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                </th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>

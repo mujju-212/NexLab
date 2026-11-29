@@ -63,7 +63,8 @@
 /* ── Tab row ────────────────────────────────────────────────────────────── */
 .tabRow {
   display: flex; align-items: center; gap: 4px; margin-bottom: 22px;
-  overflow-x: auto; padding: 4px; flex-shrink: 0;
+  overflow-x: auto; padding: 4px; flex-shrink: 1;
+  max-width: 100%; min-width: 0;
   background: rgba(245,243,255,.7); border-radius: 13px;
   border: 1px solid rgba(255,255,255,.9);
   box-shadow: 0 1px 4px rgba(147,51,234,.06);

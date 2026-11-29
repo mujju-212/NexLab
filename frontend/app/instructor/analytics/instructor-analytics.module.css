@@ -1704,9 +1704,12 @@
   background: #dcfce7;
   color: #16a34a;
   border-radius: 9999px;
-  font-size: 0.725rem;
+  font-size: 0.68rem;
   font-weight: 700;
-  flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .kpiDeltaPillRose {
@@ -1717,23 +1720,29 @@
   background: #ffe4e6;
   color: #e11d48;
   border-radius: 9999px;
-  font-size: 0.725rem;
+  font-size: 0.68rem;
   font-weight: 700;
-  flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .kpiTrendMidRow {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   margin-bottom: 6px;
 }
 
 .kpiTrendNumber {
-  font-size: 1.625rem;
+  font-size: 1.5rem;
   font-weight: 800;
   color: #0f172a;
-  line-height: 1;
+  line-height: 1.1;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .kpiTrendBottomRow {
@@ -2151,7 +2160,7 @@
   /* 2-Column Responsive Layouts */
   .integrityMiddleGrid {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-columns: minmax(0, 1fr) 295px;
     gap: 16px;
     width: 100%;
     max-width: 100%;
@@ -2268,10 +2277,10 @@
   }
 
   .queueFilterPillActive {
-    background: #4f46e5;
-    border-color: #4f46e5;
+    background: var(--primary, #7c3aed);
+    border-color: var(--primary, #7c3aed);
     color: #ffffff;
-    box-shadow: 0 2px 6px rgba(79, 70, 229, 0.25);
+    box-shadow: 0 2px 6px rgba(124, 58, 237, 0.25);
   }
 
   /* Responsive Table Wrapper */
@@ -2508,9 +2517,9 @@
   .actionBtnOutline {
     padding: 3px 7px;
     border-radius: 6px;
-    border: 1px solid #c7d2fe;
+    border: 1px solid #ddd6fe;
     background: #ffffff;
-    color: #4f46e5;
+    color: var(--primary, #7c3aed);
     font-size: 0.69rem;
     font-weight: 600;
     cursor: pointer;
@@ -3417,4 +3426,4 @@
     justify-content: center;
   }
 }
-
+

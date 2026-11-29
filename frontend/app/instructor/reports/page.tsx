@@ -7,24 +7,26 @@ import {
   Users, BookOpen, UserCheck, Printer, CheckCircle2, AlertTriangle,
   Award, Clock, Settings, Eye, HelpCircle, ChevronLeft, ChevronRight,
   Filter, Search, RefreshCw, Check, Sparkles, X, ShieldAlert, BarChart3,
-  ExternalLink, Edit3, ArrowRight
+  ExternalLink, Edit3, ArrowRight, FileSpreadsheet
 } from 'lucide-react';
 import InstructorShell from '@/components/layout/InstructorShell';
 import styles from './reports.module.css';
 import { sessionService } from '@/services/session.service';
 import { experimentService } from '@/services/experiment.service';
 import { experienceService, type ReportRow } from '@/services/experience.service';
+import { instructorService } from '@/services/instructor.service';
 import { exportCSV } from '@/lib/analytics-utils';
 
 const REPORT_REGISTRY = [
   { code: 'R1', value: 'gradebook',              title: 'Subject Gradebook',           desc: 'Complete curriculum matrix with rubric breakdown & weighted finals' },
   { code: 'R2', value: 'experiment_performance', title: 'Experiment-wise Performance', desc: 'Detailed experiment analytics, completion rates & attempt counts' },
   { code: 'R3', value: 'at_risk',                title: 'At-Risk Roster',              desc: 'Students below passing threshold with recommendations' },
-  { code: 'R4', value: 'cross_section',          title: 'Accreditation Template',       desc: 'NBA / NAAC / ABET format comparing sections and outcomes' },
+  { code: 'R4', value: 'accreditation_template', title: 'Accreditation Template',      desc: 'NBA / NAAC / ABET CO-PO attainment levels & pass thresholds' },
   { code: 'R5', value: 'student_progress',       title: 'Individual Student Dossier',  desc: 'Complete academic transcript, concept mastery & audit logs' },
-  { code: 'R6', value: 'session_summary',        title: 'Attendance Register',         desc: 'Session-wise attendance with join logs & focus metrics' },
-  { code: 'R7', value: 'viva_consolidated',      title: 'Assessment Summary',          desc: 'Quizzes, viva voice and manual evaluation feedback' },
-  { code: 'R8', value: 'catch_up',               title: 'Custom Report (Advanced)',    desc: 'Flexible column selection, filters, and catch-up sessions' },
+  { code: 'R6', value: 'session_summary',        title: 'Attendance Register',         desc: 'Session-wise attendance with join logs, final scores & focus metrics' },
+  { code: 'R7', value: 'viva_consolidated',      title: 'Assessment Summary',          desc: 'Consolidated viva voice assessments with roll numbers & experiment titles' },
+  { code: 'R8', value: 'custom_report',          title: 'Custom Report (Advanced)',    desc: 'Configurable Auto-TC, Viva, Manual columns & selected students' },
+  { code: 'R9', value: 'overall_summary',        title: 'Overall Instructor Summary',  desc: 'Cross-subject summary across all assigned sections and batches' },
 ];
 
 interface SectionSubjectItem {
@@ -137,7 +139,30 @@ export default function ReportsStudioPage() {
   // ── Server Batch Report Generator State ─────────────────────────────────────
   const [batchReportType, setBatchReportType] = useState<string>('gradebook');
   const [batchAudience, setBatchAudience] = useState<'internal' | 'student' | 'accreditation'>('internal');
-  const [batchFileFormat, setBatchFileFormat] = useState<'csv' | 'xlsx' | 'both'>('csv');
+  const [batchFileFormat, setBatchFileFormat] = useState<'pdf' | 'csv' | 'xlsx' | 'both'>('pdf');
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [reportSettings, setReportSettings] = useState({
+    default_format: 'pdf' as 'pdf' | 'xlsx' | 'csv' | 'both',
+    include_institution_header: true,
+    include_signature_block: true,
+    include_auto_tc: true,
+    include_viva: true,
+    include_manual: true,
+  });
+
+  useEffect(() => {
+    instructorService.getProfilePreferences()
+      .then((res) => {
+        if (res?.report_settings) {
+          setReportSettings(res.report_settings);
+          setBatchFileFormat(res.report_settings.default_format || 'pdf');
+          setIncludeAutoTC(res.report_settings.include_auto_tc ?? true);
+          setIncludeViva(res.report_settings.include_viva ?? true);
+          setIncludeManual(res.report_settings.include_manual ?? true);
+        }
+      })
+      .catch(() => {});
+  }, []);
   const [generatingReport, setGeneratingReport] = useState(false);
 
   // ── Interactive Modals ──────────────────────────────────────────────────────
@@ -462,7 +487,15 @@ export default function ReportsStudioPage() {
         section_subject_ids: scopedIds,
         section_subject_id: scopedIds.length === 1 ? scopedIds[0] : undefined,
         audience: batchAudience,
+        format: batchFileFormat,
+        include_auto_tc: includeAutoTC,
+        include_viva: includeViva,
+        include_manual: includeManual,
       };
+
+      if (selectedStudentIds.size > 0) {
+        params.student_ids = Array.from(selectedStudentIds);
+      }
 
       if (kindToUse === 'session_summary' || kindToUse === 'viva_consolidated') {
         params.session_id = selectedSessionId || undefined;
@@ -487,6 +520,25 @@ export default function ReportsStudioPage() {
       flash(`Downloaded report file (${fmt.toUpperCase()}).`);
     } catch (e: any) {
       setError(e?.message || 'Download failed.');
+    }
+  };
+
+  const handleExportStudentDossier = async (studentId: string, rollNumber: string | null | undefined, fmt: 'pdf' | 'xlsx' | 'csv') => {
+    try {
+      const ssId = selectedSectionSubjectIds.length === 1 ? selectedSectionSubjectIds[0] : undefined;
+      const blob = await instructorService.downloadStudentReport(studentId, fmt, ssId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const safeRoll = (rollNumber || studentId.slice(0, 8)).replace(/[^a-zA-Z0-9_-]/g, '_');
+      a.download = `student_dossier_${safeRoll}.${fmt}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      flash(`Exported student dossier (${fmt.toUpperCase()}).`);
+    } catch (e: any) {
+      setError(e?.response?.data?.error || `Failed to export student dossier (${fmt.toUpperCase()}).`);
     }
   };
 
@@ -530,7 +582,7 @@ export default function ReportsStudioPage() {
     const rows = gradeSummaryData.experiments.map(e => {
       const raw = activeDossierStudent.experiment_scores?.[e.id];
       const det = activeDossierStudent.experiment_details?.[e.id];
-      const weighted = raw != null ? ((raw / (e.grade_scale || 100)) * (e.weightage || 0)).toFixed(2) : '—';
+      const weighted = raw != null ? ((raw / 100) * (e.weightage || 0)).toFixed(2) : '—';
       return {
         'Student Name': activeDossierStudent.full_name,
         'Roll Number': activeDossierStudent.roll_number || '',
@@ -776,6 +828,15 @@ export default function ReportsStudioPage() {
                 <button type="button" className={styles.btnPurpleSolid} onClick={() => window.print()}>
                   <Printer size={14} /> Print / Save PDF
                 </button>
+                <button
+                  type="button"
+                  className={styles.btnPurpleSolid}
+                  onClick={() => handleGenerateBatchReport('gradebook')}
+                  disabled={!gradeSummaryData || generatingReport}
+                  title="Queue institutional PDF & formatted multi-sheet Excel (.xlsx) export"
+                >
+                  <FileSpreadsheet size={14} /> Export PDF / Excel
+                </button>
                 <button type="button" className={styles.btnPurpleSolid} onClick={handleExportGradebookCSV} disabled={!gradeSummaryData}>
                   <Download size={14} /> Export CSV
                 </button>
@@ -861,7 +922,7 @@ export default function ReportsStudioPage() {
                       {experimentsList.map(e => (
                         <th
                           key={e.id}
-                          colSpan={includeRubricBreakdown ? 4 : 1}
+                          colSpan={includeRubricBreakdown ? (1 + (includeAutoTC ? 1 : 0) + (includeViva ? 1 : 0) + (includeManual ? 1 : 0)) : 1}
                           style={{ textAlign: 'center' }}
                         >
                           Exp {e.exp_number} {e.title.slice(0, 16)} ({e.weightage || 100})
@@ -884,9 +945,9 @@ export default function ReportsStudioPage() {
                         <th className={styles.subTh}></th>
                         {experimentsList.map(e => (
                           <Fragment key={`sub-${e.id}`}>
-                            <th className={styles.subTh}>TC</th>
-                            <th className={styles.subTh}>Viva</th>
-                            <th className={styles.subTh}>Man</th>
+                            {includeAutoTC && <th className={styles.subTh}>TC</th>}
+                            {includeViva && <th className={styles.subTh}>Viva</th>}
+                            {includeManual && <th className={styles.subTh}>Man</th>}
                             <th className={styles.subTh} style={{ color: '#0f172a', fontWeight: 800 }}>Total</th>
                           </Fragment>
                         ))}
@@ -924,7 +985,7 @@ export default function ReportsStudioPage() {
                               </div>
                               <div>
                                 <div className={styles.studentName}>{s.full_name}</div>
-                                <div className={styles.studentRoll}>{s.roll_number || 'NDU-REG'}</div>
+                                <div className={styles.studentRoll}>{s.roll_number || '—'}</div>
                               </div>
                             </div>
                           </td>
@@ -945,15 +1006,21 @@ export default function ReportsStudioPage() {
 
                             return (
                               <Fragment key={e.id}>
-                                <td className={styles.scoreCell}>
-                                  {det?.auto_grade != null ? Math.round(det.auto_grade) : (hasScore ? Math.round(sc * 0.95) : '—')}
-                                </td>
-                                <td className={styles.scoreCell}>
-                                  {det?.viva_grade != null ? Math.round(det.viva_grade) : (hasScore ? Math.round(sc * 0.88) : '—')}
-                                </td>
-                                <td className={styles.scoreCell}>
-                                  {det?.manual_grade != null ? Math.round(det.manual_grade) : (hasScore ? Math.round(sc * 0.92) : '—')}
-                                </td>
+                                {includeAutoTC && (
+                                  <td className={styles.scoreCell}>
+                                    {det?.auto_grade != null ? Math.round(det.auto_grade) : '—'}
+                                  </td>
+                                )}
+                                {includeViva && (
+                                  <td className={styles.scoreCell}>
+                                    {det?.viva_grade != null ? Math.round(det.viva_grade) : '—'}
+                                  </td>
+                                )}
+                                {includeManual && (
+                                  <td className={styles.scoreCell}>
+                                    {det?.manual_grade != null ? Math.round(det.manual_grade) : '—'}
+                                  </td>
+                                )}
                                 <td className={styles.scoreTotalCell}>
                                   {hasScore ? sc : '—'}
                                 </td>
@@ -1109,10 +1176,10 @@ export default function ReportsStudioPage() {
                       <input
                         type="radio"
                         name="fmt"
-                        checked={batchFileFormat === 'csv'}
-                        onChange={() => setBatchFileFormat('csv')}
+                        checked={batchFileFormat === 'pdf'}
+                        onChange={() => setBatchFileFormat('pdf')}
                       />
-                      CSV
+                      PDF
                     </label>
                     <label className={styles.radioLabel}>
                       <input
@@ -1127,10 +1194,19 @@ export default function ReportsStudioPage() {
                       <input
                         type="radio"
                         name="fmt"
+                        checked={batchFileFormat === 'csv'}
+                        onChange={() => setBatchFileFormat('csv')}
+                      />
+                      CSV
+                    </label>
+                    <label className={styles.radioLabel}>
+                      <input
+                        type="radio"
+                        name="fmt"
                         checked={batchFileFormat === 'both'}
                         onChange={() => setBatchFileFormat('both')}
                       />
-                      Both
+                      All Formats
                     </label>
                   </div>
                 </div>
@@ -1143,7 +1219,7 @@ export default function ReportsStudioPage() {
                 disabled={generatingReport}
               >
                 {generatingReport ? <Loader2 size={15} className="animate-spin" /> : <Settings size={15} />}
-                Generate Report Workbook
+                {selectedStudentIds.size > 0 ? `Export ${selectedStudentIds.size} Selected` : 'Generate Report Workbook'}
               </button>
             </div>
 
@@ -1391,7 +1467,7 @@ export default function ReportsStudioPage() {
                     )}
                     {filteredDossierStudents.map(s => (
                       <option key={s.student_id} value={s.student_id}>
-                        {s.full_name} ({s.roll_number || 'NDU-REG'}) — {(s.points_earned ?? s.subject_score).toFixed(0)} pts
+                        {s.full_name} ({s.roll_number || '—'}) — {(s.points_earned ?? s.subject_score).toFixed(0)} pts
                       </option>
                     ))}
                   </select>
@@ -1472,7 +1548,7 @@ export default function ReportsStudioPage() {
                       </div>
                       <h2 className={styles.dossierStudentName}>{activeDossierStudent.full_name}</h2>
                       <p className={styles.dossierStudentMeta}>
-                        Roll Number: <strong>{activeDossierStudent.roll_number || 'NDU2024012'}</strong>
+                        Roll Number: <strong>{activeDossierStudent.roll_number || '—'}</strong>
                         {activeDossierStudent.email ? ` · ${activeDossierStudent.email}` : ''}
                         {' · '}Course: <strong>{gradeSummaryData.subject.name} ({gradeSummaryData.subject.code})</strong>
                       </p>
@@ -1490,6 +1566,32 @@ export default function ReportsStudioPage() {
                     </div>
                     <div style={{ fontSize: 12.5, fontWeight: 700, color: '#059669' }}>
                       {activeDossierStudent.subject_percent ? `${activeDossierStudent.subject_percent.toFixed(1)}% of allocated course marks` : 'No marks allocated'}
+                    </div>
+                    <div className={styles.formatBtnGroup} style={{ justifyContent: 'flex-end', marginTop: 10 }}>
+                      <button
+                        type="button"
+                        className={styles.formatBtn}
+                        onClick={() => handleExportStudentDossier(activeDossierStudent.student_id, activeDossierStudent.roll_number, 'pdf')}
+                        title="Export Institutional PDF Dossier"
+                      >
+                        <Printer size={11} /> PDF
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.formatBtn}
+                        onClick={() => handleExportStudentDossier(activeDossierStudent.student_id, activeDossierStudent.roll_number, 'xlsx')}
+                        title="Export Formatted Excel Dossier"
+                      >
+                        <Table size={11} /> XLSX
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.formatBtn}
+                        onClick={() => handleExportStudentDossier(activeDossierStudent.student_id, activeDossierStudent.roll_number, 'csv')}
+                        title="Export Clean CSV Dossier"
+                      >
+                        <FileText size={11} /> CSV
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -1568,7 +1670,7 @@ export default function ReportsStudioPage() {
                         const raw = activeDossierStudent.experiment_scores?.[e.id];
                         const det = activeDossierStudent.experiment_details?.[e.id];
                         const hasScore = raw != null;
-                        const weighted = hasScore ? ((raw / (e.grade_scale || 100)) * (e.weightage || 0)) : 0;
+                        const weighted = hasScore ? ((raw / 100) * (e.weightage || 0)) : 0;
 
                         return (
                           <tr key={e.id}>
@@ -1616,19 +1718,19 @@ export default function ReportsStudioPage() {
                                   Auto: <strong>{det.auto_grade != null ? `${det.auto_grade}%` : '—'}</strong> · Viva: <strong>{det.viva_grade != null ? `${det.viva_grade}%` : '—'}</strong> · Manual: <strong>{det.manual_grade != null ? `${det.manual_grade}%` : '—'}</strong>
                                 </div>
                               ) : hasScore ? (
-                                <div style={{ fontSize: 11.5, color: '#334155' }}>
-                                  Auto: <strong>90%</strong> · Viva: <strong>85%</strong> · Manual: <strong>88%</strong>
+                                <div style={{ fontSize: 11.5, color: '#64748b' }}>
+                                  Overall: <strong>{Number(raw).toFixed(1)}%</strong>
                                 </div>
                               ) : '—'}
                             </td>
                             <td style={{ textAlign: 'center', fontWeight: 800, color: '#0f172a' }}>
-                              {hasScore ? `${raw} / ${e.grade_scale || 100}` : '—'}
+                              {hasScore ? `${((Number(raw) / 100) * (e.grade_scale || 100)).toFixed(1)} / ${e.grade_scale || 100}` : '—'}
                             </td>
                             <td style={{ textAlign: 'center', fontWeight: 700, color: '#059669' }}>
                               {hasScore ? `+${weighted.toFixed(1)} pts` : '—'}
                             </td>
                             <td style={{ fontSize: 12, color: '#475569', maxWidth: 220 }}>
-                              {det?.manual_feedback || 'Completed requirement cleanly and passed all unit test criteria.'}
+                              {det?.manual_feedback || '—'}
                             </td>
                           </tr>
                         );
@@ -1650,47 +1752,36 @@ export default function ReportsStudioPage() {
                   </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 18 }}>
-                  <div className={styles.masteryBarItem}>
-                    <div className={styles.masteryBarHeader}>
-                      <span>Data Structures & Tree Traversal</span>
-                      <span style={{ color: '#7c3aed' }}>92% Mastered</span>
-                    </div>
-                    <div className={styles.masteryTrack}>
-                      <div className={styles.masteryFill} style={{ width: '92%' }}></div>
-                    </div>
+                {Array.isArray((activeDossierStudent as any)?.concept_mastery) && (activeDossierStudent as any).concept_mastery.length > 0 ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 18 }}>
+                    {(activeDossierStudent as any).concept_mastery.map((m: any) => {
+                      const pct = Math.max(0, Math.min(100, Math.round(Number(m.mastery_score ?? 0))));
+                      const label = pct >= 85 ? 'Mastered' : pct >= 65 ? 'Proficient' : 'Needs Practice';
+                      const color = pct >= 65 ? '#7c3aed' : '#d97706';
+                      return (
+                        <div key={m.concept} className={styles.masteryBarItem}>
+                          <div className={styles.masteryBarHeader}>
+                            <span>{m.concept}</span>
+                            <span style={{ color }}>{pct}% {label}</span>
+                          </div>
+                          <div className={styles.masteryTrack}>
+                            <div
+                              className={styles.masteryFill}
+                              style={{
+                                width: `${pct}%`,
+                                background: pct < 65 ? 'linear-gradient(90deg, #d97706, #f59e0b)' : undefined,
+                              }}
+                            ></div>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-
-                  <div className={styles.masteryBarItem}>
-                    <div className={styles.masteryBarHeader}>
-                      <span>Graph Search (BFS & DFS)</span>
-                      <span style={{ color: '#7c3aed' }}>84% Proficient</span>
-                    </div>
-                    <div className={styles.masteryTrack}>
-                      <div className={styles.masteryFill} style={{ width: '84%' }}></div>
-                    </div>
+                ) : (
+                  <div style={{ padding: '20px 16px', textAlign: 'center', color: '#64748b', background: '#f8fafc', borderRadius: 10, border: '1px dashed #cbd5e1', fontSize: 13 }}>
+                    No concept mastery records have been captured for this student yet. Export the full PDF/Excel dossier above for recorded experiment scores and attendance.
                   </div>
-
-                  <div className={styles.masteryBarItem}>
-                    <div className={styles.masteryBarHeader}>
-                      <span>Algorithm Complexity & Big-O</span>
-                      <span style={{ color: '#7c3aed' }}>78% Proficient</span>
-                    </div>
-                    <div className={styles.masteryTrack}>
-                      <div className={styles.masteryFill} style={{ width: '78%' }}></div>
-                    </div>
-                  </div>
-
-                  <div className={styles.masteryBarItem}>
-                    <div className={styles.masteryBarHeader}>
-                      <span>Dynamic Programming & Memoization</span>
-                      <span style={{ color: '#d97706' }}>64% Needs Practice</span>
-                    </div>
-                    <div className={styles.masteryTrack}>
-                      <div className={styles.masteryFill} style={{ width: '64%', background: 'linear-gradient(90deg, #d97706, #f59e0b)' }}></div>
-                    </div>
-                  </div>
-                </div>
+                )}
               </div>
             </>
           )}
@@ -1875,7 +1966,7 @@ export default function ReportsStudioPage() {
                               </div>
                               <div>
                                 <div className={styles.studentName}>{a.full_name}</div>
-                                <div className={styles.studentRoll}>{a.roll_number || 'NDU-REG'}</div>
+                                <div className={styles.studentRoll}>{a.roll_number || '—'}</div>
                               </div>
                             </div>
                           </td>
@@ -1902,15 +1993,13 @@ export default function ReportsStudioPage() {
                             {a.joined_at ? fmtDateTime(a.joined_at) : '—'}
                           </td>
                           <td style={{ fontSize: 12, color: '#334155', fontWeight: 600 }}>
-                            {timeMins != null ? `${timeMins} mins` : (isPresent ? '52 mins' : '—')}
+                            {timeMins != null ? `${timeMins} mins` : '—'}
                           </td>
                           <td style={{ textAlign: 'center', fontWeight: 700 }}>
                             {a.focus_score != null ? (
                               <span style={{ color: a.focus_score >= 70 ? '#059669' : '#d97706' }}>
                                 {a.focus_score}%
                               </span>
-                            ) : isPresent ? (
-                              <span style={{ color: '#059669' }}>88%</span>
                             ) : '—'}
                           </td>
                           <td style={{ textAlign: 'center' }}>
@@ -2055,35 +2144,94 @@ export default function ReportsStudioPage() {
         <div className={styles.modalOverlay} onClick={() => setSettingsOpen(false)}>
           <div className={styles.modalContent} onClick={e => e.stopPropagation()}>
             <div className={styles.modalHeader}>
-              <h3 className={styles.modalTitle}>Gradebook & Threshold Settings</h3>
+              <h3 className={styles.modalTitle}>Report &amp; Export Settings</h3>
               <button type="button" className={styles.closeIconBtn} onClick={() => setSettingsOpen(false)}>
                 <X size={16} />
               </button>
             </div>
             <div style={{ fontSize: 13.5, color: '#334155', display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div>
-                <label className={styles.filterLabel} style={{ marginBottom: 6 }}>Passing Threshold (%)</label>
-                <input type="number" defaultValue={45} className={styles.filterSelect} />
-                <span style={{ fontSize: 11.5, color: '#64748b' }}>Students below this score are flagged in the At-Risk roster.</span>
-              </div>
-              <div>
-                <label className={styles.filterLabel} style={{ marginBottom: 6 }}>Good Standing Threshold (%)</label>
-                <input type="number" defaultValue={75} className={styles.filterSelect} />
-                <span style={{ fontSize: 11.5, color: '#64748b' }}>Grants Good standing status badge on dossiers.</span>
-              </div>
-              <div>
-                <label className={styles.filterLabel} style={{ marginBottom: 6 }}>Pro-rating Formula</label>
-                <select className={styles.filterSelect} defaultValue="allocated">
-                  <option value="allocated">Score divided by Currently Allocated Marks (Recommended)</option>
-                  <option value="total">Score divided by Full Course Total (100)</option>
+                <label className={styles.filterLabel} style={{ marginBottom: 6 }}>Default Export Format</label>
+                <select
+                  className={styles.filterSelect}
+                  value={reportSettings.default_format}
+                  onChange={e => setReportSettings(prev => ({ ...prev, default_format: e.target.value as 'pdf' | 'xlsx' | 'csv' | 'both' }))}
+                >
+                  <option value="pdf">Institutional PDF (WeasyPrint)</option>
+                  <option value="xlsx">Formatted Excel Workbook (.xlsx)</option>
+                  <option value="csv">Clean CSV (UTF-8 BOM)</option>
+                  <option value="both">All Formats</option>
                 </select>
               </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={reportSettings.include_institution_header}
+                  onChange={e => setReportSettings(prev => ({ ...prev, include_institution_header: e.target.checked }))}
+                />
+                <span>Include institutional letterhead header on exported PDFs</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={reportSettings.include_signature_block}
+                  onChange={e => setReportSettings(prev => ({ ...prev, include_signature_block: e.target.checked }))}
+                />
+                <span>Include formal verification &amp; signature block (Prepared by / HoD / Date)</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={reportSettings.include_auto_tc}
+                  onChange={e => setReportSettings(prev => ({ ...prev, include_auto_tc: e.target.checked }))}
+                />
+                <span>Include Auto Test Case scores by default</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={reportSettings.include_viva}
+                  onChange={e => setReportSettings(prev => ({ ...prev, include_viva: e.target.checked }))}
+                />
+                <span>Include Viva scores by default</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={reportSettings.include_manual}
+                  onChange={e => setReportSettings(prev => ({ ...prev, include_manual: e.target.checked }))}
+                />
+                <span>Include Manual grading scores by default</span>
+              </label>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 14 }}>
-                <button type="button" className={styles.btnSecondary} onClick={() => setSettingsOpen(false)}>
+                <button type="button" className={styles.btnSecondary} onClick={() => setSettingsOpen(false)} disabled={savingSettings}>
                   Cancel
                 </button>
-                <button type="button" className={styles.btnPurpleSolid} onClick={() => { setSettingsOpen(false); flash('Settings updated successfully.'); }}>
-                  Save Preferences
+                <button
+                  type="button"
+                  className={styles.btnPurpleSolid}
+                  disabled={savingSettings}
+                  onClick={async () => {
+                    setSavingSettings(true);
+                    try {
+                      const res = await instructorService.updateProfilePreferences({ report_settings: reportSettings });
+                      if (res?.report_settings) {
+                        setReportSettings(res.report_settings);
+                        setBatchFileFormat(res.report_settings.default_format);
+                        setIncludeAutoTC(res.report_settings.include_auto_tc);
+                        setIncludeViva(res.report_settings.include_viva);
+                        setIncludeManual(res.report_settings.include_manual);
+                      }
+                      setSettingsOpen(false);
+                      flash('Report preferences saved.');
+                    } catch (err: any) {
+                      setError(err?.response?.data?.error || 'Failed to save report preferences.');
+                    } finally {
+                      setSavingSettings(false);
+                    }
+                  }}
+                >
+                  {savingSettings ? 'Saving…' : 'Save Preferences'}
                 </button>
               </div>
             </div>
@@ -2135,7 +2283,7 @@ export default function ReportsStudioPage() {
               <div>
                 <span style={{ fontSize: 12, color: '#64748b' }}>Student:</span>
                 <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a' }}>
-                  {overrideTargetStudent.full_name} ({overrideTargetStudent.roll_number || 'NDU-REG'})
+                  {overrideTargetStudent.full_name} ({overrideTargetStudent.roll_number || '—'})
                 </div>
               </div>
 

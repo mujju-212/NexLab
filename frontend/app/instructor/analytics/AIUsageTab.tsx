@@ -66,6 +66,20 @@ export function AIUsageTab({ data, onSelectStudent, onWiderDateRange }: AIUsageT
     return list;
   }, [ledger, searchTerm, sortField, sortAsc]);
 
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const pageSize = 10;
+  const totalPages = Math.max(1, Math.ceil(filteredLedger.length / pageSize));
+  const startIndex = (currentPage - 1) * pageSize;
+  const endIndex = Math.min(startIndex + pageSize, filteredLedger.length);
+  const paginatedLedger = useMemo(
+    () => filteredLedger.slice(startIndex, endIndex),
+    [filteredLedger, startIndex, endIndex],
+  );
+
+  React.useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, sortField, sortAsc]);
+
   const handleSort = (field: SortField) => {
     if (sortField === field) {
       setSortAsc(!sortAsc);
@@ -521,7 +535,7 @@ export function AIUsageTab({ data, onSelectStudent, onWiderDateRange }: AIUsageT
                 </tr>
               ) : (
                 /* Populated rows when real student records exist */
-                filteredLedger.map((row) => (
+                paginatedLedger.map((row) => (
                   <tr
                     key={row.student_id}
                     className={styles.tr}
@@ -550,7 +564,7 @@ export function AIUsageTab({ data, onSelectStudent, onWiderDateRange }: AIUsageT
                       <svg width="70" height="20" className={styles.trendSparkline} viewBox="0 0 70 20">
                         <polyline
                           fill="none"
-                          stroke={row.usage_trend === 'improving' ? '#10b981' : '#8b5cf6'}
+                          stroke={row.usage_trend === 'improving' ? '#10b981' : '#7c3aed'}
                           strokeWidth="2"
                           strokeLinecap="round"
                           strokeLinejoin="round"
@@ -564,6 +578,63 @@ export function AIUsageTab({ data, onSelectStudent, onWiderDateRange }: AIUsageT
             </tbody>
           </table>
         </div>
+        {filteredLedger.length > pageSize && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '12px 16px',
+              borderTop: '1px solid #f1f5f9',
+              fontSize: '0.78rem',
+              color: '#64748b',
+            }}
+          >
+            <span>
+              Showing <strong style={{ color: '#0f172a' }}>{startIndex + 1}–{endIndex}</strong> of{' '}
+              <strong style={{ color: '#0f172a' }}>{filteredLedger.length}</strong> students
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                disabled={currentPage <= 1}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: 6,
+                  border: '1px solid #e2e8f0',
+                  background: currentPage <= 1 ? '#f8fafc' : '#ffffff',
+                  color: currentPage <= 1 ? '#94a3b8' : '#334155',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  cursor: currentPage <= 1 ? 'not-allowed' : 'pointer',
+                }}
+              >
+                Prev
+              </button>
+              <span style={{ fontWeight: 600, color: '#334155' }}>
+                Page {currentPage} of {totalPages}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                disabled={currentPage >= totalPages}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: 6,
+                  border: '1px solid #e2e8f0',
+                  background: currentPage >= totalPages ? '#f8fafc' : '#ffffff',
+                  color: currentPage >= totalPages ? '#94a3b8' : '#334155',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  cursor: currentPage >= totalPages ? 'not-allowed' : 'pointer',
+                }}
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

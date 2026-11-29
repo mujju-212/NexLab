@@ -5,21 +5,12 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Users,
-  LayoutDashboard,
-  Brain,
-  AlertTriangle,
-  HeartHandshake,
-  CalendarClock,
-  UserCheck,
-  BarChart3,
   Calendar,
-  Layers,
 } from 'lucide-react';
 import InstructorShell from '@/components/layout/InstructorShell';
 import { Student360Drawer } from '@/components/analytics';
 import { sessionService } from '@/services/session.service';
 import { experienceService } from '@/services/experience.service';
-import { analyticsService } from '@/services/analytics.service';
 import { apiClient } from '@/services/api-client';
 
 import styles from './class-management.module.css';
@@ -120,47 +111,99 @@ function ManagementContent() {
   const years = useMemo(() => {
     const set = new Set<string>();
     sectionSubjects.forEach((ss) => {
+      const deptCode = ss.department_code || ss.department_name;
+      if (selectedDept !== 'all' && deptCode !== selectedDept) return;
       if (ss.academic_year) set.add(ss.academic_year);
     });
-    return Array.from(set).map((y) => ({ id: y, name: y }));
-  }, [sectionSubjects]);
+    return Array.from(set).sort().reverse().map((y) => ({ id: y, name: y }));
+  }, [sectionSubjects, selectedDept]);
+
+  // Default selectedYear to the latest/active academic year once loaded
+  useEffect(() => {
+    if (selectedYear === 'all' && years.length > 0) {
+      setSelectedYear(years[0].id);
+    }
+  }, [years, selectedYear]);
 
   const batches = useMemo(() => {
     const map = new Map<string, string>();
     sectionSubjects.forEach((ss) => {
+      const deptCode = ss.department_code || ss.department_name;
+      if (selectedDept !== 'all' && deptCode !== selectedDept) return;
+      if (selectedYear !== 'all' && ss.academic_year !== selectedYear) return;
       if (ss.batch_id && ss.batch_name) map.set(ss.batch_id, ss.batch_name);
     });
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
-  }, [sectionSubjects]);
+  }, [sectionSubjects, selectedDept, selectedYear]);
 
   const sections = useMemo(() => {
     const map = new Map<string, string>();
     sectionSubjects.forEach((ss) => {
+      const deptCode = ss.department_code || ss.department_name;
+      if (selectedDept !== 'all' && deptCode !== selectedDept) return;
+      if (selectedYear !== 'all' && ss.academic_year !== selectedYear) return;
+      if (selectedBatch !== 'all' && ss.batch_id !== selectedBatch) return;
       if (ss.section_id && ss.section_name) map.set(ss.section_id, ss.section_name);
     });
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
-  }, [sectionSubjects]);
+  }, [sectionSubjects, selectedDept, selectedYear, selectedBatch]);
 
   const subjects = useMemo(() => {
     const map = new Map<string, string>();
     sectionSubjects.forEach((ss) => {
+      const deptCode = ss.department_code || ss.department_name;
+      if (selectedDept !== 'all' && deptCode !== selectedDept) return;
+      if (selectedYear !== 'all' && ss.academic_year !== selectedYear) return;
+      if (selectedBatch !== 'all' && ss.batch_id !== selectedBatch) return;
+      if (selectedSection !== 'all' && ss.section_id !== selectedSection) return;
       if (ss.subject_id && ss.subject_name) map.set(ss.subject_id, ss.subject_name);
     });
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
-  }, [sectionSubjects]);
+  }, [sectionSubjects, selectedDept, selectedYear, selectedBatch, selectedSection]);
 
-  // Active matching SectionSubject ID
+  // Reset downstream filters when parent changes
+  const handleSelectDept = (val: string) => {
+    setSelectedDept(val);
+    setSelectedBatch('all');
+    setSelectedSection('all');
+    setSelectedSubject('all');
+  };
+  const handleSelectYear = (val: string) => {
+    setSelectedYear(val);
+    setSelectedBatch('all');
+    setSelectedSection('all');
+    setSelectedSubject('all');
+  };
+  const handleSelectBatch = (val: string) => {
+    setSelectedBatch(val);
+    setSelectedSection('all');
+    setSelectedSubject('all');
+  };
+  const handleSelectSection = (val: string) => {
+    setSelectedSection(val);
+    setSelectedSubject('all');
+  };
+
+  // Active matching SectionSubject ID across ALL 5 hierarchy levels
   const activeSectionSubjectId = useMemo(() => {
     const match = sectionSubjects.find((ss) => {
+      const deptCode = ss.department_code || ss.department_name;
+      if (selectedDept !== 'all' && deptCode !== selectedDept) return false;
+      if (selectedYear !== 'all' && ss.academic_year !== selectedYear) return false;
+      if (selectedBatch !== 'all' && ss.batch_id !== selectedBatch) return false;
       if (selectedSection !== 'all' && ss.section_id !== selectedSection) return false;
       if (selectedSubject !== 'all' && ss.subject_id !== selectedSubject) return false;
       return true;
     });
     return match?.section_subject_id || sectionSubjects[0]?.section_subject_id || '';
-  }, [sectionSubjects, selectedSection, selectedSubject]);
+  }, [sectionSubjects, selectedDept, selectedYear, selectedBatch, selectedSection, selectedSubject]);
 
   // 2. Fetch Live Cohort Matrix (KPIs, Students, Risk Distribution)
-  const { data: cohortData } = useQuery({
+  const {
+    data: cohortData,
+    isLoading: isCohortLoading,
+    isError: isCohortError,
+  } = useQuery({
     queryKey: ['instructor', 'cohort-matrix', activeSectionSubjectId],
     queryFn: async () => {
       const { data } = await apiClient.get('/instructor/analytics/cohort-matrix', {
@@ -255,12 +298,17 @@ function ManagementContent() {
 
   // Experiment options derived from live analytics/trends data (no hardcoded fallback)
   const experimentOptions = useMemo(() => {
-    const expList = (trendsData as any)?.experiment_trends || (overviewData as any)?.experiments || [];
-    return expList.map((e: any, idx: number) => ({
-      id: e.experiment_id || e.id,
-      title: e.full_title || e.title || `Experiment ${idx + 1}`,
-      expNumber: e.exp_number ?? idx + 1,
-    })).filter((e: any) => Boolean(e.id));
+    const expList =
+      (trendsData as any)?.experiment_performance_trend ||
+      (overviewData as any)?.filters?.experiments ||
+      [];
+    return expList
+      .map((e: any, idx: number) => ({
+        id: e.experiment_id || e.id,
+        title: e.full_title || e.label || e.title || `Experiment ${idx + 1}`,
+        expNumber: e.exp_number ?? idx + 1,
+      }))
+      .filter((e: any) => Boolean(e.id));
   }, [trendsData, overviewData]);
 
   // Title and subtitle mapping per tab
@@ -294,7 +342,7 @@ function ManagementContent() {
       case 'deadline-relief':
         return {
           title: 'Deadline Relief',
-          subtitle: 'Manage individual deadline extensions and manage excused absences.',
+          subtitle: 'Manage individual deadline extensions and excused absences.',
         };
       case 'attendance':
         return {
@@ -353,7 +401,11 @@ function ManagementContent() {
 
           <div className={styles.termBadge}>
             <Calendar size={13} color="#7c3aed" />
-            <span>{years[0]?.name || `${new Date().getFullYear()} Academic Term`}</span>
+            <span>
+              {selectedYear !== 'all'
+                ? selectedYear
+                : years[0]?.name || `${new Date().getFullYear()} Academic Term`}
+            </span>
           </div>
         </div>
 
@@ -365,13 +417,13 @@ function ManagementContent() {
           sections={sections}
           subjects={subjects}
           selectedDept={selectedDept}
-          onSelectDept={setSelectedDept}
+          onSelectDept={handleSelectDept}
           selectedYear={selectedYear}
-          onSelectYear={setSelectedYear}
+          onSelectYear={handleSelectYear}
           selectedBatch={selectedBatch}
-          onSelectBatch={setSelectedBatch}
+          onSelectBatch={handleSelectBatch}
           selectedSection={selectedSection}
-          onSelectSection={setSelectedSection}
+          onSelectSection={handleSelectSection}
           selectedSubject={selectedSubject}
           onSelectSubject={setSelectedSubject}
         />
@@ -381,6 +433,38 @@ function ManagementContent() {
           activeTab={activeTab}
           onTabChange={handleTabChange}
         />
+
+        {/* ── LOADING / ERROR FEEDBACK ──────────────────────────────────── */}
+        {isCohortLoading && (
+          <div
+            style={{
+              padding: '0.75rem 1rem',
+              marginBottom: '1rem',
+              borderRadius: 10,
+              background: '#f5f3ff',
+              border: '1px solid #ddd6fe',
+              color: '#6d28d9',
+              fontSize: '0.82rem',
+            }}
+          >
+            Loading cohort data...
+          </div>
+        )}
+        {isCohortError && (
+          <div
+            style={{
+              padding: '0.75rem 1rem',
+              marginBottom: '1rem',
+              borderRadius: 10,
+              background: '#fef2f2',
+              border: '1px solid #fecaca',
+              color: '#b91c1c',
+              fontSize: '0.82rem',
+            }}
+          >
+            Failed to load cohort analytics. Please try refreshing or selecting a different class.
+          </div>
+        )}
 
         {/* ── TAB CONTENT MOUNTING ──────────────────────────────────────── */}
         {activeTab === 'overview' && (
@@ -398,6 +482,14 @@ function ManagementContent() {
           <StudentsTab
             students={cohortData?.students || []}
             onSelectStudent={(id) => setSelectedStudent360(id)}
+            onLogIntervention={(id) => {
+              setPreselectedStudentId(id);
+              setIsAddInterventionOpen(true);
+            }}
+            onGrantRelief={(id) => {
+              setPreselectedStudentId(id);
+              setIsGrantReliefOpen(true);
+            }}
           />
         )}
 
@@ -414,26 +506,47 @@ function ManagementContent() {
             cohortData={cohortData}
             earlyWarningsData={earlyWarningsData}
             onSelectStudent={(id) => setSelectedStudent360(id)}
+            onLogIntervention={(id) => {
+              setPreselectedStudentId(id);
+              setIsAddInterventionOpen(true);
+            }}
+            onGrantRelief={(id) => {
+              setPreselectedStudentId(id);
+              setIsGrantReliefOpen(true);
+            }}
           />
         )}
 
         {activeTab === 'interventions' && (
           <InterventionsTab
             interventions={interventionsData?.interventions || []}
-            onOpenAddModal={() => setIsAddInterventionOpen(true)}
+            onOpenAddModal={() => {
+              setPreselectedStudentId('');
+              setIsAddInterventionOpen(true);
+            }}
             onRefresh={() => {
               refetchInterventions();
               queryClient.invalidateQueries({ queryKey: ['instructor'] });
             }}
             onSelectStudent={(id) => setSelectedStudent360(id)}
+            onNotify={showToast}
           />
         )}
 
         {activeTab === 'deadline-relief' && (
           <DeadlineReliefTab
             extensions={extensionsData?.extensions || []}
-            onOpenGrantModal={() => setIsGrantReliefOpen(true)}
+            experiments={experimentOptions}
+            onOpenGrantModal={() => {
+              setPreselectedStudentId('');
+              setIsGrantReliefOpen(true);
+            }}
+            onRefresh={() => {
+              refetchExtensions();
+              queryClient.invalidateQueries({ queryKey: ['instructor'] });
+            }}
             onSelectStudent={(id) => setSelectedStudent360(id)}
+            onNotify={showToast}
           />
         )}
 

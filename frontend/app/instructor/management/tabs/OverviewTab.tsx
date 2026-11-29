@@ -232,7 +232,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             <h4 className={styles.cardTitle}>Performance Trend</h4>
             <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', fontSize: '0.74rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#6366f1' }} />
+                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#7c3aed' }} />
                 <span style={{ color: '#475569' }}>Class average</span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
@@ -253,9 +253,9 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 <Line
                   type="monotone"
                   dataKey="classAvg"
-                  stroke="#6366f1"
+                  stroke="#7c3aed"
                   strokeWidth={2.5}
-                  dot={{ r: 3.5, fill: '#6366f1' }}
+                  dot={{ r: 3.5, fill: '#7c3aed' }}
                   activeDot={{ r: 5 }}
                 />
                 <Line
@@ -275,12 +275,14 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         <div className={styles.card}>
           <div className={styles.cardHeader}>
             <h4 className={styles.cardTitle}>Recent Interventions</h4>
-            <span
+            <button
+              type="button"
               className={styles.cardActionLink}
               onClick={() => onNavigateTab('interventions')}
+              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', font: 'inherit' }}
             >
               View All
-            </span>
+            </button>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '0.25rem' }}>
@@ -309,13 +311,14 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                         {(item.student_name || 'S').slice(0, 2).toUpperCase()}
                       </div>
                       <div className={styles.studentMeta}>
-                        <span
+                        <button
+                          type="button"
                           className={styles.studentName}
-                          style={{ cursor: 'pointer' }}
+                          style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left', font: 'inherit' }}
                           onClick={() => item.student_id && onSelectStudent(item.student_id)}
                         >
                           {item.student_name || 'Student'}
-                        </span>
+                        </button>
                         <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
                           {item.action_type?.replace(/_/g, ' ') || 'Diagnostic review'}
                         </span>

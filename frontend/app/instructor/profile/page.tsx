@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import InstructorShell from '@/components/layout/InstructorShell';
 import { authService } from '@/services/auth.service';
+import { instructorService } from '@/services/instructor.service';
 import { useAuthStore } from '@/store/auth-store';
 import styles from './profile.module.css';
 
@@ -37,6 +38,8 @@ export default function InstructorProfilePage() {
 
   // Saving states
   const [savingProfile, setSavingProfile] = useState(false);
+  const [savingPrefs, setSavingPrefs] = useState(false);
+  const [savingProf, setSavingProf] = useState(false);
   const [toastMessage, setToastMessage] = useState<{ text: string; isError?: boolean } | null>(null);
 
   // Security & Password Form State
@@ -44,6 +47,14 @@ export default function InstructorProfilePage() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
+
+  // Real 2FA State
+  const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
+  const [totpSecret, setTotpSecret] = useState('');
+  const [otpauthUri, setOtpauthUri] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [disablePassword, setDisablePassword] = useState('');
+  const [toggling2FA, setToggling2FA] = useState(false);
 
   // Modals
   const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -53,23 +64,52 @@ export default function InstructorProfilePage() {
   // Preferences State
   const [themePref, setThemePref] = useState('light');
   const [editorFontSize, setEditorFontSize] = useState('14px');
-  const [emailAlerts, setEmailAlerts] = useState(true);
+
+  // Professional Details State (persisted via /instructor/profile-preferences)
+  const [profDesignation, setProfDesignation] = useState('');
+  const [profDepartment, setProfDepartment] = useState('');
+  const [profSpecialization, setProfSpecialization] = useState('');
+  const [profOfficeHours, setProfOfficeHours] = useState('');
 
   // Hydrate user profile from live user record (no hardcoded placeholders)
   useEffect(() => {
     if (user) {
       setFullName(user.full_name || '');
       setEmail(user.email || '');
-      setPhone((user.phone || '').replace(/^\+91\s*/, ''));
+      const rawPhone = (user.phone || '').trim();
+      const ccMatch = rawPhone.match(/^(\+91|\+1|\+44|\+61|\+65|\+971|\+\d{1,2})\s*(.*)$/);
+      if (ccMatch) {
+        setCountryCode(ccMatch[1]);
+        setPhone(ccMatch[2]);
+      } else {
+        setPhone(rawPhone);
+      }
       setLocation(user.location || '');
       setTimezone(user.timezone || 'Asia/Kolkata (GMT+05:30)');
       setLanguage(user.language || 'English');
       setBio(user.bio || '');
+      setTwoFactorEnabled(Boolean((user as any).two_factor_enabled));
       if (user.profile_pic_url) {
         setProfilePic(user.profile_pic_url);
       }
     }
   }, [user]);
+
+  useEffect(() => {
+    instructorService.getProfilePreferences()
+      .then((res) => {
+        const pp = res?.profile_preferences || {};
+        if (pp.theme) setThemePref(String(pp.theme));
+        if (pp.date_format) setEditorFontSize(String(pp.date_format));
+        const pd = res?.professional_details || {};
+        if (pd.designation) setProfDesignation(String(pd.designation));
+        if (pd.department) setProfDepartment(String(pd.department));
+        if (pd.specialization) setProfSpecialization(String(pd.specialization));
+        if (pd.office_hours) setProfOfficeHours(String(pd.office_hours));
+        if (pd.country_code) setCountryCode(String(pd.country_code));
+      })
+      .catch(() => {});
+  }, []);
 
   // Derived user details
   const initials = (fullName || user?.email || 'IN')
@@ -80,20 +120,29 @@ export default function InstructorProfilePage() {
     .slice(0, 2)
     .toUpperCase() || 'IN';
 
-  const departmentName = user?.department_name || 'Not assigned';
+  const departmentName = user?.department_name || profDepartment || 'Not assigned';
   const employeeId = user?.staff_id || 'Not assigned';
-  const designation = user?.designation || 'Faculty';
+  const designation = profDesignation || user?.designation || 'Faculty';
   const joinedDate = user?.created_at
     ? new Date(user.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
     : '—';
 
+  const showToast = (text: string, isError = false) => {
+    setToastMessage({ text, isError });
+    setTimeout(() => setToastMessage(null), 4000);
+  };
+
   // Save Personal Profile
   const handleSaveProfile = async () => {
     setSavingProfile(true);
+    const trimmedPhone = phone.trim();
+    const fullPhone = trimmedPhone
+      ? (trimmedPhone.startsWith('+') ? trimmedPhone : `${countryCode}${trimmedPhone}`)
+      : '';
     try {
       const updatedUser = await authService.updateProfile({
         full_name: fullName.trim(),
-        phone: phone.trim(),
+        phone: fullPhone.slice(0, 15),
         location: location.trim(),
         timezone: timezone.trim(),
         language: language.trim(),
@@ -101,12 +150,21 @@ export default function InstructorProfilePage() {
         profile_pic_url: profilePic || undefined,
       } as any);
 
+      // Persist country_code & bio snapshot into professional_details
+      await instructorService.updateProfilePreferences({
+        professional_details: {
+          country_code: countryCode,
+          phone: trimmedPhone,
+          bio: bio.trim(),
+        },
+      }).catch(() => {});
+
       if (updatedUser) {
         setUser({
           ...user,
           ...updatedUser,
           full_name: fullName.trim(),
-          phone: phone.trim(),
+          phone: fullPhone,
           location: location.trim(),
           timezone: timezone.trim(),
           language: language.trim(),
@@ -115,16 +173,76 @@ export default function InstructorProfilePage() {
         });
       }
 
-      setToastMessage({ text: 'Profile updated successfully!' });
-      setTimeout(() => setToastMessage(null), 4000);
+      showToast('Profile updated successfully!');
     } catch (err: any) {
-      setToastMessage({
-        text: err?.response?.data?.error || 'Failed to update profile. Please try again.',
-        isError: true,
-      });
-      setTimeout(() => setToastMessage(null), 4500);
+      showToast(err?.response?.data?.error || 'Failed to update profile. Please try again.', true);
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const handleOpen2FAModal = async () => {
+    setShow2FAModal(true);
+    setTotpCode('');
+    setDisablePassword('');
+    if (!twoFactorEnabled) {
+      setToggling2FA(true);
+      try {
+        const res = await instructorService.setup2FA();
+        setTotpSecret(res.secret);
+        setOtpauthUri(res.otpauth_uri);
+      } catch (err: any) {
+        showToast(err?.response?.data?.error || 'Could not initialize 2FA setup.', true);
+      } finally {
+        setToggling2FA(false);
+      }
+    }
+  };
+
+  const handleVerifyEnable2FA = async () => {
+    if (!totpCode.trim()) {
+      showToast('Enter the 6-digit code from your authenticator app.', true);
+      return;
+    }
+    setToggling2FA(true);
+    try {
+      const res = await instructorService.verifySetup2FA(totpCode.trim());
+      setTwoFactorEnabled(Boolean(res.two_factor_enabled));
+      if (user) setUser({ ...user, two_factor_enabled: true } as any);
+      setShow2FAModal(false);
+      setTotpSecret('');
+      setOtpauthUri('');
+      setTotpCode('');
+      showToast('Two-factor authentication enabled successfully.');
+    } catch (err: any) {
+      showToast(err?.response?.data?.error || 'Invalid 6-digit verification code.', true);
+    } finally {
+      setToggling2FA(false);
+    }
+  };
+
+  const handleDisable2FA = async () => {
+    if (!disablePassword.trim() && !totpCode.trim()) {
+      showToast('Enter your current password or a 6-digit authenticator code to disable 2FA.', true);
+      return;
+    }
+    setToggling2FA(true);
+    try {
+      const res = await instructorService.toggle2FA({
+        enabled: false,
+        password: disablePassword.trim() || undefined,
+        code: totpCode.trim() || undefined,
+      });
+      setTwoFactorEnabled(Boolean(res.two_factor_enabled));
+      if (user) setUser({ ...user, two_factor_enabled: false } as any);
+      setShow2FAModal(false);
+      setDisablePassword('');
+      setTotpCode('');
+      showToast('Two-factor authentication disabled.');
+    } catch (err: any) {
+      showToast(err?.response?.data?.error || 'Failed to disable 2FA.', true);
+    } finally {
+      setToggling2FA(false);
     }
   };
 
@@ -212,11 +330,11 @@ export default function InstructorProfilePage() {
           <button
             type="button"
             className={styles.viewAsBtn}
-            onClick={() => router.push('/instructor/dashboard')}
-            title="Preview public profile"
+            onClick={() => router.push('/instructor/settings')}
+            title="Open Teaching Settings"
           >
-            <Eye size={15} />
-            <span>Preview Public Profile</span>
+            <SettingsIcon size={15} />
+            <span>Teaching Settings</span>
           </button>
         </div>
 
@@ -666,15 +784,18 @@ export default function InstructorProfilePage() {
                   </div>
                 </div>
                 <div style={{ fontSize: 13, color: '#475569', lineHeight: 1.5 }}>
-                  Status: <strong>Not Enabled</strong>. Two-Factor Authentication can be configured via Google Authenticator or institution identity provider.
+                  Status: <strong style={{ color: twoFactorEnabled ? '#059669' : '#dc2626' }}>{twoFactorEnabled ? 'Enabled' : 'Not Enabled'}</strong>.{' '}
+                  {twoFactorEnabled
+                    ? 'Your account is protected with TOTP two-factor authentication.'
+                    : 'Protect your instructor account using an authenticator app (Google Authenticator, Authy, etc.).'}
                 </div>
                 <button
                   type="button"
                   className={styles.uploadBtn}
-                  onClick={() => setShow2FAModal(true)}
+                  onClick={handleOpen2FAModal}
                   style={{ alignSelf: 'flex-start' }}
                 >
-                  Configure 2FA
+                  {twoFactorEnabled ? 'Manage 2FA' : 'Enable 2FA'}
                 </button>
               </div>
 
@@ -685,7 +806,7 @@ export default function InstructorProfilePage() {
                   </div>
                   <div>
                     <h3 className={styles.cardTitle}>Active Sessions</h3>
-                    <p className={styles.cardSub}>Review devices currently logged into this account.</p>
+                    <p className={styles.cardSub}>Review your current authenticated session.</p>
                   </div>
                 </div>
                 <div style={{ fontSize: 13, color: '#475569' }}>
@@ -697,7 +818,7 @@ export default function InstructorProfilePage() {
                   onClick={() => setShowSessionsModal(true)}
                   style={{ alignSelf: 'flex-start' }}
                 >
-                  Manage Sessions
+                  View Session Info
                 </button>
               </div>
             </div>
@@ -752,7 +873,7 @@ export default function InstructorProfilePage() {
                 <p style={{ margin: 0, fontSize: 12.5, color: '#64748b' }}>
                   Manage notifications using the header bell icon. You can configure At-Risk and Submission alert thresholds under{' '}
                   <span
-                    style={{ color: '#6366f1', cursor: 'pointer', fontWeight: 600 }}
+                    style={{ color: '#7c3aed', cursor: 'pointer', fontWeight: 600 }}
                     onClick={() => router.push('/instructor/settings')}
                   >
                     Teaching Settings →
@@ -765,12 +886,28 @@ export default function InstructorProfilePage() {
               <button
                 type="button"
                 className={styles.saveProfileBtn}
-                onClick={() => {
-                  setToastMessage({ text: 'Preferences saved.' });
-                  setTimeout(() => setToastMessage(null), 3000);
+                disabled={savingPrefs}
+                onClick={async () => {
+                  setSavingPrefs(true);
+                  try {
+                    await instructorService.updateProfilePreferences({
+                      profile_preferences: {
+                        theme: themePref,
+                        date_format: editorFontSize,
+                        timezone,
+                        language,
+                      },
+                    });
+                    showToast('Preferences saved.');
+                  } catch (err: any) {
+                    showToast(err?.response?.data?.error || 'Failed to save preferences.', true);
+                  } finally {
+                    setSavingPrefs(false);
+                  }
                 }}
               >
-                Save Preferences
+                {savingPrefs ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
+                <span>{savingPrefs ? 'Saving…' : 'Save Preferences'}</span>
               </button>
             </div>
           </div>
@@ -787,17 +924,30 @@ export default function InstructorProfilePage() {
               </div>
               <div>
                 <h3 className={styles.cardTitle}>Professional & Academic Credentials</h3>
-                <p className={styles.cardSub}>Information visible on your course syllabi and lab reports.</p>
+                <p className={styles.cardSub}>Information visible on your course syllabi and institutional lab reports.</p>
               </div>
             </div>
 
             <div className={styles.formGrid}>
               <div className={styles.formField}>
-                <label className={styles.formLabel}>Highest Qualification</label>
+                <label className={styles.formLabel}>Designation</label>
                 <input
                   type="text"
                   className={styles.textInput}
-                  defaultValue="Ph.D. in Computer Science & Engineering"
+                  value={profDesignation}
+                  onChange={(e) => setProfDesignation(e.target.value)}
+                  placeholder="e.g. Associate Professor"
+                />
+              </div>
+
+              <div className={styles.formField}>
+                <label className={styles.formLabel}>Department</label>
+                <input
+                  type="text"
+                  className={styles.textInput}
+                  value={profDepartment}
+                  onChange={(e) => setProfDepartment(e.target.value)}
+                  placeholder="e.g. Computer Science & Engineering"
                 />
               </div>
 
@@ -806,16 +956,9 @@ export default function InstructorProfilePage() {
                 <input
                   type="text"
                   className={styles.textInput}
-                  defaultValue="Distributed Systems, Algorithms, Cloud Computing"
-                />
-              </div>
-
-              <div className={styles.formField}>
-                <label className={styles.formLabel}>Office Location</label>
-                <input
-                  type="text"
-                  className={styles.textInput}
-                  defaultValue="Faculty Block C, Room 304"
+                  value={profSpecialization}
+                  onChange={(e) => setProfSpecialization(e.target.value)}
+                  placeholder="e.g. Distributed Systems, Algorithms"
                 />
               </div>
 
@@ -824,7 +967,9 @@ export default function InstructorProfilePage() {
                 <input
                   type="text"
                   className={styles.textInput}
-                  defaultValue="Monday & Wednesday, 2:00 PM – 4:00 PM"
+                  value={profOfficeHours}
+                  onChange={(e) => setProfOfficeHours(e.target.value)}
+                  placeholder="e.g. Mon & Wed, 2:00 PM – 4:00 PM"
                 />
               </div>
             </div>
@@ -833,12 +978,31 @@ export default function InstructorProfilePage() {
               <button
                 type="button"
                 className={styles.saveProfileBtn}
-                onClick={() => {
-                  setToastMessage({ text: 'Professional details updated.' });
-                  setTimeout(() => setToastMessage(null), 3000);
+                disabled={savingProf}
+                onClick={async () => {
+                  setSavingProf(true);
+                  try {
+                    await instructorService.updateProfilePreferences({
+                      professional_details: {
+                        designation: profDesignation.trim(),
+                        department: profDepartment.trim(),
+                        specialization: profSpecialization.trim(),
+                        office_hours: profOfficeHours.trim(),
+                        country_code: countryCode,
+                        phone: phone.trim(),
+                        bio: bio.trim(),
+                      },
+                    });
+                    showToast('Professional details saved.');
+                  } catch (err: any) {
+                    showToast(err?.response?.data?.error || 'Failed to save professional details.', true);
+                  } finally {
+                    setSavingProf(false);
+                  }
                 }}
               >
-                Save Details
+                {savingProf ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
+                <span>{savingProf ? 'Saving…' : 'Save Details'}</span>
               </button>
             </div>
           </div>
@@ -854,61 +1018,25 @@ export default function InstructorProfilePage() {
                 <Link2 size={16} />
               </div>
               <div>
-                <h3 className={styles.cardTitle}>Connected Accounts & Single Sign-On</h3>
-                <p className={styles.cardSub}>Sign in faster using your institutional or developer identity accounts.</p>
+                <h3 className={styles.cardTitle}>Connected Accounts &amp; Single Sign-On</h3>
+                <p className={styles.cardSub}>External identity providers managed by your institution administrator.</p>
               </div>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div className={styles.securityItem}>
                 <div className={styles.securityLeft}>
-                  <Building2 size={20} color="#6366f1" />
+                  <Building2 size={20} color="#7c3aed" />
                   <div className={styles.securityTexts}>
-                    <span className={styles.securityTitle}>Institution SAML / SSO</span>
-                    <span className={styles.securitySub}>Connected with {email || 'instructor@nexlab.edu'}</span>
+                    <span className={styles.securityTitle}>Institution Account</span>
+                    <span className={styles.securitySub}>Signed in as {email || '—'}</span>
                   </div>
                 </div>
-                <span className={styles.verifiedBadge}>Connected</span>
+                <span className={styles.verifiedBadge}>Active</span>
               </div>
 
-              <div className={styles.securityItem}>
-                <div className={styles.securityLeft}>
-                  <Globe size={20} color="#ea4335" />
-                  <div className={styles.securityTexts}>
-                    <span className={styles.securityTitle}>Google Workspace</span>
-                    <span className={styles.securitySub}>Connect Google account for Drive and Classroom syncing</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className={styles.securityActionBtn}
-                  onClick={() => {
-                    setToastMessage({ text: 'Google SSO integration active.' });
-                    setTimeout(() => setToastMessage(null), 3000);
-                  }}
-                >
-                  Connect
-                </button>
-              </div>
-
-              <div className={styles.securityItem}>
-                <div className={styles.securityLeft}>
-                  <FileText size={20} color="#24292f" />
-                  <div className={styles.securityTexts}>
-                    <span className={styles.securityTitle}>GitHub Classroom</span>
-                    <span className={styles.securitySub}>Import repositories and test case suites</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className={styles.securityActionBtn}
-                  onClick={() => {
-                    setToastMessage({ text: 'GitHub connection ready.' });
-                    setTimeout(() => setToastMessage(null), 3000);
-                  }}
-                >
-                  Connect
-                </button>
+              <div style={{ padding: '14px 16px', background: '#f8fafc', border: '1px dashed #cbd5e1', borderRadius: 10, fontSize: 13, color: '#64748b' }}>
+                Third-party OAuth connections (Google Workspace, GitHub Classroom) are not enabled for this tenant. Contact your institution administrator to request SSO or LMS integration.
               </div>
             </div>
           </div>
@@ -1034,7 +1162,7 @@ export default function InstructorProfilePage() {
                   <KeyRound size={17} className={styles.securityIcon} />
                   <div className={styles.securityTexts}>
                     <span className={styles.securityTitle}>Password</span>
-                    <span className={styles.securitySub}>Last changed 3 months ago</span>
+                    <span className={styles.securitySub}>Managed via account security</span>
                   </div>
                 </div>
                 <button
@@ -1051,17 +1179,17 @@ export default function InstructorProfilePage() {
                   <ShieldCheck size={17} className={styles.securityIcon} />
                   <div className={styles.securityTexts}>
                     <span className={styles.securityTitle}>Two-Factor Authentication</span>
-                    <span className={styles.securitySub} style={{ color: '#dc2626' }}>
-                      🚫 Not enabled
+                    <span className={styles.securitySub} style={{ color: twoFactorEnabled ? '#059669' : '#dc2626' }}>
+                      {twoFactorEnabled ? 'Enabled (TOTP)' : 'Not enabled'}
                     </span>
                   </div>
                 </div>
                 <button
                   type="button"
                   className={styles.securityActionBtn}
-                  onClick={() => setShow2FAModal(true)}
+                  onClick={handleOpen2FAModal}
                 >
-                  Enable
+                  {twoFactorEnabled ? 'Manage' : 'Enable'}
                 </button>
               </div>
 
@@ -1070,7 +1198,7 @@ export default function InstructorProfilePage() {
                   <Laptop size={17} className={styles.securityIcon} />
                   <div className={styles.securityTexts}>
                     <span className={styles.securityTitle}>Active Sessions</span>
-                    <span className={styles.securitySub}>1 active session</span>
+                    <span className={styles.securitySub}>Current browser session</span>
                   </div>
                 </div>
                 <button
@@ -1078,7 +1206,7 @@ export default function InstructorProfilePage() {
                   className={styles.securityActionBtn}
                   onClick={() => setShowSessionsModal(true)}
                 >
-                  Manage
+                  View
                 </button>
               </div>
             </div>
@@ -1159,12 +1287,14 @@ export default function InstructorProfilePage() {
           </div>
         )}
 
-        {/* ═══ 2FA Modal ═══ */}
+        {/* ═══ Real 2FA Setup / Manage Modal ═══ */}
         {show2FAModal && (
           <div className={styles.modalBackdrop} onClick={() => setShow2FAModal(false)}>
             <div className={styles.modalBox} onClick={(e) => e.stopPropagation()}>
               <div className={styles.modalHeader}>
-                <h3 className={styles.modalTitle}>Two-Factor Authentication (2FA)</h3>
+                <h3 className={styles.modalTitle}>
+                  {twoFactorEnabled ? 'Manage Two-Factor Authentication' : 'Enable Two-Factor Authentication (2FA)'}
+                </h3>
                 <button
                   type="button"
                   className={styles.modalCloseBtn}
@@ -1174,24 +1304,104 @@ export default function InstructorProfilePage() {
                 </button>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13, color: '#475569' }}>
-                <p style={{ margin: 0 }}>
-                  2FA secures your faculty account by requiring an authenticator code when signing in from an unrecognized device or browser.
-                </p>
-                <div style={{ background: '#f8fafc', padding: 12, borderRadius: 10, border: '1px solid #e2e8f0' }}>
-                  Institutional SSO credentials currently enforce organization-level single sign-on security.
-                </div>
-              </div>
+              {!twoFactorEnabled ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13, color: '#475569' }}>
+                  <p style={{ margin: 0 }}>
+                    Add this secret key to your authenticator app (Google Authenticator, Authy, 1Password), then enter the 6-digit verification code below to enable 2FA.
+                  </p>
+                  {toggling2FA && !totpSecret ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 12 }}>
+                      <Loader2 size={16} className="animate-spin" />
+                      <span>Generating authenticator setup secret…</span>
+                    </div>
+                  ) : totpSecret ? (
+                    <div style={{ background: '#f5f3ff', padding: 12, borderRadius: 10, border: '1px solid #ddd6fe' }}>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: '#5b21b6', textTransform: 'uppercase', marginBottom: 4 }}>
+                        Manual Setup Secret Key
+                      </div>
+                      <code style={{ fontFamily: 'monospace', fontSize: 14, fontWeight: 700, color: '#0f172a', wordBreak: 'break-all' }}>
+                        {totpSecret}
+                      </code>
+                      {otpauthUri && (
+                        <div style={{ marginTop: 6, fontSize: 11, color: '#64748b', wordBreak: 'break-all' }}>
+                          URI: {otpauthUri}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
-                <button
-                  type="button"
-                  className={styles.uploadBtn}
-                  onClick={() => setShow2FAModal(false)}
-                >
-                  Close
-                </button>
-              </div>
+                  <div className={styles.formField}>
+                    <label className={styles.formLabel}>6-Digit Verification Code</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      className={styles.textInput}
+                      value={totpCode}
+                      onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="123456"
+                    />
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
+                    <button type="button" className={styles.uploadBtn} onClick={() => setShow2FAModal(false)}>
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.saveProfileBtn}
+                      disabled={toggling2FA || totpCode.length !== 6}
+                      onClick={handleVerifyEnable2FA}
+                    >
+                      {toggling2FA ? <Loader2 size={15} className="animate-spin" /> : <ShieldCheck size={15} />}
+                      <span>Verify &amp; Enable 2FA</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13, color: '#475569' }}>
+                  <p style={{ margin: 0 }}>
+                    Two-factor authentication is currently <strong style={{ color: '#059669' }}>enabled</strong>. To disable it, confirm your current password or enter a 6-digit authenticator code.
+                  </p>
+                  <div className={styles.formField}>
+                    <label className={styles.formLabel}>Current Password (optional if code provided)</label>
+                    <input
+                      type="password"
+                      className={styles.textInput}
+                      value={disablePassword}
+                      onChange={(e) => setDisablePassword(e.target.value)}
+                      placeholder="Enter your password"
+                    />
+                  </div>
+                  <div className={styles.formField}>
+                    <label className={styles.formLabel}>Or 6-Digit Authenticator Code</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      className={styles.textInput}
+                      value={totpCode}
+                      onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      placeholder="123456"
+                    />
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
+                    <button type="button" className={styles.uploadBtn} onClick={() => setShow2FAModal(false)}>
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.saveProfileBtn}
+                      style={{ background: '#dc2626' }}
+                      disabled={toggling2FA}
+                      onClick={handleDisable2FA}
+                    >
+                      {toggling2FA ? <Loader2 size={15} className="animate-spin" /> : <Shield size={15} />}
+                      <span>Disable 2FA</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1213,11 +1423,11 @@ export default function InstructorProfilePage() {
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div className={styles.statusItem}>
-                  <Laptop size={18} color="#6366f1" />
+                  <Laptop size={18} color="#7c3aed" />
                   <div className={styles.statusTextCol}>
-                    <span className={styles.statusTitle}>Current Active Session</span>
+                    <span className={styles.statusTitle}>Current Browser Session</span>
                     <span className={styles.statusDesc}>
-                      Logged in from your current web browser • IP: 127.0.0.1 (Localhost)
+                      Authenticated as {email || '—'}. To invalidate other sessions, change your password.
                     </span>
                   </div>
                 </div>

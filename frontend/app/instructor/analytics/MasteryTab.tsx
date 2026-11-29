@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Info,
   Trophy,
+  X,
 } from 'lucide-react';
 import styles from './mastery-tab.module.css';
 import { type MasteryOverviewData } from '@/services/analytics.service';
@@ -526,10 +527,13 @@ export function MasteryTab({ data, onSelectStudent }: MasteryTabProps) {
                     cursor: 'pointer',
                     color: '#64748b',
                     fontSize: '0.75rem',
-                    fontWeight: 600
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
                   }}
                 >
-                  ✕ Dismiss
+                  <X size={14} /> Dismiss
                 </button>
               </div>
             )}

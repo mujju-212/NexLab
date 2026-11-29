@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { Building2, Calendar, Layers, Hash, BookOpen, SlidersHorizontal, Check, X } from 'lucide-react';
+import { Building2, Calendar, Layers, Hash, BookOpen, SlidersHorizontal, X } from 'lucide-react';
 import styles from '../class-management.module.css';
 
 export interface FilterOption {
@@ -61,13 +61,16 @@ export const CascadingFilterBar: React.FC<CascadingFilterBarProps> = ({
     const parts = [];
     if (selectedDept !== 'all') parts.push(selectedDept);
     if (selectedYear !== 'all') parts.push(selectedYear);
-    if (selectedSection !== 'all') parts.push(`Sec ${selectedSection}`);
+    if (selectedSection !== 'all') {
+      const sec = sections.find((item) => item.id === selectedSection);
+      parts.push(sec ? `Sec ${sec.name}` : `Sec ${selectedSection}`);
+    }
     if (selectedSubject !== 'all') {
       const s = subjects.find(sub => sub.id === selectedSubject);
       parts.push(s ? s.name : selectedSubject);
     }
     return parts.length > 0 ? parts.join(' • ') : 'All Classes & Sections';
-  }, [selectedDept, selectedYear, selectedSection, selectedSubject, subjects]);
+  }, [selectedDept, selectedYear, selectedSection, sections, selectedSubject, subjects]);
 
   return (
     <>
@@ -97,10 +100,11 @@ export const CascadingFilterBar: React.FC<CascadingFilterBarProps> = ({
       <div className={`${styles.filterRibbon} ${isMobileOpen ? styles.filterRibbonMobileOpen : ''}`}>
       {/* 1. Department */}
       <div className={styles.filterGroup}>
-        <label className={styles.filterLabel}>
+        <label htmlFor="mgmt-filter-dept" className={styles.filterLabel}>
           <Building2 size={12} /> Department
         </label>
         <select
+          id="mgmt-filter-dept"
           className={styles.filterSelect}
           value={selectedDept}
           onChange={(e) => onSelectDept(e.target.value)}
@@ -116,10 +120,11 @@ export const CascadingFilterBar: React.FC<CascadingFilterBarProps> = ({
 
       {/* 2. Academic Year */}
       <div className={styles.filterGroup}>
-        <label className={styles.filterLabel}>
+        <label htmlFor="mgmt-filter-year" className={styles.filterLabel}>
           <Calendar size={12} /> Academic Year
         </label>
         <select
+          id="mgmt-filter-year"
           className={styles.filterSelect}
           value={selectedYear}
           onChange={(e) => onSelectYear(e.target.value)}
@@ -135,10 +140,11 @@ export const CascadingFilterBar: React.FC<CascadingFilterBarProps> = ({
 
       {/* 3. Batch */}
       <div className={styles.filterGroup}>
-        <label className={styles.filterLabel}>
+        <label htmlFor="mgmt-filter-batch" className={styles.filterLabel}>
           <Layers size={12} /> Batch
         </label>
         <select
+          id="mgmt-filter-batch"
           className={styles.filterSelect}
           value={selectedBatch}
           onChange={(e) => onSelectBatch(e.target.value)}
@@ -154,10 +160,11 @@ export const CascadingFilterBar: React.FC<CascadingFilterBarProps> = ({
 
       {/* 4. Section */}
       <div className={styles.filterGroup}>
-        <label className={styles.filterLabel}>
+        <label htmlFor="mgmt-filter-section" className={styles.filterLabel}>
           <Hash size={12} /> Section
         </label>
         <select
+          id="mgmt-filter-section"
           className={styles.filterSelect}
           value={selectedSection}
           onChange={(e) => onSelectSection(e.target.value)}
@@ -173,10 +180,11 @@ export const CascadingFilterBar: React.FC<CascadingFilterBarProps> = ({
 
       {/* 5. Subject */}
       <div className={styles.filterGroup}>
-        <label className={styles.filterLabel}>
+        <label htmlFor="mgmt-filter-subject" className={styles.filterLabel}>
           <BookOpen size={12} /> Subject
         </label>
         <select
+          id="mgmt-filter-subject"
           className={styles.filterSelect}
           value={selectedSubject}
           onChange={(e) => onSelectSubject(e.target.value)}

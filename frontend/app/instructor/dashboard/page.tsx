@@ -607,11 +607,20 @@ function InstructorDashboardInner() {
         </div>
       </div>
 
-      {showInsight && (
-        performance.total > 0 ? (
+      {showInsight && (() => {
+        const gradedCount = performance.graded_count ?? performance.total;
+        const enrolledCount = performance.enrolled_count ?? gradedCount;
+        const ungradedCount = Math.max(0, enrolledCount - gradedCount);
+        const aboveCount = performance.excellent + performance.good;
+        const pct = gradedCount > 0 ? performance.performing_well_pct : 0;
+        const canAssessTrend = gradedCount >= 5 && gradedCount * 2 >= enrolledCount;
+        return gradedCount > 0 ? (
           <div className={styles.insightCallout}>
             <div className={styles.insightText}>
-              <strong>{performance.performing_well_pct}% of graded students are above benchmark.</strong>
+              <strong>
+                {aboveCount} of {gradedCount} graded student{gradedCount === 1 ? '' : 's'} ({pct}%) {aboveCount === 1 ? 'is' : 'are'} above benchmark
+                {enrolledCount > 0 ? ` · ${ungradedCount} of ${enrolledCount} ungraded` : ''}
+              </strong>
               <p>
                 {performance.at_risk > 0 ? (
                   <>
@@ -624,8 +633,10 @@ function InstructorDashboardInner() {
                       Review cohort →
                     </button>
                   </>
-                ) : (
+                ) : canAssessTrend ? (
                   'Cohort is progressing steadily across experiments.'
+                ) : (
+                  'Insufficient graded records to assess cohort trend.'
                 )}
               </p>
             </div>
@@ -637,8 +648,8 @@ function InstructorDashboardInner() {
               <p>Performance distribution populates once student work is graded in this subject.</p>
             </div>
           </div>
-        )
-      )}
+        );
+      })()}
     </div>
   );
 

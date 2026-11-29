@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle, Bell, Check, Clock, FileText, Loader2, Megaphone,
+  AlertCircle, AlertTriangle, Bell, Check, Clock, FileText, Flame, Loader2, Megaphone,
   MessageSquareText, Paperclip, Pencil, Pin, RefreshCw, Search,
   Send, ThumbsUp, Trash2, Users, X
 } from 'lucide-react';
@@ -30,7 +30,9 @@ type Notice = {
   author_name?: string;
   author_role?: string;
   priority?: 'normal' | 'important' | 'urgent';
-  category?: 'general' | 'cancellation' | 'schedule' | 'exam' | 'event';
+  category?: 'general' | 'cancellation' | 'schedule' | 'exam' | 'event' | 'platform';
+  source?: 'platform' | 'institution' | 'class';
+  scope?: 'platform' | 'institution' | 'class';
   status?: 'sent' | 'scheduled' | 'draft';
   is_pinned?: boolean;
   is_mine?: boolean;
@@ -265,7 +267,7 @@ export default function InstructorAnnouncementsPage() {
     setTitle(notice.title);
     setMessage(notice.message || '');
     setPriority(notice.priority || 'normal');
-    setCategory(notice.category || 'general');
+    setCategory(notice.category === 'platform' ? 'general' : (notice.category || 'general'));
     setIsPinned(Boolean(notice.is_pinned));
     if (notice.status === 'scheduled' && notice.send_at) {
       setIsScheduled(true);
@@ -436,7 +438,9 @@ export default function InstructorAnnouncementsPage() {
                     className={`${styles.chip} ${priority === p ? (p === 'urgent' ? styles.chipUrgent : p === 'important' ? styles.chipImportant : styles.chipActive) : ''}`}
                     onClick={() => setPriority(p)}
                   >
-                    {p === 'urgent' ? '🔥 Urgent' : p === 'important' ? '! Important' : 'Normal'}
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      {p === 'urgent' ? <><Flame size={12} /> Urgent</> : p === 'important' ? <><AlertTriangle size={12} /> Important</> : 'Normal'}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -710,9 +714,22 @@ export default function InstructorAnnouncementsPage() {
                               {status === 'scheduled' ? 'Scheduled' : 'Draft'}
                             </span>
                           )}
+                          {(notice.source === 'platform' || notice.scope === 'platform' || notice.author_role === 'platform_admin') ? (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999, fontSize: 10.5, fontWeight: 700, background: '#ede9fe', color: '#6d28d9' }}>
+                              <Megaphone size={10} /> Platform
+                            </span>
+                          ) : (notice.source === 'institution' || notice.scope === 'institution' || notice.author_role === 'institution_admin') ? (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999, fontSize: 10.5, fontWeight: 700, background: '#eff6ff', color: '#1d4ed8' }}>
+                              Institution
+                            </span>
+                          ) : (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999, fontSize: 10.5, fontWeight: 700, background: '#f0fdf4', color: '#15803d' }}>
+                              Class
+                            </span>
+                          )}
                           {notice.priority && notice.priority !== 'normal' && (
-                            <span className={notice.priority === 'urgent' ? styles.badgeUrgent : styles.badgeImportant}>
-                              {notice.priority === 'urgent' ? '🔥 Urgent' : '! Important'}
+                            <span className={notice.priority === 'urgent' ? styles.badgeUrgent : styles.badgeImportant} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                              {notice.priority === 'urgent' ? <><Flame size={10} /> Urgent</> : <><AlertTriangle size={10} /> Important</>}
                             </span>
                           )}
                           {notice.audience_label && (

@@ -285,6 +285,20 @@ export function EngagementTab({ data, onSelectStudent }: EngagementTabProps) {
     return list;
   }, [data.student_details, studentSearch, sortField, sortOrder, selectedQuadrant, selectedStudentId]);
 
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const pageSize = 10;
+  const totalPages = Math.max(1, Math.ceil(filteredStudents.length / pageSize));
+  const startIndex = (currentPage - 1) * pageSize;
+  const endIndex = Math.min(startIndex + pageSize, filteredStudents.length);
+  const paginatedStudents = useMemo(
+    () => filteredStudents.slice(startIndex, endIndex),
+    [filteredStudents, startIndex, endIndex],
+  );
+
+  React.useEffect(() => {
+    setCurrentPage(1);
+  }, [studentSearch, sortField, sortOrder, selectedQuadrant, selectedStudentId]);
+
   const toggleSort = (field: string) => {
     if (sortField === field) {
       setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
@@ -911,7 +925,7 @@ export function EngagementTab({ data, onSelectStudent }: EngagementTabProps) {
               </tr>
             </thead>
             <tbody>
-              {filteredStudents.map((st) => {
+              {paginatedStudents.map((st) => {
                 const isSelected = selectedStudentId === st.id;
                 return (
                   <tr
@@ -1013,6 +1027,63 @@ export function EngagementTab({ data, onSelectStudent }: EngagementTabProps) {
             </tbody>
           </table>
         </div>
+        {filteredStudents.length > pageSize && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '12px 16px',
+              borderTop: '1px solid #f1f5f9',
+              fontSize: '0.78rem',
+              color: '#64748b',
+            }}
+          >
+            <span>
+              Showing <strong style={{ color: '#0f172a' }}>{startIndex + 1}–{endIndex}</strong> of{' '}
+              <strong style={{ color: '#0f172a' }}>{filteredStudents.length}</strong> students
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                disabled={currentPage <= 1}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: 6,
+                  border: '1px solid #e2e8f0',
+                  background: currentPage <= 1 ? '#f8fafc' : '#ffffff',
+                  color: currentPage <= 1 ? '#94a3b8' : '#334155',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  cursor: currentPage <= 1 ? 'not-allowed' : 'pointer',
+                }}
+              >
+                Prev
+              </button>
+              <span style={{ fontWeight: 600, color: '#334155' }}>
+                Page {currentPage} of {totalPages}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                disabled={currentPage >= totalPages}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: 6,
+                  border: '1px solid #e2e8f0',
+                  background: currentPage >= totalPages ? '#f8fafc' : '#ffffff',
+                  color: currentPage >= totalPages ? '#94a3b8' : '#334155',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  cursor: currentPage >= totalPages ? 'not-allowed' : 'pointer',
+                }}
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Interactive Tooltip for Scatter Plot */}

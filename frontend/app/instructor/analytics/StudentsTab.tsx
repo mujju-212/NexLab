@@ -227,6 +227,15 @@ export function StudentsTab({
     setTimeout(() => setToast(null), 3000);
   };
 
+  useEffect(() => {
+    if (!interventionModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setInterventionModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [interventionModalOpen]);
+
   // Local selected student state
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
 
@@ -1515,7 +1524,13 @@ export function StudentsTab({
       {/* ── Modal Dialog: Log Intervention ──────────────────────────────── */}
       {interventionModalOpen && selectedStudent && (
         <div className={styles.modalOverlay} onClick={() => setInterventionModalOpen(false)}>
-          <div className={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+          <div
+            className={styles.modalCard}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Log Academic Intervention"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className={styles.modalHeader}>
               <h3 className={styles.modalTitle}>Log Academic Intervention</h3>
               <button

@@ -1,20 +1,27 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { Search, Filter, Columns, ChevronDown, Eye } from 'lucide-react';
+import { Search, Download, ArrowUpDown, ArrowRight } from 'lucide-react';
 import styles from '../class-management.module.css';
 
 interface StudentsTabProps {
   students: any[];
   onSelectStudent: (studentId: string) => void;
+  onLogIntervention?: (studentId: string) => void;
+  onGrantRelief?: (studentId: string) => void;
 }
+
+type SortKey = 'name' | 'score_desc' | 'score_asc' | 'attendance_asc' | 'progress_desc';
 
 export const StudentsTab: React.FC<StudentsTabProps> = ({
   students,
   onSelectStudent,
+  onLogIntervention,
+  onGrantRelief,
 }) => {
   const [search, setSearch] = useState<string>('');
   const [filterSegment, setFilterSegment] = useState<'all' | 'at_risk' | 'attention' | 'good'>('all');
+  const [sortBy, setSortBy] = useState<SortKey>('name');
 
   // Counts for segment pills
   const counts = useMemo(() => {
@@ -35,10 +42,9 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
     };
   }, [students]);
 
-  // Filtered students
+  // Filtered & sorted students
   const filtered = useMemo(() => {
-    return students.filter((s) => {
-      // 1. Search filter
+    const list = students.filter((s) => {
       const q = search.toLowerCase().trim();
       if (q) {
         const nameMatch = (s.student_name || s.full_name || '').toLowerCase().includes(q);
@@ -47,14 +53,64 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
         if (!nameMatch && !rollMatch && !emailMatch) return false;
       }
 
-      // 2. Segment filter
       const b = (s.risk_band || s.status_band || 'ok').toLowerCase();
       if (filterSegment === 'at_risk') return b === 'critical' || b === 'high';
       if (filterSegment === 'attention') return b === 'watch';
       if (filterSegment === 'good') return b === 'ok' || b === 'low';
       return true;
     });
-  }, [students, search, filterSegment]);
+
+    return [...list].sort((a, b) => {
+      const scoreA = a.grade_avg ?? a.avg_score ?? -1;
+      const scoreB = b.grade_avg ?? b.avg_score ?? -1;
+      const attA = a.attendance_rate ?? a.attendance_pct ?? 999;
+      const attB = b.attendance_rate ?? b.attendance_pct ?? 999;
+      const progA = a.completion?.completion_pct ?? a.mastery_pct ?? a.progress ?? 0;
+      const progB = b.completion?.completion_pct ?? b.mastery_pct ?? b.progress ?? 0;
+
+      switch (sortBy) {
+        case 'score_desc':
+          return Number(scoreB) - Number(scoreA);
+        case 'score_asc':
+          return Number(scoreA) - Number(scoreB);
+        case 'attendance_asc':
+          return Number(attA) - Number(attB);
+        case 'progress_desc':
+          return Number(progB) - Number(progA);
+        default:
+          return String(a.student_name || a.full_name || '').localeCompare(String(b.student_name || b.full_name || ''));
+      }
+    });
+  }, [students, search, filterSegment, sortBy]);
+
+  const handleExportCsv = () => {
+    if (!filtered.length) return;
+    const headers = ['Name', 'Roll Number', 'Risk Band', 'Progress %', 'Attendance %', 'Avg Score %', 'Last Active'];
+    const rows = filtered.map((s) => {
+      const progressPct = s.completion?.completion_pct ?? s.mastery_pct ?? Math.round(s.progress || 0);
+      const score = s.grade_avg != null ? Math.round(s.grade_avg) : (s.avg_score != null ? Math.round(s.avg_score) : '');
+      const attRate = s.attendance_rate != null ? Math.round(s.attendance_rate) : (s.attendance_pct != null ? Math.round(s.attendance_pct) : '');
+      return [
+        s.student_name || s.full_name || 'Student',
+        s.roll_number || '',
+        s.risk_band || s.status_band || 'ok',
+        progressPct,
+        attRate,
+        score,
+        s.last_active_at ? new Date(s.last_active_at).toLocaleDateString() : '',
+      ];
+    });
+    const csv = [headers, ...rows]
+      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'class-students.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const getRiskBadgeClass = (band: string) => {
     switch (band?.toLowerCase()) {
@@ -121,16 +177,30 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
           </div>
         </div>
 
-        {/* Action Controls on right */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <button type="button" className={styles.btnSecondary}>
-            <Filter size={13} /> Filters
-          </button>
-          <button type="button" className={styles.btnSecondary}>
-            <Columns size={13} /> Columns
-          </button>
-          <button type="button" className={styles.btnSecondary}>
-            Actions <ChevronDown size={13} />
+        {/* Functional Sort & Export Controls */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <ArrowUpDown size={13} color="#64748b" />
+            <select
+              aria-label="Sort students"
+              className={styles.filterSelect}
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortKey)}
+            >
+              <option value="name">Sort: Name (A–Z)</option>
+              <option value="score_desc">Sort: Highest Score</option>
+              <option value="score_asc">Sort: Lowest Score</option>
+              <option value="attendance_asc">Sort: Lowest Attendance</option>
+              <option value="progress_desc">Sort: Highest Progress</option>
+            </select>
+          </div>
+          <button
+            type="button"
+            className={styles.btnSecondary}
+            onClick={handleExportCsv}
+            disabled={filtered.length === 0}
+          >
+            <Download size={13} /> Export CSV
           </button>
         </div>
       </div>
@@ -177,13 +247,14 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
                           {(s.initials || (s.student_name || s.full_name || 'S').slice(0, 2)).toUpperCase()}
                         </div>
                         <div className={styles.studentMeta}>
-                          <span
+                          <button
+                            type="button"
                             className={styles.studentName}
-                            style={{ cursor: 'pointer' }}
+                            style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}
                             onClick={() => onSelectStudent(s.student_id)}
                           >
                             {s.student_name || s.full_name || 'Student'}
-                          </span>
+                          </button>
                           <span className={styles.studentRoll}>
                             {s.roll_number || s.email || '—'}
                           </span>
@@ -234,15 +305,35 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
                       </span>
                     </td>
 
-                    {/* Action View */}
-                    <td style={{ textAlign: 'right' }}>
-                      <button
-                        type="button"
-                        className={styles.btnActionView}
-                        onClick={() => onSelectStudent(s.student_id)}
-                      >
-                        View
-                      </button>
+                    {/* Quick Actions */}
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                        {onLogIntervention && s.student_id && (
+                          <button
+                            type="button"
+                            className={styles.btnActionView}
+                            onClick={() => onLogIntervention(s.student_id)}
+                          >
+                            Intervene
+                          </button>
+                        )}
+                        {onGrantRelief && s.student_id && (
+                          <button
+                            type="button"
+                            className={styles.btnActionView}
+                            onClick={() => onGrantRelief(s.student_id)}
+                          >
+                            Relief
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className={styles.btnActionView}
+                          onClick={() => onSelectStudent(s.student_id)}
+                        >
+                          View
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -312,12 +403,13 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
                   <button
                     type="button"
                     className={styles.mobileCardActionBtn}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
                     onClick={(e) => {
                       e.stopPropagation();
                       onSelectStudent(s.student_id);
                     }}
                   >
-                    Dossier 360° →
+                    Dossier 360° <ArrowRight size={12} />
                   </button>
                 </div>
               </div>

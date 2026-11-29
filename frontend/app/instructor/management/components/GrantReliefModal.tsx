@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, CalendarClock, Loader2 } from 'lucide-react';
 import { experienceService } from '@/services/experience.service';
 import styles from '../class-management.module.css';
@@ -53,6 +53,23 @@ export const GrantReliefModal: React.FC<GrantReliefModalProps> = ({
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (isOpen) {
+      setStudentId(initialStudentId || students[0]?.id || '');
+      setExperimentId((prev) => (prev && experiments.some((e) => e.id === prev) ? prev : (experiments[0]?.id || '')));
+      setError(null);
+    }
+  }, [isOpen, initialStudentId, students, experiments]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -73,6 +90,9 @@ export const GrantReliefModal: React.FC<GrantReliefModalProps> = ({
         reason: finalReason || undefined,
         excused: excused,
       });
+      setExtensionUntil('');
+      setCustomReason('');
+      setExcused(false);
       onSuccess('Deadline relief granted and student notified.');
       onClose();
     } catch (err: any) {
@@ -84,27 +104,34 @@ export const GrantReliefModal: React.FC<GrantReliefModalProps> = ({
 
   return (
     <div className={styles.modalOverlay} onClick={onClose}>
-      <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
+      <div
+        className={styles.modalContent}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="grant-relief-title"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className={styles.modalHeader}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <CalendarClock size={20} color="#7c3aed" />
-            <h3 className={styles.modalTitle}>Grant Deadline Relief</h3>
+            <h3 id="grant-relief-title" className={styles.modalTitle}>Grant Deadline Relief</h3>
           </div>
-          <button className={styles.modalCloseBtn} onClick={onClose} aria-label="Close modal">
+          <button type="button" className={styles.modalCloseBtn} onClick={onClose} aria-label="Close modal">
             <X size={18} />
           </button>
         </div>
 
         {error && (
-          <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#dc2626', padding: '0.6rem 0.8rem', borderRadius: 8, fontSize: '0.8rem' }}>
+          <div role="alert" style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#dc2626', padding: '0.6rem 0.8rem', borderRadius: 8, fontSize: '0.8rem' }}>
             {error}
           </div>
         )}
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Student</label>
+            <label htmlFor="relief-student" className={styles.formLabel}>Student</label>
             <select
+              id="relief-student"
               className={styles.formSelect}
               value={studentId}
               onChange={(e) => setStudentId(e.target.value)}
@@ -120,8 +147,9 @@ export const GrantReliefModal: React.FC<GrantReliefModalProps> = ({
           </div>
 
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Experiment / Lab</label>
+            <label htmlFor="relief-experiment" className={styles.formLabel}>Experiment / Lab</label>
             <select
+              id="relief-experiment"
               className={styles.formSelect}
               value={experimentId}
               onChange={(e) => setExperimentId(e.target.value)}
@@ -137,8 +165,9 @@ export const GrantReliefModal: React.FC<GrantReliefModalProps> = ({
           </div>
 
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>New Extended Deadline</label>
+            <label htmlFor="relief-until" className={styles.formLabel}>New Extended Deadline</label>
             <input
+              id="relief-until"
               type="datetime-local"
               className={styles.formInput}
               value={extensionUntil}
@@ -148,8 +177,9 @@ export const GrantReliefModal: React.FC<GrantReliefModalProps> = ({
           </div>
 
           <div className={styles.formGroup}>
-            <label className={styles.formLabel}>Primary Reason</label>
+            <label htmlFor="relief-reason" className={styles.formLabel}>Primary Reason</label>
             <select
+              id="relief-reason"
               className={styles.formSelect}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
@@ -165,8 +195,9 @@ export const GrantReliefModal: React.FC<GrantReliefModalProps> = ({
 
           {reason === 'Other' && (
             <div className={styles.formGroup}>
-              <label className={styles.formLabel}>Specify Reason</label>
+              <label htmlFor="relief-custom-reason" className={styles.formLabel}>Specify Reason</label>
               <input
+                id="relief-custom-reason"
                 type="text"
                 className={styles.formInput}
                 placeholder="Enter specific justification..."

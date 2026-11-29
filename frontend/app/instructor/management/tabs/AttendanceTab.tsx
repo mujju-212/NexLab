@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { UserCheck, Users, Eye } from 'lucide-react';
+import { UserCheck, Download, ArrowRight } from 'lucide-react';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from 'recharts';
 import styles from '../class-management.module.css';
 
@@ -18,6 +18,31 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   const totalStudents = cohortAttendance?.total_students ?? 0;
   const donutBands = cohortAttendance?.donut_bands ?? [];
   const studentList = cohortAttendance?.students ?? [];
+
+  const handleExportCsv = () => {
+    if (!studentList.length) return;
+    const headers = ['Student Name', 'Roll Number', 'Attendance %', 'Present', 'Absent', 'Late', 'Excused', 'Unrecorded'];
+    const rows = studentList.map((st: any) => [
+      st.student_name || 'Student',
+      st.roll_number || '',
+      st.attendance_rate != null ? Math.round(st.attendance_rate) : '',
+      st.present_count ?? 0,
+      st.absent_count ?? 0,
+      st.late_count ?? 0,
+      st.excused_count ?? 0,
+      st.unrecorded_count ?? 0,
+    ]);
+    const csv = [headers, ...rows]
+      .map((r) => r.map((v: any) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'cohort-attendance.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
@@ -48,9 +73,16 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
         <div className={styles.card}>
           <div className={styles.cardHeader}>
             <span className={styles.cardTitle}>Attendance Status Distribution</span>
-            <span style={{ fontSize: '0.74rem', color: '#64748b' }}>
-              Total Evaluated Records
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <span style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                Total Evaluated Records
+              </span>
+              {studentList.length > 0 && (
+                <button type="button" className={styles.btnSecondary} onClick={handleExportCsv}>
+                  <Download size={13} /> Export CSV
+                </button>
+              )}
+            </div>
           </div>
 
           <div className={styles.attendanceDonutGrid}>
@@ -67,7 +99,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                     dataKey="count"
                   >
                     {donutBands.map((entry: any, index: number) => (
-                      <Cell key={`cell-${index}`} fill={entry.color} />
+                      <Cell key={`cell-${index}`} fill={entry.name === 'Excused' ? '#7c3aed' : entry.color} />
                     ))}
                   </Pie>
                   <Tooltip />
@@ -95,7 +127,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <span style={{ width: 10, height: 10, borderRadius: '50%', background: b.color }} />
+                    <span style={{ width: 10, height: 10, borderRadius: '50%', background: b.name === 'Excused' ? '#7c3aed' : b.color }} />
                     <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>
                       {b.name}
                     </span>
@@ -126,75 +158,84 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
             </tr>
           </thead>
           <tbody>
-            {studentList.map((st: any, idx: number) => {
-              const rate = st.attendance_rate != null ? Math.round(st.attendance_rate) : 0;
-              return (
-                <tr key={st.student_id || idx}>
-                  <td style={{ textAlign: 'center', color: '#94a3b8', fontSize: '0.78rem' }}>
-                    {idx + 1}
-                  </td>
+            {studentList.length === 0 ? (
+              <tr>
+                <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem 0', color: '#94a3b8' }}>
+                  No attendance records found for the selected class scope.
+                </td>
+              </tr>
+            ) : (
+              studentList.map((st: any, idx: number) => {
+                const rate = st.attendance_rate != null ? Math.round(st.attendance_rate) : 0;
+                return (
+                  <tr key={st.student_id || idx}>
+                    <td style={{ textAlign: 'center', color: '#94a3b8', fontSize: '0.78rem' }}>
+                      {idx + 1}
+                    </td>
 
-                  <td>
-                    <div className={styles.studentCell}>
-                      <div className={styles.studentAvatar}>
-                        {(st.student_name || 'S').slice(0, 2).toUpperCase()}
+                    <td>
+                      <div className={styles.studentCell}>
+                        <div className={styles.studentAvatar}>
+                          {(st.student_name || 'S').slice(0, 2).toUpperCase()}
+                        </div>
+                        <div className={styles.studentMeta}>
+                          <button
+                            type="button"
+                            className={styles.studentName}
+                            style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}
+                            onClick={() => st.student_id && onSelectStudent(st.student_id)}
+                          >
+                            {st.student_name || 'Student'}
+                          </button>
+                          <span className={styles.studentRoll}>
+                            {st.roll_number || '—'}
+                          </span>
+                        </div>
                       </div>
-                      <div className={styles.studentMeta}>
-                        <span
-                          className={styles.studentName}
-                          style={{ cursor: 'pointer' }}
-                          onClick={() => st.student_id && onSelectStudent(st.student_id)}
-                        >
-                          {st.student_name || 'Student'}
+                    </td>
+
+                    <td>
+                      <div className={styles.progressCell}>
+                        <div className={styles.progressBarBg}>
+                          <div
+                            className={styles.progressBarFill}
+                            style={{
+                              width: `${Math.min(100, rate)}%`,
+                              background: rate >= 75 ? '#10b981' : (rate >= 60 ? '#f59e0b' : '#ef4444'),
+                            }}
+                          />
+                        </div>
+                        <span className={styles.progressLabel}>
+                          {rate}%
                         </span>
-                        <span className={styles.studentRoll}>
-                          {st.roll_number || '—'}
-                        </span>
                       </div>
-                    </div>
-                  </td>
+                    </td>
 
-                  <td>
-                    <div className={styles.progressCell}>
-                      <div className={styles.progressBarBg}>
-                        <div
-                          className={styles.progressBarFill}
-                          style={{
-                            width: `${Math.min(100, rate)}%`,
-                            background: rate >= 75 ? '#10b981' : (rate >= 60 ? '#f59e0b' : '#ef4444'),
-                          }}
-                        />
-                      </div>
-                      <span className={styles.progressLabel}>
-                        {rate}%
-                      </span>
-                    </div>
-                  </td>
+                    <td style={{ textAlign: 'center', fontWeight: 600, color: '#16a34a' }}>
+                      {st.present_count ?? '—'}
+                    </td>
 
-                  <td style={{ textAlign: 'center', fontWeight: 600, color: '#16a34a' }}>
-                    {st.present_count ?? '—'}
-                  </td>
+                    <td style={{ textAlign: 'center', fontWeight: 600, color: '#dc2626' }}>
+                      {st.absent_count ?? '—'}
+                    </td>
 
-                  <td style={{ textAlign: 'center', fontWeight: 600, color: '#dc2626' }}>
-                    {st.absent_count ?? '—'}
-                  </td>
+                    <td style={{ textAlign: 'center', fontWeight: 600, color: '#7c3aed' }}>
+                      {st.excused_count ?? '0'}
+                    </td>
 
-                  <td style={{ textAlign: 'center', fontWeight: 600, color: '#6366f1' }}>
-                    {st.excused_count ?? '0'}
-                  </td>
-
-                  <td style={{ textAlign: 'right' }}>
-                    <button
-                      type="button"
-                      className={styles.btnActionView}
-                      onClick={() => st.student_id && onSelectStudent(st.student_id)}
-                    >
-                      View
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
+                    <td style={{ textAlign: 'right' }}>
+                      <button
+                        type="button"
+                        className={styles.btnActionView}
+                        onClick={() => st.student_id && onSelectStudent(st.student_id)}
+                      >
+                        View
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
           </tbody>
         </table>
         </div>
@@ -202,78 +243,85 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
 
       {/* ── MOBILE ATTENDANCE CARDS (≤768px native mobile ergonomics) ── */}
       <div className={styles.mobileStudentCards}>
-        {studentList.map((st: any, idx: number) => {
-          const rate = st.attendance_rate != null ? Math.round(st.attendance_rate) : 0;
+        {studentList.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '2.5rem 1rem', background: '#fff', borderRadius: 14, color: '#94a3b8' }}>
+            No attendance records found for the selected class scope.
+          </div>
+        ) : (
+          studentList.map((st: any, idx: number) => {
+            const rate = st.attendance_rate != null ? Math.round(st.attendance_rate) : 0;
 
-          return (
-            <div key={st.student_id || idx} className={styles.mobileStudentCard}>
-              <div className={styles.mobileCardTop}>
-                <div className={styles.studentCell}>
-                  <div className={styles.studentAvatar}>
-                    {(st.student_name || 'S').slice(0, 2).toUpperCase()}
+            return (
+              <div key={st.student_id || idx} className={styles.mobileStudentCard}>
+                <div className={styles.mobileCardTop}>
+                  <div className={styles.studentCell}>
+                    <div className={styles.studentAvatar}>
+                      {(st.student_name || 'S').slice(0, 2).toUpperCase()}
+                    </div>
+                    <div className={styles.studentMeta}>
+                      <span className={styles.studentName}>
+                        {st.student_name || 'Student'}
+                      </span>
+                      <span className={styles.studentRoll}>{st.roll_number || '—'}</span>
+                    </div>
                   </div>
-                  <div className={styles.studentMeta}>
-                    <span className={styles.studentName}>
-                      {st.student_name || 'Student'}
+                  <span
+                    className={`${styles.riskPill} ${
+                      rate >= 75 ? styles.riskOk : (rate >= 60 ? styles.riskWatch : styles.riskCritical)
+                    }`}
+                  >
+                    {rate}% Attendance
+                  </span>
+                </div>
+
+                {/* Progress bar */}
+                <div style={{ height: 6, background: '#e2e8f0', borderRadius: 4, overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      width: `${Math.min(100, rate)}%`,
+                      height: '100%',
+                      background: rate >= 75 ? '#10b981' : (rate >= 60 ? '#f59e0b' : '#ef4444'),
+                      borderRadius: 4,
+                    }}
+                  />
+                </div>
+
+                {/* 3 Metric counters */}
+                <div className={styles.mobileCardMetrics}>
+                  <div className={styles.mobileMetricItem}>
+                    <span className={styles.mobileMetricLabel}>Present</span>
+                    <span className={styles.mobileMetricVal} style={{ color: '#16a34a' }}>
+                      {st.present_count ?? '—'}
                     </span>
-                    <span className={styles.studentRoll}>{st.roll_number || '—'}</span>
+                  </div>
+                  <div className={styles.mobileMetricItem}>
+                    <span className={styles.mobileMetricLabel}>Absent</span>
+                    <span className={styles.mobileMetricVal} style={{ color: '#dc2626' }}>
+                      {st.absent_count ?? '—'}
+                    </span>
+                  </div>
+                  <div className={styles.mobileMetricItem}>
+                    <span className={styles.mobileMetricLabel}>Excused</span>
+                    <span className={styles.mobileMetricVal} style={{ color: '#7c3aed' }}>
+                      {st.excused_count ?? '0'}
+                    </span>
                   </div>
                 </div>
-                <span
-                  className={`${styles.riskPill} ${
-                    rate >= 75 ? styles.riskOk : (rate >= 60 ? styles.riskWatch : styles.riskCritical)
-                  }`}
-                >
-                  {rate}% Attendance
-                </span>
-              </div>
 
-              {/* Progress bar */}
-              <div style={{ height: 6, background: '#e2e8f0', borderRadius: 4, overflow: 'hidden' }}>
-                <div
-                  style={{
-                    width: `${Math.min(100, rate)}%`,
-                    height: '100%',
-                    background: rate >= 75 ? '#10b981' : (rate >= 60 ? '#f59e0b' : '#ef4444'),
-                    borderRadius: 4,
-                  }}
-                />
-              </div>
-
-              {/* 3 Metric counters */}
-              <div className={styles.mobileCardMetrics}>
-                <div className={styles.mobileCardMetricItem}>
-                  <span className={styles.mobileMetricLabel}>Present</span>
-                  <span className={styles.mobileMetricVal} style={{ color: '#16a34a' }}>
-                    {st.present_count ?? '—'}
-                  </span>
-                </div>
-                <div className={styles.mobileCardMetricItem}>
-                  <span className={styles.mobileMetricLabel}>Absent</span>
-                  <span className={styles.mobileMetricVal} style={{ color: '#dc2626' }}>
-                    {st.absent_count ?? '—'}
-                  </span>
-                </div>
-                <div className={styles.mobileCardMetricItem}>
-                  <span className={styles.mobileMetricLabel}>Excused</span>
-                  <span className={styles.mobileMetricVal} style={{ color: '#6366f1' }}>
-                    {st.excused_count ?? '0'}
-                  </span>
+                <div className={styles.mobileCardFooter}>
+                  <button
+                    type="button"
+                    className={styles.mobileCardActionBtn}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    onClick={() => st.student_id && onSelectStudent(st.student_id)}
+                  >
+                    Dossier 360° <ArrowRight size={12} />
+                  </button>
                 </div>
               </div>
-
-              <div className={styles.mobileCardFooter}>
-                <button
-                  type="button"
-                  className={styles.mobileCardActionBtn}
-                  onClick={() => st.student_id && onSelectStudent(st.student_id)}
-                >
-                  Dossier 360° →
-                </button>
-              </div>
-            </div>
-          );
-        })}
+            );
+          })
+        )}
       </div>
     </div>
   );

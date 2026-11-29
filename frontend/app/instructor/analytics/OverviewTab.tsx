@@ -16,6 +16,9 @@ import {
   Square,
   Sparkles,
   ExternalLink,
+  X,
+  Search,
+  ArrowUpDown,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -30,10 +33,10 @@ import {
 } from 'recharts';
 import Sparkline from '@/components/analytics/Sparkline';
 import DeltaPill from '@/components/analytics/DeltaPill';
-import { apiClient } from '@/services/api-client';
 import { MetricValue } from '@/components/analytics/MetricValue';
 import styles from './instructor-analytics.module.css';
 import {
+  analyticsService,
   type InstructorOverviewData,
   type NeedsAttentionStudent,
 } from '@/services/analytics.service';
@@ -166,6 +169,18 @@ export function OverviewTab({
   const [hoveredScatterStudent, setHoveredScatterStudent] = useState<any | null>(null);
   const [trendVisibility, setTrendVisibility] = useState({ critical: true, high: true, watch: true });
   const [selectedQualityGrade, setSelectedQualityGrade] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [sortKey, setSortKey] = useState<'student_name' | 'risk_band' | 'score'>('score');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+
+  const handleSort = (key: 'student_name' | 'risk_band' | 'score') => {
+    if (sortKey === key) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(key);
+      setSortDir(key === 'student_name' ? 'asc' : 'desc');
+    }
+  };
 
   // Honest empty state: zeros until the API answers. Never invented numbers.
   const kpis = data?.kpis || {
@@ -189,23 +204,43 @@ export function OverviewTab({
 
   const studentsList = data?.needs_attention_students || [];
 
-  // Filter students based on risk band pills and/or quadrant
+  // Filter & sort students based on risk band pills, search query, and sort column
   const filteredStudents = useMemo(() => {
+    const bandRank: Record<string, number> = { critical: 3, high: 2, watch: 1, ok: 0 };
     let list = studentsList;
     if (activeRiskFilter !== 'all') {
       list = list.filter((s) => s.risk_band === activeRiskFilter);
     }
-    return list;
-  }, [studentsList, activeRiskFilter]);
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      list = list.filter(
+        (s) =>
+          (s.student_name || '').toLowerCase().includes(q) ||
+          (s.roll_number || '').toLowerCase().includes(q) ||
+          (s.primary_warning_driver || '').toLowerCase().includes(q),
+      );
+    }
+    return [...list].sort((a, b) => {
+      let cmp = 0;
+      if (sortKey === 'student_name') {
+        cmp = (a.student_name || '').localeCompare(b.student_name || '');
+      } else if (sortKey === 'risk_band') {
+        cmp = (bandRank[a.risk_band] ?? 0) - (bandRank[b.risk_band] ?? 0);
+      } else {
+        cmp = (a.score ?? a.risk_score ?? 0) - (b.score ?? b.risk_score ?? 0);
+      }
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [studentsList, activeRiskFilter, searchQuery, sortKey, sortDir]);
 
   // Client-side pagination state (10 to 15 students per page)
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(10);
 
-  // Reset page when active filter changes
+  // Reset page when active filter/search/sort changes
   React.useEffect(() => {
     setCurrentPage(1);
-  }, [activeRiskFilter]);
+  }, [activeRiskFilter, searchQuery, sortKey, sortDir]);
 
   const totalPages = Math.max(1, Math.ceil(filteredStudents.length / pageSize));
   const startIndex = (currentPage - 1) * pageSize;
@@ -685,26 +720,26 @@ export function OverviewTab({
                 type="button"
                 onClick={() => setSelectedQuadrant(null)}
                 className={styles.pillBtn}
-                style={{ background: '#f1f5f9' }}
+                style={{ background: '#f1f5f9', display: 'inline-flex', alignItems: 'center', gap: 4 }}
               >
-                Clear Filter ✕
+                Clear Filter <X size={14} />
               </button>
             )}
           </div>
 
           {/* Interactive 2D Quadrant Scatter Plot */}
           <div className={styles.quadrantContainer}>
-            {/* Top-Left: Grinding (High Outcome, Low Effort) */}
+            {/* Top-Left: Coasting (High Outcome, Low Effort) */}
             <div
               className={`${styles.quadrantBoxInteractive} ${styles.quadrantBoxTL} ${
-                selectedQuadrant === 'grinding' ? styles.quadrantBoxInteractiveActive : ''
+                selectedQuadrant === 'coasting' ? styles.quadrantBoxInteractiveActive : ''
               }`}
-              onClick={() => setSelectedQuadrant(selectedQuadrant === 'grinding' ? null : 'grinding')}
-              title="Click to highlight Grinding students (High Outcome, Low Effort)"
+              onClick={() => setSelectedQuadrant(selectedQuadrant === 'coasting' ? null : 'coasting')}
+              title="Click to highlight Coasting students (High Outcome, Low Effort)"
             >
-              <div className={styles.quadrantTitle} style={{ color: '#d97706' }}>
-                Grinding
-                <span className={styles.quadrantBadge}>{quadrantCounts.grinding}</span>
+              <div className={styles.quadrantTitle} style={{ color: '#2563eb' }}>
+                Coasting
+                <span className={styles.quadrantBadge}>{quadrantCounts.coasting}</span>
               </div>
               <div className={styles.quadrantDesc}>High Outcome, Low Effort</div>
             </div>
@@ -739,17 +774,17 @@ export function OverviewTab({
               <div className={styles.quadrantDesc}>Low Outcome, Low Effort</div>
             </div>
 
-            {/* Bottom-Right: Coasting (Low Outcome, High Effort) */}
+            {/* Bottom-Right: Grinding (Low Outcome, High Effort) */}
             <div
               className={`${styles.quadrantBoxInteractive} ${styles.quadrantBoxBR} ${
-                selectedQuadrant === 'coasting' ? styles.quadrantBoxInteractiveActive : ''
+                selectedQuadrant === 'grinding' ? styles.quadrantBoxInteractiveActive : ''
               }`}
-              onClick={() => setSelectedQuadrant(selectedQuadrant === 'coasting' ? null : 'coasting')}
-              title="Click to highlight Coasting students (Low Outcome, High Effort)"
+              onClick={() => setSelectedQuadrant(selectedQuadrant === 'grinding' ? null : 'grinding')}
+              title="Click to highlight Grinding students (Low Outcome, High Effort)"
             >
-              <div className={styles.quadrantTitle} style={{ color: '#2563eb' }}>
-                Coasting
-                <span className={styles.quadrantBadge}>{quadrantCounts.coasting}</span>
+              <div className={styles.quadrantTitle} style={{ color: '#d97706' }}>
+                Grinding
+                <span className={styles.quadrantBadge}>{quadrantCounts.grinding}</span>
               </div>
               <div className={styles.quadrantDesc}>Low Outcome, High Effort</div>
             </div>
@@ -968,8 +1003,38 @@ export function OverviewTab({
               </div>
             </div>
 
-            {/* Filter Pills */}
-            <div className={styles.filterPillsGroup}>
+            {/* Filter Pills & Search */}
+            <div className={styles.filterPillsGroup} style={{ flexWrap: 'wrap', gap: 8 }}>
+              <div
+                style={{
+                  position: 'relative',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                }}
+              >
+                <Search
+                  size={13}
+                  style={{ position: 'absolute', left: 9, color: '#94a3b8', pointerEvents: 'none' }}
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search student, roll, driver..."
+                  aria-label="Search needs-attention students"
+                  style={{
+                    height: 30,
+                    padding: '0 10px 0 28px',
+                    borderRadius: 8,
+                    border: '1px solid #e2e8f0',
+                    fontSize: '0.76rem',
+                    color: '#0f172a',
+                    background: '#f8fafc',
+                    minWidth: 190,
+                    outline: 'none',
+                  }}
+                />
+              </div>
               <button
                 type="button"
                 onClick={() => setActiveRiskFilter('all')}
@@ -1034,9 +1099,30 @@ export function OverviewTab({
                       title="Select all students on current page"
                     />
                   </th>
-                  <th style={{ minWidth: 160 }}>Student</th>
-                  <th style={{ minWidth: 84 }}>Risk</th>
-                  <th style={{ minWidth: 70 }}>Score</th>
+                  <th
+                    style={{ minWidth: 160, cursor: 'pointer', userSelect: 'none' }}
+                    onClick={() => handleSort('student_name')}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      Student <ArrowUpDown size={11} style={{ opacity: sortKey === 'student_name' ? 1 : 0.4 }} />
+                    </span>
+                  </th>
+                  <th
+                    style={{ minWidth: 84, cursor: 'pointer', userSelect: 'none' }}
+                    onClick={() => handleSort('risk_band')}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      Risk <ArrowUpDown size={11} style={{ opacity: sortKey === 'risk_band' ? 1 : 0.4 }} />
+                    </span>
+                  </th>
+                  <th
+                    style={{ minWidth: 70, cursor: 'pointer', userSelect: 'none' }}
+                    onClick={() => handleSort('score')}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      Score <ArrowUpDown size={11} style={{ opacity: sortKey === 'score' ? 1 : 0.4 }} />
+                    </span>
+                  </th>
                   <th style={{ minWidth: 80 }}>Trend (30d)</th>
                   <th style={{ minWidth: 180 }}>Primary Warning Driver</th>
                   <th style={{ minWidth: 140 }}>Suggested Action</th>
@@ -1351,7 +1437,7 @@ export function OverviewTab({
           </div>
 
           {bulkStatusMsg && (
-            <div style={{ marginTop: 10, padding: '8px 14px', borderRadius: 8, background: '#eef2ff', color: '#4338ca', fontSize: '0.8rem', fontWeight: 600 }}>
+            <div style={{ marginTop: 10, padding: '8px 14px', borderRadius: 8, background: 'var(--primary-tint, #f5f3ff)', color: 'var(--primary, #7c3aed)', fontSize: '0.8rem', fontWeight: 600 }}>
               {bulkStatusMsg}
             </div>
           )}
@@ -1373,7 +1459,7 @@ export function OverviewTab({
                     if (!ids.length) return;
                     const results = await Promise.allSettled(
                       ids.map((student_id) =>
-                        apiClient.post('/instructor/interventions', {
+                        analyticsService.createIntervention({
                           student_id,
                           action_type: 'tutoring',
                           note: 'Scheduled group catch-up session from analytics overview.',

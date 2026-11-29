@@ -174,57 +174,6 @@ const NOTIFICATION_CHECKBOXES = [
   { key: 'persist_notifications', label: 'Persist notifications until marked as read' },
 ];
 
-const MOCK_ASSIGNMENTS: SectionSubjectItem[] = [
-  {
-    section_subject_id: 'ss-1',
-    subject_name: 'Data Structures & Algorithms',
-    subject_code: 'CS201',
-    department_name: 'Computer Science & Engineering',
-    department_code: 'CSE',
-    academic_year: '2026 (Even Sem) / A',
-    batch_name: 'A',
-    section_name: 'Section A',
-    student_count: 64,
-    experiment_count: 12,
-  },
-  {
-    section_subject_id: 'ss-2',
-    subject_name: 'Operating Systems',
-    subject_code: 'CS204',
-    department_name: 'Computer Science & Engineering',
-    department_code: 'CSE',
-    academic_year: '2026 (Even Sem) / B',
-    batch_name: 'B',
-    section_name: 'Section B',
-    student_count: 58,
-    experiment_count: 8,
-  },
-  {
-    section_subject_id: 'ss-3',
-    subject_name: 'Computer Networks',
-    subject_code: 'CS301',
-    department_name: 'Computer Science & Engineering',
-    department_code: 'CSE',
-    academic_year: '2026 (Even Sem) / A',
-    batch_name: 'A',
-    section_name: 'Section A',
-    student_count: 52,
-    experiment_count: 10,
-  },
-  {
-    section_subject_id: 'ss-4',
-    subject_name: 'Database Management Systems',
-    subject_code: 'CS208',
-    department_name: 'Computer Science & Engineering',
-    department_code: 'CSE',
-    academic_year: '2026 (Even Sem) / C',
-    batch_name: 'C',
-    section_name: 'Section C',
-    student_count: 48,
-    experiment_count: 8,
-  },
-];
-
 export default function InstructorSettingsPage() {
   const router = useRouter();
   const { user } = useAuthStore();
@@ -251,17 +200,14 @@ export default function InstructorSettingsPage() {
 
   const assignments: SectionSubjectItem[] = useMemo(() => {
     const list = (ssData?.section_subjects as SectionSubjectItem[]) || [];
-    if (list.length >= 4) {
-      return list.map((item, idx) => ({
-        ...item,
-        department_code: item.department_code && item.department_code !== 'GEN' ? item.department_code : 'CSE',
-        academic_year: item.academic_year?.includes('Even Sem')
-          ? item.academic_year
-          : `2026 (Even Sem) / ${item.batch_name || (idx === 1 ? 'B' : idx === 3 ? 'C' : 'A')}`,
-        section_name: item.section_name.startsWith('Section') ? item.section_name : `Section ${item.section_name || 'A'}`,
-      }));
-    }
-    return MOCK_ASSIGNMENTS;
+    return list.map((item) => ({
+      ...item,
+      section_name: item.section_name
+        ? (item.section_name.startsWith('Section') ? item.section_name : `Section ${item.section_name}`)
+        : '—',
+      academic_year: item.academic_year || '—',
+      department_code: item.department_code || '—',
+    }));
   }, [ssData]);
 
   useEffect(() => {

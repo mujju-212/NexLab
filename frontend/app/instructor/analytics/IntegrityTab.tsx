@@ -123,6 +123,29 @@ export function IntegrityTab({
     setQueuePage(1);
   }, [activeQueueFilter]);
 
+  React.useEffect(() => {
+    if (
+      !showHowItWorksModal &&
+      !compareModalPair &&
+      !evidenceModalStudent &&
+      !showSessionModal &&
+      !showAllPairsModal
+    ) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowHowItWorksModal(false);
+        setCompareModalPair(null);
+        setEvidenceModalStudent(null);
+        setShowSessionModal(false);
+        setShowAllPairsModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showHowItWorksModal, compareModalPair, evidenceModalStudent, showSessionModal, showAllPairsModal]);
+
   const queueTotalPages = Math.max(1, Math.ceil(filteredQueue.length / queuePageSize));
   const queueStartIndex = (queuePage - 1) * queuePageSize;
   const queueEndIndex = Math.min(queueStartIndex + queuePageSize, filteredQueue.length);
@@ -375,7 +398,7 @@ export function IntegrityTab({
               <span className={styles.integrityKpiLabel}>Plagiarism Matches</span>
               <div className={styles.integrityKpiValueRow}>
                 <span className={styles.integrityKpiValue}>
-                  {data?.kpis?.plagiarism_matches?.value ?? 2}
+                  {data?.kpis?.plagiarism_matches?.value ?? 0}
                 </span>
                 {renderSparkline(
                   data?.kpis?.plagiarism_matches?.sparkline,
@@ -511,18 +534,18 @@ export function IntegrityTab({
             <table className={styles.integrityTable}>
               <thead>
                 <tr>
-                  <th style={{ width: '21%', minWidth: 105 }}>Student</th>
-                  <th style={{ width: '18%', minWidth: 95 }}>Section / Experiment</th>
-                  <th style={{ width: '13%', minWidth: 70 }}>
+                  <th style={{ width: '20%', minWidth: 96 }}>Student</th>
+                  <th style={{ width: '16%', minWidth: 84 }}>Section / Lab</th>
+                  <th style={{ width: '13%', minWidth: 68 }}>
                     Confidence{' '}
                     <span title="Calculated from weighted deductions based on proctor flags, plagiarism similarity, and code anomalies.">
                       ⓘ
                     </span>
                   </th>
-                  <th style={{ width: '14%', minWidth: 78 }}>Evidence signals</th>
-                  <th style={{ width: '14%', minWidth: 80 }}>Latest event</th>
-                  <th style={{ width: '10%', minWidth: 78 }}>Review status</th>
-                  <th style={{ width: '10%', minWidth: 85, textAlign: 'right' }}>Action</th>
+                  <th style={{ width: '13%', minWidth: 72 }}>Signals</th>
+                  <th style={{ width: '15%', minWidth: 78 }}>Latest event</th>
+                  <th style={{ width: '13%', minWidth: 86 }}>Status</th>
+                  <th style={{ width: '10%', minWidth: 72, textAlign: 'right', whiteSpace: 'nowrap' }}>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -587,7 +610,7 @@ export function IntegrityTab({
                       {/* Evidence Signals */}
                       <td>
                         <div className={styles.evidenceBox}>
-                          <span className={styles.evidenceCountText}>{student.evidence_text}</span>
+                          <span className={styles.evidenceCountText}>{student.evidence_text?.replace(/^1 signals$/i, '1 signal')}</span>
                           <div style={{ display: 'flex', gap: 3 }}>
                             {student.evidence_types.map((type, idx) => renderEvidenceIcon(type, idx))}
                           </div>
@@ -640,12 +663,13 @@ export function IntegrityTab({
                         <button
                           type="button"
                           className={styles.actionBtnOutline}
+                          style={{ whiteSpace: 'nowrap', padding: '5px 10px' }}
                           onClick={(e) => {
                             e.stopPropagation();
                             setEvidenceModalStudent(student);
                           }}
                         >
-                          Review evidence
+                          Review
                         </button>
                       </td>
                     </tr>
@@ -1186,7 +1210,7 @@ export function IntegrityTab({
          ──────────────────────────────────────────────────────────────────────── */}
       {showHowItWorksModal && (
         <div className={styles.modalBackdrop} onClick={() => setShowHowItWorksModal(false)}>
-          <div className={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+          <div className={styles.modalCard} role="dialog" aria-modal="true" aria-label="How Integrity Confidence Works" onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div className={styles.headerIconBadge}>
@@ -1339,7 +1363,7 @@ export function IntegrityTab({
          ──────────────────────────────────────────────────────────────────────── */}
       {compareModalPair && (
         <div className={styles.modalBackdrop} onClick={() => setCompareModalPair(null)}>
-          <div className={styles.modalCard} style={{ maxWidth: 840 }} onClick={(e) => e.stopPropagation()}>
+          <div className={styles.modalCard} role="dialog" aria-modal="true" aria-label="Code Comparison" style={{ maxWidth: 840 }} onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div className={styles.headerIconBadge} style={{ background: '#eff6ff', color: '#0284c7' }}>
@@ -1466,7 +1490,7 @@ export function IntegrityTab({
                   padding: '6px 12px',
                   borderRadius: 8,
                   border: 'none',
-                  background: '#4f46e5',
+                  background: 'var(--primary, #7c3aed)',
                   color: '#ffffff',
                   fontSize: '0.75rem',
                   fontWeight: 600,
@@ -1501,7 +1525,7 @@ export function IntegrityTab({
          ──────────────────────────────────────────────────────────────────────── */}
       {evidenceModalStudent && (
         <div className={styles.modalBackdrop} onClick={() => setEvidenceModalStudent(null)}>
-          <div className={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+          <div className={styles.modalCard} role="dialog" aria-modal="true" aria-label="Review Evidence Dossier" onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div
@@ -1593,7 +1617,7 @@ export function IntegrityTab({
          ──────────────────────────────────────────────────────────────────────── */}
       {showSessionModal && (
         <div className={styles.modalBackdrop} onClick={() => setShowSessionModal(false)}>
-          <div className={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+          <div className={styles.modalCard} role="dialog" aria-modal="true" aria-label="Session Telemetry" onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div className={styles.headerIconBadge} style={{ background: '#f5f3ff', color: '#7c3aed' }}>
@@ -1604,7 +1628,7 @@ export function IntegrityTab({
                     Session Telemetry: {activeStudent?.student_name}
                   </h3>
                   <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                    Proctored Session: 08:30 – 09:00 AM · DSA Lab 1 (Arrays)
+                    Proctored Session Telemetry · {activeStudent?.latest_event || 'Active Session'}
                   </div>
                 </div>
               </div>
@@ -1658,7 +1682,7 @@ export function IntegrityTab({
                   <button
                     type="button"
                     style={{
-                      background: '#4f46e5',
+                      background: 'var(--primary, #7c3aed)',
                       border: 'none',
                       color: '#ffffff',
                       borderRadius: '50%',
@@ -1679,7 +1703,7 @@ export function IntegrityTab({
                     max="30"
                     value={scrubPosition}
                     onChange={(e) => setScrubPosition(Number(e.target.value))}
-                    style={{ flex: 1, accentColor: '#4f46e5' }}
+                    style={{ flex: 1, accentColor: '#7c3aed' }}
                   />
                   <span style={{ fontSize: '0.75rem', fontFamily: 'monospace' }}>
                     {scrubPosition < 10 ? `0${scrubPosition}` : scrubPosition}:00 / 30:00
@@ -1721,7 +1745,7 @@ export function IntegrityTab({
          ──────────────────────────────────────────────────────────────────────── */}
       {showAllPairsModal && (
         <div className={styles.modalBackdrop} onClick={() => setShowAllPairsModal(false)}>
-          <div className={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+          <div className={styles.modalCard} role="dialog" aria-modal="true" aria-label="All Plagiarism Review Pairs" onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div className={styles.headerIconBadge} style={{ background: '#eff6ff', color: '#0284c7' }}>

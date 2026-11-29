@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useTransition, useMemo, Suspense } from 'react';
+import React, { useState, useTransition, useMemo, useEffect, Suspense } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -14,12 +14,8 @@ import {
   ShieldCheck,
   Trophy,
   Bot,
-  AlertTriangle,
-  Award,
   RefreshCw,
   Download,
-  Filter,
-  CheckCircle2,
   Calendar,
   Layers,
   ChevronRight,
@@ -31,33 +27,16 @@ import {
 } from 'lucide-react';
 
 import InstructorShell from '@/components/layout/InstructorShell';
-import styles from '../shared.module.css';
-import analyticsStyles from '@/components/analytics/analytics.module.css';
 import instructorStyles from './instructor-analytics.module.css';
 
-import { experienceService } from '@/services/experience.service';
 import { sessionService } from '@/services/session.service';
-import { analyticsService, LeaderboardRankItem, type InstructorOverviewData } from '@/services/analytics.service';
+import { analyticsService } from '@/services/analytics.service';
 import {
-  KpiCard,
-  TrendChart,
-  DistributionChart,
-  DonutChart,
-  RiskBreakdownBar,
-  DataTable,
   LoadingState,
-  ErrorState,
   EmptyState,
-  StruggleQuadrant,
-  ConceptHeatmap,
-  ErrorPatternList,
-  Leaderboard,
-  ForecastBand,
-  WorklistTable,
-  WorklistItem,
   Student360Drawer,
 } from '@/components/analytics';
-import { exportCSV, riskBandLabel, riskColor } from '@/lib/analytics-utils';
+import { exportCSV } from '@/lib/analytics-utils';
 
 const OverviewTab = dynamic(() => import('./OverviewTab').then((m) => m.OverviewTab), {
   loading: () => <LoadingState message="Loading overview..." />,
@@ -128,6 +107,18 @@ const TABS: AnalyticsTabItem[] = [
   { id: 'ai-usage',    label: 'AI Usage',    icon: Bot },
 ];
 
+const TAB_QUERY_KEYS: Record<Tab, string> = {
+  today: 'overview',
+  students: 'cohort-matrix',
+  experiments: 'experiments-overview',
+  trends: 'trends-overview',
+  mastery: 'mastery-overview',
+  engagement: 'engagement-overview',
+  integrity: 'integrity-overview',
+  rankings: 'rankings-overview',
+  'ai-usage': 'ai-usage-overview',
+};
+
 function AnalyticsDashboard() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -138,19 +129,30 @@ function AnalyticsDashboard() {
   const currentTab = (searchParams.get('tab') as Tab) || 'today';
   const ssId = searchParams.get('ss') || '';
   const days = Number(searchParams.get('days')) || 30;
+  const urlExp = searchParams.get('exp') || '';
 
   // Local state
   const [toast, setToast] = useState<string | null>(null);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
-  const [selectedExpId, setSelectedExpId] = useState<string>('');
+  const [selectedExpId, setSelectedExpId] = useState<string>(urlExp);
   const [selectedSubject, setSelectedSubject] = useState<string>('');
-  const [selectedMetric, setSelectedMetric] = useState<string>('all');
   const [selectedDepartment, setSelectedDepartment] = useState<string>('all');
   const [selectedAcademicYear, setSelectedAcademicYear] = useState<string>('all');
   const [selectedSectionFilter, setSelectedSectionFilter] = useState<string>('all');
   const [rankingScope, setRankingScope] = useState<string>('section');
-  const [compareActive, setCompareActive] = useState<boolean>(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
+
+  // Date range controls (Preset / All Time / Custom)
+  const [dateMode, setDateMode] = useState<'preset' | 'all_time' | 'custom'>(() =>
+    days >= 3650 ? 'all_time' : 'preset',
+  );
+  const [customStartDate, setCustomStartDate] = useState<string>('');
+  const [customEndDate, setCustomEndDate] = useState<string>('');
+
+  // Keep selectedExpId in sync with URL `exp` param
+  useEffect(() => {
+    setSelectedExpId(urlExp);
+  }, [urlExp]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -173,181 +175,277 @@ function AnalyticsDashboard() {
 
   const setTab = (t: Tab) => updateUrl({ tab: t });
   const setSsId = (id: string) => updateUrl({ ss: id });
-  const setDays = (d: number) => updateUrl({ days: d });
+  const setDays = (d: number) => {
+    setDateMode(d >= 3650 ? 'all_time' : 'preset');
+    updateUrl({ days: d });
+  };
+
+  const effectiveStartDate = dateMode === 'custom' && customStartDate ? customStartDate : undefined;
+  const effectiveEndDate = dateMode === 'custom' && customEndDate ? customEndDate : undefined;
+  const effectiveDays = dateMode === 'all_time' ? 3650 : days;
+  const academicYearParam = selectedAcademicYear !== 'all' ? selectedAcademicYear : undefined;
+  const departmentParam = selectedDepartment !== 'all' ? selectedDepartment : undefined;
 
   // ── Queries ────────────────────────────────────────────────────────────────
-  // 0. Live Overview Query (Matching Reference UI with 100% Real Backend Data)
+  // 0. Live Overview Query
   const {
     data: overviewData,
     isLoading: loadingOverview,
-    refetch: refetchOverview,
     isRefetching: isRefreshingOverview,
   } = useQuery({
-    queryKey: ['instructor', 'analytics', 'overview', ssId, selectedSectionFilter, selectedSubject, selectedExpId, days],
-    queryFn: () =>
-      analyticsService.getInstructorOverview({
-        section_subject_id: ssId || undefined,
-        section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
-        subject: selectedSubject || undefined,
-        experiment_id: selectedExpId || undefined,
-        days,
-      }),
+    queryKey: [
+      'instructor', 'analytics', 'overview',
+      ssId, selectedSectionFilter, selectedSubject, selectedExpId,
+      academicYearParam, departmentParam, effectiveStartDate, effectiveEndDate, effectiveDays,
+    ],
+    queryFn: ({ signal }) =>
+      analyticsService.getInstructorOverview(
+        {
+          section_subject_id: ssId || undefined,
+          section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
+          subject: selectedSubject || undefined,
+          experiment_id: selectedExpId || undefined,
+          academic_year: academicYearParam,
+          department: departmentParam,
+          start_date: effectiveStartDate,
+          end_date: effectiveEndDate,
+          days: effectiveDays,
+        },
+        { signal },
+      ),
+    enabled: currentTab === 'today' || (currentTab as string) === 'overview',
     staleTime: 30 * 1000,
   });
 
-  // Students Cohort Matrix Query (Matching Reference UI with 100% Real Database Analytics)
+  // Students Cohort Matrix Query
   const {
     data: cohortMatrixData,
     isLoading: loadingCohortMatrix,
-    refetch: refetchCohortMatrix,
   } = useQuery({
-    queryKey: ['instructor', 'analytics', 'cohort-matrix', ssId, selectedSectionFilter, selectedSubject, selectedExpId, days],
-    queryFn: () =>
-      analyticsService.getCohortMatrix({
-        section_subject_id: ssId || undefined,
-        section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
-        subject: selectedSubject || undefined,
-        experiment_id: selectedExpId || undefined,
-        days,
-      }),
+    queryKey: [
+      'instructor', 'analytics', 'cohort-matrix',
+      ssId, selectedSectionFilter, selectedSubject, selectedExpId,
+      academicYearParam, departmentParam, effectiveStartDate, effectiveEndDate, effectiveDays,
+    ],
+    queryFn: ({ signal }) =>
+      analyticsService.getCohortMatrix(
+        {
+          section_subject_id: ssId || undefined,
+          section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
+          subject: selectedSubject || undefined,
+          experiment_id: selectedExpId || undefined,
+          academic_year: academicYearParam,
+          department: departmentParam,
+          start_date: effectiveStartDate,
+          end_date: effectiveEndDate,
+          days: effectiveDays,
+        },
+        { signal },
+      ),
     enabled: currentTab === 'students',
     staleTime: 30 * 1000,
   });
 
-  // Experiments Overview Query (Matching Reference UI with 100% Real Database Analytics)
+  // Experiments Overview Query
   const {
     data: experimentsOverviewData,
     isLoading: loadingExperimentsOverview,
-    refetch: refetchExperimentsOverview,
-    isRefetching: isRefreshingExperimentsOverview,
   } = useQuery({
-    queryKey: ['instructor', 'analytics', 'experiments-overview', ssId, selectedSectionFilter, selectedSubject, selectedExpId, days],
-    queryFn: () =>
-      analyticsService.getExperimentsOverview({
-        section_subject_id: ssId || undefined,
-        section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
-        subject: selectedSubject || undefined,
-        experiment_id: selectedExpId || undefined,
-        days,
-      }),
+    queryKey: [
+      'instructor', 'analytics', 'experiments-overview',
+      ssId, selectedSectionFilter, selectedSubject, selectedExpId,
+      academicYearParam, departmentParam, effectiveStartDate, effectiveEndDate, effectiveDays,
+    ],
+    queryFn: ({ signal }) =>
+      analyticsService.getExperimentsOverview(
+        {
+          section_subject_id: ssId || undefined,
+          section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
+          subject: selectedSubject || undefined,
+          experiment_id: selectedExpId || undefined,
+          academic_year: academicYearParam,
+          department: departmentParam,
+          start_date: effectiveStartDate,
+          end_date: effectiveEndDate,
+          days: effectiveDays,
+        },
+        { signal },
+      ),
     enabled: currentTab === 'experiments',
     staleTime: 30 * 1000,
   });
 
-  // Trends Overview Query (Matching Reference UI with 100% Real Database Analytics)
+  // Trends Overview Query
   const {
     data: trendsOverviewData,
     isLoading: loadingTrendsOverview,
-    refetch: refetchTrendsOverview,
-    isRefetching: isRefreshingTrendsOverview,
   } = useQuery({
-    queryKey: ['instructor', 'analytics', 'trends-overview', ssId, selectedSectionFilter, selectedSubject, selectedExpId, days],
-    queryFn: () =>
-      analyticsService.getTrendsOverview({
-        section_subject_id: ssId || undefined,
-        section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
-        subject: selectedSubject || undefined,
-        experiment_id: selectedExpId || undefined,
-        days,
-      }),
+    queryKey: [
+      'instructor', 'analytics', 'trends-overview',
+      ssId, selectedSectionFilter, selectedSubject, selectedExpId,
+      academicYearParam, departmentParam, effectiveStartDate, effectiveEndDate, effectiveDays,
+    ],
+    queryFn: ({ signal }) =>
+      analyticsService.getTrendsOverview(
+        {
+          section_subject_id: ssId || undefined,
+          section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
+          subject: selectedSubject || undefined,
+          experiment_id: selectedExpId || undefined,
+          academic_year: academicYearParam,
+          department: departmentParam,
+          start_date: effectiveStartDate,
+          end_date: effectiveEndDate,
+          days: effectiveDays,
+        },
+        { signal },
+      ),
     enabled: currentTab === 'trends',
     staleTime: 30 * 1000,
   });
 
-  // Mastery Overview Query (Matching Reference UI with 100% Real Database Analytics)
+  // Mastery Overview Query
   const {
     data: masteryOverviewData,
     isLoading: loadingMasteryOverview,
-    refetch: refetchMasteryOverview,
-    isRefetching: isRefreshingMasteryOverview,
   } = useQuery({
-    queryKey: ['instructor', 'analytics', 'mastery-overview', ssId, selectedSectionFilter, selectedSubject, selectedExpId, days],
-    queryFn: () =>
-      analyticsService.getMasteryOverview({
-        section_subject_id: ssId || undefined,
-        section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
-        subject: selectedSubject || undefined,
-        subject_id: selectedSubject || undefined,
-        experiment_id: selectedExpId || undefined,
-        days,
-      }),
+    queryKey: [
+      'instructor', 'analytics', 'mastery-overview',
+      ssId, selectedSectionFilter, selectedSubject, selectedExpId,
+      academicYearParam, departmentParam, effectiveStartDate, effectiveEndDate, effectiveDays,
+    ],
+    queryFn: ({ signal }) =>
+      analyticsService.getMasteryOverview(
+        {
+          section_subject_id: ssId || undefined,
+          section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
+          subject: selectedSubject || undefined,
+          subject_id: selectedSubject || undefined,
+          experiment_id: selectedExpId || undefined,
+          academic_year: academicYearParam,
+          department: departmentParam,
+          start_date: effectiveStartDate,
+          end_date: effectiveEndDate,
+          days: effectiveDays,
+        },
+        { signal },
+      ),
     enabled: currentTab === 'mastery',
     staleTime: 30 * 1000,
   });
 
-  // Engagement Overview Query (Matching Reference UI with 100% Real Database Analytics)
+  // Engagement Overview Query
   const {
     data: engagementOverviewData,
     isLoading: loadingEngagementOverview,
-    refetch: refetchEngagementOverview,
-    isRefetching: isRefreshingEngagementOverview,
   } = useQuery({
-    queryKey: ['instructor', 'analytics', 'engagement-overview', ssId, selectedSectionFilter, selectedSubject, selectedExpId, days],
-    queryFn: () =>
-      analyticsService.getEngagementOverview({
-        section_subject_id: ssId || undefined,
-        section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
-        subject: selectedSubject || undefined,
-        experiment_id: selectedExpId || undefined,
-        days,
-      }),
+    queryKey: [
+      'instructor', 'analytics', 'engagement-overview',
+      ssId, selectedSectionFilter, selectedSubject, selectedExpId,
+      academicYearParam, departmentParam, effectiveStartDate, effectiveEndDate, effectiveDays,
+    ],
+    queryFn: ({ signal }) =>
+      analyticsService.getEngagementOverview(
+        {
+          section_subject_id: ssId || undefined,
+          section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
+          subject: selectedSubject || undefined,
+          experiment_id: selectedExpId || undefined,
+          academic_year: academicYearParam,
+          department: departmentParam,
+          start_date: effectiveStartDate,
+          end_date: effectiveEndDate,
+          days: effectiveDays,
+        },
+        { signal },
+      ),
     enabled: currentTab === 'engagement',
     staleTime: 30 * 1000,
   });
 
-  // Integrity Overview Query (Matching Reference UI with 100% Real Database Analytics)
+  // Integrity Overview Query
   const {
     data: integrityOverviewData,
     isLoading: loadingIntegrityOverview,
-    refetch: refetchIntegrityOverview,
   } = useQuery({
-    queryKey: ['instructor', 'analytics', 'integrity-overview', ssId, selectedSectionFilter, selectedSubject, selectedExpId, days],
-    queryFn: () =>
-      analyticsService.getIntegrityOverview({
-        section_subject_id: ssId || undefined,
-        section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
-        subject: selectedSubject || undefined,
-        experiment_id: selectedExpId || undefined,
-        days,
-      }),
+    queryKey: [
+      'instructor', 'analytics', 'integrity-overview',
+      ssId, selectedSectionFilter, selectedSubject, selectedExpId,
+      academicYearParam, departmentParam, effectiveStartDate, effectiveEndDate, effectiveDays,
+    ],
+    queryFn: ({ signal }) =>
+      analyticsService.getIntegrityOverview(
+        {
+          section_subject_id: ssId || undefined,
+          section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
+          subject: selectedSubject || undefined,
+          experiment_id: selectedExpId || undefined,
+          academic_year: academicYearParam,
+          department: departmentParam,
+          start_date: effectiveStartDate,
+          end_date: effectiveEndDate,
+          days: effectiveDays,
+        },
+        { signal },
+      ),
     enabled: currentTab === 'integrity',
     staleTime: 30 * 1000,
   });
 
-  // Rankings Overview Query (Matching Reference UI with 100% Real Database Analytics)
+  // Rankings Overview Query
   const {
     data: rankingsOverviewData,
     isLoading: loadingRankingsOverview,
-    refetch: refetchRankingsOverview,
   } = useQuery({
-    queryKey: ['instructor', 'analytics', 'rankings-overview', ssId, selectedSectionFilter, selectedSubject, rankingScope, days],
-    queryFn: () =>
-      analyticsService.getRankingsOverview({
-        section_subject_id: ssId || undefined,
-        section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
-        subject: selectedSubject || undefined,
-        scope: rankingScope,
-        days,
-      }),
+    queryKey: [
+      'instructor', 'analytics', 'rankings-overview',
+      ssId, selectedSectionFilter, selectedSubject, rankingScope,
+      academicYearParam, departmentParam, effectiveStartDate, effectiveEndDate, effectiveDays,
+    ],
+    queryFn: ({ signal }) =>
+      analyticsService.getRankingsOverview(
+        {
+          section_subject_id: ssId || undefined,
+          section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
+          subject: selectedSubject || undefined,
+          scope: rankingScope,
+          academic_year: academicYearParam,
+          department: departmentParam,
+          start_date: effectiveStartDate,
+          end_date: effectiveEndDate,
+          days: effectiveDays,
+        },
+        { signal },
+      ),
     enabled: currentTab === 'rankings',
     staleTime: 30 * 1000,
   });
 
-  // AI Usage Overview Query (Matching Reference UI with 100% Real Database Analytics)
+  // AI Usage Overview Query
   const {
     data: aiUsageOverviewData,
     isLoading: loadingAiUsageOverview,
-    refetch: refetchAiUsageOverview,
   } = useQuery({
-    queryKey: ['instructor', 'analytics', 'ai-usage-overview', ssId, selectedSectionFilter, selectedSubject, selectedExpId, days],
-    queryFn: () =>
-      analyticsService.getAiUsageOverview({
-        section_subject_id: ssId || undefined,
-        section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
-        subject: selectedSubject || undefined,
-        experiment_id: selectedExpId || undefined,
-        days,
-      }),
+    queryKey: [
+      'instructor', 'analytics', 'ai-usage-overview',
+      ssId, selectedSectionFilter, selectedSubject, selectedExpId,
+      academicYearParam, departmentParam, effectiveStartDate, effectiveEndDate, effectiveDays,
+    ],
+    queryFn: ({ signal }) =>
+      analyticsService.getAiUsageOverview(
+        {
+          section_subject_id: ssId || undefined,
+          section: selectedSectionFilter !== 'all' ? selectedSectionFilter : undefined,
+          subject: selectedSubject || undefined,
+          experiment_id: selectedExpId || undefined,
+          academic_year: academicYearParam,
+          department: departmentParam,
+          start_date: effectiveStartDate,
+          end_date: effectiveEndDate,
+          days: effectiveDays,
+        },
+        { signal },
+      ),
     enabled: currentTab === 'ai-usage',
     staleTime: 30 * 1000,
   });
@@ -367,18 +465,27 @@ function AnalyticsDashboard() {
   // (previously hardcoded to "Section A/B", 24/12/36 students and 2024-2025)
   const normSec = (v?: string) => (v || '').replace(/^Section\s+/i, '').trim();
 
+  const sectionsInYearDept = useMemo(
+    () =>
+      sections.filter(
+        (s) =>
+          (selectedAcademicYear === 'all' || s.academic_year === selectedAcademicYear) &&
+          (selectedDepartment === 'all' || s.department_code === selectedDepartment),
+      ),
+    [sections, selectedAcademicYear, selectedDepartment],
+  );
+
   const sectionOptions = useMemo(() => {
     const m = new Map<string, number>();
-    sections.forEach((s) => {
+    sectionsInYearDept.forEach((s) => {
       const name = normSec(s.section_name);
       if (!name) return;
-      // one row per section-subject; the student body is the same, so take the max
       m.set(name, Math.max(m.get(name) || 0, s.student_count || 0));
     });
     return Array.from(m, ([name, count]) => ({ name, count })).sort((a, b) =>
       a.name.localeCompare(b.name),
     );
-  }, [sections]);
+  }, [sectionsInYearDept]);
 
   const academicYearOptions = useMemo(
     () => Array.from(new Set(sections.map((s) => s.academic_year).filter(Boolean) as string[])).sort(),
@@ -398,17 +505,12 @@ function AnalyticsDashboard() {
 
   const sectionsInScope = useMemo(
     () =>
-      sections.filter(
-        (s) =>
-          (selectedSectionFilter === 'all' || normSec(s.section_name) === normSec(selectedSectionFilter)) &&
-          (selectedAcademicYear === 'all' || s.academic_year === selectedAcademicYear) &&
-          (selectedDepartment === 'all' || s.department_code === selectedDepartment),
+      sectionsInYearDept.filter(
+        (s) => selectedSectionFilter === 'all' || normSec(s.section_name) === normSec(selectedSectionFilter),
       ),
-    [sections, selectedSectionFilter, selectedAcademicYear, selectedDepartment],
+    [sectionsInYearDept, selectedSectionFilter],
   );
 
-  const sectionCount = (name: string) =>
-    sectionOptions.find((o) => o.name === normSec(name))?.count || 0;
   const totalSectionCount = useMemo(() => {
     const uniqueSecs = new Map<string, number>();
     sectionsInScope.forEach((s) => {
@@ -419,48 +521,58 @@ function AnalyticsDashboard() {
     return Array.from(uniqueSecs.values()).reduce((sum, n) => sum + n, 0);
   }, [sectionsInScope]);
 
-  // Cascading Available Subjects based on Section
+  // Cascading Available Subjects based on Section (within Year/Dept scope)
   const availableSubjects = useMemo(() => {
-    let rawList: Array<{ id: string; name: string; ss_id: string }> = [];
-
-    rawList = sectionsInScope.map((s) => ({
-      id: s.subject_id || s.section_subject_id,
-      name: s.subject_name,
-      ss_id: s.section_subject_id,
-    }));
-
     const seen = new Set<string>();
     const unique: Array<{ id: string; name: string; ss_id: string }> = [];
-    rawList.forEach((item) => {
-      if (item.name && !seen.has(item.name)) {
-        seen.add(item.name);
-        unique.push(item);
+    sectionsInScope.forEach((s) => {
+      if (s.subject_name && !seen.has(s.subject_name)) {
+        seen.add(s.subject_name);
+        unique.push({
+          id: s.subject_id || s.section_subject_id,
+          name: s.subject_name,
+          ss_id: s.section_subject_id,
+        });
       }
     });
-
     return unique;
   }, [sectionsInScope]);
 
-  // Handler for Level 3: Section Change
+  // Cascade-reset child selections when Academic Year or Department changes
+  const handleAcademicYearChange = (newYear: string) => {
+    setSelectedAcademicYear(newYear);
+    setSelectedSectionFilter('all');
+    setSelectedSubject('');
+    setSelectedExpId('');
+    updateUrl({ ss: '', exp: '' });
+  };
+
+  const handleDepartmentChange = (newDept: string) => {
+    setSelectedDepartment(newDept);
+    setSelectedSectionFilter('all');
+    setSelectedSubject('');
+    setSelectedExpId('');
+    updateUrl({ ss: '', exp: '' });
+  };
+
+  // Handler for Level 3: Section Change (matched against sectionsInYearDept)
   const handleSectionChange = (newSec: string) => {
     setSelectedSectionFilter(newSec);
 
-    // Filter available subjects for the new section
-    const newSecSubs = sections
+    const newSecSubs = sectionsInYearDept
       .filter((s) => newSec === 'all' || normSec(s.section_name) === normSec(newSec))
       .map((s) => s.subject_name);
 
-    // If current selected subject is not in the new section, reset it
     let nextSubject = selectedSubject;
     if (selectedSubject && !newSecSubs.includes(selectedSubject)) {
       nextSubject = '';
       setSelectedSubject('');
       setSelectedExpId('');
+      updateUrl({ exp: '' });
     }
 
-    // Find and synchronize ssId
     if (newSec !== 'all') {
-      const match = sections.find((s) => {
+      const match = sectionsInYearDept.find((s) => {
         const matchesSec = normSec(s.section_name) === normSec(newSec);
         return matchesSec && (!nextSubject || s.subject_name === nextSubject);
       });
@@ -470,13 +582,14 @@ function AnalyticsDashboard() {
     }
   };
 
-  // Handler for Level 4a: Subject Change
+  // Handler for Level 4a: Subject Change (matched against sectionsInScope / sectionsInYearDept)
   const handleSubjectChange = (newSub: string) => {
     setSelectedSubject(newSub);
-    setSelectedExpId(''); // Always reset experiment when subject changes
+    setSelectedExpId('');
+    updateUrl({ exp: '' });
 
     if (newSub) {
-      const match = sections.find((s) => {
+      const match = sectionsInYearDept.find((s) => {
         const matchesSec =
           selectedSectionFilter === 'all' ||
           normSec(s.section_name) === normSec(selectedSectionFilter);
@@ -485,15 +598,13 @@ function AnalyticsDashboard() {
       if (match) {
         setSsId(match.section_subject_id);
       }
+    } else if (selectedSectionFilter !== 'all') {
+      const match = sectionsInScope.find(
+        (s) => normSec(s.section_name) === normSec(selectedSectionFilter),
+      );
+      setSsId(match?.section_subject_id || '');
     } else {
-      if (selectedSectionFilter !== 'all') {
-        const match = sections.find(
-          (s) => normSec(s.section_name) === normSec(selectedSectionFilter),
-        );
-        setSsId(match?.section_subject_id || '');
-      } else {
-        setSsId('');
-      }
+      setSsId('');
     }
   };
 
@@ -504,64 +615,18 @@ function AnalyticsDashboard() {
     setSelectedSectionFilter('all');
     setSelectedSubject('');
     setSelectedExpId('');
-    setSelectedMetric('all');
-    setSsId('');
+    setDateMode('preset');
+    setCustomStartDate('');
+    setCustomEndDate('');
+    updateUrl({ ss: '', exp: '', days: 30 });
     showToast('Filters reset to default cohort view.');
   };
 
-  const selectedSection = sections.find((s) => s.section_subject_id === ssId);
-  const currentSectionId = selectedSection?.section_id;
-
-  const queryFilterParams = useMemo(() => {
-    const p: Record<string, any> = { days };
-    if (ssId) p.section_subject_id = ssId;
-    return p;
-  }, [ssId, days]);
-
-  // 2. Roster
-  const { data: rosterData } = useQuery({
-    queryKey: ['instructor', 'roster', ssId],
-    queryFn: () => experienceService.analyticsRoster(),
-    staleTime: 60 * 1000,
-  });
-  const roster = rosterData?.roster || [];
-
-  // 3. Early Warning (for Today worklist & risk overview)
-  const { data: earlyWarningData, isLoading: loadingEarlyWarning } = useQuery({
-    queryKey: ['instructor', 'earlyWarning', ssId],
-    queryFn: () => (ssId ? analyticsService.getEarlyWarning(ssId) : Promise.resolve({ students: [] })),
-    enabled: Boolean(ssId),
-    staleTime: 30 * 1000,
-  });
-
-  const { data: atRiskData } = useQuery({
-    queryKey: ['instructor', 'analytics', 'atRisk', queryFilterParams],
-    queryFn: () => experienceService.analyticsAtRisk(queryFilterParams),
-    enabled: currentTab === 'today',
-    staleTime: 30 * 1000,
-  });
-
-  // 4. Struggle Quadrant
-  const { data: struggleData, isLoading: loadingStruggle } = useQuery({
-    queryKey: ['instructor', 'struggle', ssId],
-    queryFn: () => analyticsService.getStruggleQuadrant(ssId ? 'section' : undefined, currentSectionId),
-    staleTime: 60 * 1000,
-  });
-
-  // 5. Experiments analytics
-  const { data: exps = [], isLoading: loadingExps } = useQuery({
-    queryKey: ['instructor', 'analytics', 'experiments', queryFilterParams],
-    queryFn: () => experienceService.analyticsExperiments(queryFilterParams),
-    enabled: currentTab === 'experiments' || currentTab === 'today',
-    staleTime: 60 * 1000,
-  });
-
-  // Cascading Available Experiments based on Selected Subject
+  // Cascading Available Experiments based on real overview/experiment data (no mock fallback)
   const allAvailableExperiments = useMemo(() => {
     const list: Array<{ id: string; title: string; subject_name?: string }> = [];
     const seen = new Set<string>();
 
-    // 1. From overview all_experiments or filters.experiments
     if (overviewData?.all_experiments && overviewData.all_experiments.length > 0) {
       overviewData.all_experiments.forEach((e) => {
         const id = String(e.id || '');
@@ -580,213 +645,144 @@ function AnalyticsDashboard() {
       });
     }
 
-    // 2. From experiments analytics
-    if (exps && exps.length > 0) {
-      exps.forEach((e: any) => {
-        const id = String(e.experiment_id || e.id || '');
-        if (id && !seen.has(id)) {
+    if (cohortMatrixData?.filters?.experiments && cohortMatrixData.filters.experiments.length > 0) {
+      cohortMatrixData.filters.experiments.forEach((e) => {
+        const id = String(e.id || '');
+        if (id && id !== 'all' && !seen.has(id)) {
           seen.add(id);
-          list.push({ id, title: e.title, subject_name: e.subject_name });
+          list.push({ id, title: e.label });
         }
       });
     }
 
-    // 3. Fallbacks matching curated lab curriculum
-    if (list.length === 0) {
-      return [
-        { id: 'exp-ds-1', title: 'Binary Search Tree & Balancing', subject_name: 'Data Structures' },
-        { id: 'exp-ds-2', title: 'Graph BFS & DFS Traversal', subject_name: 'Data Structures' },
-        { id: 'exp-ds-3', title: 'Balanced AVL Tree Rotation', subject_name: 'Data Structures' },
-        { id: 'exp-ds-4', title: "Dijkstra's Shortest Path Algorithm", subject_name: 'Data Structures' },
-        { id: 'exp-py-1', title: 'OOP Principles & Inheritance in Python', subject_name: 'Python Programming' },
-        { id: 'exp-py-2', title: 'Concurrency & AsyncIO Pipelines', subject_name: 'Python Programming' },
-        { id: 'exp-net-1', title: 'TCP Handshake & Packet Flow Simulation', subject_name: 'Computer Networks' },
-        { id: 'exp-net-2', title: 'Subnetting & CIDR Routing Table Analysis', subject_name: 'Computer Networks' },
-        { id: 'exp-algo-1', title: 'Dynamic Programming: 0/1 Knapsack', subject_name: 'Algorithms' },
-        { id: 'exp-algo-2', title: 'Divide and Conquer: QuickSort vs MergeSort', subject_name: 'Algorithms' },
-        { id: 'exp-ml-1', title: 'Linear Regression & Cost Minimization', subject_name: 'Machine Learning' },
-        { id: 'exp-ml-2', title: 'Convolutional Neural Networks from Scratch', subject_name: 'Machine Learning' },
-        { id: 'exp-db-1', title: 'B-Tree Indexing & Query Plan Tuning', subject_name: 'Database Systems' },
-        { id: 'exp-os-1', title: 'CPU Scheduling: Round Robin vs Priority', subject_name: 'Operating Systems' },
-      ];
+    if (experimentsOverviewData?.item_metrics && experimentsOverviewData.item_metrics.length > 0) {
+      experimentsOverviewData.item_metrics.forEach((e) => {
+        const id = String(e.id || '');
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          list.push({ id, title: e.title });
+        }
+      });
     }
 
     return list;
-  }, [overviewData?.all_experiments, exps]);
+  }, [overviewData?.all_experiments, overviewData?.filters?.experiments, cohortMatrixData?.filters?.experiments, experimentsOverviewData?.item_metrics]);
 
   const availableExperiments = useMemo(() => {
     if (!selectedSubject) {
       return allAvailableExperiments;
     }
     const filtered = allAvailableExperiments.filter(
-      (e) => !e.subject_name || e.subject_name.toLowerCase() === selectedSubject.toLowerCase()
+      (e) => !e.subject_name || e.subject_name.toLowerCase() === selectedSubject.toLowerCase(),
     );
     return filtered.length > 0 ? filtered : allAvailableExperiments;
   }, [allAvailableExperiments, selectedSubject]);
 
-  // 6. Trends analytics
-  const { data: trends = [], isLoading: loadingTrends } = useQuery({
-    queryKey: ['instructor', 'analytics', 'trends', queryFilterParams],
-    queryFn: () => experienceService.analyticsTrends(queryFilterParams),
-    enabled: currentTab === 'trends' || currentTab === 'today',
-    staleTime: 60 * 1000,
-  });
-
-  // 7. Engagement analytics
-  const { data: engagement = [], isLoading: loadingEngagement } = useQuery({
-    queryKey: ['instructor', 'analytics', 'engagement', queryFilterParams],
-    queryFn: () => experienceService.analyticsEngagement(queryFilterParams),
-    enabled: currentTab === 'engagement' || currentTab === 'today',
-    staleTime: 60 * 1000,
-  });
-
-  // 8. Integrity analytics
-  const { data: integrityData, isLoading: loadingIntegrity } = useQuery({
-    queryKey: ['instructor', 'analytics', 'integrity', queryFilterParams],
-    queryFn: () => experienceService.analyticsIntegrity(queryFilterParams),
-    enabled: currentTab === 'integrity' || currentTab === 'today',
-    staleTime: 60 * 1000,
-  });
-  const integrityList = integrityData?.integrity || [];
-
-  // 9. Integrity Review Queue
-  const { data: reviewQueue = [] } = useQuery({
-    queryKey: ['instructor', 'analytics', 'reviewQueue', ssId],
-    queryFn: () => analyticsService.getIntegrityReviewQueue(ssId ? 'section' : undefined, currentSectionId),
-    enabled: currentTab === 'integrity' || currentTab === 'today',
-    staleTime: 60 * 1000,
-  });
-
-  // 10. AI Usage analytics
-  const { data: aiUsageData, isLoading: loadingAiUsage } = useQuery({
-    queryKey: ['instructor', 'analytics', 'aiUsage', queryFilterParams],
-    queryFn: () => experienceService.analyticsAiUsage(queryFilterParams),
-    enabled: currentTab === 'ai-usage',
-    staleTime: 60 * 1000,
-  });
-  const aiUsageList = aiUsageData?.ai_usage || [];
-  const aiByFeature = aiUsageData?.by_feature || [];
-
-  // 11. Multi-Scope Rankings
-  const { data: rankingsData, isLoading: loadingRankings } = useQuery({
-    queryKey: ['instructor', 'analytics', 'rankings', rankingScope, ssId, currentSectionId],
-    queryFn: () => analyticsService.getScopeRankings(rankingScope, rankingScope === 'section' ? (currentSectionId || ssId || undefined) : undefined, 50),
-    enabled: currentTab === 'rankings',
-    staleTime: 60 * 1000,
-  });
-
-  // 12. Experiment Error Clusters
-  const activeExpId = selectedExpId || (exps[0]?.experiment_id ? String(exps[0].experiment_id) : '');
-  const { data: errorClustersData } = useQuery({
-    queryKey: ['instructor', 'analytics', 'errorClusters', activeExpId],
-    queryFn: () => analyticsService.getExperimentErrors(activeExpId),
-    enabled: currentTab === 'experiments' && Boolean(activeExpId),
-    staleTime: 60 * 1000,
-  });
-
-  // ── Derived Metrics & Collections ──────────────────────────────────────────
-  // Compute Needs-Attention worklist items
-  const worklistItems: WorklistItem[] = useMemo(() => {
-    // 1. If early warning endpoint returned students
-    if (earlyWarningData?.students && earlyWarningData.students.length > 0) {
-      return earlyWarningData.students.map((s: any) => ({
-        student_id: s.student_id,
-        student_name: s.name,
-        roll_number: s.roll_number,
-        section_name: selectedSection ? `${selectedSection.section_name} (${selectedSection.subject_name})` : undefined,
-        risk_score: s.score >= 6 ? 85 : s.score >= 3 ? 55 : 25,
-        risk_band: s.band === 'high' ? 'critical' : s.band === 'medium' ? 'high' : 'watch',
-        primary_reason: s.reasons?.join(', ') || 'Early warning risk signal triggered',
-        trend: s.score >= 6 ? 'deteriorating' : 'stable',
-        suggested_action: s.score >= 6 ? 'Schedule 1:1 Concept Review' : 'Assign Practice Exercises',
-      }));
-    }
-
-    // 2. Synthesize from struggle quadrant & engagement
-    if (struggleData?.students && struggleData.students.length > 0) {
-      const candidates = struggleData.students
-        .filter((s) => s.quadrant === 'struggling' || s.quadrant === 'disengaged')
-        .map((s) => ({
-          student_id: s.student_id,
-          student_name: s.full_name,
-          roll_number: s.roll_number,
-          section_name: selectedSection ? selectedSection.section_name : undefined,
-          risk_score: s.quadrant === 'struggling' ? 78 : 62,
-          risk_band: (s.quadrant === 'struggling' ? 'critical' : 'high') as any,
-          primary_reason:
-            s.quadrant === 'struggling'
-              ? 'High effort with recurring low outcome scores (stuck pattern)'
-              : 'Low engagement and missed lab sessions',
-          trend: 'deteriorating' as const,
-          suggested_action:
-            s.quadrant === 'struggling' ? 'Provide diagnostic hints & debug walkthrough' : 'Review attendance & outreach',
-        }));
-      if (candidates.length > 0) {
-        return candidates;
-      }
-    }
-
-    // 3. Fallback to real atRiskData when available
-    const atRiskList = Array.isArray(atRiskData) ? atRiskData : (atRiskData as any)?.students || [];
-    if (atRiskList.length > 0) {
-      return atRiskList.map((s: any) => ({
-        student_id: s.student_id,
-        student_name: s.full_name || s.name || 'Student',
-        roll_number: s.roll_number || '',
-        section_name: selectedSection?.section_name,
-        risk_score: Math.round(s.risk_score || 50),
-        risk_band: s.risk_band || 'watch',
-        primary_reason: Array.isArray(s.risk_factors) ? s.risk_factors.join(', ') : (s.reason || 'Academic support needed'),
-        trend: 'stable' as const,
-        suggested_action: 'Check in on progress during lab',
-      }));
-    }
-
-    return [];
-  }, [earlyWarningData, struggleData, atRiskData, selectedSection]);
-
-  // Aggregate KPI figures
-  const totalStudents = roster.length || struggleData?.students?.length || 0;
-  const avgGrade =
-    trends.length > 0
-      ? Math.round(trends[trends.length - 1].avg_score || 0)
-      : exps.length > 0
-      ? Math.round(exps.reduce((acc, e) => acc + (e.avg_score || 0), 0) / exps.length)
-      : 0;
-
-  const avgFocus =
-    engagement.length > 0
-      ? Math.round(engagement.reduce((acc, e) => acc + (e.avg_focus_score || 0), 0) / engagement.length)
-      : 0;
-
-  const atRiskCount = worklistItems.filter((i) => i.risk_band === 'critical' || i.risk_band === 'high').length;
-
-  // Quality distribution donut data
-  const qualityDonut = useMemo(() => {
-    const q: Record<string, number> = {};
-    exps.forEach((e) => {
-      Object.entries(e.quality_distribution || {}).forEach(([k, v]) => {
-        q[k] = (q[k] || 0) + (v as number);
-      });
-    });
-    return Object.entries(q).map(([name, value]) => ({ name, value }));
-  }, [exps]);
-
-  // Handle Refresh
+  // Handle Refresh — only invalidate the active tab's query key
   const handleRefresh = async () => {
-    await Promise.all([
-      refetchOverview(),
-      refetchCohortMatrix(),
-      refetchExperimentsOverview(),
-      refetchTrendsOverview(),
-      refetchMasteryOverview(),
-      refetchEngagementOverview(),
-      refetchIntegrityOverview(),
-      refetchRankingsOverview(),
-      refetchAiUsageOverview(),
-      queryClient.invalidateQueries({ queryKey: ['instructor', 'analytics'] }),
-    ]);
+    const activeTabKey = TAB_QUERY_KEYS[currentTab] || 'overview';
+    await queryClient.invalidateQueries({
+      queryKey: ['instructor', 'analytics', activeTabKey],
+    });
     showToast('Analytics refreshed with latest session data.');
+  };
+
+  // Tab-aware CSV Export
+  const handleExportReport = () => {
+    const stamp = new Date().toISOString().split('T')[0];
+    let rows: Array<Record<string, unknown>> = [];
+    let filename = `instructor_analytics_${currentTab}_${stamp}`;
+
+    if (currentTab === 'students' && cohortMatrixData?.students?.length) {
+      rows = cohortMatrixData.students.map((st) => ({
+        Student: st.student_name,
+        Roll: st.roll_number,
+        RiskBand: st.risk_band,
+        RiskScore: st.risk_score,
+        MasteryPct: st.mastery_pct,
+        GradeAvg: st.grade_avg,
+        AttendancePct: st.attendance_rate,
+        FocusScore: st.focus_score,
+        Violations: st.violations_count,
+      }));
+    } else if (currentTab === 'experiments' && experimentsOverviewData?.item_metrics?.length) {
+      rows = experimentsOverviewData.item_metrics.map((e) => ({
+        Number: e.num,
+        Title: e.title,
+        AvgScore: e.avg_score,
+        Completion: e.completion,
+        AvgAttempts: e.avg_attempts,
+        AvgExecTime: e.avg_exec_time,
+        Difficulty: e.difficulty_badge?.label,
+        SampleSize: e.sample_size,
+      }));
+    } else if (currentTab === 'rankings' && rankingsOverviewData?.students?.length) {
+      rows = rankingsOverviewData.students.map((r) => ({
+        Rank: r.rank,
+        Student: r.student_name,
+        Roll: r.roll_number,
+        Score: r.holistic_score,
+        Percentile: r.cohort_percentile,
+      }));
+    } else if (currentTab === 'ai-usage' && aiUsageOverviewData?.students_ledger?.length) {
+      rows = aiUsageOverviewData.students_ledger.map((s) => ({
+        Student: s.student_name,
+        Roll: s.roll_number,
+        Requests: s.api_requests,
+        Tokens: s.total_tokens,
+        CostUSD: s.estimated_cost_usd,
+      }));
+    } else if (currentTab === 'engagement' && engagementOverviewData?.student_details?.length) {
+      rows = engagementOverviewData.student_details.map((s) => ({
+        Student: s.name,
+        Roll: s.roll_number,
+        Status: s.status,
+        EngagementScore: s.engagement_score,
+        FocusPct: s.focus_pct,
+        TimeOnTaskMin: s.time_on_task_min,
+      }));
+    } else if (currentTab === 'integrity' && integrityOverviewData?.review_queue?.length) {
+      rows = integrityOverviewData.review_queue.map((s) => ({
+        Student: s.student_name,
+        Roll: s.roll_number,
+        Confidence: s.confidence,
+        Signals: s.evidence_count,
+        Status: s.review_status,
+      }));
+    } else if (currentTab === 'trends' && trendsOverviewData?.longitudinal_performance?.length) {
+      rows = trendsOverviewData.longitudinal_performance.map((p) => ({
+        Date: p.full_date || p.date,
+        ClassAvg: p.class_avg,
+        CompletionAvg: p.completion_avg,
+        AttendanceAvg: p.attendance_avg,
+        FocusAvg: p.focus_avg,
+        Students: p.students_count,
+        IsForecast: p.is_forecast,
+      }));
+    } else if (currentTab === 'mastery' && masteryOverviewData?.heatmap?.rows?.length) {
+      rows = masteryOverviewData.heatmap.rows.map((r) => ({
+        Module: r.name,
+        Count: r.count,
+        Values: r.values.join(', '),
+      }));
+    } else if (overviewData?.needs_attention_students?.length) {
+      filename = `instructor_analytics_report_${stamp}`;
+      rows = overviewData.needs_attention_students.map((st) => ({
+        Student: st.student_name,
+        Roll: st.roll_number,
+        Band: st.risk_band,
+        Score: st.risk_score || st.score || 0,
+        Driver: st.primary_warning_driver,
+        SuggestedAction: st.suggested_action,
+      }));
+    }
+
+    if (rows.length > 0) {
+      exportCSV(rows, filename);
+      showToast('Analytics report exported as CSV.');
+    } else {
+      showToast('No data to export for the current tab.');
+    }
   };
 
   // Native mobile scope bar: active-filter count + one-line scope summary
@@ -812,7 +808,7 @@ function AnalyticsDashboard() {
   }, [selectedAcademicYear, selectedDepartment, selectedSectionFilter, selectedSubject, selectedExpId, availableExperiments]);
 
   return (
-    <InstructorShell activePage={currentTab === 'students' ? 'Students' : 'Analytics'}>
+    <InstructorShell activePage="Analytics">
       {/* Toast Notification */}
       {toast && (
         <div
@@ -854,12 +850,7 @@ function AnalyticsDashboard() {
               : 'Track progress, identify at-risk students, and take informed actions'}
           </p>
         </div>
-        {currentTab !== 'mastery' && currentTab !== 'engagement' && currentTab !== 'integrity' && currentTab !== 'rankings' && (
-          <div className={instructorStyles.headerDateBadge}>
-            <Calendar size={14} style={{ color: '#64748b' }} />
-            <span>Last {days} Days</span>
-          </div>
-        )}
+
       </div>
 
       {/* ── Native Mobile Filter Scope Bar (phones) ── */}
@@ -905,7 +896,7 @@ function AnalyticsDashboard() {
                 <select
                   className={instructorStyles.cascadingSelectInput}
                   value={selectedAcademicYear}
-                  onChange={(e) => setSelectedAcademicYear(e.target.value)}
+                  onChange={(e) => handleAcademicYearChange(e.target.value)}
                   aria-label="Academic Year / Batch"
                 >
                   <option value="all">All Years</option>
@@ -940,7 +931,7 @@ function AnalyticsDashboard() {
                 <select
                   className={instructorStyles.cascadingSelectInput}
                   value={selectedDepartment}
-                  onChange={(e) => setSelectedDepartment(e.target.value)}
+                  onChange={(e) => handleDepartmentChange(e.target.value)}
                   aria-label="Department / Program"
                 >
                   <option value="all">All Departments</option>
@@ -981,7 +972,7 @@ function AnalyticsDashboard() {
                   onChange={(e) => handleSectionChange(e.target.value)}
                   aria-label="Section Filter"
                 >
-                  <option value="all">All My Sections ({totalSectionCount} Students)</option>
+                  <option value="all">All Sections ({totalSectionCount})</option>
                   {sectionOptions.map((o) => (
                     <option key={o.name} value={`Section ${o.name}`}>
                       Section {o.name} ({o.count} Students)
@@ -1121,69 +1112,66 @@ function AnalyticsDashboard() {
             </div>
 
             <div className={instructorStyles.cascadingAuxControls}>
-              {/* Optional Metric Filter */}
-              {currentTab !== 'mastery' && currentTab !== 'engagement' && currentTab !== 'integrity' && currentTab !== 'rankings' && (
-                <div className={instructorStyles.cascadingAuxItem}>
-                  <label className={instructorStyles.cascadingAuxLabel}>Metric:</label>
-                  <select
-                    className={instructorStyles.cascadingAuxSelect}
-                    value={selectedMetric}
-                    onChange={(e) => setSelectedMetric(e.target.value)}
-                  >
-                    <option value="all">All Metrics</option>
-                    <option value="final_grade">Final Grade</option>
-                    <option value="completion_rate">Completion Rate</option>
-                    <option value="attendance_rate">Attendance Rate</option>
-                    <option value="focus_engagement">Focus Engagement</option>
-                  </select>
-                </div>
-              )}
-
               {/* Time Horizon Filter */}
               <div className={instructorStyles.cascadingAuxItem}>
                 <Calendar size={13} style={{ color: '#64748b' }} />
                 <label className={instructorStyles.cascadingAuxLabel}>Window:</label>
                 <select
                   className={instructorStyles.cascadingAuxSelect}
-                  value={days}
-                  onChange={(e) => setDays(Number(e.target.value))}
+                  value={dateMode === 'custom' ? 'custom' : dateMode === 'all_time' ? 'all_time' : String(days)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === 'custom') {
+                      setDateMode('custom');
+                    } else if (val === 'all_time') {
+                      setDateMode('all_time');
+                      updateUrl({ days: 3650 });
+                    } else {
+                      setDateMode('preset');
+                      setCustomStartDate('');
+                      setCustomEndDate('');
+                      setDays(Number(val));
+                    }
+                  }}
                 >
-                  <option value={7}>Last 7 Days</option>
-                  <option value={14}>Last 14 Days</option>
-                  <option value={30}>Last 30 Days</option>
-                  <option value={60}>Last 60 Days</option>
-                  <option value={90}>Last 90 Days</option>
+                  <option value="7">Last 7 Days</option>
+                  <option value="14">Last 14 Days</option>
+                  <option value="30">Last 30 Days</option>
+                  <option value="60">Last 60 Days</option>
+                  <option value="90">Last 90 Days</option>
+                  <option value="all_time">All Time (Archived)</option>
+                  <option value="custom">Custom Range</option>
                 </select>
               </div>
 
-              <div className={instructorStyles.cascadingDivider} />
-
-              {/* Compare Toggle */}
-              <div
-                className={instructorStyles.toggleContainer}
-                onClick={() => setCompareActive(!compareActive)}
-                title="Toggle cohort comparison against previous period"
-              >
-                <div
-                  className={`${instructorStyles.toggleTrack} ${
-                    compareActive ? instructorStyles.toggleTrackActive : ''
-                  }`}
-                >
-                  <div
-                    className={`${instructorStyles.toggleThumb} ${
-                      compareActive ? instructorStyles.toggleThumbActive : ''
-                    }`}
+              {dateMode === 'custom' && (
+                <div className={instructorStyles.cascadingAuxItem} style={{ gap: 6 }}>
+                  <input
+                    type="date"
+                    className={instructorStyles.cascadingAuxSelect}
+                    value={customStartDate}
+                    onChange={(e) => setCustomStartDate(e.target.value)}
+                    aria-label="Start date"
+                  />
+                  <span style={{ fontSize: '0.72rem', color: '#64748b' }}>to</span>
+                  <input
+                    type="date"
+                    className={instructorStyles.cascadingAuxSelect}
+                    value={customEndDate}
+                    onChange={(e) => setCustomEndDate(e.target.value)}
+                    aria-label="End date"
                   />
                 </div>
-                <span className={instructorStyles.toggleLabel}>Compare</span>
-              </div>
+              )}
+
+              <div className={instructorStyles.cascadingDivider} />
 
               {/* Refresh Button */}
               <button
                 type="button"
                 onClick={handleRefresh}
                 className={instructorStyles.refreshBtn}
-                title="Refresh analytics data"
+                title="Refresh active tab analytics data"
               >
                 <RefreshCw size={14} className={isRefreshingOverview ? 'animate-spin' : ''} />
                 Refresh
@@ -1192,22 +1180,7 @@ function AnalyticsDashboard() {
               {/* Export Report */}
               <button
                 type="button"
-                onClick={() => {
-                  if (overviewData?.needs_attention_students) {
-                    const rows = overviewData.needs_attention_students.map((st) => ({
-                      Student: st.student_name,
-                      Roll: st.roll_number,
-                      Band: st.risk_band,
-                      Score: st.risk_score || st.score || 0,
-                      Driver: st.primary_warning_driver,
-                      SuggestedAction: st.suggested_action,
-                    }));
-                    exportCSV(rows, `instructor_analytics_report_${new Date().toISOString().split('T')[0]}`);
-                    showToast('Analytics report exported as CSV.');
-                  } else {
-                    showToast('No data to export.');
-                  }
-                }}
+                onClick={handleExportReport}
                 className={instructorStyles.exportBtn}
               >
                 <Download size={14} />
@@ -1279,6 +1252,9 @@ function AnalyticsDashboard() {
             onSelectStudent={(sid) => setSelectedStudentId(sid)}
             onRefresh={handleRefresh}
             onFilterChange={(filters) => {
+              if (filters.experiment_id !== undefined) {
+                setSelectedExpId(filters.experiment_id || '');
+              }
               updateUrl({
                 ...(filters.section_subject_id !== undefined ? { ss: filters.section_subject_id } : {}),
                 ...(filters.experiment_id !== undefined ? { exp: filters.experiment_id } : {}),

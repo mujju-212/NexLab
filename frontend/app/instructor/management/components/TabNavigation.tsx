@@ -44,7 +44,7 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
   ];
 
   return (
-    <div className={styles.tabBar}>
+    <div className={styles.tabBar} role="tablist" aria-label="Class management sections">
       {tabs.map((t) => {
         const Icon = t.icon;
         const isActive = activeTab === t.id;
@@ -52,6 +52,8 @@ export const TabNavigation: React.FC<TabNavigationProps> = ({
           <button
             key={t.id}
             type="button"
+            role="tab"
+            aria-selected={isActive}
             className={`${styles.tabBtn} ${isActive ? styles.tabBtnActive : ''}`}
             onClick={() => onTabChange(t.id)}
           >
