@@ -875,7 +875,7 @@ export default function StudentSubjectsPage() {
                               <td style={{ padding: '12px 14px', textAlign: 'center' }}>
                                 {item.raw_score !== null ? (
                                   <span style={{ fontWeight: 700, color: '#0f172a' }}>
-                                    {item.raw_score} / {item.grade_scale}
+                                    {(item as any).display_score ?? item.raw_score} / {item.grade_scale}
                                   </span>
                                 ) : (
                                   <span style={{ color: '#94a3b8' }}>Pending</span>

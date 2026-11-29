@@ -160,7 +160,10 @@ export default function StudentExamsPage() {
 
   const ctaFor = (e: StudentExamItem): { label: string; href: string; disabled: boolean } => {
     if (e.has_in_progress) return { label: 'Resume Attempt', href: `/student/exams/${e.id}/take`, disabled: false };
-    if (e.window_state === 'open' && e.attempts_remaining > 0) return { label: 'View & Start', href: `/student/exams/${e.id}`, disabled: false };
+    if (tab === 'results' && (e.best_score != null || e.latest_status === 'submitted' || e.latest_status === 'expired')) {
+      return { label: 'Review Result', href: `/student/exams/${e.id}/result`, disabled: false };
+    }
+    if (e.window_state === 'open' && e.attempts_remaining > 0) return { label: e.best_score != null ? 'View Result / Retake' : 'View & Start', href: `/student/exams/${e.id}`, disabled: false };
     if (e.best_score != null || e.latest_status === 'submitted' || e.latest_status === 'expired') {
       return { label: 'Review Result', href: `/student/exams/${e.id}/result`, disabled: false };
     }
@@ -350,7 +353,7 @@ export default function StudentExamsPage() {
                     <TypeIcon size={11} /> {tm.label}
                   </span>
                   <span><Clock size={13} /> {e.duration_minutes} min</span>
-                  <span><HelpCircle size={13} /> {e.question_count} Questions</span>
+                  <span><HelpCircle size={13} /> {e.question_count} {e.question_count === 1 ? 'Question' : 'Questions'}</span>
                   <span><CheckCircle2 size={13} /> Pass: {e.pass_threshold}%</span>
                 </div>
 

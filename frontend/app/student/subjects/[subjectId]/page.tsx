@@ -1,11 +1,13 @@
 'use client';
-
 import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 
-// Experiments are browsed inside the subjects accordion; redirect back there.
-export default function SubjectDetailPage() {
+export default function SubjectDetailRedirectPage() {
   const router = useRouter();
-  useEffect(() => { router.replace('/student/subjects'); }, [router]);
+  const params = useParams();
+  useEffect(() => {
+    const id = params?.subjectId ? String(params.subjectId) : '';
+    router.replace(id ? `/student/subjects?subject=${encodeURIComponent(id)}` : '/student/subjects');
+  }, [router, params]);
   return null;
 }

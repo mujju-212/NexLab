@@ -7,7 +7,7 @@ import { studentService } from '@/services/student.service';
 import { getGlobalSocket } from '@/lib/socket';
 import {
   Megaphone, Check, CheckCheck, ThumbsUp, Paperclip,
-  Sparkles, Loader2, Search, Pin, AlertCircle, Eye, X, Users
+  Sparkles, Loader2, Search, Pin, AlertCircle, AlertTriangle, Flame, Eye, X, Users
 } from 'lucide-react';
 import styles from './page.module.css';
 
@@ -17,6 +17,8 @@ interface Announcement {
   message: string;
   priority: 'normal' | 'important' | 'urgent';
   category?: string | null;
+  source?: 'platform' | 'institution' | 'class';
+  scope?: 'platform' | 'institution' | 'class';
   author_name?: string | null;
   author_role?: string | null;
   audience_label?: string | null;
@@ -32,7 +34,7 @@ interface Announcement {
 }
 
 type FilterKey = 'all' | 'unread' | 'important' | 'exam' | 'schedule' | 'event';
-type SourceKey = 'all' | 'institution' | 'instructor';
+type SourceKey = 'all' | 'platform' | 'institution' | 'instructor';
 
 export default function StudentAnnouncementsPage() {
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
@@ -312,24 +314,39 @@ export default function StudentAnnouncementsPage() {
                     </div>
 
                     <div className={styles.badgeRow}>
+                      {(ann.source === 'platform' || ann.scope === 'platform' || ann.author_role === 'platform_admin') ? (
+                        <span className={styles.priorityBadge} style={{ background: '#ede9fe', color: '#6d28d9', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <Megaphone size={10} /> Platform
+                        </span>
+                      ) : (ann.source === 'institution' || ann.scope === 'institution' || ann.author_role === 'institution_admin') ? (
+                        <span className={styles.priorityBadge} style={{ background: '#eff6ff', color: '#1d4ed8' }}>
+                          Institution
+                        </span>
+                      ) : (
+                        <span className={styles.priorityBadge} style={{ background: '#f0fdf4', color: '#15803d' }}>
+                          Class
+                        </span>
+                      )}
                       {ann.is_pinned && (
                         <span className={`${styles.priorityBadge} ${styles.pinBadge}`}>
                           <Pin size={10} /> Pinned
                         </span>
                       )}
                       {ann.priority === 'urgent' && (
-                        <span className={`${styles.priorityBadge} ${styles.priorityUrgent}`}>
-                          🔥 Urgent
+                        <span className={`${styles.priorityBadge} ${styles.priorityUrgent}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <Flame size={10} /> Urgent
                         </span>
                       )}
                       {ann.priority === 'important' && (
-                        <span className={`${styles.priorityBadge} ${styles.priorityImportant}`}>
-                          ! Important
+                        <span className={`${styles.priorityBadge} ${styles.priorityImportant}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <AlertTriangle size={10} /> Important
                         </span>
                       )}
-                      <span className={`${styles.priorityBadge} ${styles.priorityNormal}`}>
-                        {catLabel}
-                      </span>
+                      {catLabel.toLowerCase() !== 'platform' && (
+                        <span className={`${styles.priorityBadge} ${styles.priorityNormal}`}>
+                          {catLabel}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -415,10 +432,10 @@ export default function StudentAnnouncementsPage() {
                 <span className={`${styles.priorityBadge} ${styles.pinBadge}`}><Pin size={10} /> Pinned</span>
               )}
               {selectedNotice.priority === 'urgent' && (
-                <span className={`${styles.priorityBadge} ${styles.priorityUrgent}`}>🔥 Urgent</span>
+                <span className={`${styles.priorityBadge} ${styles.priorityUrgent}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Flame size={10} /> Urgent</span>
               )}
               {selectedNotice.priority === 'important' && (
-                <span className={`${styles.priorityBadge} ${styles.priorityImportant}`}>! Important</span>
+                <span className={`${styles.priorityBadge} ${styles.priorityImportant}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><AlertTriangle size={10} /> Important</span>
               )}
               {selectedNotice.category && (
                 <span className={`${styles.priorityBadge} ${styles.priorityNormal}`}>

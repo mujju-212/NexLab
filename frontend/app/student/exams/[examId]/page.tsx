@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft, Loader2, Clock, HelpCircle, CheckCircle2, CalendarClock,
-  Play, Timer, BarChart3, AlertTriangle,
+  Play, Timer, BarChart3, AlertTriangle, Lock,
 } from 'lucide-react';
 import StudentShell from '@/components/layout/StudentShell';
 import styles from '../exams.module.css';
@@ -27,6 +27,10 @@ export default function StudentExamDetailPage({ params }: { params: Promise<{ ex
   const [attemptsUsed, setAttemptsUsed] = useState(0);
   const [attemptsRemaining, setAttemptsRemaining] = useState(0);
   const [canStart, setCanStart] = useState(false);
+  const [isLocked, setIsLocked] = useState(false);
+  const [lockReason, setLockReason] = useState<string | null>(null);
+  const [lockMessage, setLockMessage] = useState<string | null>(null);
+  const [graceSeconds, setGraceSeconds] = useState<number>(15);
   const [codeExecutionAvailable, setCodeExecutionAvailable] = useState(true);
   const [inProgress, setInProgress] = useState<ExamAttempt | null>(null);
   const [latest, setLatest] = useState<ExamAttempt | null>(null);
@@ -46,6 +50,10 @@ export default function StudentExamDetailPage({ params }: { params: Promise<{ ex
       setAttemptsUsed(res.attempts_used);
       setAttemptsRemaining(res.attempts_remaining);
       setCanStart(res.can_start);
+      setIsLocked(Boolean(res.is_locked));
+      setLockReason(res.lock_reason ?? null);
+      setLockMessage(res.lock_message ?? null);
+      setGraceSeconds(res.grace_seconds ?? res.exam.grace_seconds ?? 15);
       setCodeExecutionAvailable(res.code_execution_available !== false);
       setInProgress(res.in_progress_attempt);
       setLatest(res.latest_attempt);
@@ -92,6 +100,40 @@ export default function StudentExamDetailPage({ params }: { params: Promise<{ ex
         <div role="alert" className={styles.errorBox} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <AlertTriangle size={15} style={{ flexShrink: 0 }} />
           <span>{error}</span>
+        </div>
+      )}
+      {isLocked && !inProgress && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="locked-exam-banner"
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: 12,
+            padding: '14px 16px',
+            borderRadius: 14,
+            marginBottom: 16,
+            background: lockReason === 'upcoming' ? '#eff6ff' : lockReason === 'closed' ? '#fef2f2' : '#fffbeb',
+            border: `1px solid ${lockReason === 'upcoming' ? '#bfdbfe' : lockReason === 'closed' ? '#fecaca' : '#fde68a'}`,
+            color: lockReason === 'upcoming' ? '#1e40af' : lockReason === 'closed' ? '#991b1b' : '#92400e',
+          }}
+        >
+          <Lock size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 2 }}>
+              {lockReason === 'upcoming'
+                ? 'Exam Locked — Scheduled for Later'
+                : lockReason === 'closed'
+                  ? 'Exam Locked — Submission Window Closed'
+                  : (lockReason === 'max_attempts' || lockReason === 'no_attempts')
+                    ? 'Exam Locked — Maximum Attempts Reached'
+                    : 'Exam Locked'}
+            </div>
+            <div style={{ fontSize: 13, lineHeight: 1.45 }}>
+              {lockMessage || 'This exam is currently locked and cannot be started.'}
+            </div>
+          </div>
         </div>
       )}
       {codeRunnerBlocked && (
@@ -170,7 +212,7 @@ export default function StudentExamDetailPage({ params }: { params: Promise<{ ex
 
             {canStart && !inProgress && (
               <p style={{ display: 'flex', alignItems: 'center', gap: 7, margin: '16px 0 0', fontSize: 12.5, color: '#b45309' }}>
-                <AlertTriangle size={14} /> The {exam.duration_minutes}-minute timer starts the moment you begin and cannot be paused.
+                <AlertTriangle size={14} /> The {exam.duration_minutes}-minute timer starts the moment you begin and cannot be paused{graceSeconds > 0 ? ` (includes a ${graceSeconds}-second submission grace window)` : ''}.
               </p>
             )}
           </div>

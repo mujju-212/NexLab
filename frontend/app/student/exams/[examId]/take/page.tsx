@@ -32,6 +32,7 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
   const [current, setCurrent] = useState(0);
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
   const [serverNow, setServerNow] = useState<string>(new Date().toISOString());
+  const [graceSeconds, setGraceSeconds] = useState<number>(15);
 
   const [submitting, setSubmitting] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -82,6 +83,7 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
         setAnswers(init);
         setExpiresAt(res.expires_at);
         setServerNow(res.server_now);
+        setGraceSeconds(res.grace_seconds ?? res.exam.grace_seconds ?? 15);
         setProctor(res.proctor ?? null);
         setViolationCount(res.violations?.total ?? 0);
       } catch (e) {
@@ -96,7 +98,7 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
     return () => { cancelled = true; };
   }, [params]);
 
-  const cd = useServerCountdown(expiresAt, serverNow);
+  const cd = useServerCountdown(expiresAt, serverNow, graceSeconds);
 
   const setAnswer = useCallback((qid: string, value: unknown) => {
     setAnswers(prev => {
@@ -363,8 +365,8 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <span className={`${styles.countdownPill} ${cd.warn ? styles.countdownWarn : ''} ${cd.expired ? styles.countdownExpired : ''}`}>
-            <Timer size={16} /> {cd.label}
+          <span className={`${styles.countdownPill} ${cd.warn || cd.inGrace ? styles.countdownWarn : ''} ${cd.expired ? styles.countdownExpired : ''}`}>
+            <Timer size={16} /> {cd.inGrace ? `Grace ${cd.graceLabel}` : cd.label}
           </span>
           {proctor?.lockdown_enabled && (
             <button

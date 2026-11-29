@@ -5057,3 +5057,26 @@
 
 /* Visual QA orphan KPI fix */
 @media (max-width: 860px) { .kpiGrid > :last-child:nth-child(odd) { grid-column: 1 / -1; } }
+
+/* Responsive stacking for Live Class + Chat Sidebar on tablet/mobile */
+@media (max-width: 900px) {
+  .liveClassGridContainer {
+    flex-direction: column;
+    gap: 14px;
+    height: auto;
+    overflow: visible;
+  }
+  .mainContentFlexCol {
+    width: 100%;
+    flex: none;
+  }
+  .sessionRightSidebar {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    min-height: 380px;
+  }
+  .resizerGripV {
+    display: none;
+  }
+}

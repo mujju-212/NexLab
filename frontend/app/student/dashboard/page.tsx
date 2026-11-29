@@ -268,11 +268,11 @@ export default function StudentDashboardPage() {
                   <span>Start Pre-Lab</span>
                 </button>
                 <button
-                  className={`${styles.heroBtn} ${styles.btnOutline}`}
+                  className={`${styles.heroBtn} ${activeSessions.length > 0 ? styles.btnOutline : styles.btnGhost}`}
                   onClick={() => router.push(activeSessions.length > 0 ? `/student/live-lab/${activeSessions[0].id}` : '/student/live-lab')}
                 >
-                  <Play size={14} fill="currentColor" />
-                  <span>Join Live Lab</span>
+                  <Play size={14} fill={activeSessions.length > 0 ? 'currentColor' : 'none'} />
+                  <span>{activeSessions.length > 0 ? 'Join Live Lab' : 'Lab Schedule'}</span>
                   {activeSessions.length > 0 && <span className={styles.livePulseDot} />}
                 </button>
                 <button

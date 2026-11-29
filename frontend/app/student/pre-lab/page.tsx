@@ -63,7 +63,7 @@ export default function PreLabListPage() {
   };
 
   return (
-    <StudentShell activePage="Content" title="Lab Content" subtitle="Complete theory, video and quiz modules to unlock your live lab session">
+    <StudentShell activePage="Content" title="Lab Content" subtitle="Recommended preparation before your live lab — work through theory, media, and checks at your own pace">
       {loading && <div className={styles.loadingBox}><Loader2 size={20} className={styles.spinner} /> Loading content…</div>}
       {error && <div className={styles.errorBox}>⚠️ {error}</div>}
       {!loading && !error && items.length === 0 && (

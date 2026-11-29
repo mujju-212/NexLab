@@ -12,7 +12,8 @@ import Image from 'next/image';
 import DOMPurify from 'dompurify';
 import StudentShell from '@/components/layout/StudentShell';
 import { useSocket } from '@/hooks/use-socket';
-import { studentService, type AssignmentSubmitResult, type VivaSubmitResult, type ContentPage, type ExperimentDetail } from '@/services/student.service';
+import { studentService, type AssignmentSubmitResult, type VivaSubmitResult, type ContentPage, type ExperimentDetail, type StudentExperimentFeedback } from '@/services/student.service';
+import { parseVideoUrl, isSafeMediaUrl } from '@/lib/video-embed';
 import { executionService, type PlaygroundResult } from '@/services/execution.service';
 import { renderMarkdown } from '@/lib/markdown';
 import { getSubjectIconDef } from '@/lib/subject-icons';
@@ -27,6 +28,14 @@ import {
 import styles from '../page.module.css';
 import { useServerCountdown } from '@/lib/countdown';
 
+interface QuizQuestionFeedback {
+  question_id: string;
+  selected: string;
+  is_correct: boolean;
+  explanation?: string;
+  correct_answer?: string;
+}
+
 interface QuizResult {
   score: number;
   passed: boolean;
@@ -35,6 +44,7 @@ interface QuizResult {
   correct_count: number;
   total_points: number;
   timed_out?: boolean;
+  question_feedback?: QuizQuestionFeedback[];
 }
 
 interface VivaResult {
@@ -188,6 +198,9 @@ export default function PreLabDetailPage() {
   // Runnable code-block state
   const [codeRunning, setCodeRunning] = useState(false);
   const [codeResult, setCodeResult] = useState<PlaygroundResult | null>(null);
+  const [codeStdin, setCodeStdin] = useState('');
+  const [expFeedback, setExpFeedback] = useState<StudentExperimentFeedback | null>(null);
+  const [showFeedbackCard, setShowFeedbackCard] = useState(false);
 
   // Graded coding-assignment state
   const [assignCode, setAssignCode] = useState('');
@@ -241,7 +254,14 @@ export default function PreLabDetailPage() {
     }
   }, [experimentId]);
 
-  useEffect(() => { loadModules(); }, [loadModules]);
+  useEffect(() => {
+    loadModules();
+    if (experimentId) {
+      studentService.getExperimentFeedback(experimentId)
+        .then(fb => setExpFeedback(fb))
+        .catch(() => {});
+    }
+  }, [loadModules, experimentId]);
 
   // Live session socket listeners
   const [liveSessionId, setLiveSessionId] = useState<string | null>(null);
@@ -295,29 +315,48 @@ export default function PreLabDetailPage() {
         .finally(() => setQuizLoading(false));
     }
 
-    // Auto-seed assignment starter code
+    // Auto-seed assignment code from last_submission if present, else starter_code
     if (active.type === 'assign') {
       if (assignSeeded.current !== active.id) {
         assignSeeded.current = active.id;
+        const priorCode = active.last_submission?.code;
         const starter = String((active.content_data as { starter_code?: string })?.starter_code || '');
-        setAssignCode(starter);
+        setAssignCode(priorCode ?? starter);
         setAssignResult(null);
         setAssignError('');
       }
     }
 
-    // Reset code runner result on module switch
-    if (active.type === 'code') {
+    // Reset code runner result & seed stdin on module switch
+    if ((active.type as string) === 'code' || (active.type as string) === 'code_example') {
       setCodeResult(null);
       setCodeRunning(false);
+      setCodeStdin(String((active.content_data as { stdin?: string })?.stdin || ''));
     }
 
-    // Reset viva state on module switch
+    // Hydrate DB-persisted viva attempt across reloads & module switches
     if (active.type === 'viva') {
       if (vivaSeeded.current !== active.id) {
         vivaSeeded.current = active.id;
-        setVivaAnswers({});
-        setVivaResult(null);
+        const saved = active.viva_config?.last_attempt;
+        if (saved) {
+          const restoredAns: Record<number, string> = {};
+          Object.entries(saved.answers || {}).forEach(([k, v]) => {
+            restoredAns[Number(k)] = String(v ?? '');
+          });
+          setVivaAnswers(restoredAns);
+          setVivaResult({
+            score: saved.score,
+            best_score: saved.best_score,
+            passed: saved.passed,
+            threshold: saved.threshold,
+            per_question: saved.per_question || [],
+            attempts_used: saved.attempts_used,
+          });
+        } else {
+          setVivaAnswers({});
+          vivaSeeded.current = '';
+        }
         setVivaError('');
       }
     }
@@ -409,7 +448,7 @@ export default function PreLabDetailPage() {
       setActiveId(firstMod.id);
       setResult(null);
       setQuizError('');
-      setVivaResult(null);
+      vivaSeeded.current = '';
       setVivaError('');
     }
   };
@@ -460,8 +499,9 @@ export default function PreLabDetailPage() {
   }, [active]);
 
   const safeMd = useMemo(() => {
-    if (!active || active.type !== 'markdown') return '';
-    return renderMarkdown(String((active.content_data as any)?.md || (active.content_data as any)?.text || (active.content_data as any)?.content || ''));
+    if (!active || ((active.type as string) !== 'markdown' && (active.type as string) !== 'reading')) return '';
+    const cd = (active.content_data || {}) as Record<string, unknown>;
+    return renderMarkdown(String(cd.markdown || cd.md || cd.text || cd.content || cd.body || ''));
   }, [active]);
 
   // Copy code helper
@@ -482,7 +522,7 @@ export default function PreLabDetailPage() {
       const res = await executionService.runPlayground({
         code: String(cd.code),
         language: String(cd.language || 'python'),
-        stdin: String(cd.stdin || ''),
+        stdin: codeStdin,
       });
       setCodeResult(res);
     } catch (e) {
@@ -521,7 +561,20 @@ export default function PreLabDetailPage() {
       const res = await studentService.submitAssignment(active.id, { code: assignCode, language: lang, packages: pkgs });
       setAssignResult(res);
       setModules(ms => ms.map(m => m.id === active.id
-        ? { ...m, score: res.best_score, completed: m.completed || res.passed }
+        ? {
+            ...m,
+            score: res.best_score,
+            completed: m.completed || res.passed,
+            attempts_used: res.attempts_used,
+            last_submission: {
+              code: assignCode,
+              language: lang,
+              weighted_score: res.score,
+              test_cases_passed: res.passed_tests,
+              test_cases_total: res.total_tests,
+              submitted_at: new Date().toISOString(),
+            },
+          }
         : m));
     } catch (e) {
       setAssignError(e instanceof Error ? e.message : 'Submission failed');
@@ -545,7 +598,26 @@ export default function PreLabDetailPage() {
       const res = await studentService.submitVivaAnswers(active.id, vivaAnswers);
       setVivaResult(res);
       setModules(ms => ms.map(m => m.id === active.id
-        ? { ...m, score: res.best_score, completed: m.completed || res.passed }
+        ? {
+            ...m,
+            score: res.best_score,
+            completed: m.completed || res.passed,
+            viva_config: m.viva_config ? {
+              ...m.viva_config,
+              attempts_used: res.attempts_used,
+              best_score: res.best_score,
+              last_attempt: {
+                score: res.score,
+                best_score: res.best_score,
+                passed: res.passed,
+                threshold: res.threshold,
+                attempts_used: res.attempts_used,
+                answers: Object.fromEntries(Object.entries(vivaAnswers).map(([k, v]) => [String(k), v])),
+                per_question: res.per_question,
+                submitted_at: new Date().toISOString(),
+              },
+            } : m.viva_config,
+          }
         : m));
     } catch (e) {
       setVivaError(e instanceof Error ? e.message : 'Viva submission failed');
@@ -610,7 +682,7 @@ export default function PreLabDetailPage() {
 
   const conceptTags = (experiment?.concept_tags && experiment.concept_tags.length > 0)
     ? experiment.concept_tags
-    : ['Stack', 'Arrays', 'LIFO', 'Data Structures'];
+    : [];
 
   const ActiveIcon = active ? (MODULE_ICONS[active.type] || BookOpen) : BookOpen;
 
@@ -620,6 +692,45 @@ export default function PreLabDetailPage() {
         <div className={styles.loadingBox}>
           <Loader2 size={24} className={styles.spinner} />
           <span>Loading experiment modules…</span>
+        </div>
+      </StudentShell>
+    );
+  }
+
+  if (error || modules.length === 0) {
+    return (
+      <StudentShell activePage="My Subjects">
+        <div className={styles.pageContainer}>
+          <div
+            role="status"
+            style={{
+              maxWidth: 560,
+              margin: '64px auto',
+              padding: '32px 28px',
+              background: '#ffffff',
+              border: '1px solid #e2e8f0',
+              borderRadius: 16,
+              textAlign: 'center',
+              boxShadow: '0 8px 24px rgba(15, 23, 42, 0.04)',
+            }}
+          >
+            <BookOpen size={32} color="#6d28d9" style={{ margin: '0 auto 12px' }} />
+            <h1 style={{ margin: '0 0 8px', fontSize: 20, fontWeight: 700, color: '#0f172a' }}>
+              {experiment?.title || 'Pre-Lab Unavailable'}
+            </h1>
+            <p style={{ margin: '0 0 20px', fontSize: 14, color: '#475569', lineHeight: 1.55 }}>
+              {error || 'This pre-lab has no published modules yet.'}
+            </p>
+            <button
+              type="button"
+              className={styles.backSubjectBtn}
+              onClick={() => router.push('/student/experiments')}
+              style={{ margin: '0 auto' }}
+            >
+              <ArrowLeft size={15} />
+              <span>Back to Experiments</span>
+            </button>
+          </div>
         </div>
       </StudentShell>
     );
@@ -653,11 +764,11 @@ export default function PreLabDetailPage() {
                 className={styles.crumbLink}
                 onClick={handleBackToSubject}
               >
-                {experiment?.subject_name || 'Data Structures'}
+                {experiment?.subject_name || 'Subject'}
               </span>
               <span className={styles.crumbSep}>&gt;</span>
               <span className={styles.crumbActive}>
-                {experiment?.title || 'Stack Implementation using Arrays'}
+                {experiment?.title || 'Pre-Lab'}
               </span>
             </div>
           </div>
@@ -707,10 +818,10 @@ export default function PreLabDetailPage() {
 
             <div className={styles.heroInfo}>
               <h1 className={styles.heroTitle}>
-                {experiment?.title || 'Stack Implementation using Arrays'}
+                {experiment?.title || 'Pre-Lab'}
               </h1>
               <p className={styles.heroDesc}>
-                {experiment?.aim || 'Implement stack operations using arrays and analyze time complexity.'}
+                {experiment?.aim || (experiment as { problem_statement?: string } | null)?.problem_statement || ''}
               </p>
 
               <div className={styles.tagsRow}>
@@ -824,7 +935,7 @@ export default function PreLabDetailPage() {
                           setActiveId(m.id);
                           setResult(null);
                           setQuizError('');
-                          setVivaResult(null);
+                          vivaSeeded.current = '';
                           setVivaError('');
                         }
                       }}
@@ -866,7 +977,7 @@ export default function PreLabDetailPage() {
               onClick={() => setShowNotesModal(true)}
             >
               <Plus size={15} />
-              <span>{userNotes ? 'Edit My Module Notes' : '+ Module notes'}</span>
+              <span>{userNotes ? 'Edit My Module Notes' : 'Module notes'}</span>
             </button>
 
             {/* Pro Tip Card */}
@@ -877,7 +988,7 @@ export default function PreLabDetailPage() {
               <div>
                 <h5 className={styles.proTipTitle}>Pro Tip</h5>
                 <p className={styles.proTipDesc}>
-                  Complete all modules to unlock the next page and your live laboratory sandbox.
+                  Recommended: work through these modules at your own pace to prepare for your live lab session.
                 </p>
               </div>
             </div>
@@ -929,7 +1040,11 @@ export default function PreLabDetailPage() {
               {!active && (
                 <div style={{ textAlign: 'center', padding: '60px 20px', color: '#94a3b8' }}>
                   <Sparkles size={40} color="#7c3aed" style={{ marginBottom: 12 }} />
-                  <h3>Select a module to begin</h3>
+                  <h3>
+                    {activeTabModules.length === 0
+                      ? 'This content is not yet released by your instructor.'
+                      : 'Select a module to begin'}
+                  </h3>
                 </div>
               )}
 
@@ -953,7 +1068,7 @@ export default function PreLabDetailPage() {
               )}
 
               {/* MARKDOWN MODULE */}
-              {active && active.type === 'markdown' && (
+              {active && ((active.type as string) === 'markdown' || (active.type as string) === 'reading') && (
                 <div>
                   <h2 className={styles.contentH1}>{active.title}</h2>
                   <div dangerouslySetInnerHTML={{ __html: safeMd }} />
@@ -1115,7 +1230,7 @@ export default function PreLabDetailPage() {
                         className={styles.pdfViewerFrame}
                         src={fileUrl}
                         title={fileName}
-                        sandbox="allow-downloads"
+                        
                       />
                     )}
 
@@ -1173,8 +1288,72 @@ export default function PreLabDetailPage() {
                 );
               })()}
 
+              {/* INSTRUCTOR FEEDBACK & RUBRIC CARD (when graded or annotated) */}
+              {expFeedback?.grade && (expFeedback.grade.manual_feedback || expFeedback.grade.manual_grade != null || expFeedback.inline_comments.length > 0 || expFeedback.grade.final_grade != null) && (
+                <div style={{ marginBottom: 16, borderRadius: 12, border: '1px solid rgba(124,58,237,0.22)', background: '#faf5ff', padding: '12px 16px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <strong style={{ color: '#5b21b6', fontSize: 13.5 }}>Instructor Grade &amp; Feedback</strong>
+                      {expFeedback.grade.final_grade != null && (
+                        <span style={{ fontSize: 12, fontWeight: 700, padding: '2px 9px', borderRadius: 999, background: '#7c3aed', color: '#fff' }}>
+                          Final: {Math.round(expFeedback.grade.final_grade)}%{expFeedback.grade.provisional ? ' (Provisional)' : ''}
+                        </span>
+                      )}
+                      {expFeedback.inline_comments.length > 0 && (
+                        <span style={{ fontSize: 12, fontWeight: 600, padding: '2px 8px', borderRadius: 999, background: '#ede9fe', color: '#6d28d9' }}>
+                          {expFeedback.inline_comments.length} inline comment{expFeedback.inline_comments.length === 1 ? '' : 's'}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowFeedbackCard(v => !v)}
+                      style={{ fontSize: 12, fontWeight: 600, color: '#6d28d9', background: '#fff', border: '1px solid #ddd6fe', borderRadius: 8, padding: '5px 10px', cursor: 'pointer' }}
+                    >
+                      {showFeedbackCard ? 'Hide Breakdown' : 'View Rubric & Comments'}
+                    </button>
+                  </div>
+                  {showFeedbackCard && (
+                    <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8 }}>
+                        {[
+                          { label: 'Auto Tests', score: expFeedback.grade.auto_grade, w: expFeedback.experiment.rubric.test_cases },
+                          { label: 'Manual / Report', score: expFeedback.grade.manual_grade, w: expFeedback.experiment.rubric.lab_report },
+                          { label: 'Code Quality', score: expFeedback.grade.code_quality_grade, w: expFeedback.experiment.rubric.code_quality },
+                          { label: 'Viva', score: expFeedback.grade.viva_grade, w: expFeedback.experiment.rubric.viva },
+                          { label: 'Quiz', score: expFeedback.grade.quiz_grade, w: expFeedback.experiment.rubric.quiz },
+                        ].filter(c => c.w > 0 || c.score != null).map(c => (
+                          <div key={c.label} style={{ background: '#fff', border: '1px solid #e9d5ff', borderRadius: 8, padding: '8px 10px' }}>
+                            <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>{c.label} ({c.w}%)</div>
+                            <div style={{ fontSize: 15, fontWeight: 700, color: '#1e1b4b', marginTop: 2 }}>
+                              {c.score != null ? `${Math.round(c.score)}%` : '—'}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      {expFeedback.grade.manual_feedback && (
+                        <div style={{ background: '#fff', borderLeft: '3px solid #7c3aed', borderRadius: 8, padding: '10px 12px', fontSize: 13, color: '#1e293b' }}>
+                          <div style={{ fontSize: 11, fontWeight: 700, color: '#6d28d9', textTransform: 'uppercase', marginBottom: 4 }}>Instructor Note</div>
+                          <div style={{ whiteSpace: 'pre-wrap' }}>{expFeedback.grade.manual_feedback}</div>
+                        </div>
+                      )}
+                      {expFeedback.inline_comments.length > 0 && (
+                        <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px' }}>
+                          <div style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase', marginBottom: 6 }}>Inline Code Comments</div>
+                          {expFeedback.inline_comments.map(ic => (
+                            <div key={ic.id} style={{ fontSize: 12.5, padding: '6px 0', borderTop: '1px solid #f1f5f9', color: '#334155' }}>
+                              <strong style={{ color: '#6d28d9', fontFamily: 'monospace' }}>{ic.file_name}:{ic.line_number}</strong> — {ic.comment}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* CODE SNIPPET MODULE */}
-              {active && active.type === 'code' && (
+              {active && ((active.type as string) === 'code' || (active.type as string) === 'code_example') && (
                 <div>
                   <h2 className={styles.contentH1}>{active.title}</h2>
                   <p style={{ color: '#64748b', fontSize: 13.5, margin: '0 0 12px 0' }}>
@@ -1205,6 +1384,18 @@ export default function PreLabDetailPage() {
 
                   {(active.content_data as { runnable?: boolean })?.runnable && (
                     <div style={{ marginTop: 16 }}>
+                      <div style={{ marginBottom: 10 }}>
+                        <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 4 }}>
+                          Standard Input (stdin, optional)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={codeStdin}
+                          onChange={e => setCodeStdin(e.target.value)}
+                          placeholder="Enter sample input lines for your run..."
+                          style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontFamily: 'monospace', fontSize: 12.5, resize: 'vertical' }}
+                        />
+                      </div>
                       <button
                         className={styles.runBtn}
                         onClick={runStudentCode}
@@ -1216,22 +1407,24 @@ export default function PreLabDetailPage() {
 
                       {codeResult && (
                         <div className={styles.outputBox}>
-                          <p className={styles.outputLabel}>Execution Console Output</p>
-                          <pre className={styles.outputPre}>{codeResult.stdout || codeResult.stderr || '(no output)'}</pre>
+                          <p className={styles.outputLabel}>
+                            Execution Output {codeResult.status ? `· ${codeResult.status}` : ''}{codeResult.time_ms != null ? ` · ${codeResult.time_ms} ms` : ''}
+                          </p>
+                          {codeResult.stdout && (
+                            <pre className={styles.outputPre}>{codeResult.stdout}</pre>
+                          )}
+                          {codeResult.stderr && (
+                            <pre className={styles.outputPre} style={{ color: '#fca5a5', borderTop: codeResult.stdout ? '1px solid rgba(255,255,255,0.1)' : undefined, paddingTop: codeResult.stdout ? 8 : 0 }}>
+                              {codeResult.stderr}
+                            </pre>
+                          )}
+                          {!codeResult.stdout && !codeResult.stderr && (
+                            <pre className={styles.outputPre}>(no output)</pre>
+                          )}
                         </div>
                       )}
                     </div>
                   )}
-
-                  <div className={styles.calloutBox}>
-                    <Info size={20} className={styles.calloutIcon} />
-                    <div>
-                      <h4 className={styles.calloutTitle}>Why it matters?</h4>
-                      <p className={styles.calloutText}>
-                        Contiguous memory allocation and constant time operations deliver predictable execution speed essential in low-latency systems.
-                      </p>
-                    </div>
-                  </div>
                 </div>
               )}
 
@@ -1253,17 +1446,30 @@ export default function PreLabDetailPage() {
                   )}
                   <div className={styles.calloutBox}>
                     <Info size={20} className={styles.calloutIcon} />
-                    <div>
-                      <h4 className={styles.calloutTitle}>Task Instructions</h4>
-                      <p className={styles.calloutText}>
-                        Complete the function below. Write clean code that satisfies all test cases and maintains optimal time complexity.
+                    <div style={{ flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                        <h4 className={styles.calloutTitle}>Task Instructions</h4>
+                        <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: '#ede9fe', color: '#6d28d9' }}>
+                          {String((active.content_data as { language?: string })?.language || 'python').toUpperCase()}
+                        </span>
+                      </div>
+                      <p className={styles.calloutText} style={{ whiteSpace: 'pre-wrap' }}>
+                        {String((active.content_data as { instructions?: string })?.instructions || 'Complete the task below so your solution passes all automated test cases.')}
                       </p>
+                      {active.last_submission && !assignResult && (
+                        <p style={{ margin: '8px 0 0', fontSize: 12, color: '#475569', fontWeight: 600 }}>
+                          Previous submission restored · Best score: {(active.score ?? active.last_submission.weighted_score) != null ? `${Math.round((active.score ?? active.last_submission.weighted_score) as number)}%` : '—'}
+                          {active.last_submission.test_cases_total ? ` (${active.last_submission.test_cases_passed ?? 0}/${active.last_submission.test_cases_total} tests)` : ''}
+                        </p>
+                      )}
                     </div>
                   </div>
 
                   <div style={{ border: '1px solid #1e293b', borderRadius: 12, overflow: 'hidden', margin: '16px 0' }}>
                     <div className={styles.editorHeader}>
-                      <span className={styles.editorTitle}>Assignment Code Editor</span>
+                      <span className={styles.editorTitle}>
+                        Assignment Code Editor ({String((active.content_data as { language?: string })?.language || 'python')})
+                      </span>
                     </div>
                     <textarea
                       className={styles.codeEditor}
@@ -1288,13 +1494,34 @@ export default function PreLabDetailPage() {
                   {assignResult && (
                     <div className={styles.outputBox}>
                       <p className={styles.outputLabel}>
-                        Result: {assignResult.passed ? 'PASSED ✅' : 'TESTS FAILED ⚠️'} · Score: {assignResult.score}%
+                        Result: {assignResult.passed ? 'PASSED' : 'TESTS FAILED'} · Score: {assignResult.score}% · Best: {assignResult.best_score}% ({assignResult.passed_tests}/{assignResult.total_tests} tests · Attempt #{assignResult.attempts_used})
                       </p>
-                      <pre className={styles.outputPre}>
-                        {assignResult.passed
-                          ? 'All automated test cases passed successfully!'
-                          : 'Some test cases did not match expected output.'}
-                      </pre>
+                      {Array.isArray(assignResult.results) && assignResult.results.length > 0 ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+                          {assignResult.results.map((tc, i) => (
+                            <div key={i} style={{ padding: '8px 10px', borderRadius: 8, background: tc.passed ? 'rgba(16,185,129,0.12)' : 'rgba(239,68,68,0.12)', border: `1px solid ${tc.passed ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`, fontSize: 12.5 }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: tc.passed ? '#6ee7b7' : '#fca5a5' }}>
+                                <span>Test #{i + 1} {tc.hidden ? '(Hidden)' : ''}</span>
+                                <span>{tc.passed ? 'PASS' : (tc.status || 'FAIL')}</span>
+                              </div>
+                              {!tc.hidden && (
+                                <div style={{ marginTop: 4, fontFamily: 'monospace', fontSize: 12, color: '#e2e8f0' }}>
+                                  {tc.input ? <div>Input: {tc.input}</div> : null}
+                                  {tc.expected != null ? <div>Expected: {tc.expected}</div> : null}
+                                  {tc.actual != null ? <div>Actual: {tc.actual}</div> : null}
+                                  {tc.stderr ? <div style={{ color: '#fca5a5' }}>Error: {tc.stderr}</div> : null}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <pre className={styles.outputPre}>
+                          {assignResult.passed
+                            ? 'All automated test cases passed successfully!'
+                            : 'Some test cases did not match expected output.'}
+                        </pre>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1341,31 +1568,46 @@ export default function PreLabDetailPage() {
                     </div>
                   ) : (
                     <div>
-                      {questions.map((q, qidx) => (
-                        <div key={q.id || qidx} className={styles.question}>
-                          <h4 className={styles.questionText}>
-                            {qidx + 1}. {q.question_text || (q as any).question}
-                          </h4>
-                          <div className={styles.options}>
-                            {['A', 'B', 'C', 'D'].map(letter => {
-                              const optText = q.options?.[letter] ?? (q as any)[`option_${letter.toLowerCase()}`];
-                              if (!optText) return null;
-                              const isSelected = answers[q.id] === letter;
-                              return (
-                                <button
-                                  key={letter}
-                                  type="button"
-                                  className={`${styles.optBtn} ${isSelected ? styles.optSelected : ''}`}
-                                  onClick={() => setAnswers(prev => ({ ...prev, [q.id]: letter }))}
-                                >
-                                  <span className={styles.optLetter}>{letter}</span>
-                                  <span>{optText}</span>
-                                </button>
-                              );
-                            })}
+                      {questions.map((q, qidx) => {
+                        const LETTERS = 'ABCDEF';
+                        const normalizedOpts: { letter: string; text: string }[] = Array.isArray(q.options)
+                          ? q.options.slice(0, 6).map((txt, oi) => ({ letter: LETTERS[oi], text: String(txt ?? '') })).filter(o => o.text)
+                          : LETTERS.split('').map(letter => ({
+                              letter,
+                              text: String((q.options as Record<string, string> | undefined)?.[letter] ?? (q as unknown as Record<string, unknown>)[`option_${letter.toLowerCase()}`] ?? ''),
+                            })).filter(o => o.text);
+                        const qFb = result?.question_feedback?.find(f => f.question_id === q.id);
+                        return (
+                          <div key={q.id || qidx} className={styles.question}>
+                            <h4 className={styles.questionText}>
+                              {qidx + 1}. {q.question_text || String((q as unknown as Record<string, unknown>).question || '')}
+                            </h4>
+                            <div className={styles.options}>
+                              {normalizedOpts.map(({ letter, text }) => {
+                                const isSelected = answers[q.id] === letter;
+                                return (
+                                  <button
+                                    key={letter}
+                                    type="button"
+                                    className={`${styles.optBtn} ${isSelected ? styles.optSelected : ''}`}
+                                    onClick={() => setAnswers(prev => ({ ...prev, [q.id]: letter }))}
+                                  >
+                                    <span className={styles.optLetter}>{letter}</span>
+                                    <span>{text}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            {qFb && (
+                              <div style={{ marginTop: 8, padding: '8px 12px', borderRadius: 8, fontSize: 12.5, background: qFb.is_correct ? '#ecfdf5' : '#fef2f2', borderLeft: `3px solid ${qFb.is_correct ? '#10b981' : '#ef4444'}`, color: '#334155' }}>
+                                <strong>{qFb.is_correct ? 'Correct' : 'Incorrect'}</strong>
+                                {qFb.correct_answer && !qFb.is_correct ? ` · Correct answer: ${qFb.correct_answer}` : ''}
+                                {qFb.explanation ? ` — ${qFb.explanation}` : ''}
+                              </div>
+                            )}
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
 
                       {quizError && <div className={styles.errorBox}>{quizError}</div>}
 
@@ -1385,7 +1627,7 @@ export default function PreLabDetailPage() {
                               Score: {Math.round(result.score)}% — {result.passed ? 'PASSED!' : 'TRY AGAIN'}
                             </h4>
                             <p className={styles.calloutText}>
-                              {result.correct_count} of {result.total_points} questions answered correctly.
+                              {result.correct_count} of {(result as { total_questions?: number }).total_questions ?? questions.length} questions answered correctly.
                             </p>
                             {result.timed_out && (
                               <p className={styles.calloutText} style={{ color: '#b45309', marginTop: 4 }}>
@@ -1437,7 +1679,7 @@ export default function PreLabDetailPage() {
                               />
                               {fb && (
                                 <div className={styles.vivaFeedbackBox} style={{ borderLeft: `3px solid ${fb.score >= 7 ? '#10b981' : '#ef4444'}` }}>
-                                  <strong>AI Score: {fb.score}/10</strong> — {fb.feedback}
+                                  <strong>AI Score: {fb.score > 10 ? `${Math.round(fb.score)}%` : `${fb.score}/10`}</strong> — {fb.feedback}
                                 </div>
                               )}
                             </div>
@@ -1460,7 +1702,7 @@ export default function PreLabDetailPage() {
                             <Check size={20} color={vivaResult.passed ? '#10b981' : '#ef4444'} />
                             <div>
                               <h4 className={styles.calloutTitle}>
-                                Viva Score: {Math.round(vivaResult.score)}% — {vivaResult.passed ? 'PASSED!' : 'TRY AGAIN'}
+                                Viva Score: {Math.round(vivaResult.score)}% (Best: {Math.round(vivaResult.best_score)}%, Attempt #{vivaResult.attempts_used}) — {vivaResult.passed ? 'PASSED!' : 'TRY AGAIN'}
                               </h4>
                               <p className={styles.calloutText}>
                                 {vivaResult.passed
@@ -1478,21 +1720,32 @@ export default function PreLabDetailPage() {
 
               {/* VIDEO MODULE */}
               {active && active.type === 'video' && (() => {
-                const videoUrl = safeUrl(String((active.content_data as { url?: string })?.url || ''));
+                const rawUrl = String((active.content_data as { url?: string })?.url || '');
+                const parsed = parseVideoUrl(rawUrl);
                 return (
                   <div>
                     <h2 className={styles.contentH1}>{active.title}</h2>
-                    {videoUrl ? (
+                    {parsed.kind === 'video' ? (
+                      <video
+                        className={styles.videoFrame}
+                        src={parsed.src}
+                        controls
+                        preload="metadata"
+                        style={{ background: '#0f172a' }}
+                      />
+                    ) : parsed.kind === 'iframe' ? (
                       <iframe
                         className={styles.videoFrame}
-                        src={videoUrl}
+                        src={parsed.src}
                         title={active.title || 'Video'}
-                        sandbox="allow-scripts allow-popups allow-presentation"
+                        sandbox="allow-scripts allow-same-origin allow-popups allow-presentation"
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                         allowFullScreen
                       />
                     ) : (
-                      <div className={styles.calloutBox}>No valid video URL provided.</div>
+                      <div className={styles.calloutBox}>
+                        {parsed.error || 'No valid video URL provided.'}
+                      </div>
                     )}
                   </div>
                 );
@@ -1521,7 +1774,7 @@ export default function PreLabDetailPage() {
                           className={styles.pdfViewerFrame}
                           src={pdfUrl}
                           title={active.title}
-                          sandbox="allow-downloads"
+                          
                         />
                       </>
                     ) : (
@@ -1534,7 +1787,8 @@ export default function PreLabDetailPage() {
               {/* IMAGE MODULE */}
               {active && active.type === 'image' && (() => {
                 const cd = (active.content_data || {}) as { url?: string; alt?: string; caption?: string };
-                const imgUrl = String(cd.url || '');
+                const rawImg = String(cd.url || '');
+                const imgUrl = isSafeMediaUrl(rawImg) ? rawImg.trim() : '';
                 return (
                   <div>
                     <h2 className={styles.contentH1}>{active.title}</h2>
@@ -1594,9 +1848,18 @@ export default function PreLabDetailPage() {
 
               <button
                 className={styles.nextContinueBtn}
-                onClick={markCompleteAndContinue}
+                disabled={!active}
+                onClick={() => {
+                  if (!active) return;
+                  const isGraded = active.type === 'quiz' || active.type === 'assign' || active.type === 'viva';
+                  if (isGraded || active.completed) {
+                    goToNextModule();
+                  } else {
+                    markCompleteAndContinue();
+                  }
+                }}
               >
-                <span>{active?.completed ? 'Next Module' : 'Mark as Complete & Continue'}</span>
+                <span>{(active?.completed || active?.type === 'quiz' || active?.type === 'assign' || active?.type === 'viva') ? 'Next Module' : 'Mark as Complete & Continue'}</span>
                 <ArrowRight size={16} />
               </button>
             </div>
@@ -1647,7 +1910,7 @@ export default function PreLabDetailPage() {
 
               <p style={{ fontSize: 13.5, color: '#475569', lineHeight: 1.6 }}>
                 <strong>Experiment Objective:</strong><br />
-                {experiment?.aim || 'Implement stack operations using arrays and analyze time complexity.'}
+                {experiment?.aim || (experiment as { problem_statement?: string } | null)?.problem_statement || ''}
               </p>
 
               <div style={{ marginTop: 14, background: '#f8fafc', padding: 14, borderRadius: 12, border: '1px solid #e2e8f0' }}>
@@ -1656,7 +1919,7 @@ export default function PreLabDetailPage() {
                   <li>Review the Introduction and Study Notes carefully.</li>
                   <li>Inspect the sample implementation in the Code Example tab.</li>
                   <li>Complete the hands-on Practice coding task or quiz.</li>
-                  <li>Ensure all modules are marked complete to unlock the Live Lab Sandbox.</li>
+                  <li>Review the pre-lab modules for readiness — you can still join your scheduled Live Lab session anytime.</li>
                 </ol>
               </div>
 

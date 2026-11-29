@@ -54,3 +54,26 @@
   .subActions { flex-wrap: wrap; }
   .viewBtn, .reportBtn { flex: 1; text-align: center; }
 }
+
+/* ── Milestone 3: Rubric Breakdown, Feedback Badges & Inline Code Comments ── */
+.badgeRow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.fbBadge { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: #ede9fe; color: #6d28d9; }
+.commentBadge { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: #fef3c7; color: #b45309; }
+.tagsGroup { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.detailPanel { margin-top: 16px; padding-top: 16px; border-top: 1px solid rgba(124,58,237,.15); display: flex; flex-direction: column; gap: 14px; }
+.rubricGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 10px; }
+.rubricCell { background: #ffffff; border: 1px solid rgba(124,58,237,.16); border-radius: 12px; padding: 10px 12px; }
+.rubricCellLabel { font-size: 11.5px; font-weight: 600; color: #64748b; }
+.rubricCellVal { font-size: 18px; font-weight: 800; color: #1e1b4b; margin-top: 2px; font-family: var(--font-display); }
+.rubricMeta { font-size: 12px; color: #64748b; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+
+.codeReviewBox { background: #0f172a; border-radius: 12px; overflow: hidden; border: 1px solid #1e293b; }
+.codeReviewHeader { display: flex; align-items: center; justify-content: space-between; padding: 8px 14px; background: #1e293b; color: #cbd5e1; font-size: 12px; font-weight: 600; }
+.codeLines { overflow-x: auto; padding: 8px 0; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12.5px; line-height: 1.55; }
+.codeLine { display: flex; align-items: flex-start; padding: 0 14px; color: #e2e8f0; }
+.codeLineAnnotated { background: rgba(124,58,237,.22); }
+.lineNo { width: 36px; flex-shrink: 0; color: #64748b; user-select: none; text-align: right; padding-right: 12px; }
+.lineText { white-space: pre; flex: 1; }
+.inlineCommentCallout { margin: 4px 14px 8px 50px; padding: 8px 12px; border-radius: 8px; background: #faf5ff; border-left: 3px solid #7c3aed; color: #1e1b4b; font-family: system-ui, -apple-system, sans-serif; font-size: 12.5px; }
+.inlineCommentMeta { font-size: 11px; font-weight: 700; color: #6d28d9; margin-bottom: 2px; }

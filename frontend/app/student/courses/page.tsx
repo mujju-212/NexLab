@@ -30,6 +30,10 @@ export default function StudentCoursesPage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    document.title = 'Free Courses & Virtual Labs | NexLab';
+  }, []);
+
+  useEffect(() => {
     Promise.all([
       platformUserService.listCourses(),
       platformUserService.getProgress().catch(() => null),
@@ -39,28 +43,32 @@ export default function StudentCoursesPage() {
       .finally(() => setLoading(false));
   }, []);
 
-  const totalXP = progress?.total_xp ?? 0;
-  const totalSolved = progress?.total_solved ?? 0;
+  const totalXP = courses.length > 0
+    ? courses.reduce((sum, c) => sum + (progress?.by_course?.[c.id]?.xp ?? 0), 0)
+    : (progress?.total_xp ?? 0);
+  const totalSolved = courses.length > 0
+    ? courses.reduce((sum, c) => sum + (progress?.by_course?.[c.id]?.solved ?? 0), 0)
+    : (progress?.total_solved ?? 0);
 
   return (
     <StudentShell activePage="Courses" title="Free Courses & Virtual Labs"
       subtitle="Interactive simulation labs and practice courses — free forever, on top of your regular curriculum">
 
       {/* XP summary strip */}
-      <div className={styles.xpStrip}>
+      {!loading && <div className={styles.xpStrip}>
         <div className={styles.xpItem}>
           <Sparkles size={16} />
           <span><strong>{courses.length}</strong> courses available</span>
         </div>
         <div className={styles.xpItem}>
           <FlaskConical size={16} />
-          <span><strong>{totalSolved}</strong> experiments completed</span>
+          <span><strong>{totalSolved}</strong> {totalSolved === 1 ? 'experiment' : 'experiments'} completed</span>
         </div>
         <div className={styles.xpItem}>
           <Zap size={16} />
           <span><strong>{totalXP}</strong> XP earned</span>
         </div>
-      </div>
+      </div>}
 
       {loading && <div className={styles.loadingBox}><Loader2 size={20} className={styles.spinner} /> Loading courses…</div>}
       {error && <div className={styles.errorBox}>⚠️ {error}</div>}
@@ -125,7 +133,7 @@ export default function StudentCoursesPage() {
       {!loading && !error && courses.length > 0 && (
         <p className={styles.footNote}>
           <Code2 size={13} /> Coding &amp; MCQ courses run in the built-in editor ·
-          <HelpCircle size={13} /> simulation labs open as interactive experiments —
+          <HelpCircle size={13} /> Simulation labs open as interactive experiments —
           progress counts toward your XP and leaderboard.
         </p>
       )}

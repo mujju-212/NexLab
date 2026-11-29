@@ -924,8 +924,10 @@ function ExperimentWorkbench({
                           {qidx + 1}. {q.question_text || (q as any).question}
                         </h4>
                         <div className={styles.options}>
-                          {['A', 'B', 'C', 'D'].map(letter => {
-                            const optText = q.options?.[letter] ?? (q as any)[`option_${letter.toLowerCase()}`];
+                          {(['A', 'B', 'C', 'D', 'E', 'F'] as const).map((letter, idx) => {
+                            const optText = Array.isArray(q.options)
+                              ? q.options[idx]
+                              : (q.options?.[letter] ?? (q as any)[`option_${letter.toLowerCase()}`]);
                             if (!optText) return null;
                             const isSelected = quizAnswers[q.id] === letter;
                             return (
@@ -1154,9 +1156,9 @@ export default function LiveLabRoomPage() {
   const [permError,     setPermError]     = useState('');
   const [permBusy,      setPermBusy]      = useState(false);
   // Session display metadata for the join cards
-  const [sessionSubjectName, setSessionSubjectName] = useState('Data Structures');
+  const [sessionSubjectName, setSessionSubjectName] = useState('');
   const [sessionTitleText,   setSessionTitleText]   = useState('Live Lab Session');
-  const [sessionStartTimeStr, setSessionStartTimeStr] = useState('10:00 AM');
+  const [sessionStartTimeStr, setSessionStartTimeStr] = useState('');
   // Dynamic Experiment Content from DB
   const [expDetail,   setExpDetail]   = useState<ExperimentDetail | null>(null);
   const [expModules,  setExpModules]  = useState<ContentModule[]>([]);
@@ -1218,6 +1220,7 @@ export default function LiveLabRoomPage() {
   const [forcedSubmit, setForcedSubmit] = useState<ForceSubmitPayload | null>(null);
   const [launchedPage, setLaunchedPage] = useState<PageLaunchedPayload | null>(null);
   const [launchedQuiz, setLaunchedQuiz] = useState<QuizLaunchedPayload | null>(null);
+  const [launchedExam, setLaunchedExam] = useState<{ exam_id: string; title: string; duration_minutes?: number; url?: string } | null>(null);
   const [myCheckpoints, setMyCheckpoints] = useState<Record<string, DirectCheckpointPayload['status']>>({});
   const [pendingMsg, setPendingMsg] = useState<ChatMessagePayload | null>(null);
 
@@ -1397,8 +1400,27 @@ export default function LiveLabRoomPage() {
     onMyCheckpoint: useCallback((d: DirectCheckpointPayload) => {
       setMyCheckpoints(prev => ({ ...prev, [d.checkpoint_id]: d.status }));
     }, []),
-    onPageLaunched: useCallback((d: PageLaunchedPayload) => setLaunchedPage(d), []),
-    onQuizLaunched: useCallback((d: QuizLaunchedPayload) => setLaunchedQuiz(d), []),
+    onPageLaunched: useCallback((d: PageLaunchedPayload) => {
+      setLaunchedPage(d);
+      if (gate?.session?.experiment_id) {
+        studentService.getPreLabContent(gate.session.experiment_id).then((res: any) => {
+          if (res?.modules) setExpModules(res.modules);
+          if (res?.pages) setExpPages(res.pages);
+        }).catch(() => {});
+      }
+    }, [gate?.session?.experiment_id]),
+    onQuizLaunched: useCallback((d: QuizLaunchedPayload) => {
+      setLaunchedQuiz(d);
+      if (gate?.session?.experiment_id) {
+        studentService.getPreLabContent(gate.session.experiment_id).then((res: any) => {
+          if (res?.modules) setExpModules(res.modules);
+          if (res?.pages) setExpPages(res.pages);
+        }).catch(() => {});
+      }
+    }, [gate?.session?.experiment_id]),
+    onExamLaunched: useCallback((d: any) => {
+      if (d?.exam_id) setLaunchedExam(d);
+    }, []),
     // Screen sharing is compulsory in a proctored live lab. These two events were
     // emitted by the server but never listened to, so an instructor asking to see a
     // student's screen (or the server demanding a reshare) did nothing at all.
@@ -1408,6 +1430,20 @@ export default function LiveLabRoomPage() {
     onSessionState: useCallback((d: any) => {
       if (!d) return;
       if (d.mode) { setMode(d.mode); if (d.rules) setModeRules(d.rules); }
+      if (d.live_page_state?.current_page_id) {
+        setLaunchedPage({
+          page_id: d.live_page_state.current_page_id,
+          page_title: 'Live Page',
+          mode: d.mode || 'working',
+          timer_ends_at: d.live_page_state.page_timer_ends_at || null,
+        });
+      }
+      if (d.live_page_state?.launched_quiz_module_id) {
+        setLaunchedQuiz({
+          module_id: d.live_page_state.launched_quiz_module_id,
+          module_title: 'Live Assessment Quiz',
+        });
+      }
       if (d.proctor_policy) setProctorPolicy(d.proctor_policy);
       if (d.ended) setSessionEnded(true);
       if (d.force_submit && d.force_submit.reason) {
@@ -1584,7 +1620,7 @@ export default function LiveLabRoomPage() {
       document.removeEventListener('visibilitychange',  onVis);
       document.removeEventListener('fullscreenchange',  onFs);
     };
-  }, [isConnected, gate?.focus_ml_enabled, emitBehavioralSignals]);
+  }, [isConnected, gate?.focus_ml_enabled, emitBehavioralSignals, joinStep]);
 
   // Proctor enforcement (Fix 2) — tab switch, fullscreen exit, copy/paste
   useEffect(() => {
@@ -1657,6 +1693,21 @@ export default function LiveLabRoomPage() {
         const g = res as GateResult;
         setGate(g);
         if (g.session_status === 'ended' || g.session_status === 'cancelled') setSessionEnded(true);
+        if (g.session?.current_mode) setMode(g.session.current_mode as any);
+        if (g.live_page_state?.current_page_id) {
+          setLaunchedPage({
+            page_id: g.live_page_state.current_page_id,
+            page_title: 'Live Page',
+            mode: g.session?.current_mode || 'working',
+            timer_ends_at: g.live_page_state.page_timer_ends_at,
+          });
+        }
+        if (g.live_page_state?.launched_quiz_module_id) {
+          setLaunchedQuiz({
+            module_id: g.live_page_state.launched_quiz_module_id,
+            module_title: 'Live Assessment Quiz',
+          });
+        }
         if (g?.session) {
           const t = g.session.started_at || g.session.scheduled_at;
           if (t) {
@@ -1669,20 +1720,22 @@ export default function LiveLabRoomPage() {
           }
           if (g.session.experiment_id) {
             setExpLoading(true);
-            try {
-              const prelab = await studentService.getPreLabContent(g.session.experiment_id);
-              if (prelab?.experiment) {
-                setExpDetail(prelab.experiment);
-                if (prelab.experiment.subject_name) setSessionSubjectName(prelab.experiment.subject_name);
-                if (prelab.experiment.title) setSessionTitleText(prelab.experiment.title);
-              }
-              if (prelab?.modules) setExpModules(prelab.modules);
-              if (prelab?.pages) setExpPages(prelab.pages);
-            } catch {
-              // fallback
-            } finally {
-              setExpLoading(false);
-            }
+            void studentService.getPreLabContent(g.session.experiment_id)
+              .then((prelab) => {
+                if (prelab?.experiment) {
+                  setExpDetail(prelab.experiment);
+                  if (prelab.experiment.subject_name) setSessionSubjectName(prelab.experiment.subject_name);
+                  if (prelab.experiment.title) setSessionTitleText(prelab.experiment.title);
+                }
+                if (prelab?.modules) setExpModules(prelab.modules);
+                if (prelab?.pages) setExpPages(prelab.pages);
+              })
+              .catch(() => {
+                // Non-blocking: gate entry should not stall on optional pre-lab metadata
+              })
+              .finally(() => {
+                setExpLoading(false);
+              });
           }
         }
       })
@@ -1813,7 +1866,7 @@ export default function LiveLabRoomPage() {
   if (gateLoading) {
     return (
       <StudentShell activePage="Live Coding Lab">
-        <div className={styles.loadingBox}><Loader2 size={20} className={styles.spinner} /> Checking pre-lab gate…</div>
+        <div className={styles.loadingBox}><Loader2 size={20} className={styles.spinner} /> Preparing live lab session…</div>
       </StudentShell>
     );
   }
@@ -2334,6 +2387,72 @@ export default function LiveLabRoomPage() {
             <button className={styles.checkBtn} onClick={() => setForcedSubmit(null)}><X size={13} /> OK</button>
           </div>
         )}
+        {/* Soft Pre-Lab readiness & live instructor mode/launch banners */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '0 2px' }}>
+          {gate?.prelab_progress && (
+            <span style={{
+              display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 11px', borderRadius: 999,
+              fontSize: 12, fontWeight: 700,
+              background: gate.gate_passed ? '#dcfce7' : '#fef3c7',
+              color: gate.gate_passed ? '#15803d' : '#92400e',
+              border: `1px solid ${gate.gate_passed ? '#86efac' : '#fde68a'}`,
+            }}>
+              {gate.gate_passed
+                ? `Pre-Lab Ready (${gate.prelab_progress.completed_modules}/${gate.prelab_progress.total_modules})`
+                : `Pre-Lab Recommended (${gate.prelab_progress.completed_modules}/${gate.prelab_progress.total_modules} modules)`}
+            </span>
+          )}
+          {mode && mode !== 'working' && (
+            <span style={{
+              display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 11px', borderRadius: 999,
+              fontSize: 12, fontWeight: 700,
+              background: mode === 'paused' ? '#fef3c7' : mode === 'quiz_active' ? '#ede9fe' : '#e0f2fe',
+              color: mode === 'paused' ? '#92400e' : mode === 'quiz_active' ? '#6d28d9' : '#0369a1',
+              border: '1px solid rgba(124,58,237,.18)',
+            }}>
+              Mode: {mode === 'briefing' ? 'Briefing' : mode === 'quiz_active' ? 'Live Quiz Active' : mode === 'paused' ? 'Paused' : mode === 'debrief' ? 'Debrief' : mode}
+            </span>
+          )}
+          {launchedPage && (
+            <button
+              type="button"
+              onClick={() => setRoomTab('experiment')}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 999,
+                fontSize: 12, fontWeight: 700, background: '#eff6ff', color: '#1d4ed8',
+                border: '1px solid #bfdbfe', cursor: 'pointer',
+              }}
+            >
+              Live Page: {launchedPage.page_title} → Open Lab
+            </button>
+          )}
+          {launchedQuiz && (
+            <button
+              type="button"
+              onClick={() => setRoomTab('experiment')}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 999,
+                fontSize: 12, fontWeight: 700, background: '#7c3aed', color: '#fff',
+                border: 'none', cursor: 'pointer',
+              }}
+            >
+              Live Quiz Launched: {launchedQuiz.module_title} → Take Quiz
+            </button>
+          )}
+          {launchedExam && (
+            <button
+              type="button"
+              onClick={() => router.push(launchedExam.url || `/student/exams/${launchedExam.exam_id}`)}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 999,
+                fontSize: 12, fontWeight: 700, background: '#ea580c', color: '#fff',
+                border: 'none', cursor: 'pointer',
+              }}
+            >
+              Live Timed Exam: {launchedExam.title} → Take Exam
+            </button>
+          )}
+        </div>
         {mode === 'paused' && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 10, background: 'rgba(245,158,11,.15)', border: '1px solid rgba(245,158,11,.35)', fontSize: 13.5 }}>
             <PauseCircle size={15} color="#f59e0b" />
@@ -2402,6 +2521,43 @@ export default function LiveLabRoomPage() {
                 }}
               />
             </LiveKitRoom>
+          ) : !screenShareRequired ? (
+            <StudentLiveConferenceStandalone
+              user={user}
+              session={gate.session}
+              sessionId={sessionId}
+              instructorName={instructorName}
+              sessionTitleText={sessionTitleText}
+              chatLog={chatLog}
+              onSendChat={sendChat}
+              chatSending={chatSending}
+              roomTab={roomTab}
+              onTabChange={setRoomTab}
+              onReaction={(emoji) => {
+                setFloatingReaction(emoji);
+                setTimeout(() => setFloatingReaction(null), 3000);
+              }}
+              onLeave={() => router.push('/student/live-lab')}
+              pubAudio={pubAudio}
+              pubVideo={pubVideo}
+              emitScreenshot={emitScreenshot}
+              expDetail={expDetail}
+              expModules={expModules}
+              expPages={expPages}
+              expLoading={expLoading}
+              onSelfReportCheckpoint={selfReportCheckpoint}
+              onCodeChange={(c) => { codeRef.current = c; }}
+              handleTab={handleTab}
+              language={language}
+              setLanguage={setLanguage}
+              mediaSignal={mediaSignal}
+              screenShareRequired={false}
+              sharePrompt={null}
+              onShareFailed={() => {}}
+              onShareStarted={() => {}}
+              onShareLost={() => {}}
+              sessionEnded={sessionEnded}
+            />
           ) : (
             <div role="alert" style={{ margin: 'auto', maxWidth: 560, padding: 28, borderRadius: 16, background: '#fff7ed', border: '1px solid #fdba74', color: '#7c2d12', textAlign: 'center' }}>
               <h2 style={{ margin: '0 0 10px', fontSize: 18 }}>Live room is unavailable</h2>
