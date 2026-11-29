@@ -1274,8 +1274,8 @@
   .heroBanner > .heroQuoteSection { display: none !important; }
   .heroTitle { font-size: 19px !important; margin-bottom: 4px !important; }
   .heroTagline { font-size: 12.5px !important; }
-  .heroBuildingWrap, .heroBuildingImg { height: 92px !important; }
-  .heroBuildingImg { max-width: 118px !important; }
+  .heroBuildingWrap { height: auto !important; }
+  .heroBuildingImg { width: 100% !important; height: auto !important; max-width: 118px !important; object-fit: contain !important; }
 
   /* Date card: slim informational band, not a jumbo card */
   .dateCard { padding: 14px 16px !important; gap: 8px !important; }

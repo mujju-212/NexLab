@@ -428,7 +428,7 @@ export default function BillingPage() {
                 <Crown size={20} />
               </div>
               <div className={styles.upgradeBannerText}>
-                <div className={styles.upgradeBannerTitle}>You&apos;re on NexLab {plan?.name || 'Active'}!</div>
+                <div className={styles.upgradeBannerTitle}>You&apos;re on {plan?.name?.startsWith('NexLab') ? plan.name : `NexLab ${plan?.name || 'Active'}`}!</div>
                 <div className={styles.upgradeBannerDesc}>
                   {isEnterprise
                     ? 'You have our highest tier with dedicated capacity and custom support.'
@@ -847,7 +847,7 @@ export default function BillingPage() {
                             <td className={styles.invoiceNumber}>{inv.invoice_number}</td>
                             <td>{inv.date}</td>
                             <td>{inv.plan}</td>
-                            <td style={{ fontWeight: 600 }}>{inv.amount_formatted}</td>
+                            <td style={{ fontWeight: 600 }}>{(inv.amount_formatted || '').replace(/^INR\s*/i, '₹')}</td>
                             <td>
                               <span
                                 className={styles.paidStatusBadge}

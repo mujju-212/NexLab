@@ -1012,6 +1012,7 @@ export default function HelpFaqPage() {
                         <option value="billing">Billing &amp; Invoices</option>
                         <option value="academic">Academic / Sessions</option>
                         <option value="technical">Technical Glitch</option>
+                        <option value="bug">Bug Report</option>
                         <option value="security">Security &amp; 2FA</option>
                       </select>
                     </div>

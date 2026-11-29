@@ -194,17 +194,17 @@
 }
 
 .kpiGrowth {
-  color: #10b981;
+  color: #047857;
   font-weight: 700;
 }
 
 .kpiDelta {
-  color: #9ca3af;
+  color: #475569;
   font-weight: 500;
 }
 
 .kpiWarn {
-  color: #f59e0b;
+  color: #b45309;
   font-weight: 600;
 }
 
@@ -298,7 +298,7 @@
   padding: 7px 10px;
   border: none;
   background: transparent;
-  color: #94a3b8;
+  color: #475569;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -330,7 +330,7 @@
   left: 12px;
   top: 50%;
   transform: translateY(-50%);
-  color: #94a3b8;
+  color: #475569;
   pointer-events: none;
 }
 
@@ -465,7 +465,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: #94a3b8;
+  color: #475569;
   background: #fbfbfe;
   border-bottom: 1px solid #f1f5f9;
   text-align: left;
@@ -545,7 +545,7 @@
 
 .userRoll {
   font-size: 11px;
-  color: #94a3b8;
+  color: #475569;
   font-family: var(--font-mono);
   margin: 1px 0 0;
 }
@@ -594,7 +594,7 @@
   font-size: 11.5px;
   font-weight: 700;
   background: #ecfdf5;
-  color: #10b981;
+  color: #047857;
 }
 
 .statusBadgeInactive {
@@ -618,7 +618,7 @@
   font-size: 11.5px;
   font-weight: 700;
   background: #fffbeb;
-  color: #f59e0b;
+  color: #b45309;
 }
 
 .statusDot {
@@ -888,7 +888,7 @@
 }
 
 .drawerInfoIcon {
-  color: #94a3b8;
+  color: #475569;
   flex-shrink: 0;
   width: 15px;
   height: 15px;
@@ -920,7 +920,7 @@
 
 .academicFieldLabel {
   font-size: 11px;
-  color: #94a3b8;
+  color: #475569;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -1421,7 +1421,7 @@
   .userCardMobileSelected { border-color: #c4b5fd; background: #faf8ff; }
   .userCardInfo { flex: 1; min-width: 0; }
   .userCardInfo .userName { font-size: 13.5px; font-weight: 700; color: #201b2e; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .userCardInfo .userEmail { font-size: 11px; color: #8b8494; margin: 2px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .userCardInfo .userEmail { font-size: 11px; color: #475569; margin: 2px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .userCardMeta { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
   .userCardRight { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
   .userCardProfileBtn {

@@ -135,7 +135,7 @@ export default function InstitutionEnvironmentRequestsPage() {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', width: '100%', gap: 12 }}>
             <label style={labelStyle}>
               Short name (lowercase slug)
-              <input value={name} maxLength={40} pattern="[a-z0-9][a-z0-9-]{1,39}" onChange={e => setName(e.target.value)} placeholder="data-science" style={inputStyle} required />
+              <input value={name} maxLength={40} pattern="[a-z0-9][a-z0-9\\-]{1,39}" onChange={e => setName(e.target.value)} placeholder="data-science" style={inputStyle} required />
             </label>
             <label style={labelStyle}>
               Display name

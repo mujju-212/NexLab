@@ -649,20 +649,29 @@ export default function UsersPage() {
         {/* ── 3. Tabs & Top Actions Toolbar ─────────────────────────────────── */}
         <div className={styles.tabToolbarRow}>
           {/* Left Tabs */}
-          <div className={styles.tabGroup}>
+          <div className={styles.tabGroup} role="tablist" aria-label="Filter users by role">
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'all'}
               className={`${styles.tabBtn} ${activeTab === 'all' ? styles.tabBtnActive : ''}`}
               onClick={() => { setActiveTab('all'); setRoleFilter('all'); }}
             >
               All Users <span className={styles.tabCountBadge}>({counts.all})</span>
             </button>
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'student'}
               className={`${styles.tabBtn} ${activeTab === 'student' ? styles.tabBtnActive : ''}`}
               onClick={() => { setActiveTab('student'); setRoleFilter('student'); }}
             >
               Students <span className={styles.tabCountBadge}>({counts.student})</span>
             </button>
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'instructor'}
               className={`${styles.tabBtn} ${activeTab === 'instructor' ? styles.tabBtnActive : ''}`}
               onClick={() => { setActiveTab('instructor'); setRoleFilter('instructor'); }}
             >
@@ -670,6 +679,9 @@ export default function UsersPage() {
             </button>
             {counts.admin > 0 && (
               <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'institution_admin'}
                 className={`${styles.tabBtn} ${activeTab === 'institution_admin' ? styles.tabBtnActive : ''}`}
                 onClick={() => { setActiveTab('institution_admin'); setRoleFilter('institution_admin'); }}
               >
@@ -689,18 +701,24 @@ export default function UsersPage() {
               <Download size={14} /> Export
             </button>
 
-            <div className={styles.viewSwitch}>
+            <div className={styles.viewSwitch} role="group" aria-label="Display layout">
               <button
+                type="button"
                 className={`${styles.viewSwitchBtn} ${viewMode === 'table' ? styles.viewSwitchBtnActive : ''}`}
                 onClick={() => setViewMode('table')}
                 title="Table View"
+                aria-label="Table View"
+                aria-pressed={viewMode === 'table'}
               >
                 <LayoutList size={16} />
               </button>
               <button
+                type="button"
                 className={`${styles.viewSwitchBtn} ${viewMode === 'grid' ? styles.viewSwitchBtnActive : ''}`}
                 onClick={() => setViewMode('grid')}
                 title="Grid View"
+                aria-label="Grid View"
+                aria-pressed={viewMode === 'grid'}
               >
                 <LayoutGrid size={16} />
               </button>
@@ -714,6 +732,7 @@ export default function UsersPage() {
             <Search size={15} className={styles.searchIcon} />
             <input
               className={styles.searchInput}
+              aria-label="Search users by name, email or roll number"
               placeholder="Search by name, email or roll number..."
               value={search}
               onChange={e => setSearch(e.target.value)}
@@ -723,6 +742,7 @@ export default function UsersPage() {
           {/* Filter 1: All Roles */}
           <select
             className={styles.filterSelect}
+            aria-label="Filter by role"
             value={roleFilter}
             onChange={e => {
               const v = e.target.value as 'all' | 'student' | 'instructor' | 'institution_admin';
@@ -739,6 +759,7 @@ export default function UsersPage() {
           {/* Filter 2: All Statuses */}
           <select
             className={styles.filterSelect}
+            aria-label="Filter by status"
             value={statusFilter}
             onChange={e => setStatusFilter(e.target.value as any)}
           >
@@ -750,6 +771,7 @@ export default function UsersPage() {
           {/* Filter 3: All Departments */}
           <select
             className={styles.filterSelect}
+            aria-label="Filter by department"
             value={deptFilter}
             onChange={e => setDeptFilter(e.target.value)}
           >
@@ -846,6 +868,7 @@ export default function UsersPage() {
                         <th style={{ width: 36 }}>
                           <input
                             type="checkbox"
+                            aria-label="Select all users on this page"
                             checked={pagedUsers.length > 0 && selectedIds.length === pagedUsers.length}
                             onChange={toggleSelectAll}
                             style={{ accentColor: '#7c3aed', cursor: 'pointer' }}
@@ -910,6 +933,7 @@ export default function UsersPage() {
                               <td onClick={e => e.stopPropagation()}>
                                 <input
                                   type="checkbox"
+                                  aria-label={`Select ${u.full_name}`}
                                   checked={isChecked}
                                   onChange={e => toggleSelect(u.id, e as any)}
                                   style={{ accentColor: '#7c3aed', cursor: 'pointer' }}
@@ -1111,6 +1135,7 @@ export default function UsersPage() {
                         >
                           <input
                             type="checkbox"
+                            aria-label={`Select ${u.full_name}`}
                             checked={isChecked}
                             onChange={e => toggleSelect(u.id, e as any)}
                             onClick={e => e.stopPropagation()}
@@ -1162,7 +1187,9 @@ export default function UsersPage() {
 
                     <div className={styles.pageControls}>
                       <button
+                        type="button"
                         className={styles.pageBtn}
+                        aria-label="Previous page"
                         disabled={page === 1}
                         onClick={() => setPage(p => Math.max(1, p - 1))}
                       >
@@ -1198,7 +1225,9 @@ export default function UsersPage() {
                       })()}
 
                       <button
+                        type="button"
                         className={styles.pageBtn}
+                        aria-label="Next page"
                         disabled={page === totalPages}
                         onClick={() => setPage(p => Math.min(totalPages, p + 1))}
                       >

@@ -129,10 +129,11 @@ export default function InstitutionDashboardPage() {
     },
     {
       id: 'sessions',
-      label: 'Active Sessions',
-      value: stats?.active_sessions ?? 0,
+      label: 'Live & Scheduled',
+      value: stats?.live_sessions ?? 0,
       isLiveBadge: true,
       liveCount: stats?.live_sessions ?? 0,
+      scheduledCount: stats?.scheduled_sessions ?? Math.max(0, (stats?.active_sessions ?? 0) - (stats?.live_sessions ?? 0)),
       Icon: Radio,
       color: '#0f766e',
       bg: '#f0fdfa',
@@ -304,10 +305,10 @@ export default function InstitutionDashboardPage() {
                       (card.liveCount ?? 0) > 0 ? (
                         <span className={styles.kpiLiveBadge}>
                           <span className={styles.kpiLiveDot} />
-                          {card.liveCount} live now
+                          {card.liveCount} live · {card.scheduledCount ?? 0} scheduled
                         </span>
                       ) : (
-                        <span className={styles.kpiDelta}>0 live right now</span>
+                        <span className={styles.kpiDelta}>0 live · {card.scheduledCount ?? 0} scheduled</span>
                       )
                     ) : (
                       <span className={styles.kpiDelta}>{card.delta}</span>
