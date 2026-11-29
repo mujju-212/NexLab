@@ -4,9 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Principal Component Analysis (PCA) — Virtual Lab</title>
-<script src="https://cdn.tailwindcss.com"></script>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-<link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/vendor/tailwind-sim.css">
+<link rel="stylesheet" href="/vendor/fontawesome-sim.css">
 <style>
   body{font-family:'Inter',sans-serif;background:#f8fafc;}
   .font-mono{font-family:'Fira Code',monospace;}
@@ -52,24 +51,24 @@
 
   <!-- Tab Nav -->
   <nav class="bg-white border-b border-slate-200 px-6 py-3">
-    <div class="flex flex-wrap gap-2 text-sm font-medium max-w-7xl mx-auto">
-      <button id="tab-theory" onclick="switchTab('theory')" class="tab-btn px-4 py-2 rounded-full bg-slate-900 text-white flex items-center gap-2">
+    <div class="flex flex-wrap gap-2 text-sm font-medium max-w-7xl mx-auto" role="tablist">
+      <button id="tab-theory" onclick="switchTab('theory')" class="tab-btn px-4 py-2 rounded-full bg-slate-900 text-white flex items-center gap-2" role="tab" aria-selected="true">
         <i class="fa-solid fa-book-open"></i> Theory
       </button>
-      <button id="tab-procedure" onclick="switchTab('procedure')" class="tab-btn px-4 py-2 rounded-full text-slate-500 hover:bg-slate-100 flex items-center gap-2">
+      <button id="tab-procedure" onclick="switchTab('procedure')" class="tab-btn px-4 py-2 rounded-full text-slate-500 hover:bg-slate-100 flex items-center gap-2" role="tab" aria-selected="false">
         <i class="fa-solid fa-list-check"></i> Procedure
       </button>
-      <button id="tab-pretest" onclick="switchTab('pretest')" class="tab-btn px-4 py-2 rounded-full text-slate-500 hover:bg-slate-100 flex items-center gap-2">
+      <button id="tab-pretest" onclick="switchTab('pretest')" class="tab-btn px-4 py-2 rounded-full text-slate-500 hover:bg-slate-100 flex items-center gap-2" role="tab" aria-selected="false">
         <i class="fa-solid fa-clipboard-question"></i> Pre-Test
       </button>
-      <button id="tab-simulation" onclick="switchTab('simulation')" class="tab-btn px-4 py-2 rounded-full text-slate-500 hover:bg-slate-100 flex items-center gap-2">
+      <button id="tab-simulation" onclick="switchTab('simulation')" class="tab-btn px-4 py-2 rounded-full text-slate-500 hover:bg-slate-100 flex items-center gap-2" role="tab" aria-selected="false">
         <i class="fa-solid fa-flask"></i> Simulation
       </button>
-      <button id="tab-posttest" onclick="switchTab('posttest')" class="tab-btn px-4 py-2 rounded-full text-slate-500 hover:bg-slate-100 flex items-center gap-2">
+      <button id="tab-posttest" onclick="switchTab('posttest')" class="tab-btn px-4 py-2 rounded-full text-slate-500 hover:bg-slate-100 flex items-center gap-2" role="tab" aria-selected="false">
         <i class="fa-solid fa-graduation-cap"></i> Post-Test
       </button>
-      <button id="tab-ai" onclick="switchTab('ai')" class="tab-btn px-4 py-2 rounded-full text-slate-500 hover:bg-slate-100 flex items-center gap-2">
-        <i class="fa-solid fa-robot"></i> AI Assistant
+      <button id="tab-ai" onclick="switchTab('ai')" class="tab-btn px-4 py-2 rounded-full text-slate-500 hover:bg-slate-100 flex items-center gap-2" role="tab" aria-selected="false">
+        <i class="fa-solid fa-robot"></i> Concept Helper
       </button>
     </div>
   </nav>
@@ -77,7 +76,7 @@
   <main class="flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto">
 
     <!-- THEORY -->
-    <div id="content-theory" class="tab-content fade-in bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-6">
+    <div id="content-theory" class="tab-content fade-in bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-6" role="tabpanel">
       <h2 class="text-xl font-bold text-indigo-600 border-b border-slate-100 pb-3">Theory: Principal Component Analysis</h2>
       <p class="text-sm text-slate-600 leading-relaxed">PCA finds new axes — <strong>principal components</strong> — that are ordered by how much variance of the data they capture. The first principal component (PC1) points in the direction of maximum spread; the second (PC2) is orthogonal to it and captures the remaining spread. Projecting data onto only the top component(s) reduces dimensionality while keeping as much information (variance) as possible.</p>
 
@@ -124,7 +123,7 @@
     </div>
 
     <!-- PROCEDURE -->
-    <div id="content-procedure" class="tab-content fade-in hidden bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
+    <div id="content-procedure" class="tab-content fade-in hidden bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4" role="tabpanel">
       <h2 class="text-xl font-bold text-indigo-600 border-b border-slate-100 pb-3">Simulator Procedure</h2>
       <ol class="list-decimal list-inside space-y-3 text-sm text-slate-600 leading-relaxed">
         <li class="p-3 bg-slate-50 rounded-lg border border-slate-200">Open the <strong>Simulation</strong> tab and choose a <strong>Dataset</strong> from the dropdown, or click a <strong>Quick Preset</strong>.</li>
@@ -138,10 +137,10 @@
     </div>
 
     <!-- PRE-TEST -->
-    <div id="content-pretest" class="tab-content fade-in hidden bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-6">
+    <div id="content-pretest" class="tab-content fade-in hidden bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-6" role="tabpanel">
       <div class="flex justify-between items-center border-b border-slate-100 pb-3">
         <h2 class="text-xl font-bold text-indigo-600">Pre-Lab Assessment Quiz</h2>
-        <span id="pretest-score" class="hidden text-xs bg-emerald-50 text-emerald-600 border border-emerald-200 px-3 py-1 rounded-full font-bold"></span>
+        <span id="pretest-score" class="hidden text-xs bg-emerald-50 text-emerald-600 border border-emerald-200 px-3 py-1 rounded-full font-bold" aria-live="polite"></span>
       </div>
       <div class="space-y-4 text-sm" id="pretestQuestions">
         <div class="bg-slate-50 p-4 rounded-xl border border-slate-200" data-q="pq1" data-correct="a">
@@ -185,7 +184,7 @@
     </div>
 
     <!-- SIMULATION -->
-    <div id="content-simulation" class="tab-content fade-in hidden flex flex-col gap-6">
+    <div id="content-simulation" class="tab-content fade-in hidden flex flex-col gap-6" role="tabpanel">
       <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-col gap-4">
         <div class="flex flex-wrap items-end justify-between gap-4">
           <div class="flex flex-wrap items-end gap-4">
@@ -225,7 +224,7 @@
           <div class="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
             <div id="progressFill" class="progress-fill h-full bg-indigo-600 rounded-full" style="width:0%"></div>
           </div>
-          <span id="currentStepBadge" class="text-xs bg-slate-100 text-slate-500 px-2.5 py-1 rounded-full font-mono whitespace-nowrap">Step: Ready</span>
+          <span id="currentStepBadge" class="text-xs bg-slate-100 text-slate-500 px-2.5 py-1 rounded-full font-mono whitespace-nowrap" aria-live="polite">Step: Ready</span>
         </div>
       </div>
 
@@ -238,11 +237,11 @@
             <span class="text-[10px] text-slate-400 font-mono">PC1 = indigo · PC2 = amber</span>
           </div>
           <div class="p-3">
-            <canvas id="pcaCanvas" width="560" height="400" class="w-full h-auto"></canvas>
+            <canvas id="pcaCanvas" width="560" height="400" class="w-full h-auto" aria-label="Principal Component Analysis (PCA) projection plot"></canvas>
           </div>
           <div class="p-4 border-t border-slate-200 bg-slate-50">
             <h4 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Pipeline Status</h4>
-            <p id="explanationText" class="text-xs text-slate-600 leading-relaxed min-h-[36px]">Choose a dataset, then click 'Start'.</p>
+            <p id="explanationText" class="text-xs text-slate-600 leading-relaxed min-h-[36px]" aria-live="polite">Choose a dataset, then click 'Start'.</p>
           </div>
         </div>
 
@@ -302,7 +301,7 @@
             </div>
           </div>
 
-          <div id="resultBanner" class="hidden animate-pop bg-gradient-to-r from-emerald-50 to-indigo-50 border-2 border-emerald-300 p-4 rounded-2xl shadow-sm flex items-center justify-between">
+          <div id="resultBanner" class="hidden animate-pop bg-gradient-to-r from-emerald-50 to-indigo-50 border-2 border-emerald-300 p-4 rounded-2xl shadow-sm flex items-center justify-between" aria-live="polite">
             <div class="flex items-center gap-3">
               <div class="w-10 h-10 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-lg font-bold">
                 <i class="fa-solid fa-square-check"></i>
@@ -318,10 +317,10 @@
     </div>
 
     <!-- POST-TEST -->
-    <div id="content-posttest" class="tab-content fade-in hidden bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-6">
+    <div id="content-posttest" class="tab-content fade-in hidden bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-6" role="tabpanel">
       <div class="flex justify-between items-center border-b border-slate-100 pb-3">
         <h2 class="text-xl font-bold text-indigo-600">Post-Lab Evaluation Quiz</h2>
-        <span id="posttest-score" class="hidden text-xs bg-emerald-50 text-emerald-600 border border-emerald-200 px-3 py-1 rounded-full font-bold"></span>
+        <span id="posttest-score" class="hidden text-xs bg-emerald-50 text-emerald-600 border border-emerald-200 px-3 py-1 rounded-full font-bold" aria-live="polite"></span>
       </div>
       <div class="space-y-4 text-sm" id="posttestQuestions">
         <div class="bg-slate-50 p-4 rounded-xl border border-slate-200" data-q="stq1" data-correct="a">
@@ -365,9 +364,9 @@
     </div>
 
     <!-- AI ASSISTANT -->
-    <div id="content-ai" class="tab-content fade-in hidden bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col h-[520px]">
+    <div id="content-ai" class="tab-content fade-in hidden bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col h-[520px]" role="tabpanel">
       <h2 class="text-lg font-bold text-indigo-600 border-b border-slate-100 pb-3 mb-4 flex items-center gap-2">
-        <i class="fa-solid fa-robot"></i> Socratic AI Teaching Assistant
+        <i class="fa-solid fa-robot"></i> Built-in Concept Helper (Offline Reference)
       </h2>
       <div id="aiChatBox" class="flex-1 bg-slate-50 border border-slate-200 rounded-xl p-4 overflow-y-auto space-y-3 text-xs">
         <div class="flex items-start gap-3">
@@ -389,12 +388,12 @@ function switchTab(name){
   document.querySelectorAll('.tab-content').forEach(el=>el.classList.add('hidden'));
   document.querySelectorAll('.tab-btn').forEach(el=>{
     el.classList.remove('bg-slate-900','text-white');
-    el.classList.add('text-slate-500');
+    el.classList.add('text-slate-500'); el.setAttribute('aria-selected','false');
   });
   document.getElementById(`content-${name}`).classList.remove('hidden');
   const btn = document.getElementById(`tab-${name}`);
   btn.classList.remove('text-slate-500');
-  btn.classList.add('bg-slate-900','text-white');
+  btn.classList.add('bg-slate-900','text-white'); btn.setAttribute('aria-selected','true');
 }
 
 /* ================= REAL PCA MATH ENGINE (pure, testable) ================= */
@@ -426,15 +425,20 @@ function computeEigenDecomposition(cov){
   const root = Math.sqrt(diff*diff + b*b);
   const lambda1 = trace/2 + root;
   const lambda2 = trace/2 - root;
+  if (Math.abs(b) <= 1e-9 && Math.abs(a - d) <= 1e-9){
+    return { lambda1, lambda2, ev1: [1, 0], ev2: [0, 1] };
+  }
   function eigenvector(lambda){
     if (Math.abs(b) > 1e-9){
       const v = [b, lambda - a];
       const norm = Math.hypot(v[0], v[1]);
-      return [v[0]/norm, v[1]/norm];
+      return norm > 1e-12 ? [v[0]/norm, v[1]/norm] : [1, 0];
     }
     return Math.abs(lambda - a) < Math.abs(lambda - d) ? [1,0] : [0,1];
   }
-  return { lambda1, lambda2, ev1: eigenvector(lambda1), ev2: eigenvector(lambda2) };
+  const ev1 = eigenvector(lambda1);
+  const ev2 = [-ev1[1], ev1[0]];
+  return { lambda1, lambda2, ev1, ev2 };
 }
 function explainedVarianceRatio(lambda1, lambda2){
   const total = lambda1 + lambda2;
