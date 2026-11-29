@@ -23,7 +23,12 @@ import { sessionService } from '@/services/session.service';
 import type { SessionConflict } from '@/services/session.service';
 import { experimentService } from '@/services/experiment.service';
 import { experienceService } from '@/services/experience.service';
+import { executionService } from '@/services/execution.service';
 import { apiClient } from '@/services/api-client';
+import {
+  Users, AlertTriangle, Lock, ClipboardList, FolderKanban,
+  Search, Brain, Camera, Check, ArrowLeft, ArrowRight, HelpCircle, AlertCircle,
+} from 'lucide-react';
 import scheduleStyles from './schedule.module.css';
 
 interface SectionSubjectRow {
@@ -83,7 +88,7 @@ export default function ScheduleWizardPage() {
   const [sectionSubjects, setSectionSubjects] = useState<SectionSubjectRow[]>([]);
   const [experiments, setExperiments] = useState<ExpRow[]>([]);
   const [checkpoints, setCheckpoints] = useState<CheckpointRow[]>([]);
-  const [engineOk, setEngineOk] = useState<boolean | null>(null);
+  const [engineStatus, setEngineStatus] = useState<'available' | 'unavailable' | 'unknown'>('unknown');
   const [loading, setLoading] = useState(true);
 
   // ── form ──────────────────────────────────────────────────────────────────
@@ -146,13 +151,12 @@ export default function ScheduleWizardPage() {
         setLoading(false);
       }
 
-      // Non-blocking health check for Step 4 pre-flight
-      apiClient.get('/execution/engine-health')
-        .then(health => {
-          const body = health.data as { daemon_ok?: boolean; docker?: { daemon_ok?: boolean } };
-          setEngineOk(!!(body.daemon_ok ?? body.docker?.daemon_ok));
+      // Non-blocking staff capability check for Step 4 pre-flight (no platform_admin 403)
+      executionService.getCapabilityStatus()
+        .then(cap => {
+          setEngineStatus(cap.enabled && cap.ready ? 'available' : 'unavailable');
         })
-        .catch(() => setEngineOk(null));
+        .catch(() => setEngineStatus('unknown'));
     })();
   }, []);
 
@@ -216,16 +220,23 @@ export default function ScheduleWizardPage() {
   const canSubmit = stepValid.every(Boolean);
 
   // ── pre-flight checklist ──────────────────────────────────────────────────
-  const preflight = [
-    { ok: !!expId, label: 'Experiment attached' },
-    { ok: checkpoints.length > 0, label: `Checkpoints defined (${checkpoints.length})` },
-    { ok: (selectedSS?.student_count ?? 0) > 0, label: `Students enrolled (${selectedSS?.student_count ?? 0})` },
-    { ok: engineOk !== false, label: 'Execution engine healthy'
-        + (engineOk === null ? ' (unverified)' : '') },
+  const preflight: Array<{ status: 'ok' | 'warn' | 'unknown'; label: string }> = [
+    { status: expId ? 'ok' : 'warn', label: 'Experiment attached' },
+    { status: checkpoints.length > 0 ? 'ok' : 'warn', label: `Checkpoints defined (${checkpoints.length})` },
+    { status: (selectedSS?.student_count ?? 0) > 0 ? 'ok' : 'warn', label: `Students enrolled (${selectedSS?.student_count ?? 0})` },
+    {
+      status: engineStatus === 'available' ? 'ok' : engineStatus === 'unavailable' ? 'warn' : 'unknown',
+      label:
+        engineStatus === 'available'
+          ? 'Execution engine ready'
+          : engineStatus === 'unavailable'
+            ? 'Execution engine unavailable'
+            : 'Execution engine status unknown (unverified)',
+    },
   ];
 
   // ── submit ────────────────────────────────────────────────────────────────
-  const submit = async () => {
+  const submit = async (forceOverlap = false) => {
     setSaving(true);
     setError('');
     try {
@@ -241,7 +252,18 @@ export default function ScheduleWizardPage() {
         focus_ml_enabled: focusMl,
         lockdown_enabled: lockdown,
         catchup_enabled: catchupEnabled,
+        proctor_policy: {
+          lockdown_fullscreen: lockdown,
+          block_copy_paste: Boolean(proctor.block_copy_paste),
+          block_tab_switch: Boolean(proctor.block_tab_switch),
+          plagiarism_scan: Boolean(proctor.plagiarism_scan),
+          focus_ml: focusMl,
+          webcam_required: Boolean(proctor.webcam_required),
+        },
       };
+      if (forceOverlap) {
+        payload.force_overlap = true;
+      }
       if (catchupEnabled) {
         const d = new Date(when);
         d.setDate(d.getDate() + catchupDays);
@@ -249,27 +271,32 @@ export default function ScheduleWizardPage() {
       }
       await sessionService.schedule(payload as Parameters<typeof sessionService.schedule>[0]);
       router.push('/instructor/sessions');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Scheduling failed.');
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { error?: string } }; message?: string };
+      const msg = err?.response?.data?.error || (e instanceof Error ? e.message : 'Scheduling failed.');
+      setError(msg);
       setSaving(false);
     }
   };
 
   // ── small helpers ─────────────────────────────────────────────────────────
   const Toggle = ({ on, onChange, label, desc, icon }: {
-    on: boolean; onChange: (v: boolean) => void; label: string; desc: string; icon: string;
+    on: boolean; onChange: (v: boolean) => void; label: string; desc: string; icon: React.ReactNode;
   }) => (
     <div onClick={() => onChange(!on)} style={{
       cursor: 'pointer', padding: '14px 16px', borderRadius: 14,
       border: `1.5px solid ${on ? 'rgba(124,58,237,.4)' : '#e5e7eb'}`,
-      background: on ? 'rgba(124,58,237,.05)' : '#fff',
+      background: on ? 'var(--primary-tint)' : '#fff',
       transition: 'all .15s',
     }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ fontSize: 14, fontWeight: 700, color: '#201b2e' }}>{icon} {label}</span>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 14, fontWeight: 700, color: '#201b2e' }}>
+          <span style={{ color: on ? 'var(--primary)' : '#6b7280', display: 'inline-flex' }}>{icon}</span>
+          {label}
+        </span>
         <div style={{
-          width: 42, height: 24, borderRadius: 12, padding: 2,
-          background: on ? '#7c3aed' : '#d1d5db', transition: 'background .15s',
+          width: 42, height: 24, borderRadius: 12, padding: 2, flexShrink: 0,
+          background: on ? 'var(--primary)' : '#d1d5db', transition: 'background .15s',
         }}>
           <div style={{
             width: 20, height: 20, borderRadius: 10, background: '#fff',
@@ -277,7 +304,7 @@ export default function ScheduleWizardPage() {
           }} />
         </div>
       </div>
-      <p style={{ margin: '5px 0 0', fontSize: 12, color: '#9891a6' }}>{desc}</p>
+      <p style={{ margin: '5px 0 0', fontSize: 12, color: '#6b7280' }}>{desc}</p>
     </div>
   );
 
@@ -297,8 +324,8 @@ export default function ScheduleWizardPage() {
             <div
               className={scheduleStyles.stepPill}
               style={{
-                background: i === step ? 'linear-gradient(135deg,#7c3aed,#9333ea)' : i < step ? 'rgba(124,58,237,.1)' : '#f3f4f6',
-                color: i === step ? '#fff' : i < step ? '#7c3aed' : '#9ca3af',
+                background: i === step ? 'linear-gradient(135deg, var(--primary-light), var(--primary))' : i < step ? 'var(--primary-tint)' : '#f3f4f6',
+                color: i === step ? '#fff' : i < step ? 'var(--primary)' : '#9ca3af',
                 cursor: i < step ? 'pointer' : 'default',
               }}
               onClick={() => i < step && setStep(i)}
@@ -306,18 +333,18 @@ export default function ScheduleWizardPage() {
               <span
                 className={scheduleStyles.stepBadge}
                 style={{
-                  background: i === step ? 'rgba(255,255,255,.25)' : i < step ? '#7c3aed' : '#e5e7eb',
+                  background: i === step ? 'rgba(255,255,255,.25)' : i < step ? 'var(--primary)' : '#e5e7eb',
                   color: i === step ? '#fff' : i < step ? '#fff' : '#9ca3af',
                 }}
               >
-                {i < step ? '✓' : i + 1}
+                {i < step ? <Check size={12} strokeWidth={3} /> : i + 1}
               </span>
               {label}
             </div>
             {i < STEPS.length - 1 && (
               <div
                 className={scheduleStyles.stepConnector}
-                style={{ background: i < step ? '#c4b5fd' : '#e5e7eb' }}
+                style={{ background: i < step ? 'var(--primary-soft)' : '#e5e7eb' }}
               />
             )}
           </div>
@@ -325,16 +352,16 @@ export default function ScheduleWizardPage() {
       </div>
 
       {loading ? (
-        <p style={{ fontSize: 14, color: '#9891a6' }}>Loading your classes…</p>
+        <p style={{ fontSize: 14, color: '#6b7280' }}>Loading your classes...</p>
       ) : (
         <>
           {/* ═══ STEP 1 — Class & Lab ═══ */}
           {step === 0 && (
             <div style={{ display: 'grid', gap: 22 }}>
               <section>
-                <h3 style={{ margin: '0 0 10px', fontSize: 15, fontWeight: 800, color: '#201b2e' }}>1 · Pick the class</h3>
+                <h3 style={{ margin: '0 0 10px', fontSize: 15, fontWeight: 800, color: '#111827' }}>1 · Pick the class</h3>
                 {sectionSubjects.length === 0 ? (
-                  <p style={{ fontSize: 13.5, color: '#9891a6' }}>
+                  <p style={{ fontSize: 13.5, color: '#6b7280' }}>
                     No section-subjects assigned to you yet — ask your institution admin.
                   </p>
                 ) : (
@@ -347,21 +374,21 @@ export default function ScheduleWizardPage() {
                           style={{
                             cursor: 'pointer', padding: '16px 18px', borderRadius: 16,
                             border: `1.5px solid ${on ? 'rgba(124,58,237,.5)' : '#e5e7eb'}`,
-                            background: on ? 'linear-gradient(135deg, rgba(124,58,237,.07), rgba(147,51,234,.04))' : '#fff',
+                            background: on ? 'var(--primary-tint)' : '#fff',
                             boxShadow: on ? '0 4px 16px rgba(124,58,237,.12)' : 'none',
                           }}>
-                          <p style={{ margin: 0, fontSize: 14.5, fontWeight: 800, color: '#201b2e' }}>
+                          <p style={{ margin: 0, fontSize: 14.5, fontWeight: 800, color: '#111827' }}>
                             {ss.subject_name}
                           </p>
-                          <p style={{ margin: '3px 0 0', fontSize: 12.5, color: '#726a85' }}>
+                          <p style={{ margin: '3px 0 0', fontSize: 12.5, color: '#6b7280' }}>
                             {ss.subject_code} · Section {ss.section_name}
                           </p>
                           <span style={{
-                            display: 'inline-block', marginTop: 8, fontSize: 11.5, fontWeight: 700,
-                            color: '#7c3aed', background: 'rgba(124,58,237,.09)',
+                            display: 'inline-flex', alignItems: 'center', gap: 5, marginTop: 8, fontSize: 11.5, fontWeight: 700,
+                            color: 'var(--primary)', background: 'var(--primary-soft)',
                             padding: '3px 10px', borderRadius: 999,
                           }}>
-                            👥 {ss.student_count} students
+                            <Users size={12} /> {ss.student_count} students
                           </span>
                         </div>
                       );
@@ -372,10 +399,10 @@ export default function ScheduleWizardPage() {
 
               {ssId && (
                 <section>
-                  <h3 style={{ margin: '0 0 10px', fontSize: 15, fontWeight: 800, color: '#201b2e' }}>2 · Pick the experiment</h3>
+                  <h3 style={{ margin: '0 0 10px', fontSize: 15, fontWeight: 800, color: '#111827' }}>2 · Pick the experiment</h3>
                   {experimentsForSubject.length === 0 ? (
                     <p style={{ fontSize: 13.5, color: '#b45309', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      ⚠️ No experiments for this subject yet — create one under Experiments first.
+                      <AlertTriangle size={15} /> No experiments for this subject yet — create one under Experiments first.
                     </p>
                   ) : (
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 12 }}>
@@ -386,7 +413,7 @@ export default function ScheduleWizardPage() {
                             style={{
                               cursor: 'pointer', padding: '15px 17px', borderRadius: 16,
                               border: `1.5px solid ${on ? 'rgba(124,58,237,.5)' : '#e5e7eb'}`,
-                              background: on ? 'linear-gradient(135deg, rgba(124,58,237,.07), rgba(147,51,234,.04))' : '#fff',
+                              background: on ? 'var(--primary-tint)' : '#fff',
                             }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                               <span style={{ fontSize: 12, fontWeight: 700, color: '#9891a6' }}>Exp #{e.exp_number}</span>
@@ -457,29 +484,29 @@ export default function ScheduleWizardPage() {
 
               {/* Live preview */}
               <div className={scheduleStyles.previewCard}>
-                <p style={{ margin: 0, fontSize: 11, fontWeight: 800, letterSpacing: 3, color: '#a78bfa' }}>SESSION PREVIEW</p>
+                <p style={{ margin: 0, fontSize: 11, fontWeight: 800, letterSpacing: 3, color: 'var(--primary-soft)' }}>SESSION PREVIEW</p>
                 <p style={{ margin: '10px 0 2px', fontSize: 20, fontWeight: 800, color: '#fff' }}>
                   {selectedExp?.title ?? '—'}
                 </p>
-                <p style={{ margin: 0, fontSize: 13, color: '#c4b5fd' }}>
+                <p style={{ margin: 0, fontSize: 13, color: 'var(--primary-soft)', opacity: 0.85 }}>
                   {selectedSS?.subject_name} · Section {selectedSS?.section_name}
                 </p>
                 <div style={{ height: 1, background: 'rgba(255,255,255,.12)', margin: '16px 0' }} />
                 <div className={scheduleStyles.previewGrid}>
                   <div>
-                    <p style={{ margin: 0, fontSize: 11, color: '#8b7fa8', fontWeight: 700, textTransform: 'uppercase' }}>Starts</p>
+                    <p style={{ margin: 0, fontSize: 11, color: '#9ca3af', fontWeight: 700, textTransform: 'uppercase' }}>Starts</p>
                     <p style={{ margin: '3px 0 0', fontWeight: 700, color: '#fff' }}>{fmtDateTime(date, time)}</p>
                   </div>
                   <div>
-                    <p style={{ margin: 0, fontSize: 11, color: '#8b7fa8', fontWeight: 700, textTransform: 'uppercase' }}>Duration</p>
+                    <p style={{ margin: 0, fontSize: 11, color: '#9ca3af', fontWeight: 700, textTransform: 'uppercase' }}>Duration</p>
                     <p style={{ margin: '3px 0 0', fontWeight: 700, color: '#fff' }}>{duration} minutes</p>
                   </div>
                   <div>
-                    <p style={{ margin: 0, fontSize: 11, color: '#8b7fa8', fontWeight: 700, textTransform: 'uppercase' }}>Students</p>
+                    <p style={{ margin: 0, fontSize: 11, color: '#9ca3af', fontWeight: 700, textTransform: 'uppercase' }}>Students</p>
                     <p style={{ margin: '3px 0 0', fontWeight: 700, color: '#fff' }}>{selectedSS?.student_count ?? '—'}</p>
                   </div>
                   <div>
-                    <p style={{ margin: 0, fontSize: 11, color: '#8b7fa8', fontWeight: 700, textTransform: 'uppercase' }}>Late join</p>
+                    <p style={{ margin: 0, fontSize: 11, color: '#9ca3af', fontWeight: 700, textTransform: 'uppercase' }}>Late join</p>
                     <p style={{ margin: '3px 0 0', fontWeight: 700, color: '#fff' }}>{lateJoinMin} min window</p>
                   </div>
                 </div>
@@ -491,7 +518,7 @@ export default function ScheduleWizardPage() {
           {step === 2 && (
             <div style={{ display: 'grid', gap: 22 }}>
               <div style={{ background: '#fff', borderRadius: 18, border: '1px solid #e5e7eb', padding: 22 }}>
-                <h3 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 800, color: '#201b2e' }}>Entry rules</h3>
+                <h3 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 800, color: '#111827' }}>Entry rules</h3>
                 <div className={scheduleStyles.threeColGrid}>
                   <div>
                     <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: '#374151', marginBottom: 6 }}>
@@ -500,10 +527,10 @@ export default function ScheduleWizardPage() {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <input type="range" min={0} max={100} step={5} value={gateThreshold}
                         onChange={e => setGateThreshold(parseInt(e.target.value))}
-                        style={{ flex: 1, accentColor: '#7c3aed' }} />
-                      <span style={{ fontSize: 15, fontWeight: 800, color: '#7c3aed', width: 46, textAlign: 'right' }}>{gateThreshold}%</span>
+                        style={{ flex: 1, accentColor: 'var(--primary)' }} />
+                      <span style={{ fontSize: 15, fontWeight: 800, color: 'var(--primary)', width: 46, textAlign: 'right' }}>{gateThreshold}%</span>
                     </div>
-                    <p style={{ margin: '5px 0 0', fontSize: 11.5, color: '#9891a6' }}>Informational only — reported on check-gate, never blocks joining.</p>
+                    <p style={{ margin: '5px 0 0', fontSize: 11.5, color: '#6b7280' }}>Informational only — reported on check-gate, never blocks joining.</p>
                   </div>
                   <div>
                     <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: '#374151', marginBottom: 6 }}>
@@ -512,10 +539,10 @@ export default function ScheduleWizardPage() {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <input type="range" min={0} max={60} step={5} value={lateJoinMin}
                         onChange={e => setLateJoinMin(parseInt(e.target.value))}
-                        style={{ flex: 1, accentColor: '#7c3aed' }} />
-                      <span style={{ fontSize: 15, fontWeight: 800, color: '#7c3aed', width: 46, textAlign: 'right' }}>{lateJoinMin}m</span>
+                        style={{ flex: 1, accentColor: 'var(--primary)' }} />
+                      <span style={{ fontSize: 15, fontWeight: 800, color: 'var(--primary)', width: 46, textAlign: 'right' }}>{lateJoinMin}m</span>
                     </div>
-                    <p style={{ margin: '5px 0 0', fontSize: 11.5, color: '#9891a6' }}>Students may join this many minutes after start.</p>
+                    <p style={{ margin: '5px 0 0', fontSize: 11.5, color: '#6b7280' }}>Students may join this many minutes after start.</p>
                   </div>
                   <div>
                     <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: '#374151', marginBottom: 6 }}>
@@ -523,22 +550,22 @@ export default function ScheduleWizardPage() {
                     </label>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <input type="checkbox" checked={catchupEnabled}
-                        onChange={e => setCatchupEnabled(e.target.checked)} style={{ accentColor: '#7c3aed' }} />
+                        onChange={e => setCatchupEnabled(e.target.checked)} style={{ accentColor: 'var(--primary)' }} />
                       <input type="number" min={1} max={14} value={catchupDays} disabled={!catchupEnabled}
                         onChange={e => setCatchupDays(parseInt(e.target.value) || 3)}
                         style={{ width: 64, padding: '8px 10px', borderRadius: 8, border: '1px solid #e5e7eb', fontSize: 13.5 }} />
                       <span style={{ fontSize: 12.5, color: '#6b7280' }}>days after</span>
                     </div>
-                    <p style={{ margin: '5px 0 0', fontSize: 11.5, color: '#9891a6' }}>Missed students can replay the lab until then.</p>
+                    <p style={{ margin: '5px 0 0', fontSize: 11.5, color: '#6b7280' }}>Missed students can replay the lab until then.</p>
                   </div>
                 </div>
               </div>
 
               <div style={{ background: '#fff', borderRadius: 18, border: '1px solid #e5e7eb', padding: 22 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                  <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: '#201b2e' }}>Proctoring & monitoring</h3>
+                  <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: '#111827' }}>Proctoring & monitoring</h3>
                   {selectedExp && (
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, fontWeight: 700, color: '#7c3aed', cursor: 'pointer' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, fontWeight: 700, color: 'var(--primary)', cursor: 'pointer' }}>
                       <input type="checkbox" checked={useExpProctor}
                         onChange={e => {
                           setUseExpProctor(e.target.checked);
@@ -546,12 +573,12 @@ export default function ScheduleWizardPage() {
                             const p = (selectedExp as unknown as { proctor_defaults?: Record<string, boolean> }).proctor_defaults;
                             if (p) setProctor(prev => ({ ...prev, ...p }));
                           }
-                        }} />
+                        }} style={{ accentColor: 'var(--primary)' }} />
                       Use experiment defaults (D12)
                     </label>
                   )}
                 </div>
-                <p style={{ margin: '0 0 14px', fontSize: 12.5, color: '#9891a6' }}>
+                <p style={{ margin: '0 0 14px', fontSize: 12.5, color: '#6b7280' }}>
                   {useExpProctor
                     ? 'Inherited from the experiment — untick to customize for this session only.'
                     : 'Custom for this session only; the experiment defaults stay untouched.'}
@@ -559,22 +586,22 @@ export default function ScheduleWizardPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12 }}>
                   <Toggle on={!useExpProctor ? proctor.lockdown_fullscreen : !!proctor.lockdown_fullscreen}
                     onChange={v => { setUseExpProctor(false); setLockdown(v); setProctor(p => ({ ...p, lockdown_fullscreen: v })); }}
-                    label="Lockdown fullscreen" desc="Students must stay in fullscreen" icon="🔒" />
+                    label="Lockdown fullscreen" desc="Students must stay in fullscreen" icon={<Lock size={15} />} />
                   <Toggle on={proctor.block_copy_paste}
                     onChange={v => { setUseExpProctor(false); setProctor(p => ({ ...p, block_copy_paste: v })); }}
-                    label="Block copy/paste" desc="Clipboard events are blocked + logged" icon="📋" />
+                    label="Block copy/paste" desc="Clipboard events are blocked + logged" icon={<ClipboardList size={15} />} />
                   <Toggle on={proctor.block_tab_switch}
                     onChange={v => { setUseExpProctor(false); setProctor(p => ({ ...p, block_tab_switch: v })); }}
-                    label="Block tab switch" desc="Tab switches raise proctor alerts" icon="🗂" />
+                    label="Block tab switch" desc="Tab switches raise proctor alerts" icon={<FolderKanban size={15} />} />
                   <Toggle on={proctor.plagiarism_scan}
                     onChange={v => { setUseExpProctor(false); setProctor(p => ({ ...p, plagiarism_scan: v })); }}
-                    label="Plagiarism scan" desc="Post-session pairwise similarity scan" icon="🔍" />
+                    label="Plagiarism scan" desc="Post-session pairwise similarity scan" icon={<Search size={15} />} />
                   <Toggle on={focusMl}
-                    onChange={v => { setFocusMl(v); setProctor(p => ({ ...p, focus_ml: v })); }}
-                    label="Focus ML monitoring" desc="Attention scoring via behavioral signals" icon="🧠" />
+                    onChange={v => { setUseExpProctor(false); setFocusMl(v); setProctor(p => ({ ...p, focus_ml: v })); }}
+                    label="Focus ML monitoring" desc="Attention scoring via behavioral signals" icon={<Brain size={15} />} />
                   <Toggle on={proctor.webcam_required}
                     onChange={v => { setUseExpProctor(false); setProctor(p => ({ ...p, webcam_required: v })); }}
-                    label="Webcam required" desc="Students must grant camera access" icon="📷" />
+                    label="Webcam required" desc="Students must grant camera access" icon={<Camera size={15} />} />
                 </div>
               </div>
             </div>
@@ -584,7 +611,7 @@ export default function ScheduleWizardPage() {
           {step === 3 && (
             <div className={scheduleStyles.twoColLayout}>
               <div style={{ background: '#fff', borderRadius: 18, border: '1px solid #e5e7eb', padding: 24 }}>
-                <h3 style={{ margin: '0 0 16px', fontSize: 15, fontWeight: 800, color: '#201b2e' }}>Review everything</h3>
+                <h3 style={{ margin: '0 0 16px', fontSize: 15, fontWeight: 800, color: '#111827' }}>Review everything</h3>
                 {[
                   ['Class', `${selectedSS?.subject_name} — Section ${selectedSS?.section_name}`],
                   ['Experiment', `${selectedExp?.title ?? '—'}${selectedExp?.is_published ? '' : ' (draft)'}`],
@@ -605,23 +632,43 @@ export default function ScheduleWizardPage() {
                   ['Focus ML', focusMl ? 'On' : 'Off'],
                 ].map(([k, v]) => (
                   <div key={k as string} style={{ display: 'flex', justifyContent: 'space-between', gap: 14, padding: '9px 0', borderBottom: '1px solid #f3f4f6' }}>
-                    <span style={{ fontSize: 13, fontWeight: 700, color: '#9891a6' }}>{k}</span>
-                    <span style={{ fontSize: 13.5, fontWeight: 600, color: '#201b2e', textAlign: 'right' }}>{v}</span>
+                    <span style={{ fontSize: 13, fontWeight: 700, color: '#6b7280' }}>{k}</span>
+                    <span style={{ fontSize: 13.5, fontWeight: 600, color: '#111827', textAlign: 'right' }}>{v}</span>
                   </div>
                 ))}
               </div>
 
               <div style={{ background: '#fff', borderRadius: 18, border: '1px solid #e5e7eb', padding: 24 }}>
-                <h3 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 800, color: '#201b2e' }}>Pre-flight checklist</h3>
+                <h3 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 800, color: '#111827' }}>Pre-flight checklist</h3>
                 {preflight.map(p => (
                   <div key={p.label} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0' }}>
                     <span style={{
                       width: 22, height: 22, borderRadius: 11, display: 'flex',
                       alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 800,
-                      background: p.ok ? 'rgba(5,150,105,.12)' : 'rgba(217,119,6,.12)',
-                      color: p.ok ? '#059669' : '#b45309',
-                    }}>{p.ok ? '✓' : '!'}</span>
-                    <span style={{ fontSize: 13.5, fontWeight: 600, color: p.ok ? '#201b2e' : '#b45309' }}>{p.label}</span>
+                      background:
+                        p.status === 'ok'
+                          ? 'rgba(5,150,105,.12)'
+                          : p.status === 'unknown'
+                            ? 'rgba(100,116,139,.14)'
+                            : 'rgba(217,119,6,.12)',
+                      color:
+                        p.status === 'ok'
+                          ? '#059669'
+                          : p.status === 'unknown'
+                            ? '#475569'
+                            : '#b45309',
+                    }}>
+                      {p.status === 'ok' ? <Check size={13} strokeWidth={2.5} /> : p.status === 'unknown' ? <HelpCircle size={13} /> : <AlertCircle size={13} />}
+                    </span>
+                    <span style={{
+                      fontSize: 13.5, fontWeight: 600,
+                      color:
+                        p.status === 'ok'
+                          ? '#111827'
+                          : p.status === 'unknown'
+                            ? '#475569'
+                            : '#b45309',
+                    }}>{p.label}</span>
                   </div>
                 ))}
 
@@ -631,7 +678,7 @@ export default function ScheduleWizardPage() {
                     Schedule clashes
                   </p>
                   {conflictLoading ? (
-                    <p style={{ margin: 0, fontSize: 13, color: '#9891a6' }}>Checking the timetable…</p>
+                    <p style={{ margin: 0, fontSize: 13, color: '#6b7280' }}>Checking the timetable...</p>
                   ) : conflicts && conflicts.length > 0 ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                       {conflicts.map(c => (
@@ -639,10 +686,10 @@ export default function ScheduleWizardPage() {
                           padding: '9px 12px', borderRadius: 10,
                           background: 'rgba(239,68,68,.07)', border: '1px solid rgba(239,68,68,.3)',
                         }}>
-                          <p style={{ margin: 0, fontSize: 12.5, fontWeight: 700, color: '#b91c1c' }}>
-                            ⚠ {c.reason}: {c.title}
+                          <p style={{ margin: 0, fontSize: 12.5, fontWeight: 700, color: '#b91c1c', display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <AlertTriangle size={13} style={{ flexShrink: 0 }} /> {c.reason}: {c.title}
                           </p>
-                          <p style={{ margin: '2px 0 0', fontSize: 11.5, color: '#726a85' }}>
+                          <p style={{ margin: '2px 0 0', fontSize: 11.5, color: '#6b7280' }}>
                             {c.scheduled_at ? new Date(c.scheduled_at).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''} · {c.duration} min
                           </p>
                         </div>
@@ -652,27 +699,28 @@ export default function ScheduleWizardPage() {
                       </p>
                     </div>
                   ) : conflicts ? (
-                    <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: '#059669' }}>
-                      ✓ No clashes — this slot is free.
+                    <p style={{ margin: 0, fontSize: 13, fontWeight: 700, color: '#059669', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Check size={14} strokeWidth={2.5} /> No clashes — this slot is free.
                     </p>
                   ) : (
-                    <p style={{ margin: 0, fontSize: 13, color: '#9891a6' }}>—</p>
+                    <p style={{ margin: 0, fontSize: 13, color: '#6b7280' }}>—</p>
                   )}
                 </div>
 
                 <button
-                  onClick={submit}
+                  onClick={() => submit(Boolean(conflicts && conflicts.length > 0))}
                   disabled={saving || !canSubmit}
                   style={{
                     width: '100%', marginTop: 18, padding: '13px 0', borderRadius: 12, border: 'none',
                     fontSize: 15, fontWeight: 800, color: '#fff', cursor: 'pointer',
-                    background: 'linear-gradient(135deg,#7c3aed,#9333ea)',
+                    background: 'linear-gradient(135deg, var(--primary-light), var(--primary))',
+                    boxShadow: '0 3px 14px rgba(147, 51, 234, 0.30)',
                     opacity: saving || !canSubmit ? .6 : 1,
                     minHeight: 48,
                   }}>
-                  {saving ? 'Scheduling…' : conflicts && conflicts.length > 0 ? 'Schedule Anyway' : 'Schedule Session'}
+                  {saving ? 'Scheduling...' : conflicts && conflicts.length > 0 ? 'Schedule Anyway' : 'Schedule Session'}
                 </button>
-                <p style={{ margin: '10px 0 0', fontSize: 11.5, color: '#9891a6', textAlign: 'center' }}>
+                <p style={{ margin: '10px 0 0', fontSize: 11.5, color: '#6b7280', textAlign: 'center' }}>
                   A LiveKit video room is created automatically when the session starts.
                 </p>
               </div>
@@ -684,7 +732,7 @@ export default function ScheduleWizardPage() {
             <button
               onClick={() => (step === 0 ? router.push('/instructor/sessions') : setStep(step - 1))}
               className={scheduleStyles.navBtnSecondary}>
-              {step === 0 ? 'Cancel' : '← Back'}
+              {step === 0 ? 'Cancel' : <><ArrowLeft size={15} /> Back</>}
             </button>
             {step < 3 && (
               <button
@@ -694,7 +742,7 @@ export default function ScheduleWizardPage() {
                 style={{
                   opacity: stepValid[step] ? 1 : .5,
                 }}>
-                Continue →
+                Continue <ArrowRight size={15} />
               </button>
             )}
           </div>

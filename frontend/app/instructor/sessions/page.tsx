@@ -7,11 +7,14 @@ import InstructorShell from '@/components/layout/InstructorShell';
 import { sessionService } from '@/services/session.service';
 import { experimentService } from '@/services/experiment.service';
 import { experienceService } from '@/services/experience.service';
+import { examService, type Exam } from '@/services/exam.service';
+import type { SessionProctorPolicy } from '@/types';
+import { confirmDialog } from '@/components/ui/confirm';
 import {
   Plus, Search, Calendar, Radio, Clock, CheckCircle2, AlertTriangle,
-  Code, Database, FileText, ChevronLeft, ChevronRight, X, Play, ArrowRight,
+  Code, Database, FileText, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, X, Play, ArrowRight,
   ShieldCheck, Lock, RotateCcw, BrainCircuit, Users, Eye, Edit3, Ban, Filter as FilterIcon,
-  Sparkles, Check, Save, Sliders, Shield, Award, Activity, Trash2, Layers, BookOpen, AlertCircle
+  Sparkles, Check, Save, Sliders, Shield, Award, Activity, Trash2, Layers, BookOpen, AlertCircle, RefreshCw,
 } from 'lucide-react';
 import styles from './sessions.module.css';
 
@@ -42,6 +45,8 @@ interface EnrichedSession {
   students_online_count?: number;
   submissions_count?: number;
   avg_score?: number | null;
+  proctor_policy?: SessionProctorPolicy;
+  attention_flags_count?: number;
 }
 
 interface InstructorExperiment {
@@ -98,10 +103,12 @@ export default function SessionsPage() {
     queryClient.invalidateQueries({ queryKey: ['instructor', 'sessions'] });
 
   const [sessions, setSessions] = useState<EnrichedSession[]>([]);
+  const [timedExams, setTimedExams] = useState<Exam[]>([]);
   const [activeTab, setActiveTab] = useState<FilterTab>('All Sessions');
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -126,9 +133,19 @@ export default function SessionsPage() {
   const [editGate, setEditGate] = useState(70);
   const [editLateJoin, setEditLateJoin] = useState(10);
   const [editCatchup, setEditCatchup] = useState(false);
+  const [editCatchupDeadline, setEditCatchupDeadline] = useState('');
   const [editLockdown, setEditLockdown] = useState(false);
   const [editFocus, setEditFocus] = useState(false);
+  const [editProctor, setEditProctor] = useState<SessionProctorPolicy>({
+    lockdown_fullscreen: false,
+    block_copy_paste: false,
+    block_tab_switch: false,
+    plagiarism_scan: false,
+    focus_ml: false,
+    webcam_required: false,
+  });
   const [savingEdit, setSavingEdit] = useState(false);
+  const [editConflict, setEditConflict] = useState<string | null>(null);
 
   // Calendar Week state
   const [weekOffset, setWeekOffset] = useState(0);
@@ -136,12 +153,22 @@ export default function SessionsPage() {
   const toast3 = (msg: string) => { setToast(msg); setTimeout(() => setToast(null), 3000); };
 
   // ── Loader — single deduplicated react-query cache ──────────────────────────
-  const load = async () => {
+  const load = async (forceRefresh = false) => {
+    setLoading(true);
+    setFetchError(null);
     try {
-      const data = await cachedFetch(['all'], () => sessionService.list());
+      if (forceRefresh) {
+        await queryClient.invalidateQueries({ queryKey: ['instructor', 'sessions'] });
+      }
+      const [data, examsList] = await Promise.all([
+        cachedFetch(['all', 200], () => sessionService.list({ per_page: 200 })),
+        examService.listExams().catch(() => [] as Exam[]),
+      ]);
       setSessions(data.sessions ?? []);
-    } catch {
-      setSessions([]);
+      setTimedExams(Array.isArray(examsList) ? examsList.filter(e => !e.is_archived) : []);
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { error?: string } } };
+      setFetchError(e?.response?.data?.error ?? 'Could not load sessions. Please check your connection and try again.');
     } finally {
       setLoading(false);
     }
@@ -154,6 +181,7 @@ export default function SessionsPage() {
   const openEditModal = (s: EnrichedSession) => {
     setEditSession(s);
     setActiveEditTab('basic');
+    setEditConflict(null);
     setEditTitle(s.title || s.experiment_title || '');
     setEditExpId(s.experiment_id || '');
     setEditScheduledAt(toLocalDateTimeInput(s.scheduled_at));
@@ -161,8 +189,20 @@ export default function SessionsPage() {
     setEditGate(s.gate_score_threshold || 70);
     setEditLateJoin(s.late_join_window_min || 10);
     setEditCatchup(s.catchup_enabled || false);
-    setEditLockdown(s.lockdown_enabled || false);
-    setEditFocus(s.focus_ml_enabled || false);
+    setEditCatchupDeadline(toLocalDateTimeInput(s.catchup_deadline));
+    const pp = s.proctor_policy;
+    const ld = pp ? Boolean(pp.lockdown_fullscreen) : Boolean(s.lockdown_enabled);
+    const fm = pp ? Boolean(pp.focus_ml) : Boolean(s.focus_ml_enabled);
+    setEditLockdown(ld);
+    setEditFocus(fm);
+    setEditProctor({
+      lockdown_fullscreen: ld,
+      block_copy_paste: Boolean(pp?.block_copy_paste),
+      block_tab_switch: Boolean(pp?.block_tab_switch),
+      plagiarism_scan: Boolean(pp?.plagiarism_scan),
+      focus_ml: fm,
+      webcam_required: Boolean(pp?.webcam_required),
+    });
 
     experimentService.listMine()
       .then(res => setExperiments((res as InstructorExperiment[]) ?? []))
@@ -170,7 +210,13 @@ export default function SessionsPage() {
   };
 
   const handleCancelSession = async (s: EnrichedSession) => {
-    if (!confirm(`Cancel "${s.title || s.experiment_title}"? Enrolled students will be notified.`)) return;
+    const ok = await confirmDialog({
+      title: 'Cancel session?',
+      message: `Cancel "${s.title || s.experiment_title}"? Enrolled students will be notified.`,
+      confirmLabel: 'Cancel Session',
+      danger: true,
+    });
+    if (!ok) return;
     setBusyId(s.id);
     try {
       await sessionService.cancel(s.id, 'Cancelled by instructor');
@@ -187,7 +233,13 @@ export default function SessionsPage() {
   };
 
   const handleDeleteSession = async (s: EnrichedSession) => {
-    if (!confirm(`Permanently delete "${s.title || s.experiment_title}"?`)) return;
+    const ok = await confirmDialog({
+      title: 'Delete session permanently?',
+      message: `Permanently delete "${s.title || s.experiment_title}"? This action cannot be undone.`,
+      confirmLabel: 'Delete Permanently',
+      danger: true,
+    });
+    if (!ok) return;
     setBusyId(s.id);
     try {
       await sessionService.delete(s.id);
@@ -203,14 +255,15 @@ export default function SessionsPage() {
     }
   };
 
-  const saveEditSession = async () => {
+  const saveEditSession = async (forceOverlap = false) => {
     if (!editSession) return;
     setSavingEdit(true);
+    setEditConflict(null);
     try {
       const selectedExp = experiments.find(e => e.id === editExpId);
       const updatedTitle = editTitle.trim() || selectedExp?.title || editSession.experiment_title;
 
-      const payload = {
+      const payload: Record<string, unknown> = {
         title: updatedTitle,
         experiment_id: editExpId || null,
         scheduled_at: editScheduledAt ? new Date(editScheduledAt).toISOString() : undefined,
@@ -218,18 +271,33 @@ export default function SessionsPage() {
         gate_score_threshold: Number(editGate),
         late_join_window_min: Number(editLateJoin),
         catchup_enabled: editCatchup,
+        catchup_deadline: editCatchup && editCatchupDeadline ? new Date(editCatchupDeadline).toISOString() : null,
         lockdown_enabled: editLockdown,
         focus_ml_enabled: editFocus,
+        proctor_policy: {
+          ...editProctor,
+          lockdown_fullscreen: editLockdown,
+          focus_ml: editFocus,
+        },
       };
+      if (forceOverlap) {
+        payload.force_overlap = true;
+      }
 
       await experienceService.patchSession(editSession.id, payload);
       toast3('Session configuration saved!');
       setEditSession(null);
+      setEditConflict(null);
       invalidateSessions();
       await load();
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      toast3(e?.response?.data?.error ?? 'Failed to save session updates.');
+      const e = err as { response?: { status?: number; data?: { error?: string } } };
+      const msg = e?.response?.data?.error ?? 'Failed to save session updates.';
+      if (e?.response?.status === 409) {
+        setEditConflict(msg);
+      } else {
+        toast3(msg);
+      }
     } finally {
       setSavingEdit(false);
     }
@@ -269,17 +337,18 @@ export default function SessionsPage() {
   const liveCount = sessions.filter(s => s.status === 'active').length;
   const upcomingCount = sessions.filter(s => s.status === 'scheduled').length;
   const completedCount = sessions.filter(s => s.status === 'ended').length;
-  const attentionCount = sessions.filter(s => s.status === 'active' && s.focus_ml_enabled).length;
+  const attentionCount = sessions.filter(s => (s.attention_flags_count ?? 0) > 0).length;
 
   // Filtered lists
   const filteredSessions = useMemo(() => {
     return sessions.filter(s => {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
+        const matchSessionTitle = (s.title || '').toLowerCase().includes(q);
         const matchTitle = (s.experiment_title || '').toLowerCase().includes(q);
         const matchSubject = (s.subject_name || '').toLowerCase().includes(q);
         const matchSection = (s.section_name || '').toLowerCase().includes(q);
-        if (!matchTitle && !matchSubject && !matchSection) return false;
+        if (!matchSessionTitle && !matchTitle && !matchSubject && !matchSection) return false;
       }
       if (sectionFilter !== 'all' && s.section_name !== sectionFilter) return false;
       if (expFilter !== 'all' && s.experiment_id !== expFilter) return false;
@@ -311,6 +380,7 @@ export default function SessionsPage() {
   const liveSessions = useMemo(() => filteredSessions.filter(s => s.status === 'active'), [filteredSessions]);
   const upcomingSessions = useMemo(() => filteredSessions.filter(s => s.status === 'scheduled'), [filteredSessions]);
   const completedSessions = useMemo(() => filteredSessions.filter(s => s.status === 'ended'), [filteredSessions]);
+  const attentionSessions = useMemo(() => filteredSessions.filter(s => (s.attention_flags_count ?? 0) > 0), [filteredSessions]);
 
   const clearFilters = () => {
     setSearchQuery('');
@@ -365,6 +435,19 @@ export default function SessionsPage() {
           </button>
         </div>
 
+        {/* ═══ Error Banner ═══ */}
+        {fetchError && (
+          <div className={styles.errorBanner} role="alert">
+            <span className={styles.errorBannerLeft}>
+              <AlertCircle size={16} />
+              <span>{fetchError}</span>
+            </span>
+            <button type="button" className={styles.retryBtn} onClick={() => load(true)}>
+              <RefreshCw size={13} /> Retry
+            </button>
+          </div>
+        )}
+
         {/* ═══ 1. Top-Level Session Overview KPI Cards ═══ */}
         <div className={styles.metricsGrid}>
           <div className={styles.metricCard}>
@@ -373,7 +456,7 @@ export default function SessionsPage() {
                 <Calendar size={20} strokeWidth={2} />
               </div>
             </div>
-            <div className={styles.metricVal}>{totalCount}</div>
+            <div className={styles.metricVal}>{loading ? '—' : totalCount}</div>
             <div className={styles.metricBody}>
               <span className={styles.metricLabel}>Total Sessions</span>
               <span className={styles.metricSub}>Across all your sections</span>
@@ -386,7 +469,7 @@ export default function SessionsPage() {
                 <Radio size={20} strokeWidth={2} />
               </div>
             </div>
-            <div className={styles.metricVal}>{liveCount}</div>
+            <div className={styles.metricVal}>{loading ? '—' : liveCount}</div>
             <div className={styles.metricBody}>
               <span className={styles.metricLabel}>Live Now</span>
               <span className={styles.metricSub}>{liveCount > 0 ? 'Active in laboratory' : 'No active sessions'}</span>
@@ -399,7 +482,7 @@ export default function SessionsPage() {
                 <Clock size={20} strokeWidth={2} />
               </div>
             </div>
-            <div className={styles.metricVal}>{upcomingCount}</div>
+            <div className={styles.metricVal}>{loading ? '—' : upcomingCount}</div>
             <div className={styles.metricBody}>
               <span className={styles.metricLabel}>Upcoming</span>
               <span className={styles.metricSub}>{upcomingCount > 0 ? 'Scheduled sessions' : 'No upcoming sessions'}</span>
@@ -412,7 +495,7 @@ export default function SessionsPage() {
                 <CheckCircle2 size={20} strokeWidth={2} />
               </div>
             </div>
-            <div className={styles.metricVal}>{completedCount}</div>
+            <div className={styles.metricVal}>{loading ? '—' : completedCount}</div>
             <div className={styles.metricBody}>
               <span className={styles.metricLabel}>Completed</span>
               <span className={styles.metricSub}>{completedCount > 0 ? 'Concluded sessions' : 'No completed sessions'}</span>
@@ -425,7 +508,7 @@ export default function SessionsPage() {
                 <AlertTriangle size={20} strokeWidth={2} />
               </div>
             </div>
-            <div className={styles.metricVal}>{attentionCount}</div>
+            <div className={styles.metricVal}>{loading ? '—' : attentionCount}</div>
             <div className={styles.metricBody}>
               <span className={styles.metricLabel}>Need Attention</span>
               <span className={styles.metricSub}>Students flagged</span>
@@ -453,7 +536,7 @@ export default function SessionsPage() {
                     className={`${styles.filterTab} ${isSelected ? styles.filterTabActive : ''}`}
                     onClick={() => setActiveTab(tab)}
                   >
-                    {tab} ({countMap[tab]})
+                    {tab} ({loading ? '—' : countMap[tab]})
                   </button>
                 );
               })}
@@ -489,8 +572,8 @@ export default function SessionsPage() {
                 </span>
               )}
             </span>
-            <span style={{ fontSize: 12, fontWeight: 700, color: '#7c3aed' }}>
-              {mobileFiltersOpen ? 'Hide ▲' : 'Show Filters ▼'}
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 700, color: 'var(--primary)' }}>
+              {mobileFiltersOpen ? (<>Hide <ChevronUp size={14} /></>) : (<>Show Filters <ChevronDown size={14} /></>)}
             </span>
           </div>
 
@@ -557,8 +640,27 @@ export default function SessionsPage() {
           </div>
         </div>
 
-        {/* ═══ VIEW 1: CALENDAR VIEW ═══ */}
-        {viewMode === 'calendar' ? (
+        {/* ═══ LOADING SKELETON ═══ */}
+        {loading ? (
+          <div className={styles.cardList} aria-busy="true" aria-label="Loading sessions">
+            {[0, 1, 2].map(i => (
+              <div key={i} className={styles.skeletonCard}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 16, flex: 1 }}>
+                  <div className={styles.skeletonBar} style={{ width: 48, height: 48, borderRadius: 14, flexShrink: 0 }} />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, maxWidth: 340 }}>
+                    <div className={styles.skeletonBar} style={{ width: '70%', height: 18 }} />
+                    <div className={styles.skeletonBar} style={{ width: '48%', height: 13 }} />
+                    <div className={styles.skeletonBar} style={{ width: '85%', height: 12 }} />
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <div className={styles.skeletonBar} style={{ width: 120, height: 38, borderRadius: 10 }} />
+                  <div className={styles.skeletonBar} style={{ width: 96, height: 38, borderRadius: 10 }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : viewMode === 'calendar' ? (
           <div className={styles.calendarContainer}>
             <div className={styles.calendarNavRow}>
               <div className={styles.calendarNavLeft}>
@@ -580,6 +682,7 @@ export default function SessionsPage() {
                 <span className={styles.legendPill}><span className={styles.dotRed} /> Live Session</span>
                 <span className={styles.legendPill}><span className={styles.dotBlue} /> Upcoming Session</span>
                 <span className={styles.legendPill}><span className={styles.dotGreen} /> Completed Session</span>
+                <span className={styles.legendPill}><span style={{ width: 8, height: 8, borderRadius: '50%', background: '#d97706', display: 'inline-block' }} /> Timed Exam</span>
               </div>
             </div>
 
@@ -590,6 +693,11 @@ export default function SessionsPage() {
                   if (!s.scheduled_at) return false;
                   return new Date(s.scheduled_at).toDateString() === day.toDateString();
                 });
+                const dayExams = timedExams.filter(ex => {
+                  const anchor = ex.available_from || ex.due_at;
+                  if (!anchor) return false;
+                  return new Date(anchor).toDateString() === day.toDateString();
+                });
 
                 return (
                   <div key={idx} className={styles.calendarDayCol}>
@@ -599,26 +707,47 @@ export default function SessionsPage() {
                     </div>
 
                     <div className={styles.calendarSlotList}>
-                      {daySessions.length > 0 ? (
-                        daySessions.map(s => {
-                          const isLive = s.status === 'active';
-                          const isUpcoming = s.status === 'scheduled';
-                          return (
-                            <div
-                              key={s.id}
-                              className={`${styles.calItem} ${isLive ? styles.calItemLive : isUpcoming ? styles.calItemUpcoming : styles.calItemCompleted}`}
-                              onClick={() => setSelectedDrawerSession(s)}
-                            >
-                              <div className={styles.calItemTime}>
-                                <Clock size={11} /> {new Date(s.scheduled_at || Date.now()).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}
+                      {daySessions.length > 0 || dayExams.length > 0 ? (
+                        <>
+                          {daySessions.map(s => {
+                            const isLive = s.status === 'active';
+                            const isUpcoming = s.status === 'scheduled';
+                            return (
+                              <div
+                                key={s.id}
+                                className={`${styles.calItem} ${isLive ? styles.calItemLive : isUpcoming ? styles.calItemUpcoming : styles.calItemCompleted}`}
+                                onClick={() => setSelectedDrawerSession(s)}
+                              >
+                                <div className={styles.calItemTime}>
+                                  <Clock size={11} /> {new Date(s.scheduled_at || Date.now()).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}
+                                </div>
+                                <div className={styles.calItemTitle}>{s.experiment_title}</div>
+                                <div className={styles.calItemMeta}>
+                                  Section {s.section_name || '—'} · {s.duration_minutes} min
+                                </div>
                               </div>
-                              <div className={styles.calItemTitle}>{s.experiment_title}</div>
-                              <div className={styles.calItemMeta}>
-                                Section {s.section_name || '—'} · {s.duration_minutes} min
+                            );
+                          })}
+                          {dayExams.map(ex => {
+                            const anchor = ex.available_from || ex.due_at;
+                            return (
+                              <div
+                                key={`exam-${ex.id}`}
+                                className={styles.calItem}
+                                style={{ background: '#fffbeb', borderLeft: '3px solid #d97706', cursor: 'pointer' }}
+                                onClick={() => router.push(`/instructor/exams/${ex.id}/edit?tab=live`)}
+                              >
+                                <div className={styles.calItemTime} style={{ color: '#b45309' }}>
+                                  <Award size={11} /> {anchor ? new Date(anchor).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }) : 'Timed Exam'}
+                                </div>
+                                <div className={styles.calItemTitle}>{ex.title}</div>
+                                <div className={styles.calItemMeta} style={{ color: '#92400e' }}>
+                                  Timed Exam · {ex.duration_minutes} min{ex.subject_code ? ` · ${ex.subject_code}` : ''}
+                                </div>
                               </div>
-                            </div>
-                          );
-                        })
+                            );
+                          })}
+                        </>
                       ) : (
                         <div style={{ fontSize: 11, color: '#94a3b8', fontStyle: 'italic', textAlign: 'center', marginTop: 20 }}>
                           No sessions
@@ -690,8 +819,8 @@ export default function SessionsPage() {
                           </div>
                         </div>
                         <div className={styles.statCol}>
-                          <span className={styles.statPillOrange}>
-                            ● {s.focus_ml_enabled ? 'Focus Tracking On' : 'Standard Session'}
+                          <span className={styles.statPillOrange} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <span className={styles.statusDotAmber} /> {s.focus_ml_enabled ? 'Focus Tracking On' : 'Standard Session'}
                           </span>
                         </div>
                         <div className={styles.statCol}>
@@ -770,17 +899,30 @@ export default function SessionsPage() {
 
                     <div className={styles.middleStatsPanel}>
                       <div className={styles.statCol}>
-                        <span className={styles.statVal}>{s.student_count || 0} / {s.student_count || 0}</span>
+                        <span className={styles.statVal}>{(s.students_online_count ?? s.attended_count ?? 0)} / {s.student_count || 0}</span>
                         <span className={styles.metricSub}>Students Active</span>
                         <div className={styles.progressBarTrack}>
-                          <div className={styles.progressBarFill} style={{ width: '100%' }} />
+                          <div
+                            className={styles.progressBarFill}
+                            style={{
+                              width: `${s.student_count ? Math.min(100, Math.round(((s.students_online_count ?? s.attended_count ?? 0) / s.student_count) * 100)) : 0}%`,
+                            }}
+                          />
                         </div>
                       </div>
                       <div className={styles.statCol}>
-                        <span className={styles.statPillOrange}>● Normal Focus</span>
+                        {(s.attention_flags_count ?? 0) > 0 ? (
+                          <span className={styles.statPillOrange} style={{ background: '#fee2e2', color: '#b91c1c', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <span className={styles.statusDotRed} /> {s.attention_flags_count} Alert{(s.attention_flags_count ?? 0) === 1 ? '' : 's'}
+                          </span>
+                        ) : (
+                          <span className={styles.statPillOrange} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <span className={styles.statusDotAmber} /> {s.focus_ml_enabled ? 'Focus Tracking On' : 'Standard Session'}
+                          </span>
+                        )}
                       </div>
                       <div className={styles.statCol}>
-                        <span className={styles.statVal}>0</span>
+                        <span className={styles.statVal}>{s.submissions_count ?? 0}</span>
                         <span className={styles.metricSub}>Submissions</span>
                       </div>
                     </div>
@@ -1084,8 +1226,54 @@ export default function SessionsPage() {
               </>
             ) : null}
 
+            {/* ── SECTION 4: ATTENTION / FLAGGED SESSIONS ── */}
+            {activeTab === 'Attention' && attentionSessions.length > 0 && (
+              <>
+                <div className={styles.sectionHeader}>
+                  <AlertTriangle size={16} style={{ color: '#dc2626' }} />
+                  <span>Needs Attention ({attentionSessions.length})</span>
+                </div>
+                {attentionSessions.map(s => (
+                  <div key={s.id} className={styles.sessionCard} onClick={() => setSelectedDrawerSession(s)}>
+                    <div className={styles.cardLeft}>
+                      <div className={`${styles.typeIconBox} ${styles.bgDangerSoft}`}>
+                        <AlertTriangle size={20} strokeWidth={2.2} />
+                      </div>
+                      <div className={styles.cardMainInfo}>
+                        <div className={styles.titleRow}>
+                          <h3 className={styles.cardTitle}>{s.experiment_title}</h3>
+                          <span className={styles.liveBadge} style={{ background: '#fee2e2', color: '#b91c1c' }}>
+                            {s.attention_flags_count} Proctor Alert{(s.attention_flags_count ?? 0) === 1 ? '' : 's'}
+                          </span>
+                        </div>
+                        <p className={styles.subMeta}>
+                          {s.subject_name || 'General Lab'} · Section {s.section_name || '—'} · {s.status.toUpperCase()}
+                        </p>
+                        <div className={styles.detailsRow}>
+                          <span className={styles.detailItem}><Clock size={13} /> {fullDateTime(s.started_at || s.scheduled_at)}</span>
+                          <span>·</span>
+                          <span>{s.duration_minutes} min</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className={styles.cardActions} onClick={e => e.stopPropagation()}>
+                      {s.status === 'active' ? (
+                        <button className={styles.conductorBtn} onClick={() => router.push(`/instructor/sessions/${s.id}/live`)}>
+                          Open Conductor <ArrowRight size={14} />
+                        </button>
+                      ) : (
+                        <button className={styles.outlineBtn} onClick={() => setSelectedDrawerSession(s)}>
+                          <Eye size={13} /> Review Flags
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </>
+            )}
+
             {/* ── EMPTY STATE FOR ALL SESSIONS OR ATTENTION ── */}
-            {((activeTab === 'All Sessions' && liveSessions.length === 0 && upcomingSessions.length === 0 && completedSessions.length === 0) || (activeTab === 'Attention' && attentionCount === 0)) && (
+            {((activeTab === 'All Sessions' && liveSessions.length === 0 && upcomingSessions.length === 0 && completedSessions.length === 0) || (activeTab === 'Attention' && attentionSessions.length === 0)) && (
               <div className={styles.emptyContainer}>
                 <div className={styles.emptyIconBox}>
                   {activeTab === 'Attention' ? <AlertTriangle size={24} /> : <BookOpen size={24} />}
@@ -1121,11 +1309,14 @@ export default function SessionsPage() {
             <div className={styles.drawerContainer} onClick={e => e.stopPropagation()}>
               <div className={styles.drawerHeader}>
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6, flexWrap: 'wrap' }}>
                     <h2 className={styles.drawerTitle}>{selectedDrawerSession.experiment_title}</h2>
-                    {selectedDrawerSession.status === 'active' && <span className={styles.liveBadge}>● LIVE</span>}
+                    {selectedDrawerSession.status === 'active' && (
+                      <span className={styles.liveBadge}><span className={styles.livePulse} /> LIVE</span>
+                    )}
                     {selectedDrawerSession.status === 'scheduled' && <span className={styles.featPill}>UPCOMING</span>}
                     {selectedDrawerSession.status === 'ended' && <span className={styles.featPill} style={{ background: '#dcfce7', color: '#16a34a' }}>COMPLETED</span>}
+                    {selectedDrawerSession.status === 'cancelled' && <span className={styles.featPill} style={{ background: '#fee2e2', color: '#dc2626' }}>CANCELLED</span>}
                   </div>
                   <p className={styles.drawerSub}>
                     {selectedDrawerSession.subject_name || 'General Lab'} · Section {selectedDrawerSession.section_name || '—'}
@@ -1151,7 +1342,7 @@ export default function SessionsPage() {
                     </div>
                     <div className={styles.detailTile}>
                       <span className={styles.tileLabel}>Gate Score Threshold</span>
-                      <span className={styles.tileValue}>{selectedDrawerSession.gate_score_threshold}% Minimum</span>
+                      <span className={styles.tileValue}>{selectedDrawerSession.gate_score_threshold}% (Informational)</span>
                     </div>
                     <div className={styles.detailTile}>
                       <span className={styles.tileLabel}>Late Join Window</span>
@@ -1171,7 +1362,7 @@ export default function SessionsPage() {
                     )}
 
                     {selectedDrawerSession.focus_ml_enabled ? (
-                      <span className={styles.featPill} style={{ background: '#e0e7ff', color: '#4338ca' }}><BrainCircuit size={12} /> AI Focus Monitoring Active</span>
+                      <span className={styles.featPill} style={{ background: 'var(--primary-tint)', color: 'var(--primary)' }}><BrainCircuit size={12} /> AI Focus Monitoring Active</span>
                     ) : (
                       <span className={styles.featPill} style={{ background: '#f3f4f6' }}>Focus ML Off</span>
                     )}
@@ -1262,6 +1453,17 @@ export default function SessionsPage() {
                       <Check size={16} /> Grade Submissions & Reports
                     </button>
                   )}
+                  {selectedDrawerSession.status === 'cancelled' && (
+                    <button
+                      type="button"
+                      className={styles.endBtn}
+                      style={{ width: '100%', justifyContent: 'center' }}
+                      disabled={busyId === selectedDrawerSession.id}
+                      onClick={() => handleDeleteSession(selectedDrawerSession)}
+                    >
+                      <Trash2 size={15} /> Delete Cancelled Session
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1270,7 +1472,7 @@ export default function SessionsPage() {
 
         {/* ═══ 9. FULL SECTIONED EDIT SESSION MODAL ═══ */}
         {editSession && (
-          <div className={styles.modalOverlay} onClick={() => setEditSession(null)}>
+          <div className={styles.modalOverlay} onClick={() => { setEditSession(null); setEditConflict(null); }}>
             <div className={styles.modalCard} onClick={e => e.stopPropagation()} style={{ maxWidth: 640 }}>
               <div className={styles.modalHeader}>
                 <div>
@@ -1279,7 +1481,7 @@ export default function SessionsPage() {
                     Configure assessment, monitoring, and attendance rules for {editSession.experiment_title}
                   </p>
                 </div>
-                <button className={styles.closeBtn} onClick={() => setEditSession(null)}><X size={16} /></button>
+                <button className={styles.closeBtn} onClick={() => { setEditSession(null); setEditConflict(null); }}><X size={16} /></button>
               </div>
 
               {/* 4 Multi-section Tabs */}
@@ -1347,7 +1549,7 @@ export default function SessionsPage() {
                         type="datetime-local"
                         className={styles.input}
                         value={editScheduledAt}
-                        onChange={e => setEditScheduledAt(e.target.value)}
+                        onChange={e => { setEditScheduledAt(e.target.value); setEditConflict(null); }}
                       />
                     </div>
 
@@ -1357,7 +1559,7 @@ export default function SessionsPage() {
                         type="number"
                         className={styles.input}
                         value={editDuration}
-                        onChange={e => setEditDuration(Number(e.target.value))}
+                        onChange={e => { setEditDuration(Number(e.target.value)); setEditConflict(null); }}
                         min={15}
                         max={300}
                       />
@@ -1380,43 +1582,62 @@ export default function SessionsPage() {
                       max={100}
                     />
                     <span style={{ fontSize: 12, color: '#64748b' }}>
-                      Students must achieve this percentage on the briefing quiz before accessing code execution.
+                      Informational only — reported on check-gate, never blocks joining.
                     </span>
                   </div>
 
-                  <div className={styles.checkboxGroup}>
-                    <label className={styles.checkboxLabel}>
-                      <input
-                        type="checkbox"
-                        className={styles.checkbox}
-                        defaultChecked={true}
-                      />
-                      Enforce Automated Rubric Test Case Evaluation
-                    </label>
-                    <label className={styles.checkboxLabel}>
-                      <input
-                        type="checkbox"
-                        className={styles.checkbox}
-                        defaultChecked={true}
-                      />
-                      Require Viva Voce Verification Before Submission
-                    </label>
+                  <div style={{ padding: '12px 14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: 12.5, color: '#475569' }}>
+                    Automated test-case evaluation and Viva Voce rules are configured per experiment inside the Experiment Studio.
                   </div>
                 </div>
               )}
 
-              {/* Tab 3: Security & Monitoring */}
+              {/* Tab 3: Security & Monitoring (all 6 persisted ProctorPolicy toggles) */}
               {activeEditTab === 'monitoring' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                   <div className={styles.checkboxGroup}>
                     <label className={styles.checkboxLabel}>
                       <input
                         type="checkbox"
                         className={styles.checkbox}
                         checked={editLockdown}
-                        onChange={e => setEditLockdown(e.target.checked)}
+                        onChange={e => {
+                          const v = e.target.checked;
+                          setEditLockdown(v);
+                          setEditProctor(p => ({ ...p, lockdown_fullscreen: v }));
+                        }}
                       />
-                      Enable Strict Browser Lockdown Mode (Blocks tab switches & copy/paste)
+                      Lockdown Fullscreen Mode (Require fullscreen during lab)
+                    </label>
+
+                    <label className={styles.checkboxLabel}>
+                      <input
+                        type="checkbox"
+                        className={styles.checkbox}
+                        checked={editProctor.block_copy_paste}
+                        onChange={e => setEditProctor(p => ({ ...p, block_copy_paste: e.target.checked }))}
+                      />
+                      Block Copy / Paste (Log and block clipboard actions)
+                    </label>
+
+                    <label className={styles.checkboxLabel}>
+                      <input
+                        type="checkbox"
+                        className={styles.checkbox}
+                        checked={editProctor.block_tab_switch}
+                        onChange={e => setEditProctor(p => ({ ...p, block_tab_switch: e.target.checked }))}
+                      />
+                      Block Tab Switch (Raise proctor alerts on window blur)
+                    </label>
+
+                    <label className={styles.checkboxLabel}>
+                      <input
+                        type="checkbox"
+                        className={styles.checkbox}
+                        checked={editProctor.plagiarism_scan}
+                        onChange={e => setEditProctor(p => ({ ...p, plagiarism_scan: e.target.checked }))}
+                      />
+                      Plagiarism Scan (Run post-session similarity analysis)
                     </label>
 
                     <label className={styles.checkboxLabel}>
@@ -1424,18 +1645,23 @@ export default function SessionsPage() {
                         type="checkbox"
                         className={styles.checkbox}
                         checked={editFocus}
-                        onChange={e => setEditFocus(e.target.checked)}
+                        onChange={e => {
+                          const v = e.target.checked;
+                          setEditFocus(v);
+                          setEditProctor(p => ({ ...p, focus_ml: v }));
+                        }}
                       />
-                      Enable AI Focus Score & ML Behavioral Monitoring
+                      AI Focus Score & ML Behavioral Monitoring
                     </label>
 
                     <label className={styles.checkboxLabel}>
                       <input
                         type="checkbox"
                         className={styles.checkbox}
-                        defaultChecked={true}
+                        checked={editProctor.webcam_required}
+                        onChange={e => setEditProctor(p => ({ ...p, webcam_required: e.target.checked }))}
                       />
-                      Enable Live Screen Sharing & Video Feed Telemetry
+                      Webcam Required (Require camera feed verification)
                     </label>
                   </div>
                 </div>
@@ -1455,7 +1681,7 @@ export default function SessionsPage() {
                       max={60}
                     />
                     <span style={{ fontSize: 12, color: '#64748b' }}>
-                      Students joining after this duration will be automatically marked 'Late'.
+                      Students joining after this duration will be automatically marked &apos;Late&apos;.
                     </span>
                   </div>
 
@@ -1469,14 +1695,47 @@ export default function SessionsPage() {
                       />
                       Allow Asynchronous Catch-Up Session Access
                     </label>
+                    {editCatchup && (
+                      <div className={styles.formGroup} style={{ marginTop: 6 }}>
+                        <label className={styles.formLabel}>Catch-Up Deadline</label>
+                        <input
+                          type="datetime-local"
+                          className={styles.input}
+                          value={editCatchupDeadline}
+                          onChange={e => setEditCatchupDeadline(e.target.value)}
+                        />
+                        <span style={{ fontSize: 12, color: '#64748b' }}>
+                          Missed students can complete the lab asynchronously until this date and time.
+                        </span>
+                      </div>
+                    )}
                   </div>
+                </div>
+              )}
+
+              {/* 409 Schedule Overlap Conflict Banner */}
+              {editConflict && (
+                <div className={styles.conflictBanner} role="alert">
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, flex: 1 }}>
+                    <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                    <span>{editConflict}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.retryBtn}
+                    style={{ borderColor: '#f59e0b', color: '#92400e' }}
+                    disabled={savingEdit}
+                    onClick={() => saveEditSession(true)}
+                  >
+                    Save Anyway
+                  </button>
                 </div>
               )}
 
               {/* Action Buttons */}
               <div className={styles.actionRow}>
-                <button className={styles.outlineBtn} onClick={() => setEditSession(null)}>Cancel</button>
-                <button className={styles.conductorBtn} onClick={saveEditSession} disabled={savingEdit}>
+                <button className={styles.outlineBtn} onClick={() => { setEditSession(null); setEditConflict(null); }}>Cancel</button>
+                <button className={styles.conductorBtn} onClick={() => saveEditSession(false)} disabled={savingEdit}>
                   <Save size={14} /> {savingEdit ? 'Saving...' : 'Save Configuration'}
                 </button>
               </div>

@@ -6,8 +6,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   MessageSquare, Star, Loader2, Building2, Calendar, Layers,
   Users, BookOpen, Search, Download, Filter, RotateCcw,
-  Clock, Bot, CheckCircle2, ChevronRight, ChevronLeft, MoreVertical,
-  ThumbsUp, Tag, FlaskConical, CalendarRange, Sparkles, X
+  Clock, Bot, CheckCircle2, ChevronRight, ChevronLeft,
+  ThumbsUp, Tag, FlaskConical, CalendarRange, Sparkles, X,
+  Smile, Meh, Frown
 } from 'lucide-react';
 import InstructorShell from '@/components/layout/InstructorShell';
 import styles from './feedback.module.css';
@@ -192,8 +193,9 @@ export default function StudentFeedbackHubPage() {
         section_id: appliedFilters.section !== 'all' ? appliedFilters.section : undefined,
         subject_id: appliedFilters.subject !== 'all' ? appliedFilters.subject : undefined,
         experiment_id: appliedFilters.exp !== 'all' ? appliedFilters.exp : undefined,
+        session_type: appliedFilters.sessionType !== 'all' ? appliedFilters.sessionType : undefined,
         date_range: appliedFilters.dateRange,
-      }),
+      } as Parameters<typeof instructorService.getFeedbackOverview>[0]),
     staleTime: 30 * 1000,
   });
 
@@ -477,7 +479,7 @@ export default function StudentFeedbackHubPage() {
                   setSelectedSection('all');
                 }}
               >
-                <option value="all">All Batches ({availableBatches.length || 4})</option>
+                <option value="all">All Batches ({availableBatches.length})</option>
                 {availableBatches.map(b => (
                   <option key={b.id} value={b.id}>
                     {b.name}
@@ -495,7 +497,7 @@ export default function StudentFeedbackHubPage() {
                 value={selectedSection}
                 onChange={e => setSelectedSection(e.target.value)}
               >
-                <option value="all">All Sections ({availableSections.length || 15})</option>
+                <option value="all">All Sections ({availableSections.length})</option>
                 {availableSections.map(s => (
                   <option key={s.section_id} value={s.section_id}>
                     Section {s.section_name}
@@ -551,7 +553,7 @@ export default function StudentFeedbackHubPage() {
               >
                 <option value="all">All Experiments</option>
                 {sessionsSummary.map(s => (
-                  <option key={s.experiment_id || s.session_id} value={s.experiment_id || s.session_id}>
+                  <option key={s.session_id} value={s.session_id}>
                     {s.experiment_title} - {s.topic}
                   </option>
                 ))}
@@ -1073,7 +1075,7 @@ export default function StudentFeedbackHubPage() {
                       <td style={{ fontWeight: 600, color: '#0f172a' }}>
                         {s.topic || s.subject_name || 'Lab Topic'}
                       </td>
-                      <td style={{ fontWeight: 600 }}>{s.students_enrolled || 46}</td>
+                      <td style={{ fontWeight: 600 }}>{s.students_enrolled ?? 0}</td>
                       <td>
                         <span style={{ fontWeight: 700, color: '#0f172a' }}>{s.feedbacks_count}</span>
                         <span style={{ color: '#64748b', fontSize: 11.5, marginLeft: 3 }}>
@@ -1108,9 +1110,6 @@ export default function StudentFeedbackHubPage() {
                             onClick={() => router.push(`/instructor/feedback/${s.session_id}`)}
                           >
                             View
-                          </button>
-                          <button type="button" className={styles.moreBtn} title="More actions">
-                            <MoreVertical size={15} />
                           </button>
                         </div>
                       </td>
@@ -1222,22 +1221,25 @@ export default function StudentFeedbackHubPage() {
               type="button"
               className={`${styles.filterPill} ${feedbackTab === 'positive' ? styles.filterPillActive : ''}`}
               onClick={() => setFeedbackTab('positive')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
             >
-              😊 Positive (4.5+) {overview?.sentiment_breakdown?.positive ?? ''}
+              <Smile size={13} /> Positive (4.5+) {overview?.sentiment_breakdown?.positive ?? ''}
             </button>
             <button
               type="button"
               className={`${styles.filterPill} ${feedbackTab === 'neutral' ? styles.filterPillActive : ''}`}
               onClick={() => setFeedbackTab('neutral')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
             >
-              😐 Neutral (3.0 - 4.4) {overview?.sentiment_breakdown?.neutral ?? ''}
+              <Meh size={13} /> Neutral (3.0 - 4.4) {overview?.sentiment_breakdown?.neutral ?? ''}
             </button>
             <button
               type="button"
               className={`${styles.filterPill} ${feedbackTab === 'attention' ? styles.filterPillActive : ''}`}
               onClick={() => setFeedbackTab('attention')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
             >
-              😟 Needs Attention (&lt; 2.9) {overview?.sentiment_breakdown?.needs_attention ?? ''}
+              <Frown size={13} /> Needs Attention (&lt; 3.0) {overview?.sentiment_breakdown?.needs_attention ?? ''}
             </button>
           </div>
 
@@ -1253,11 +1255,13 @@ export default function StudentFeedbackHubPage() {
                 const isPos = ov >= 4.5;
                 const isNeu = ov >= 3.0 && ov < 4.5;
                 const avatarCls = isPos ? styles.avatarGreen : isNeu ? styles.avatarYellow : styles.avatarRed;
-                const emoji = isPos ? '😊' : isNeu ? '😐' : '😟';
+                const SentimentIcon = isPos ? Smile : isNeu ? Meh : Frown;
 
                 return (
                   <div key={f.id} className={styles.commentCard}>
-                    <div className={`${styles.sentimentAvatar} ${avatarCls}`}>{emoji}</div>
+                    <div className={`${styles.sentimentAvatar} ${avatarCls}`}>
+                      <SentimentIcon size={18} />
+                    </div>
 
                     <div className={styles.commentContent}>
                       <p className={styles.commentText}>
@@ -1290,10 +1294,6 @@ export default function StudentFeedbackHubPage() {
                         title="Mark as helpful"
                       >
                         <ThumbsUp size={13} /> {f.helpful_count || 0}
-                      </button>
-
-                      <button type="button" className={styles.moreBtn}>
-                        <MoreVertical size={15} />
                       </button>
                     </div>
                   </div>

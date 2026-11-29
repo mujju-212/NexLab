@@ -34,6 +34,7 @@ export default function NewExamPage() {
   const [availableFrom, setAvailableFrom] = useState('');
   const [dueAt, setDueAt] = useState('');
   const [duration, setDuration] = useState(30);
+  const [graceSeconds, setGraceSeconds] = useState(15);
   const [maxAttempts, setMaxAttempts] = useState(1);
   const [passThreshold, setPassThreshold] = useState(40);
   const [gradeWeightPct, setGradeWeightPct] = useState(0);
@@ -82,6 +83,7 @@ export default function NewExamPage() {
         available_from: from,
         due_at: due,
         duration_minutes: duration,
+        grace_seconds: graceSeconds,
         max_attempts: maxAttempts,
         pass_threshold: passThreshold,
         grade_weight: Math.max(0, Math.min(100, gradeWeightPct)) / 100,
@@ -210,9 +212,25 @@ export default function NewExamPage() {
             <input type="number" min={1} className={styles.input} value={duration} onChange={e => setDuration(Math.max(1, Number(e.target.value) || 1))} />
           </div>
           <div className={styles.formGroup}>
+            <label className={styles.formLabel}>Submission Grace Window (seconds, 0–300)</label>
+            <input
+              id="exam-grace-seconds"
+              type="number"
+              min={0}
+              max={300}
+              className={styles.input}
+              value={graceSeconds}
+              onChange={e => setGraceSeconds(Math.max(0, Math.min(300, Number(e.target.value) || 0)))}
+            />
+            <span style={{ fontSize: 11.5, color: '#9ca3af' }}>Network buffer after countdown hits 00:00 before auto-expiry.</span>
+          </div>
+        </div>
+        <div className={styles.gridTwo}>
+          <div className={styles.formGroup}>
             <label className={styles.formLabel}>Max Attempts</label>
             <input type="number" min={1} className={styles.input} value={maxAttempts} onChange={e => setMaxAttempts(Math.max(1, Number(e.target.value) || 1))} />
           </div>
+          <div className={styles.formGroup} />
         </div>
 
         <div className={styles.gridTwo}>

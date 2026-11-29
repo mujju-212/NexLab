@@ -13,7 +13,7 @@ import {
   ArrowLeft, MessageSquare, Monitor, AlertTriangle, Loader2, X,
   Clock, ListChecks, Code2, FileText, Send, ShieldCheck, ChevronDown,
   CheckCircle2, XCircle, Eye, Copy, Check, Lock, Maximize2,
-  Mic, MicOff, Video, VideoOff,
+  Mic, MicOff, Video, VideoOff, Lightbulb,
 } from 'lucide-react';
 import { sessionService } from '@/services/session.service';
 import InstructorShell from '@/components/layout/InstructorShell';
@@ -73,6 +73,7 @@ export default function StudentDetailPage() {
 
   // Submissions inspector
   const [inspectingSub, setInspectingSub] = useState<SubmissionItem | null>(null);
+  const hasInitializedInspectorRef = useRef(false);
   const [selectedFile, setSelectedFile] = useState<string>('');
   const [codeCopied, setCodeCopied] = useState(false);
 
@@ -90,17 +91,19 @@ export default function StudentDetailPage() {
     try {
       const res = await experienceService.studentDetail(sessionId, studentId);
       setData(res);
-      // Default to inspecting first submission if available
-      if (res.submissions.length > 0 && !inspectingSub) {
+      // Default to inspecting first submission only on initial load
+      if (!hasInitializedInspectorRef.current && res.submissions.length > 0) {
+        hasInitializedInspectorRef.current = true;
         setInspectingSub(res.submissions[0]);
         if (res.submissions[0].files) {
           setSelectedFile(Object.keys(res.submissions[0].files)[0] || '');
         }
       }
-    } catch (e: any) {
-      toast3(e?.response?.data?.error || 'Failed to load student');
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { error?: string } } };
+      toast3(err?.response?.data?.error || 'Failed to load student');
     } finally { setLoading(false); }
-  }, [sessionId, studentId, toast3, inspectingSub]);
+  }, [sessionId, studentId, toast3]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -217,8 +220,8 @@ export default function StudentDetailPage() {
       );
     } catch (e: any) {
       const verb = action === 'mute'
-        ? (value ? '🔇 Please mute your microphone.' : '🎤 Please unmute your microphone.')
-        : (value ? '📵 Please turn off your camera.' : '📹 Please turn on your camera.');
+        ? (value ? 'Please mute your microphone.' : 'Please unmute your microphone.')
+        : (value ? 'Please turn off your camera.' : 'Please turn on your camera.');
       try {
         await experienceService.sendChat(sessionId, verb, studentId);
         toast3(`Request sent to ${data?.student.full_name}`);
@@ -317,14 +320,15 @@ export default function StudentDetailPage() {
       {/* ── Identity header ── */}
       <div className={styles.sectionCard} style={{ marginBottom: 18 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-          <div style={{ width: 64, height: 64, borderRadius: 16, background: 'linear-gradient(135deg,#c4b5fd,#a78bfa)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, fontWeight: 700, color: '#fff', flexShrink: 0 }}>
+          <div style={{ width: 64, height: 64, borderRadius: 16, background: 'linear-gradient(135deg, var(--primary-light), var(--primary))', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, fontWeight: 700, color: '#fff', flexShrink: 0 }}>
             {initials}
           </div>
           <div style={{ flex: 1, minWidth: 200 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 3 }}>
               <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: '#111827' }}>{s.full_name}</h2>
-              <span className={isActive ? styles.greenBadge : styles.slateBadge}>
-                {isActive ? '● Active' : data.attendance_status.replace('_', ' ')}
+              <span className={isActive ? styles.greenBadge : styles.slateBadge} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                {isActive && <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#16a34a', display: 'inline-block' }} />}
+                {isActive ? 'Active' : data.attendance_status.replace('_', ' ')}
               </span>
             </div>
             <p style={{ margin: 0, fontSize: 13, color: '#6b7280' }}>
@@ -340,7 +344,7 @@ export default function StudentDetailPage() {
             <button className={styles.secondaryBtn} onClick={openChat}>
               <MessageSquare size={14} /> Message Student
               {chatMsgs.length > 0 && (
-                <span style={{ marginLeft: 4, background: '#7c3aed', color: '#fff', borderRadius: 99, fontSize: 10, padding: '0 5px', fontWeight: 700 }}>
+                <span style={{ marginLeft: 4, background: 'var(--primary)', color: '#fff', borderRadius: 99, fontSize: 10, padding: '0 5px', fontWeight: 700 }}>
                   {chatMsgs.length}
                 </span>
               )}
@@ -381,8 +385,8 @@ export default function StudentDetailPage() {
         {CARDS.map(c => (
           <div key={c.label} className={styles.sectionCard} style={{ padding: '14px 16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-              <div style={{ width: 34, height: 34, borderRadius: 9, background: 'rgba(124,58,237,.09)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <c.Icon size={16} color="#7c3aed" />
+              <div style={{ width: 34, height: 34, borderRadius: 9, background: 'var(--primary-tint)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <c.Icon size={16} color="var(--primary)" />
               </div>
               <p style={{ margin: 0, fontSize: 11.5, fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '.04em' }}>{c.label}</p>
             </div>
@@ -408,7 +412,7 @@ export default function StudentDetailPage() {
           <div className={styles.sectionCard}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <h3 className={styles.sectionTitle}>Session Progress</h3>
-              <span style={{ fontSize: 13, fontWeight: 700, color: '#7c3aed' }}>{data.checkpoints_done}/{data.checkpoints_total}</span>
+              <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--primary)' }}>{data.checkpoints_done}/{data.checkpoints_total}</span>
             </div>
             {data.checkpoints.length === 0 ? (
               <p className={styles.sectionSub} style={{ padding: 12 }}>No checkpoints defined for this experiment.</p>
@@ -418,8 +422,8 @@ export default function StudentDetailPage() {
                   const done = cp.status === 'verified' || cp.status === 'manual_pass';
                   return (
                     <div key={cp.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderBottom: '1px solid #f3f4f6' }}>
-                      <div style={{ width: 22, height: 22, borderRadius: 11, flexShrink: 0, background: done ? '#7c3aed' : cp.status === 'claimed' ? '#facc15' : '#e5e7eb', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700 }}>
-                        {done ? '✓' : cp.order}
+                      <div style={{ width: 22, height: 22, borderRadius: 11, flexShrink: 0, background: done ? 'var(--primary)' : cp.status === 'claimed' ? '#facc15' : '#e5e7eb', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700 }}>
+                        {done ? <Check size={12} strokeWidth={3} /> : cp.order}
                       </div>
                       <div style={{ flex: 1 }}>
                         <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: '#374151' }}>{cp.title}</p>
@@ -440,16 +444,16 @@ export default function StudentDetailPage() {
           <div className={styles.sectionCard}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <h3 className={styles.sectionTitle}>Focus Timeline</h3>
-              <span style={{ fontSize: 13, fontWeight: 700, color: '#7c3aed' }}>{data.focus_score != null ? `${Math.round(data.focus_score)}%` : '—'}</span>
+              <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--primary)' }}>{data.focus_score != null ? `${Math.round(data.focus_score)}%` : '—'}</span>
             </div>
             {focusPath ? (
               <>
                 <svg viewBox="0 0 100 40" preserveAspectRatio="none" style={{ width: '100%', height: 90, marginTop: 12 }}>
                   <line x1="0" y1="20" x2="100" y2="20" stroke="#f3f4f6" strokeWidth="0.5" />
-                  <path d={focusPath} fill="none" stroke="#7c3aed" strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
+                  <path d={focusPath} fill="none" stroke="var(--primary)" strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
                 </svg>
                 <p style={{ fontSize: 11, color: '#9ca3af', margin: 0 }}>
-                  {data.focus_timeline.length} samples · {fmtTime(data.focus_timeline[0]?.at ?? null)} → {fmtTime(data.focus_timeline[data.focus_timeline.length - 1]?.at ?? null)}
+                  {data.focus_timeline.length} samples · {fmtTime(data.focus_timeline[0]?.at ?? null)} to {fmtTime(data.focus_timeline[data.focus_timeline.length - 1]?.at ?? null)}
                 </p>
               </>
             ) : (
@@ -471,8 +475,9 @@ export default function StudentDetailPage() {
               ].map(r => (
                 <div key={r.label} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12.5 }}>
                   <span style={{ color: '#6b7280' }}>{r.label}</span>
-                  <span style={{ fontWeight: 700, color: r.value > 0 ? '#d97706' : '#16a34a' }}>
-                    {r.value} {r.value > 0 ? '●' : '●'}
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 700, color: r.value > 0 ? '#d97706' : '#16a34a' }}>
+                    {r.value}
+                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: r.value > 0 ? '#d97706' : '#16a34a', display: 'inline-block' }} />
                   </span>
                 </div>
               ))}
@@ -683,8 +688,9 @@ export default function StudentDetailPage() {
                           </div>
 
                           {q.explanation && (
-                            <p style={{ margin: '8px 0 0', fontSize: 11.5, color: '#6b7280', fontStyle: 'italic' }}>
-                              💡 Explanation: {q.explanation}
+                            <p style={{ margin: '8px 0 0', fontSize: 11.5, color: '#6b7280', fontStyle: 'italic', display: 'flex', alignItems: 'flex-start', gap: 5 }}>
+                              <Lightbulb size={13} style={{ flexShrink: 0, marginTop: 1, color: '#d97706' }} />
+                              <span>Explanation: {q.explanation}</span>
                             </p>
                           )}
                         </div>
@@ -955,8 +961,8 @@ export default function StudentDetailPage() {
 
       {/* ══ CHAT POPUP (IDENTICAL AESTHETICS TO LIVE CONDUCTOR / EXPERIMENT CHAT) ══ */}
       <div style={{
-        position: 'fixed', bottom: 24, right: 28, zIndex: 900,
-        width: 370,
+        position: 'fixed', bottom: 72, right: 20, zIndex: 900,
+        width: 'min(370px, calc(100vw - 32px))',
         boxShadow: '0 12px 40px rgba(0,0,0,0.16)',
         borderRadius: 18,
         border: '1px solid #e2e8f0',
@@ -971,7 +977,7 @@ export default function StudentDetailPage() {
           onClick={() => chatOpen ? setChatOpen(false) : openChat()}
           style={{
             display: 'flex', alignItems: 'center', gap: 10,
-            padding: '12px 16px', background: 'linear-gradient(135deg,#7c3aed,#9333ea)',
+            padding: '12px 16px', background: 'linear-gradient(135deg, var(--primary-light), var(--primary))',
             border: 'none', cursor: 'pointer', color: '#fff', width: '100%', textAlign: 'left',
             flexShrink: 0,
           }}
@@ -990,7 +996,7 @@ export default function StudentDetailPage() {
             </p>
           </div>
           {chatMsgs.length > 0 && !chatOpen && (
-            <span style={{ background: '#fff', color: '#7c3aed', borderRadius: 99, padding: '2px 7px', fontSize: 11, fontWeight: 800 }}>
+            <span style={{ background: '#fff', color: 'var(--primary)', borderRadius: 99, padding: '2px 7px', fontSize: 11, fontWeight: 800 }}>
               {chatMsgs.length}
             </span>
           )}
@@ -1009,7 +1015,7 @@ export default function StudentDetailPage() {
                 type="button"
                 onClick={() => setChatOpen(false)}
                 title="Close"
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#7c3aed', padding: 0 }}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--primary)', padding: 0 }}
               >
                 <X size={13} />
               </button>
@@ -1019,8 +1025,8 @@ export default function StudentDetailPage() {
             <div ref={chatBodyRef} className={chatStyles.chatMessagesStream} style={{ flex: 1, padding: '12px', minHeight: 0, maxHeight: 'none' }}>
               {chatLoading ? (
                 <div className={chatStyles.emptyChatBox}>
-                  <Loader2 size={20} className="animate-spin" color="#7c3aed" />
-                  <p className={chatStyles.emptyChatTitle}>Loading conversation…</p>
+                  <Loader2 size={20} className="animate-spin" color="var(--primary)" />
+                  <p className={chatStyles.emptyChatTitle}>Loading conversation...</p>
                 </div>
               ) : chatMsgs.length === 0 ? (
                 <div className={chatStyles.emptyChatBox}>
@@ -1036,7 +1042,7 @@ export default function StudentDetailPage() {
                     <div key={m.id || idx} className={`${chatStyles.chatMessageRow} ${isMe ? chatStyles.chatMessageOwn : ''}`}>
                       <div
                         className={chatStyles.chatAvatarBubble}
-                        style={{ background: isMe ? '#7c3aed' : '#3b82f6' }}
+                        style={{ background: isMe ? 'var(--primary)' : '#4b5563' }}
                       >
                         {senderInitials}
                       </div>

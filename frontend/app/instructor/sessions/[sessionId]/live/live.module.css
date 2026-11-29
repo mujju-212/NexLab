@@ -16,7 +16,7 @@
 .sidebarTabsRow {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   border-bottom: 1px solid #f1f5f9;
   padding-bottom: 8px;
 }
@@ -24,25 +24,26 @@
 .sidebarTabButton {
   background: none;
   border: none;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
-  color: #64748b;
+  color: var(--text-3, #6b7280);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   padding-bottom: 4px;
   position: relative;
   font-family: var(--font-display);
+  white-space: nowrap;
   transition: color 0.15s ease;
 }
 
 .sidebarTabButton:hover {
-  color: #0f172a;
+  color: var(--text-1, #111827);
 }
 
 .sidebarTabActive {
-  color: #7c3aed !important;
+  color: var(--primary, #7c3aed) !important;
 }
 
 .sidebarTabActive::after {
@@ -52,8 +53,27 @@
   left: 0;
   right: 0;
   height: 2px;
-  background: #7c3aed;
+  background: var(--primary, #7c3aed);
   border-radius: 2px;
+}
+
+.sidebarTabBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: #f1f5f9;
+  color: var(--text-2, #374151);
+}
+
+.sidebarTabActive .sidebarTabBadge {
+  background: var(--primary-soft, #ede9fe);
+  color: var(--primary, #7c3aed);
 }
 
 /* ── Audience Selector & Direct Chat (Identical to Experiment Side) ── */
@@ -73,7 +93,7 @@
   padding: 6px 10px;
   font-size: 12px;
   font-weight: 700;
-  color: #64748b;
+  color: var(--text-3, #6b7280);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -85,13 +105,13 @@
 
 .chatAudienceActive {
   background: #ffffff;
-  color: #7c3aed;
+  color: var(--primary, #7c3aed);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
 }
 
 .directChatBanner {
-  background: #faf5ff;
-  border: 1px solid #f3e8ff;
+  background: var(--primary-pale, #faf5ff);
+  border: 1px solid var(--primary-soft, #ede9fe);
   border-radius: 10px;
   padding: 8px 12px;
   display: flex;
@@ -99,7 +119,7 @@
   justify-content: space-between;
   font-size: 11.5px;
   font-weight: 600;
-  color: #7c3aed;
+  color: var(--primary, #7c3aed);
 }
 
 .chatMessagesStream {
@@ -218,7 +238,7 @@
 }
 
 .chatTextOwn {
-  background: linear-gradient(135deg, #7c3aed, #9333ea) !important;
+  background: linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed)) !important;
   color: #ffffff !important;
   border: none !important;
   border-radius: 12px 2px 12px 12px !important;
@@ -240,7 +260,7 @@
   background: transparent;
   outline: none;
   font-size: 12.5px;
-  color: #0f172a;
+  color: var(--text-1, #111827);
   flex: 1;
   font-family: inherit;
 }
@@ -249,7 +269,7 @@
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  background: #7c3aed;
+  background: var(--primary, #7c3aed);
   color: #ffffff;
   border: none;
   display: flex;
@@ -262,7 +282,7 @@
 
 .chatSendIconButton:hover:not(:disabled) {
   transform: scale(1.06);
-  background: #6d28d9;
+  background: var(--primary-hover, #6d28d9);
 }
 
 .chatSendIconButton:disabled {
@@ -288,7 +308,7 @@
 .dmInstBtn {
   background: rgba(124, 58, 237, 0.1);
   border: 1px solid rgba(124, 58, 237, 0.25);
-  color: #7c3aed;
+  color: var(--primary, #7c3aed);
   border-radius: 6px;
   padding: 4px 10px;
   font-size: 11.5px;
@@ -298,7 +318,7 @@
 }
 
 .dmInstBtn:hover {
-  background: #7c3aed;
+  background: var(--primary, #7c3aed);
   color: #ffffff;
 }
 
@@ -318,7 +338,7 @@
   background: transparent;
   border: 1px solid #e2e8f0;
   border-radius: 6px;
-  color: #64748b;
+  color: var(--text-3, #6b7280);
   cursor: pointer;
   padding: 3px 6px;
   display: flex;
@@ -328,8 +348,8 @@
 }
 
 .timelineCollapseBtn:hover {
-  background: #ede9fe;
-  color: #7c3aed;
+  background: var(--primary-soft, #ede9fe);
+  color: var(--primary, #7c3aed);
   border-color: rgba(124, 58, 237, 0.38);
 }
 
@@ -358,20 +378,20 @@
   font-weight: 700;
   background: #ffffff;
   border: 1.5px solid #e2e8f0;
-  color: #64748b;
+  color: var(--text-3, #6b7280);
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
 .timelineRailNode:hover {
   border-color: #c4b5fd;
-  color: #7c3aed;
-  background: #faf5ff;
+  color: var(--primary, #7c3aed);
+  background: var(--primary-pale, #faf5ff);
 }
 
 .timelineRailNodeActive {
-  background: linear-gradient(135deg, #7c3aed, #9333ea);
-  border-color: #7c3aed;
+  background: linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed));
+  border-color: var(--primary, #7c3aed);
   color: #ffffff;
   box-shadow: 0 2px 8px rgba(124, 58, 237, 0.3);
 }

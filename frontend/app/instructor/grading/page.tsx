@@ -40,6 +40,10 @@ interface SectionSubjectItem {
   department_code?: string;
   year_id?: string | null;
   academic_year?: string;
+  academic_year_is_active?: boolean;
+  subject_is_active?: boolean;
+  section_is_active?: boolean;
+  is_archived?: boolean;
   batch_id?: string | null;
   batch_name?: string;
   section_id: string;
@@ -164,15 +168,46 @@ const fmt = (iso: string | null | undefined) =>
     : 'Not available';
 
 const AVATAR_PALETTE = [
-  { bg: '#ede9fe', text: '#7c3aed' }, // purple
-  { bg: '#e0e7ff', text: '#4f46e5' }, // indigo
-  { bg: '#dbeafe', text: '#2563eb' }, // blue
-  { bg: '#fce7f3', text: '#db2777' }, // pink
-  { bg: '#ccfbf1', text: '#0d9488' }, // teal
-  { bg: '#ffedd5', text: '#ea580c' }, // orange
-  { bg: '#f3e8ff', text: '#9333ea' }, // fuchsia
-  { bg: '#e2e8f0', text: '#475569' }, // slate
+  { bg: 'var(--primary-soft, #ede9fe)', text: 'var(--primary, #7c3aed)' },
+  { bg: '#f3e8ff', text: '#6d28d9' },
+  { bg: '#faf5ff', text: '#9333ea' },
+  { bg: '#fce7f3', text: '#db2777' },
+  { bg: '#ccfbf1', text: '#0d9488' },
+  { bg: '#ffedd5', text: '#ea580c' },
+  { bg: '#f3e8ff', text: '#9333ea' },
+  { bg: '#e2e8f0', text: '#475569' },
 ];
+
+/** RFC-4180 CSV line parser supporting quoted fields containing commas and escaped quotes. */
+function parseCsvLine(line: string): string[] {
+  const result: string[] = [];
+  let field = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (i + 1 < line.length && line[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      result.push(field.trim());
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+  result.push(field.trim());
+  return result;
+}
 
 function getAvatarStyle(name: string) {
   let hash = 0;
@@ -339,6 +374,9 @@ function GradingPageContent() {
   const [showImportModal, setShowImportModal] = useState<boolean>(false);
   const [importCsvText, setImportCsvText] = useState<string>('');
   const [importingCsv, setImportingCsv] = useState<boolean>(false);
+  const [showArchivedYears, setShowArchivedYears] = useState<boolean>(true);
+  const [lockedConfirmOpen, setLockedConfirmOpen] = useState<boolean>(false);
+  const [lockedConfirmMessage, setLockedConfirmMessage] = useState<string>('');
 
   const toast3 = (msg: string) => {
     setToast(msg);
@@ -367,15 +405,33 @@ function GradingPageContent() {
     return Array.from(map.entries()).map(([code, name]) => ({ code, name }));
   }, [sectionSubjects]);
 
-  // Academic Years
+  // Academic Years (with archive status)
   const academicYears = useMemo(() => {
-    const set = new Set<string>();
+    const map = new Map<string, { label: string; yearId: string | null; isArchived: boolean }>();
     sectionSubjects.forEach(ss => {
       if (selectedDept !== 'all' && (ss.department_code || ss.department_name) !== selectedDept) return;
-      if (ss.academic_year) set.add(ss.academic_year);
+      if (!ss.academic_year) return;
+      const isArchived = Boolean(ss.is_archived || ss.academic_year_is_active === false);
+      if (!showArchivedYears && isArchived) return;
+      const existing = map.get(ss.academic_year);
+      if (!existing) {
+        map.set(ss.academic_year, {
+          label: ss.academic_year,
+          yearId: ss.year_id ?? null,
+          isArchived,
+        });
+      } else if (!existing.yearId && ss.year_id) {
+        existing.yearId = ss.year_id;
+      }
     });
-    return Array.from(set);
-  }, [sectionSubjects, selectedDept]);
+    return Array.from(map.values());
+  }, [sectionSubjects, selectedDept, showArchivedYears]);
+
+  const selectedYearId = useMemo(() => {
+    if (selectedYear === 'all') return undefined;
+    const match = academicYears.find(y => y.label === selectedYear);
+    return match?.yearId ?? undefined;
+  }, [academicYears, selectedYear]);
 
   // Batches
   const availableBatches = useMemo(() => {
@@ -409,9 +465,9 @@ function GradingPageContent() {
       }, [] as Array<{ section_id: string; section_name: string; batch_name?: string }>);
   }, [sectionSubjects, selectedDept, selectedYear, selectedBatch]);
 
-  // Subjects
+  // Subjects (sort active academic year subjects before archived subjects)
   const availableSubjects = useMemo(() => {
-    return sectionSubjects
+    const list = sectionSubjects
       .filter(ss => {
         if (selectedDept !== 'all' && (ss.department_code || ss.department_name) !== selectedDept) return false;
         if (selectedYear !== 'all' && ss.academic_year !== selectedYear) return false;
@@ -425,10 +481,12 @@ function GradingPageContent() {
             subject_id: curr.subject_id,
             subject_name: curr.subject_name,
             subject_code: curr.subject_code,
+            is_archived: Boolean(curr.is_archived || curr.academic_year_is_active === false),
           });
         }
         return acc;
-      }, [] as Array<{ subject_id: string; subject_name: string; subject_code: string }>);
+      }, [] as Array<{ subject_id: string; subject_name: string; subject_code: string; is_archived?: boolean }>);
+    return list.sort((a, b) => Number(Boolean(a.is_archived)) - Number(Boolean(b.is_archived)));
   }, [sectionSubjects, selectedDept, selectedYear, selectedBatch, selectedSection]);
 
   useEffect(() => {
@@ -476,11 +534,24 @@ function GradingPageContent() {
 
   // ── 3. Subject Grade Summary (Rollup) ─────────────────────────────────────────
   const { data: gradeSummaryData, isLoading: gradeSummaryLoading, refetch: refetchSummary } = useQuery({
-    queryKey: ['instructor', 'subject-grade-summary', { subjectId: selectedSubject, sectionId: selectedSection }],
+    queryKey: [
+      'instructor',
+      'subject-grade-summary',
+      {
+        subjectId: selectedSubject,
+        sectionId: selectedSection,
+        yearId: selectedYearId ?? 'all',
+        batchId: selectedBatch,
+      },
+    ],
     queryFn: () =>
       experimentService.getSubjectGradeSummary(
         selectedSubject,
-        selectedSection !== 'all' ? selectedSection : undefined
+        selectedSection !== 'all' ? selectedSection : undefined,
+        {
+          year_id: selectedYearId,
+          batch_id: selectedBatch !== 'all' ? selectedBatch : undefined,
+        }
       ),
     enabled: !!selectedSubject,
     staleTime: 15 * 1000,
@@ -494,8 +565,21 @@ function GradingPageContent() {
 
   // ── 4. Submissions for Effective Experiment ───────────────────────────────────
   const { data: submissionsData, isLoading: submissionsLoading, refetch: refetchSubmissions } = useQuery({
-    queryKey: ['instructor', 'submissions', { expId: effectiveExpId, sectionId: selectedSection }],
-    queryFn: () => submissionService.getSubmissions(effectiveExpId, selectedSection),
+    queryKey: [
+      'instructor',
+      'submissions',
+      {
+        expId: effectiveExpId,
+        sectionId: selectedSection,
+        yearId: selectedYearId ?? 'all',
+        batchId: selectedBatch,
+      },
+    ],
+    queryFn: () =>
+      submissionService.getSubmissions(effectiveExpId, selectedSection, {
+        year_id: selectedYearId,
+        batch_id: selectedBatch !== 'all' ? selectedBatch : undefined,
+      }),
     enabled: !!effectiveExpId,
     staleTime: 15 * 1000,
   });
@@ -516,6 +600,19 @@ function GradingPageContent() {
     }
     return null;
   }, [submissionsData]);
+
+  // Sync editingRubric from the active experiment whenever it loads or changes
+  useEffect(() => {
+    if (experimentMeta?.rubric) {
+      setEditingRubric({
+        test_cases: experimentMeta.rubric.test_cases,
+        lab_report: experimentMeta.rubric.lab_report,
+        code_quality: experimentMeta.rubric.code_quality,
+        viva: experimentMeta.rubric.viva,
+        quiz: experimentMeta.rubric.quiz,
+      });
+    }
+  }, [experimentMeta?.id, experimentMeta?.rubric]);
 
   const rawSubmissions: SubmissionRow[] = useMemo(
     () => (submissionsData?.submissions as SubmissionRow[]) ?? [],
@@ -571,9 +668,13 @@ function GradingPageContent() {
           status = 'graded';
         }
 
-        // Score display
-        const scoreVal = sub?.final_grade ?? sub?.auto_grade ?? stu.points_earned ?? (stu.subject_score || 0);
-        const maxScoreVal = selectedAssessment === 'all' ? (stu.points_allocated || 100) : (experimentMeta?.grade_scale || 100);
+        // Score display — scale 0-100 percentage grades to experiment grade_scale when viewing a single experiment
+        const rawPct = sub?.final_grade ?? sub?.auto_grade ?? null;
+        const expScale = experimentMeta?.grade_scale || 100;
+        const scoreVal = selectedAssessment === 'all'
+          ? (stu.points_earned ?? stu.subject_score ?? 0)
+          : (rawPct != null ? Math.round((rawPct / 100) * expScale * 100) / 100 : 0);
+        const maxScoreVal = selectedAssessment === 'all' ? (stu.points_allocated || 100) : expScale;
         const progressPct = status === 'graded' ? 100 : (status === 'needs_review' ? 50 : 0);
 
         return {
@@ -750,7 +851,7 @@ function GradingPageContent() {
   };
 
   // ── Actions: Save Grade ──────────────────────────────────────────────────────
-  const handleSaveGrade = async () => {
+  const handleSaveGrade = async (forceOverride = false) => {
     if (!activeStudent || !effectiveExpId) return;
     setSaving(true);
     try {
@@ -767,15 +868,26 @@ function GradingPageContent() {
         components: Object.keys(components).length ? components : undefined,
         manual_feedback: manualFeedback || undefined,
         assessed,
-        force: true,
+        force: forceOverride,
       });
 
-      toast3(`Grade saved for ${activeStudent.full_name} (${liveScore.score.toFixed(2)}/100)`);
+      setLockedConfirmOpen(false);
+      setLockedConfirmMessage('');
+      toast3(`Grade saved for ${activeStudent.full_name} (${((liveScore.score * (experimentMeta?.grade_scale || 100)) / 100).toFixed(2)}/${experimentMeta?.grade_scale || 100})`);
       refetchSubmissions();
       refetchSummary();
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      toast3(e?.response?.data?.error ?? 'Failed to save grade.');
+      const e = err as { response?: { status?: number; data?: { error?: string; message?: string } } };
+      if (!forceOverride && e?.response?.status === 409) {
+        setLockedConfirmMessage(
+          e?.response?.data?.error ||
+          e?.response?.data?.message ||
+          `This grade for ${activeStudent.full_name} is locked because the student has already viewed it.`
+        );
+        setLockedConfirmOpen(true);
+      } else {
+        toast3(e?.response?.data?.error ?? 'Failed to save grade.');
+      }
     } finally {
       setSaving(false);
     }
@@ -908,8 +1020,9 @@ function GradingPageContent() {
         {/* ═══ 2. COHESIVE 6-DROPDOWN SCOPE FILTER BAR ═══ */}
         <div className={hub.scopeCard}>
           <div className={hub.scopeCol}>
-            <span className={hub.scopeColTitle}><Building2 size={11} /> Department</span>
+            <label htmlFor="grading-scope-dept" className={hub.scopeColTitle}><Building2 size={11} /> Department</label>
             <select
+              id="grading-scope-dept"
               className={hub.scopeColSelect}
               value={selectedDept}
               onChange={e => {
@@ -927,8 +1040,31 @@ function GradingPageContent() {
           </div>
 
           <div className={hub.scopeCol}>
-            <span className={hub.scopeColTitle}><Calendar size={11} /> Academic Year</span>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+              <label htmlFor="grading-scope-year" className={hub.scopeColTitle} style={{ whiteSpace: 'nowrap' }}><Calendar size={11} /> Year</label>
+              <label title="Include archived academic years" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 9.5, fontWeight: 600, color: '#64748b', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                <input
+                  type="checkbox"
+                  checked={showArchivedYears}
+                  onChange={e => {
+                    const next = e.target.checked;
+                    setShowArchivedYears(next);
+                    if (!next) {
+                      const match = academicYears.find(y => y.label === selectedYear);
+                      if (match?.isArchived) {
+                        setSelectedYear('all');
+                        setSelectedBatch('all');
+                        setSelectedSection('all');
+                      }
+                    }
+                  }}
+                  style={{ width: 11, height: 11, accentColor: 'var(--primary, #7c3aed)', cursor: 'pointer' }}
+                />
+                Archived
+              </label>
+            </div>
             <select
+              id="grading-scope-year"
               className={hub.scopeColSelect}
               value={selectedYear}
               onChange={e => {
@@ -938,13 +1074,18 @@ function GradingPageContent() {
               }}
             >
               <option value="all">All Years</option>
-              {academicYears.map(yr => <option key={yr} value={yr}>{yr}</option>)}
+              {academicYears.map(yr => (
+                <option key={yr.label} value={yr.label}>
+                  {yr.label}{yr.isArchived ? ' (Archived)' : ''}
+                </option>
+              ))}
             </select>
           </div>
 
           <div className={hub.scopeCol}>
-            <span className={hub.scopeColTitle}><Layers size={11} /> Batch</span>
+            <label htmlFor="grading-scope-batch" className={hub.scopeColTitle}><Layers size={11} /> Batch</label>
             <select
+              id="grading-scope-batch"
               className={hub.scopeColSelect}
               value={selectedBatch}
               onChange={e => { setSelectedBatch(e.target.value); setSelectedSection('all'); }}
@@ -955,8 +1096,9 @@ function GradingPageContent() {
           </div>
 
           <div className={hub.scopeCol}>
-            <span className={hub.scopeColTitle}><Users size={11} /> Section</span>
+            <label htmlFor="grading-scope-section" className={hub.scopeColTitle}><Users size={11} /> Section</label>
             <select
+              id="grading-scope-section"
               className={hub.scopeColSelect}
               value={selectedSection}
               onChange={e => setSelectedSection(e.target.value)}
@@ -970,9 +1112,10 @@ function GradingPageContent() {
             </select>
           </div>
 
-          <div className={`${hub.scopeCol}`} style={{ flex: 1.5 }}>
-            <span className={hub.scopeColTitle}><BookOpen size={11} /> Subject</span>
+          <div className={`${hub.scopeCol}`} style={{ flex: 2.1, minWidth: 190 }}>
+            <label htmlFor="grading-scope-subject" className={hub.scopeColTitle}><BookOpen size={11} /> Subject</label>
             <select
+              id="grading-scope-subject"
               className={hub.scopeColSelect}
               value={selectedSubject}
               onChange={e => { setSelectedSubject(e.target.value); setSelectedAssessment('all'); }}
@@ -983,9 +1126,10 @@ function GradingPageContent() {
             </select>
           </div>
 
-          <div className={`${hub.scopeCol}`} style={{ flex: 1.4 }}>
-            <span className={hub.scopeColTitle}><Award size={11} /> View</span>
+          <div className={`${hub.scopeCol}`} style={{ flex: 1.7, minWidth: 165 }}>
+            <label htmlFor="grading-scope-view" className={hub.scopeColTitle}><Award size={11} /> View</label>
             <select
+              id="grading-scope-view"
               className={hub.scopeColSelect}
               value={selectedAssessment}
               onChange={e => setSelectedAssessment(e.target.value)}
@@ -1001,46 +1145,81 @@ function GradingPageContent() {
         </div>
 
         {/* ═══ 3. SECONDARY NAVIGATION TABS (6 Full Dedicated Views) ═══ */}
-        <div className={hub.secondaryTabsRow}>
+        <div
+          className={hub.secondaryTabsRow}
+          role="tablist"
+          aria-label="Grading views"
+          onKeyDown={(e) => {
+            const order = ['overview', 'students', 'assessments', 'rubrics', 'analytics', 'integrity'] as const;
+            const idx = order.indexOf(activeNavTab);
+            if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              const next = order[(idx + 1) % order.length];
+              setActiveNavTab(next);
+              const btn = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[(idx + 1) % order.length];
+              btn?.focus();
+              btn?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+            } else if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              const prev = order[(idx - 1 + order.length) % order.length];
+              setActiveNavTab(prev);
+              const btn = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[(idx - 1 + order.length) % order.length];
+              btn?.focus();
+              btn?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+            }
+          }}
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={activeNavTab === 'overview'}
             className={`${hub.secondaryTab} ${activeNavTab === 'overview' ? hub.secondaryTabActive : ''}`}
-            onClick={() => setActiveNavTab('overview')}
+            onClick={(e) => { setActiveNavTab('overview'); e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }); }}
           >
             Overview
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={activeNavTab === 'students'}
             className={`${hub.secondaryTab} ${activeNavTab === 'students' ? hub.secondaryTabActive : ''}`}
-            onClick={() => setActiveNavTab('students')}
+            onClick={(e) => { setActiveNavTab('students'); e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }); }}
           >
             <Users size={13} /> Students
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={activeNavTab === 'assessments'}
             className={`${hub.secondaryTab} ${activeNavTab === 'assessments' ? hub.secondaryTabActive : ''}`}
-            onClick={() => setActiveNavTab('assessments')}
+            onClick={(e) => { setActiveNavTab('assessments'); e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }); }}
           >
             <BookOpen size={13} /> Assessments
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={activeNavTab === 'rubrics'}
             className={`${hub.secondaryTab} ${activeNavTab === 'rubrics' ? hub.secondaryTabActive : ''}`}
-            onClick={() => setActiveNavTab('rubrics')}
+            onClick={(e) => { setActiveNavTab('rubrics'); e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }); }}
           >
             <SlidersHorizontal size={13} /> Rubrics
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={activeNavTab === 'analytics'}
             className={`${hub.secondaryTab} ${activeNavTab === 'analytics' ? hub.secondaryTabActive : ''}`}
-            onClick={() => setActiveNavTab('analytics')}
+            onClick={(e) => { setActiveNavTab('analytics'); e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }); }}
           >
             <TrendingUp size={13} /> Analytics
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={activeNavTab === 'integrity'}
             className={`${hub.secondaryTab} ${activeNavTab === 'integrity' ? hub.secondaryTabActive : ''}`}
-            onClick={() => setActiveNavTab('integrity')}
+            onClick={(e) => { setActiveNavTab('integrity'); e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }); }}
           >
             <ShieldCheck size={13} /> Integrity
           </button>
@@ -1168,20 +1347,59 @@ function GradingPageContent() {
           setManualFeedback={setManualFeedback}
           saving={saving}
           drafting={drafting}
-          onSaveGrade={handleSaveGrade}
+          onSaveGrade={() => handleSaveGrade(false)}
           onGenerateAiDraft={handleGenerateAiDraft}
+          activeSubTab={inspectorSubTab}
+          onSubTabChange={setInspectorSubTab}
+          plagiarismFlags={plagiarismFlags}
         />
+
+        {/* ═══ MODAL: CONFIRM LOCKED GRADE OVERRIDE ═══ */}
+        {lockedConfirmOpen && (
+          <div role="dialog" aria-modal="true" aria-label="Confirm Locked Grade Override" style={{ position: 'fixed', inset: 0, zIndex: 550, background: 'rgba(15, 23, 42, 0.45)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+            <div style={{ background: '#fff', borderRadius: 16, border: '1px solid #fde68a', width: '100%', maxWidth: 440, padding: 22, boxShadow: '0 20px 40px rgba(0,0,0,0.18)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+                <AlertTriangle size={20} color="#d97706" />
+                <span style={{ fontSize: 16, fontWeight: 750, color: '#0f172a' }}>Grade is Locked</span>
+              </div>
+              <p style={{ fontSize: 13, color: '#475569', lineHeight: 1.5, marginBottom: 18 }}>
+                {lockedConfirmMessage} Overriding will record this update as a manual override. Do you want to proceed?
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button
+                  type="button"
+                  className={hub.outlineBtn}
+                  disabled={saving}
+                  onClick={() => {
+                    setLockedConfirmOpen(false);
+                    setLockedConfirmMessage('');
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className={hub.actionBtnSolid}
+                  disabled={saving}
+                  onClick={() => handleSaveGrade(true)}
+                >
+                  {saving ? 'Overriding…' : 'Override & Save'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* ═══ MODAL: CONFIGURE RUBRIC ═══ */}
         {showRubricModal && (
-          <div style={{ position: 'fixed', inset: 0, zIndex: 500, background: 'rgba(15, 23, 42, 0.45)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+          <div role="dialog" aria-modal="true" aria-label="Configure Rubric Allocation" style={{ position: 'fixed', inset: 0, zIndex: 500, background: 'rgba(15, 23, 42, 0.45)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
             <div style={{ background: '#fff', borderRadius: 16, border: '1px solid #e2e8f0', width: '100%', maxWidth: 440, padding: 22, boxShadow: '0 20px 40px rgba(0,0,0,0.15)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <SlidersHorizontal size={18} color="#7c3aed" />
                   <span style={{ fontSize: 16, fontWeight: 750, color: '#0f172a' }}>Configure Rubric Allocation</span>
                 </div>
-                <button type="button" onClick={() => setShowRubricModal(false)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#94a3b8' }}>
+                <button type="button" aria-label="Close rubric dialog" onClick={() => setShowRubricModal(false)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#475569' }}>
                   <X size={18} />
                 </button>
               </div>
@@ -1228,14 +1446,14 @@ function GradingPageContent() {
 
         {/* ═══ MODAL: IMPORT GRADES ═══ */}
         {showImportModal && (
-          <div style={{ position: 'fixed', inset: 0, zIndex: 500, background: 'rgba(15, 23, 42, 0.45)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+          <div role="dialog" aria-modal="true" aria-label="Import Grades CSV" style={{ position: 'fixed', inset: 0, zIndex: 500, background: 'rgba(15, 23, 42, 0.45)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
             <div style={{ background: '#fff', borderRadius: 16, border: '1px solid #e2e8f0', width: '100%', maxWidth: 480, padding: 22, boxShadow: '0 20px 40px rgba(0,0,0,0.15)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <Upload size={18} color="#7c3aed" />
                   <span style={{ fontSize: 16, fontWeight: 750, color: '#0f172a' }}>Import Grades CSV</span>
                 </div>
-                <button type="button" onClick={() => setShowImportModal(false)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#94a3b8' }}>
+                <button type="button" aria-label="Close import dialog" onClick={() => setShowImportModal(false)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#475569' }}>
                   <X size={18} />
                 </button>
               </div>
@@ -1280,7 +1498,7 @@ function GradingPageContent() {
                       toast3('Please paste or select CSV rows to import.');
                       return;
                     }
-                    const headerCols = lines[0].split(',').map(c => c.trim().toLowerCase());
+                    const headerCols = parseCsvLine(lines[0]).map(c => c.toLowerCase());
                     const hasHeader = headerCols.includes('roll_number') || headerCols.includes('grade') || headerCols.includes('student_id');
                     const dataLines = hasHeader ? lines.slice(1) : lines;
                     const rollIdx = hasHeader && headerCols.includes('roll_number') ? headerCols.indexOf('roll_number') : 0;
@@ -1299,7 +1517,7 @@ function GradingPageContent() {
                     const gradesPayload: Array<{ student_id: string; manual_grade: number; feedback?: string }> = [];
                     let unmatched = 0;
                     for (const line of dataLines) {
-                      const cols = line.split(',').map(c => c.trim());
+                      const cols = parseCsvLine(line);
                       const key = (cols[rollIdx] || '').toLowerCase();
                       const studentId = byRoll.get(key) || byId.get(key);
                       const score = Number(cols[gradeIdx]);
@@ -1307,7 +1525,7 @@ function GradingPageContent() {
                         unmatched += 1;
                         continue;
                       }
-                      const fb = cols.slice(feedbackIdx).join(',').trim();
+                      const fb = cols.slice(feedbackIdx).join(', ').trim();
                       gradesPayload.push({
                         student_id: studentId,
                         manual_grade: score,
@@ -1320,15 +1538,19 @@ function GradingPageContent() {
                     }
                     setImportingCsv(true);
                     try {
-                      await experienceService.bulkGrade({
+                      const res = (await experienceService.bulkGrade({
                         mode: 'batch',
                         experiment_id: effectiveExpId,
                         grades: gradesPayload,
-                      });
+                      })) as { skipped_locked_count?: number } | undefined;
                       await Promise.all([refetchSubmissions(), refetchSummary()]);
+                      const skippedLocked = Number(res?.skipped_locked_count ?? 0);
+                      const notes: string[] = [];
+                      if (unmatched > 0) notes.push(`${unmatched} row(s) skipped`);
+                      if (skippedLocked > 0) notes.push(`${skippedLocked} locked grade(s) skipped`);
                       toast3(
-                        unmatched > 0
-                          ? `Imported ${gradesPayload.length} grades (${unmatched} row(s) skipped).`
+                        notes.length > 0
+                          ? `Imported ${gradesPayload.length - skippedLocked} grades (${notes.join(', ')}).`
                           : `Imported ${gradesPayload.length} grades successfully.`
                       );
                       setShowImportModal(false);

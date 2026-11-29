@@ -5,14 +5,14 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft, Plus, Trash2, Save, Loader2, Eye, EyeOff, HelpCircle, Code2,
-  GripVertical, X, CheckCircle2, BarChart3, Settings2, ListOrdered, Pencil, Archive, Copy,
+  GripVertical, X, CheckCircle2, BarChart3, Settings2, ListOrdered, Pencil, Archive, Copy, Radio, AlertTriangle, RefreshCw, Send,
 } from 'lucide-react';
 import InstructorShell from '@/components/layout/InstructorShell';
 import InstructorWorkspaceTabs from '@/components/layout/InstructorWorkspaceTabs';
 import styles from '../../../shared.module.css';
 import {
   examService, type Exam, type ExamQuestion, type QuestionType,
-  type ExamTestCase, type InstructorAttemptRow, type InstructorStudentRow,
+  type ExamTestCase, type InstructorAttemptRow, type InstructorStudentRow, type ExamLiveMonitorResponse,
 } from '@/services/exam.service';
 
 const toIso = (v: string): string | null => {
@@ -201,7 +201,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'error' } | null>(null);
-  const [tab, setTab] = useState<'questions' | 'settings' | 'results'>('questions');
+  const [tab, setTab] = useState<'questions' | 'settings' | 'live' | 'results'>('questions');
 
   // Question editor modal
   const [draft, setDraft] = useState<QDraft | null>(null);
@@ -210,7 +210,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
   // Settings form
   const [settings, setSettings] = useState({
     title: '', description: '', exam_type: 'mcq' as Exam['exam_type'],
-    available_from: '', due_at: '', duration_minutes: 30,
+    available_from: '', due_at: '', duration_minutes: 30, grace_seconds: 15,
     max_attempts: 1, pass_threshold: 40, grade_weight_pct: 0, shuffle_questions: true,
     proctor_focus_enabled: false, proctor_lockdown_enabled: false, max_violations: 0,
   });
@@ -223,13 +223,22 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
   const [openAttempt, setOpenAttempt] = useState<string | null>(null);
   const [loadingAttempts, setLoadingAttempts] = useState(false);
 
+  // Live Monitor state
+  const [liveData, setLiveData] = useState<ExamLiveMonitorResponse | null>(null);
+  const [loadingLive, setLoadingLive] = useState(false);
+  const [liveOnlyFlagged, setLiveOnlyFlagged] = useState(false);
+  const [forcingId, setForcingId] = useState<string | null>(null);
+
   const showToast = (msg: string, tone: 'info' | 'error' = 'info') => setToast({ msg, tone });
 
   useEffect(() => {
     (async () => {
       const { examId: id } = await params;
       setExamId(id);
-      if (typeof window !== 'undefined' && window.location.search.includes('tab=results')) setTab('results');
+      if (typeof window !== 'undefined') {
+        if (window.location.search.includes('tab=live')) setTab('live');
+        else if (window.location.search.includes('tab=results')) setTab('results');
+      }
     })();
   }, [params]);
 
@@ -242,7 +251,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
       setSettings({
         title: e.title, description: e.description || '', exam_type: e.exam_type,
         available_from: toLocalInput(e.available_from), due_at: toLocalInput(e.due_at),
-        duration_minutes: e.duration_minutes, max_attempts: e.max_attempts,
+        duration_minutes: e.duration_minutes, grace_seconds: e.grace_seconds ?? 15, max_attempts: e.max_attempts,
         pass_threshold: e.pass_threshold,
         grade_weight_pct: Math.round((e.grade_weight || 0) * 100),
         shuffle_questions: e.shuffle_questions,
@@ -258,6 +267,45 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
   }, []);
 
   useEffect(() => { if (examId) load(examId); }, [examId, load]);
+
+  const loadLiveMonitor = useCallback(async (id: string, silent = false) => {
+    if (!silent) setLoadingLive(true);
+    try {
+      const res = await examService.getLiveMonitor(id);
+      setLiveData(res);
+    } catch (err) {
+      if (!silent) showToast(getErrMsg(err, 'Could not load live monitor.'), 'error');
+    } finally {
+      if (!silent) setLoadingLive(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab !== 'live' || !examId) return;
+    loadLiveMonitor(examId, false);
+    const iv = setInterval(() => { loadLiveMonitor(examId, true); }, 5000);
+    return () => clearInterval(iv);
+  }, [tab, examId, loadLiveMonitor]);
+
+  const handleForceSubmit = async (payload: { attempt_id?: string; all?: boolean }, label: string) => {
+    if (!examId) return;
+    if (!(await confirmDialog({
+      title: `Force submit ${label}?`,
+      message: 'This will immediately finalize and grade the in-progress attempt(s) using their latest saved answers.',
+      confirmLabel: 'Force Submit',
+      danger: true,
+    }))) return;
+    setForcingId(payload.attempt_id || 'ALL');
+    try {
+      const res = await examService.forceSubmit(examId, payload);
+      showToast(`Force-submitted ${res.finalized_count} attempt${res.finalized_count === 1 ? '' : 's'}.`);
+      await loadLiveMonitor(examId, true);
+    } catch (err) {
+      showToast(getErrMsg(err, 'Force submit failed.'), 'error');
+    } finally {
+      setForcingId(null);
+    }
+  };
 
   useEffect(() => {
     if (tab === 'results' && examId) {
@@ -335,7 +383,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
     try {
       const updated = await examService.updateExam(examId, {
         title: settings.title, description: settings.description, exam_type: settings.exam_type,
-        available_from: from, due_at: due, duration_minutes: settings.duration_minutes,
+        available_from: from, due_at: due, duration_minutes: settings.duration_minutes, grace_seconds: settings.grace_seconds,
         max_attempts: settings.max_attempts, pass_threshold: settings.pass_threshold,
         grade_weight: Math.max(0, Math.min(100, settings.grade_weight_pct)) / 100,
         shuffle_questions: settings.shuffle_questions,
@@ -395,6 +443,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
   const TABS = [
     { id: 'questions' as const, label: 'Questions', Icon: ListOrdered },
     { id: 'settings' as const, label: 'Settings', Icon: Settings2 },
+    { id: 'live' as const, label: 'Live Monitor', Icon: Radio },
     { id: 'results' as const, label: 'Results', Icon: BarChart3 },
   ];
 
@@ -566,9 +615,23 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
               <input type="number" min={1} className={styles.input} value={settings.duration_minutes} onChange={e => setSettings(s => ({ ...s, duration_minutes: Math.max(1, Number(e.target.value) || 1) }))} />
             </div>
             <div className={styles.formGroup}>
+              <label className={styles.formLabel}>Grace Window (seconds, 0–300)</label>
+              <input
+                type="number"
+                min={0}
+                max={300}
+                className={styles.input}
+                value={settings.grace_seconds}
+                onChange={e => setSettings(s => ({ ...s, grace_seconds: Math.max(0, Math.min(300, Number(e.target.value) || 0)) }))}
+              />
+            </div>
+          </div>
+          <div className={styles.gridTwo}>
+            <div className={styles.formGroup}>
               <label className={styles.formLabel}>Max Attempts</label>
               <input type="number" min={1} className={styles.input} value={settings.max_attempts} onChange={e => setSettings(s => ({ ...s, max_attempts: Math.max(1, Number(e.target.value) || 1) }))} />
             </div>
+            <div className={styles.formGroup} />
           </div>
           <div className={styles.gridTwo}>
             <div className={styles.formGroup}>
@@ -640,6 +703,168 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
           <button type="button" className={styles.primaryBtn} onClick={saveSettings} disabled={savingSettings}>
             {savingSettings ? <Loader2 size={16} className="spin" /> : <Save size={16} />} Save Settings
           </button>
+        </section>
+      )}
+
+      {/* ══ LIVE MONITOR ══════════════════════════════════════════════════ */}
+      {tab === 'live' && (
+        <section className={styles.sectionCard}>
+          <div className={styles.sectionHeader} style={{ flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <h2 className={styles.sectionTitle} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Radio size={17} style={{ color: '#059669' }} /> Timed Exam Live Monitor
+              </h2>
+              <p className={styles.sectionSub}>
+                Auto-refreshes every 5 seconds · Grace window: {exam?.grace_seconds ?? 15}s
+              </p>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600, color: '#374151', cursor: 'pointer' }}>
+                <input type="checkbox" checked={liveOnlyFlagged} onChange={e => setLiveOnlyFlagged(e.target.checked)} />
+                Flagged / Attention only
+              </label>
+              <button type="button" className={styles.secondaryBtn} onClick={() => examId && loadLiveMonitor(examId, false)} disabled={loadingLive}>
+                <RefreshCw size={14} /> Refresh
+              </button>
+              {(liveData?.summary.active_count ?? 0) > 0 && (
+                <button
+                  type="button"
+                  className={styles.primaryBtn}
+                  style={{ background: '#dc2626' }}
+                  disabled={forcingId === 'ALL'}
+                  onClick={() => handleForceSubmit({ all: true }, `all ${liveData?.summary.active_count} active attempt(s)`)}
+                >
+                  <Send size={14} /> Force Submit All ({liveData?.summary.active_count})
+                </button>
+              )}
+            </div>
+          </div>
+
+          {loadingLive && !liveData ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: '#6b7280', padding: '24px 0' }}>
+              <Loader2 size={16} className="spin" /> Loading live exam roster…
+            </div>
+          ) : liveData ? (
+            <>
+              <div className={styles.kpiRow} style={{ marginBottom: 18 }}>
+                <div className={styles.kpiCard}>
+                  <p className={styles.kpiLabel}>Enrolled</p>
+                  <p className={styles.kpiValue}>{liveData.summary.total_enrolled}</p>
+                  <p className={styles.kpiSub}>{liveData.summary.not_started_count} not started</p>
+                </div>
+                <div className={styles.kpiCard}>
+                  <p className={styles.kpiLabel}>Active Now</p>
+                  <p className={styles.kpiValue} style={{ color: '#2563eb' }}>{liveData.summary.active_count}</p>
+                  <p className={styles.kpiSub}>In progress</p>
+                </div>
+                <div className={styles.kpiCard}>
+                  <p className={styles.kpiLabel}>Submitted</p>
+                  <p className={styles.kpiValue} style={{ color: '#059669' }}>{liveData.summary.submitted_count}</p>
+                  <p className={styles.kpiSub}>{liveData.summary.expired_count} expired</p>
+                </div>
+                <div className={styles.kpiCard}>
+                  <p className={styles.kpiLabel}>Needs Attention</p>
+                  <p className={styles.kpiValue} style={{ color: liveData.summary.flagged_count > 0 ? '#dc2626' : '#6b7280' }}>
+                    {liveData.summary.flagged_count}
+                  </p>
+                  <p className={styles.kpiSub}>Violations or grace window</p>
+                </div>
+              </div>
+
+              {(() => {
+                const rows = liveOnlyFlagged ? liveData.students.filter(r => r.needs_attention) : liveData.students;
+                if (rows.length === 0) {
+                  return (
+                    <div style={{ textAlign: 'center', padding: '28px 16px', color: '#6b7280', fontSize: 13.5 }}>
+                      {liveOnlyFlagged ? 'No students currently flagged for attention.' : 'No enrolled students found for this subject yet.'}
+                    </div>
+                  );
+                }
+                return (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table className={styles.table}>
+                      <thead>
+                        <tr>
+                          <th>Student</th>
+                          <th>Status</th>
+                          <th>Progress</th>
+                          <th>Time Left</th>
+                          <th>Violations</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map(r => {
+                          const remMin = r.remaining_seconds != null ? Math.floor(r.remaining_seconds / 60) : null;
+                          const remSec = r.remaining_seconds != null ? r.remaining_seconds % 60 : null;
+                          return (
+                            <tr key={r.student_id} style={r.needs_attention ? { background: '#fef2f2' } : undefined}>
+                              <td>
+                                <div className={styles.tdStrong}>{r.full_name}</div>
+                                <div style={{ fontSize: 11.5, color: '#6b7280' }}>{r.roll_number || r.email}</div>
+                              </td>
+                              <td>
+                                <span className={`${styles.badge} ${
+                                  r.status === 'in_progress' ? styles.blueBadge
+                                    : r.status === 'submitted' ? styles.greenBadge
+                                      : r.status === 'expired' ? styles.amberBadge
+                                        : styles.slateBadge
+                                }`}>
+                                  {r.status.replace('_', ' ')}
+                                </span>
+                                {r.score != null && r.status !== 'in_progress' && (
+                                  <span style={{ marginLeft: 6, fontSize: 12, fontWeight: 700, color: '#374151' }}>{Math.round(r.score)}%</span>
+                                )}
+                              </td>
+                              <td style={{ fontSize: 13, fontWeight: 600 }}>
+                                {r.answered_count} / {r.total_questions}
+                              </td>
+                              <td>
+                                {r.status === 'in_progress' ? (
+                                  r.in_grace ? (
+                                    <span className={`${styles.badge} ${styles.amberBadge}`}>In Grace Window</span>
+                                  ) : remMin != null && remSec != null ? (
+                                    <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>
+                                      {String(remMin).padStart(2, '0')}:{String(remSec).padStart(2, '0')}
+                                    </span>
+                                  ) : '—'
+                                ) : '—'}
+                              </td>
+                              <td>
+                                {r.violations_count > 0 ? (
+                                  <span className={`${styles.badge} ${styles.redBadge}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                    <AlertTriangle size={11} /> {r.violations_count}
+                                    {r.latest_violation ? ` (${r.latest_violation.event_type.replace(/_/g, ' ')})` : ''}
+                                  </span>
+                                ) : (
+                                  <span style={{ color: '#9ca3af', fontSize: 12 }}>0</span>
+                                )}
+                              </td>
+                              <td>
+                                {r.status === 'in_progress' && r.attempt_id ? (
+                                  <button
+                                    type="button"
+                                    className={styles.ghostBtn}
+                                    style={{ color: '#b91c1c', borderColor: '#fecaca' }}
+                                    disabled={forcingId === r.attempt_id}
+                                    onClick={() => handleForceSubmit({ attempt_id: r.attempt_id! }, r.full_name)}
+                                  >
+                                    {forcingId === r.attempt_id ? 'Submitting…' : 'Force Submit'}
+                                  </button>
+                                ) : (
+                                  <span style={{ color: '#9ca3af', fontSize: 12 }}>—</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
+            </>
+          ) : null}
         </section>
       )}
 

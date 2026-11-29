@@ -4,7 +4,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import {
-  ChevronRight, Save, ArrowRight, ArrowLeft, BookOpen,
+  ChevronRight, Save, ArrowRight, ArrowLeft, BookOpen, FlaskConical, Timer,
   CheckCircle2, HelpCircle, FileCode, Check, X,
   AlertCircle, Sparkles, Lock, MessageSquare, Code
 } from 'lucide-react';
@@ -24,6 +24,12 @@ interface SectionSubject {
 }
 
 const DEFAULT_LANGS = ['python', 'cpp', 'java', 'sql', 'c', 'javascript'];
+
+function localInputToIso(val: string): string | undefined {
+  if (!val) return undefined;
+  const d = new Date(val);
+  return Number.isNaN(d.getTime()) ? val : d.toISOString();
+}
 
 function NewExperimentForm() {
   const router = useRouter();
@@ -94,6 +100,28 @@ function NewExperimentForm() {
     queryFn: () => executionService.listLanguages(),
     staleTime: 60 * 1000,
   });
+
+  const { data: myExperiments } = useQuery({
+    queryKey: ['instructor', 'experiments', 'mine'],
+    queryFn: () => experimentService.listMine(),
+    staleTime: 30 * 1000,
+  });
+
+  const [expNumberManuallySet, setExpNumberManuallySet] = useState(false);
+
+  const getNextExpNumber = (subjectId: string): number => {
+    const list = Array.isArray(myExperiments) ? (myExperiments as Array<{ subject_id?: string; exp_number?: number }>) : [];
+    const nums = list
+      .filter(e => e.subject_id === subjectId && typeof e.exp_number === 'number')
+      .map(e => Number(e.exp_number));
+    return nums.length > 0 ? Math.max(...nums) + 1 : 1;
+  };
+
+  useEffect(() => {
+    if (!form.subject_id || expNumberManuallySet) return;
+    const nextNum = getNextExpNumber(form.subject_id);
+    setForm(f => (f.exp_number === nextNum ? f : { ...f, exp_number: nextNum }));
+  }, [form.subject_id, myExperiments, expNumberManuallySet]);
 
   useEffect(() => {
     if (!instructorDefaults) return;
@@ -222,6 +250,8 @@ function NewExperimentForm() {
         exp_number: form.exp_number,
         title: form.title,
         aim: form.aim || undefined,
+        prerequisites: form.prerequisites.trim() || undefined,
+        learning_outcomes: form.learning_outcomes.trim() || undefined,
         difficulty_level: form.difficulty_level,
         concept_tags: tagsList,
         allowed_languages: form.allowed_languages,
@@ -238,8 +268,8 @@ function NewExperimentForm() {
         rubric_viva: form.rubric_viva,
         rubric_quiz: form.rubric_quiz,
         delivery_mode: form.delivery_mode,
-        available_from: form.delivery_mode === 'exam' && form.available_from ? form.available_from : undefined,
-        due_at: form.delivery_mode === 'exam' && form.due_at ? form.due_at : undefined,
+        available_from: form.delivery_mode === 'exam' && form.available_from ? localInputToIso(form.available_from) : undefined,
+        due_at: form.delivery_mode === 'exam' && form.due_at ? localInputToIso(form.due_at) : undefined,
         time_limit_sec: form.delivery_mode === 'exam' ? form.duration_minutes * 60 : form.time_limit_sec,
         max_attempts: form.delivery_mode === 'exam' ? form.max_attempts : undefined,
         pass_threshold: form.delivery_mode === 'exam' ? form.pass_threshold : undefined,
@@ -379,21 +409,35 @@ function NewExperimentForm() {
                       <label className={styles.formLabel}>
                         Subject <span className={styles.reqStar}>*</span>
                       </label>
-                      <div className={styles.inputWrapper}>
-                        <BookOpen size={16} className={styles.inputIconPrefix} />
-                        <select
-                          className={`${styles.formSelect} ${styles.formSelectWithIcon}`}
-                          value={form.subject_id}
-                          onChange={e => setForm(f => ({ ...f, subject_id: e.target.value }))}
-                        >
-                          <option value="">Select subject...</option>
-                          {subjects.map(s => (
-                            <option key={s.subject_id} value={s.subject_id}>
-                              {s.subject_name} ({s.subject_code})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      {!loadingSS && subjects.length === 0 ? (
+                        <div className={styles.emptySubjectHint}>
+                          No subjects are currently assigned to your instructor account. Ask your Institution Admin to assign a section subject.
+                        </div>
+                      ) : (
+                        <div className={styles.inputWrapper}>
+                          <BookOpen size={16} className={styles.inputIconPrefix} />
+                          <select
+                            className={`${styles.formSelect} ${styles.formSelectWithIcon}`}
+                            value={form.subject_id}
+                            onChange={e => {
+                              const nextSubjectId = e.target.value;
+                              setExpNumberManuallySet(false);
+                              setForm(f => ({
+                                ...f,
+                                subject_id: nextSubjectId,
+                                exp_number: nextSubjectId ? getNextExpNumber(nextSubjectId) : 1,
+                              }));
+                            }}
+                          >
+                            <option value="">Select subject...</option>
+                            {subjects.map(s => (
+                              <option key={s.subject_id} value={s.subject_id}>
+                                {s.subject_name} ({s.subject_code})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                     </div>
 
                     <div className={styles.gridTwo}>
@@ -406,7 +450,10 @@ function NewExperimentForm() {
                           min={1}
                           className={styles.formInput}
                           value={form.exp_number}
-                          onChange={e => setForm(f => ({ ...f, exp_number: parseInt(e.target.value) || 1 }))}
+                          onChange={e => {
+                            setExpNumberManuallySet(true);
+                            setForm(f => ({ ...f, exp_number: parseInt(e.target.value) || 1 }));
+                          }}
                         />
                       </div>
 
@@ -422,7 +469,7 @@ function NewExperimentForm() {
                           onChange={e => setForm(f => ({ ...f, weightage: parseInt(e.target.value) || 100 }))}
                         />
                         <p className={styles.inputHelpText} style={{ color: '#7c3aed', fontWeight: 600 }}>
-                          Rolls up into subject grade: (score / grade_scale) × weightage
+                          Rolls up into subject grade: (score / max marks) × weightage
                         </p>
                       </div>
                     </div>
@@ -433,84 +480,38 @@ function NewExperimentForm() {
                     <label className={styles.formLabel}>
                       Delivery Mode <span className={styles.reqStar}>*</span>
                     </label>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginTop: 4 }}>
-                      <button
-                        type="button"
-                        onClick={() => setForm(f => ({ ...f, delivery_mode: 'lab' }))}
-                        style={{
-                          padding: '14px 16px',
-                          borderRadius: 12,
-                          border: form.delivery_mode === 'lab' ? '2px solid #7c3aed' : '1px solid #e2e8f0',
-                          background: form.delivery_mode === 'lab' ? '#f5f3ff' : '#ffffff',
-                          textAlign: 'left',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 4
-                        }}
-                      >
-                        <span style={{ fontWeight: 700, fontSize: 14, color: form.delivery_mode === 'lab' ? '#6d28d9' : '#1e293b' }}>
-                          🧪 Lab Experiment
-                        </span>
-                        <span style={{ fontSize: 12, color: '#64748b' }}>
-                          Standard continuous lab with modules, code runner, and viva.
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setForm(f => ({ ...f, delivery_mode: 'exam' }))}
-                        style={{
-                          padding: '14px 16px',
-                          borderRadius: 12,
-                          border: form.delivery_mode === 'exam' ? '2px solid #7c3aed' : '1px solid #e2e8f0',
-                          background: form.delivery_mode === 'exam' ? '#f5f3ff' : '#ffffff',
-                          textAlign: 'left',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 4
-                        }}
-                      >
-                        <span style={{ fontWeight: 700, fontSize: 14, color: form.delivery_mode === 'exam' ? '#6d28d9' : '#1e293b' }}>
-                          ⏱️ Timed Exam
-                        </span>
-                        <span style={{ fontSize: 12, color: '#64748b' }}>
-                          Scheduled time window, attempt limit, rolls up to subject grade.
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setForm(f => ({ ...f, delivery_mode: 'practice' }))}
-                        style={{
-                          padding: '14px 16px',
-                          borderRadius: 12,
-                          border: form.delivery_mode === 'practice' ? '2px solid #7c3aed' : '1px solid #e2e8f0',
-                          background: form.delivery_mode === 'practice' ? '#f5f3ff' : '#ffffff',
-                          textAlign: 'left',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 4
-                        }}
-                      >
-                        <span style={{ fontWeight: 700, fontSize: 14, color: form.delivery_mode === 'practice' ? '#6d28d9' : '#1e293b' }}>
-                          ✨ Practice Mode
-                        </span>
-                        <span style={{ fontSize: 12, color: '#64748b' }}>
-                          Self-paced playground without exam or grading pressure.
-                        </span>
-                      </button>
+                    <div className={styles.deliveryModeGrid}>
+                      {([
+                        { id: 'lab', label: 'Lab Experiment', desc: 'Interactive lab with pre-lab content, code runner, checkpoints, and live session.', Icon: FlaskConical },
+                        { id: 'practice', label: 'Practice Mode', desc: 'Self-paced playground for guided learning without exam pressure.', Icon: Sparkles },
+                        { id: 'exam', label: 'Timed Exam', desc: 'Scheduled window and attempt limit (or use Timed Exams for standalone papers).', Icon: Timer },
+                      ] as const).map(({ id, label, desc, Icon }) => {
+                        const active = form.delivery_mode === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setForm(f => ({ ...f, delivery_mode: id }))}
+                            className={`${styles.deliveryModeCard} ${active ? styles.deliveryModeCardActive : ''}`}
+                          >
+                            <div className={styles.deliveryModeHeader}>
+                              <span className={styles.deliveryModeIcon}><Icon size={16} /></span>
+                              <span className={styles.deliveryModeTitle}>{label}</span>
+                            </div>
+                            <span className={styles.deliveryModeDesc}>{desc}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
                   {/* Conditional Timed Exam Settings */}
                   {form.delivery_mode === 'exam' && (
-                    <div style={{ background: '#faf5ff', border: '1px solid #e9d5ff', borderRadius: 14, padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span style={{ fontSize: 16 }}>⏱️</span>
-                        <strong style={{ fontSize: 14, color: '#6b21a8' }}>Exam Window & Delivery Settings</strong>
+                    <div className={styles.examWindowCard}>
+                      <div className={styles.examWindowHeader}>
+                        <Timer size={16} />
+                        <span>Exam Window &amp; Delivery Settings</span>
                       </div>
 
                       <div className={styles.gridTwo}>
@@ -574,7 +575,7 @@ function NewExperimentForm() {
                             max={100}
                             className={styles.formInput}
                             value={form.pass_threshold}
-                            onChange={e => setForm(f => ({ ...f, pass_threshold: parseInt(e.target.value) || 40 }))}
+                            onChange={e => { const v = parseInt(e.target.value, 10); setForm(f => ({ ...f, pass_threshold: Number.isNaN(v) ? 0 : Math.min(100, Math.max(0, v)) })); }}
                           />
                         </div>
 
@@ -654,23 +655,25 @@ function NewExperimentForm() {
                       <p className={styles.inputHelpText}>Helps students understand the expected challenge level.</p>
                     </div>
 
-                    <div className={styles.formGroup}>
-                      <label className={styles.formLabel}>
-                        Default Execution Time Limit <span className={styles.reqStar}>*</span>
-                      </label>
-                      <select
-                        className={styles.formSelect}
-                        value={form.time_limit_sec}
-                        onChange={e => setForm(f => ({ ...f, time_limit_sec: parseInt(e.target.value) }))}
-                      >
-                        <option value={5}>5 seconds</option>
-                        <option value={10}>10 seconds (Default)</option>
-                        <option value={15}>15 seconds</option>
-                        <option value={30}>30 seconds</option>
-                        <option value={60}>60 seconds</option>
-                      </select>
-                      <p className={styles.inputHelpText}>Approximate session time limit for student completion.</p>
-                    </div>
+                    {form.delivery_mode !== 'exam' && (
+                      <div className={styles.formGroup}>
+                        <label className={styles.formLabel}>
+                          Default Execution Time Limit <span className={styles.reqStar}>*</span>
+                        </label>
+                        <select
+                          className={styles.formSelect}
+                          value={form.time_limit_sec}
+                          onChange={e => setForm(f => ({ ...f, time_limit_sec: parseInt(e.target.value) }))}
+                        >
+                          <option value={5}>5 seconds</option>
+                          <option value={10}>10 seconds (Default)</option>
+                          <option value={15}>15 seconds</option>
+                          <option value={30}>30 seconds</option>
+                          <option value={60}>60 seconds</option>
+                        </select>
+                        <p className={styles.inputHelpText}>Per-run code execution timeout for student submissions.</p>
+                      </div>
+                    )}
                   </div>
 
                   <div className={styles.gridTwo}>
@@ -985,11 +988,25 @@ function NewExperimentForm() {
               </p>
 
               <div className={styles.sideBtnGrid}>
-                <button className={styles.sideOutlineBtn} onClick={() => router.push('/instructor/experiments')}>
-                  <BookOpen size={13} /> View Guide
+                <button
+                  type="button"
+                  className={styles.sideOutlineBtn}
+                  onClick={() => {
+                    setForm(f => ({
+                      ...f,
+                      exp_number: f.subject_id ? getNextExpNumber(f.subject_id) : f.exp_number,
+                      title: f.title || 'Binary Search Tree Implementation',
+                      aim: f.aim || 'Implement insertion, traversal, and search operations on a Binary Search Tree and analyze time complexity.',
+                      prerequisites: f.prerequisites || 'Recursion, pointers or object references, and basic tree terminology.',
+                      learning_outcomes: f.learning_outcomes || 'Students will implement balanced/unbalanced BST operations and verify edge cases.',
+                    }));
+                    if (tagsList.length === 0) setTagsList(['trees', 'recursion', 'bst']);
+                  }}
+                >
+                  <FileCode size={13} /> Fill Sample
                 </button>
-                <button className={styles.sideOutlineBtn} onClick={() => router.push('/instructor/experiments')}>
-                  <FileCode size={13} /> Use Template
+                <button type="button" className={styles.sideOutlineBtn} onClick={() => router.push('/instructor/experiments')}>
+                  <BookOpen size={13} /> All Labs
                 </button>
               </div>
             </div>

@@ -447,7 +447,7 @@
   border-radius: 9px;
   border: 1px solid #e2e6f2;
   background: #fff;
-  color: #4f46e5;
+  color: var(--primary, #7c3aed);
   font-size: 11.5px; font-weight: 700;
   cursor: pointer;
   transition: all 0.15s;
@@ -938,9 +938,9 @@
   background: #f1f5f9;
 }
 .secondaryTabActive {
-  background: #6366f1 !important;
+  background: var(--primary, #7c3aed) !important;
   color: #ffffff !important;
-  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.28);
+  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.28);
 }
 
 /* ── KPI Stat Row (5 cards) ── */
@@ -1169,7 +1169,7 @@
   color: #1e293b;
 }
 .tableFilterTabActive {
-  background: #6366f1 !important;
+  background: var(--primary, #7c3aed) !important;
   color: #ffffff !important;
 }
 
@@ -1773,7 +1773,7 @@
   justify-content: center;
   flex-shrink: 0;
 }
-.kpiIconBlue { background: #eff6ff; color: #2563eb; }
+.kpiIconBlue { background: var(--primary-tint, #f5f3ff); color: var(--primary, #7c3aed); }
 .kpiIconGold { background: #fefce8; color: #ca8a04; }
 .kpiIconPurple { background: #f5f3ff; color: #7c3aed; }
 .kpiIconOrange { background: #fff7ed; color: #ea580c; }
@@ -1931,7 +1931,7 @@
   width: 100%;
   max-width: 44px;
   border-radius: 6px 6px 0 0;
-  background: linear-gradient(180deg, #818cf8 0%, #6366f1 100%);
+  background: linear-gradient(180deg, var(--primary-light, #9333ea) 0%, var(--primary, #7c3aed) 100%);
   transition: height 0.4s cubic-bezier(0.4, 0, 0.2, 1);
   min-height: 4px;
 }
@@ -2345,8 +2345,8 @@
   width: 40px;
   height: 40px;
   border-radius: 12px;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-tint, #f5f3ff);
+  color: var(--primary, #7c3aed);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2712,9 +2712,15 @@
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    padding-bottom: 4px;
+    padding: 2px 24px 6px 2px;
     display: flex;
     gap: 6px;
+    mask-image: linear-gradient(to right, #000 88%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 88%, transparent 100%);
+  }
+  .secondaryTab {
+    min-height: 44px;
+    flex-shrink: 0;
   }
   .scopeBar {
     padding: 8px 10px;

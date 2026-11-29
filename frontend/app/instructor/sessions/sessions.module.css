@@ -44,7 +44,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  background: #7c3aed;
+  background: linear-gradient(135deg, var(--primary-light), var(--primary));
   color: #ffffff;
   padding: 10px 20px;
   border-radius: 12px;
@@ -52,12 +52,12 @@
   font-size: 13.5px;
   border: none;
   cursor: pointer;
-  box-shadow: 0 4px 14px rgba(124, 58, 237, 0.25);
+  box-shadow: 0 3px 14px rgba(147, 51, 234, 0.30);
   transition: all 0.18s ease;
 }
 
 .scheduleBtn:hover {
-  background: #6d28d9;
+  background: linear-gradient(135deg, var(--primary), var(--primary-hover));
   transform: translateY(-1px);
   box-shadow: 0 6px 20px rgba(124, 58, 237, 0.35);
 }
@@ -101,11 +101,11 @@
   justify-content: center;
 }
 
-.iconPurple { background: #f3e8ff; color: #9333ea; }
+.iconPurple { background: var(--primary-soft); color: var(--primary); }
 .iconRed    { background: #ffe4e6; color: #ef4444; }
-.iconBlue   { background: #e0f2fe; color: #0284c7; }
+.iconBlue   { background: var(--primary-tint); color: var(--primary); }
 .iconGreen  { background: #dcfce7; color: #16a34a; }
-.iconOrange { background: #fee2e2; color: #dc2626; }
+.iconOrange { background: #fef3c7; color: #d97706; }
 
 .metricVal {
   font-family: 'Geist', sans-serif;
@@ -184,9 +184,9 @@
 }
 
 .filterTabActive {
-  background: #7c3aed;
+  background: var(--primary);
   color: #ffffff;
-  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.25);
+  box-shadow: 0 2px 8px var(--primary-glow);
 }
 
 .viewToggle {
@@ -264,7 +264,7 @@
 .clearBtn {
   font-size: 13px;
   font-weight: 600;
-  color: #7c3aed;
+  color: var(--primary);
   background: transparent;
   border: none;
   cursor: pointer;
@@ -295,7 +295,7 @@
   box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.2);
 }
 
-.blueClockIcon { color: #2563eb; }
+.blueClockIcon { color: var(--primary); }
 .greenCheckIcon { color: #16a34a; }
 
 /* ── Card Base ── */
@@ -344,8 +344,10 @@
 }
 
 .bgGreenSoft  { background: #dcfce7; color: #16a34a; }
-.bgBlueSoft   { background: #e0f2fe; color: #0284c7; }
-.bgPurpleSoft { background: #f3e8ff; color: #9333ea; }
+.bgBlueSoft   { background: var(--primary-tint); color: var(--primary); }
+.bgPurpleSoft { background: var(--primary-soft); color: var(--primary); }
+.bgOrangeSoft { background: #fef3c7; color: #d97706; }
+.bgDangerSoft { background: #fef2f2; color: #dc2626; }
 
 .cardMainInfo {
   display: flex;
@@ -480,8 +482,8 @@
 }
 
 .statPillBlue {
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-tint);
+  color: var(--primary);
   font-size: 12px;
   font-weight: 700;
   padding: 2px 8px;
@@ -490,7 +492,7 @@
 
 /* ── Upcoming Countdown Box ── */
 .countdownBox {
-  background: #f3e8ff;
+  background: var(--primary-soft);
   border-radius: 12px;
   padding: 12px 20px;
   display: flex;
@@ -511,7 +513,7 @@
   font-family: 'Geist', sans-serif;
   font-size: 17px;
   font-weight: 800;
-  color: #7c3aed;
+  color: var(--primary);
 }
 
 /* ── Registered Students Avatar Stack ── */
@@ -560,8 +562,8 @@
   margin-left: 0;
 }
 
-.avatarPurple { background: #8b5cf6; }
-.avatarBlue   { background: #3b82f6; }
+.avatarPurple { background: var(--primary); }
+.avatarBlue   { background: var(--primary-light); }
 .avatarCyan   { background: #06b6d4; }
 .avatarMore   { background: #9ca3af; }
 
@@ -577,7 +579,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: #7c3aed;
+  background: linear-gradient(135deg, var(--primary-light), var(--primary));
   color: #ffffff;
   font-size: 13.5px;
   font-weight: 700;
@@ -585,12 +587,12 @@
   border-radius: 10px;
   border: none;
   cursor: pointer;
-  box-shadow: 0 2px 10px rgba(124, 58, 237, 0.2);
+  box-shadow: 0 3px 14px rgba(147, 51, 234, 0.30);
   transition: all 0.15s ease;
 }
 
 .conductorBtn:hover {
-  background: #6d28d9;
+  background: linear-gradient(135deg, var(--primary), var(--primary-hover));
   transform: translateY(-1px);
 }
 
@@ -638,8 +640,8 @@
   align-items: center;
   gap: 6px;
   background: #ffffff;
-  color: #7c3aed;
-  border: 1px solid #c4b5fd;
+  color: var(--primary);
+  border: 1px solid rgba(124, 58, 237, 0.35);
   font-size: 13px;
   font-weight: 700;
   padding: 8px 14px;
@@ -649,8 +651,8 @@
 }
 
 .purpleOutlineBtn:hover {
-  background: #f5f3ff;
-  border-color: #a78bfa;
+  background: var(--primary-tint);
+  border-color: var(--primary);
 }
 
 .menuBtn {
@@ -803,8 +805,8 @@
 
 .input:focus,
 .select:focus {
-  border-color: #7c3aed;
-  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.15);
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-glow);
 }
 
 .input::placeholder {
@@ -840,7 +842,7 @@
 }
 
 .checkbox {
-  accent-color: #7c3aed;
+  accent-color: var(--primary);
   width: 17px;
   height: 17px;
   cursor: pointer;
@@ -912,9 +914,9 @@
 .todayBtn {
   padding: 6px 14px;
   border-radius: 8px;
-  border: 1px solid #c4b5fd;
-  background: #f5f3ff;
-  color: #7c3aed;
+  border: 1px solid rgba(124, 58, 237, 0.35);
+  background: var(--primary-tint);
+  color: var(--primary);
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
@@ -922,7 +924,7 @@
 }
 
 .todayBtn:hover {
-  background: #ede9fe;
+  background: var(--primary-soft);
 }
 
 .calendarLegend {
@@ -941,7 +943,7 @@
 }
 
 .dotRed   { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; }
-.dotBlue  { width: 8px; height: 8px; border-radius: 50%; background: #0284c7; }
+.dotBlue  { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); }
 .dotGreen { width: 8px; height: 8px; border-radius: 50%; background: #16a34a; }
 
 .calendarGrid {
@@ -1003,7 +1005,7 @@
 }
 
 .todayHeader .dayDate {
-  color: #7c3aed;
+  color: var(--primary);
 }
 
 .calendarSlotList {
@@ -1038,8 +1040,8 @@
 }
 
 .calItemUpcoming {
-  border-left-color: #0284c7;
-  background: #f0f9ff;
+  border-left-color: var(--primary);
+  background: var(--primary-tint);
 }
 
 .calItemCompleted {
@@ -1101,8 +1103,8 @@
 }
 
 .modalTabActive {
-  color: #7c3aed;
-  border-bottom-color: #7c3aed;
+  color: var(--primary);
+  border-bottom-color: var(--primary);
 }
 
 /* ── Session Detail Side Drawer ── */
@@ -1328,7 +1330,7 @@
     gap: 6px;
   }
   .mobileFilterBadge {
-    background: #7c3aed;
+    background: var(--primary);
     color: #ffffff;
     font-size: 10.5px;
     font-weight: 800;
@@ -1445,10 +1447,6 @@
   }
 }
 
-
-
-
-
 /* ── Phone-width hardening: cap filter strip / view toggle (≤640px) ─────── */
 @media (max-width: 640px) {
   .filterTabs {
@@ -1462,4 +1460,112 @@
     max-width: 100% !important;
     min-width: 0 !important;
   }
+}
+
+/* ── Status Dots (replaces raw unicode circles) ── */
+.statusDotAmber {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #d97706;
+  flex-shrink: 0;
+}
+
+.statusDotRed {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #dc2626;
+  flex-shrink: 0;
+}
+
+.statusDotGreen {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #16a34a;
+  flex-shrink: 0;
+}
+
+/* ── Error & Conflict Banners ── */
+.errorBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.errorBannerLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.retryBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid #fca5a5;
+  background: #ffffff;
+  color: #b91c1c;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.retryBtn:hover {
+  background: #fee2e2;
+}
+
+.conflictBanner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  font-size: 13px;
+}
+
+/* ── Loading Skeleton ── */
+@keyframes shimmerPulse {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.skeletonCard {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 16px;
+  padding: 20px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.skeletonBar {
+  border-radius: 8px;
+  background: linear-gradient(90deg, #f3f4f6 25%, #e5e7eb 50%, #f3f4f6 75%);
+  background-size: 200% 100%;
+  animation: shimmerPulse 1.4s ease-in-out infinite;
 }

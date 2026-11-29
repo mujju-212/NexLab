@@ -9,7 +9,8 @@ import {
   CheckCircle2, Shield, ThumbsUp, TrendingUp,
   FlaskConical, BarChart2, Eye, FileText,
   Sparkles, Check, ArrowRight, CheckCircle,
-  HelpCircle, ChevronLeft, ChevronRight, X
+  HelpCircle, ChevronLeft, ChevronRight, X,
+  Smile, Meh, Frown
 } from 'lucide-react';
 import InstructorShell from '@/components/layout/InstructorShell';
 import styles from '../feedback.module.css';
@@ -257,29 +258,19 @@ export default function SessionFeedbackDetailsPage({
     exportCSV(rows, `session-feedback-${session?.topic || sessionId}-${new Date().toISOString().slice(0, 10)}`);
   };
 
-  const handleDownloadResource = (res: { name: string; format: string }) => {
-    const blob = new Blob([`Content for ${res.name} (${res.format.toUpperCase()})`], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${res.name.toLowerCase().replace(/\s+/g, '-')}.${res.format}`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  };
-
   return (
     <InstructorShell activePage="Feedback">
       <div className={styles.container}>
         {/* ═══ BREADCRUMB ═══ */}
         <div className={styles.breadcrumb}>
-          <span
+          <button
+            type="button"
             className={styles.breadcrumbLink}
             onClick={() => router.push('/instructor/feedback')}
+            style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', font: 'inherit' }}
           >
             Student Feedback
-          </span>
+          </button>
           <span>&gt;</span>
           <span className={styles.breadcrumbActive}>Session Details</span>
         </div>
@@ -293,21 +284,25 @@ export default function SessionFeedbackDetailsPage({
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <h1 className={styles.bannerTitle} style={{ fontSize: 22 }}>
-                  {session?.title || 'Lab 4 — Graphs & Shortest Path'}
+                  {session?.title || 'Lab Session'}
                 </h1>
-                <span className={styles.statusCompleted}>
-                  <Check size={12} style={{ marginRight: 4 }} /> Completed
+                <span className={styles.statusCompleted} style={{ textTransform: 'capitalize' }}>
+                  <Check size={12} style={{ marginRight: 4 }} /> {session?.status || 'completed'}
                 </span>
               </div>
               <p className={styles.bannerSubtitle}>
-                {session?.subject_name || 'Data Structures & Algorithms'} ({session?.subject_code || 'CS301'}) | {session?.section_name || 'Section A'} | Batch {session?.batch_name || '2026-A'}
+                {[
+                  session?.subject_name ? `${session.subject_name}${session.subject_code ? ` (${session.subject_code})` : ''}` : '',
+                  session?.section_name || '',
+                  session?.batch_name ? `Batch ${session.batch_name}` : '',
+                ].filter(Boolean).join(' | ') || 'Session feedback overview'}
               </p>
             </div>
           </div>
 
           <div className={styles.sessionHeaderRightMeta}>
             <div className={styles.responsesBadgeText}>
-              <strong>{session?.feedback_submitted || 40}</strong> of <strong>{session?.students_enrolled || 46}</strong> responses ({session?.feedback_pct || 87}%)
+              <strong>{session?.feedback_submitted ?? 0}</strong> of <strong>{session?.students_enrolled ?? 0}</strong> responses ({session?.feedback_pct ?? 0}%)
             </div>
             <div className={styles.responsesProgressBar}>
               <div
@@ -1251,14 +1246,18 @@ export default function SessionFeedbackDetailsPage({
                     <div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                         <h2 className={styles.bannerTitle} style={{ fontSize: 20 }}>
-                          {session?.title || 'Lab 4 — Graphs & Shortest Path'}
+                          {session?.title || 'Lab Session'}
                         </h2>
-                        <span className={styles.statusCompleted}>
-                          <Check size={12} style={{ marginRight: 4 }} /> Completed
+                        <span className={styles.statusCompleted} style={{ textTransform: 'capitalize' }}>
+                          <Check size={12} style={{ marginRight: 4 }} /> {session?.status || 'completed'}
                         </span>
                       </div>
                       <p className={styles.bannerSubtitle}>
-                        {session?.subject_name || 'Data Structures & Algorithms'} ({session?.subject_code || 'CS301'}) | {session?.section_name || 'Section A'} | Batch {session?.batch_name || '2026-A'}
+                        {[
+                          session?.subject_name ? `${session.subject_name}${session.subject_code ? ` (${session.subject_code})` : ''}` : '',
+                          session?.section_name || '',
+                          session?.batch_name ? `Batch ${session.batch_name}` : '',
+                        ].filter(Boolean).join(' | ') || '—'}
                       </p>
                     </div>
                   </div>
@@ -1334,40 +1333,37 @@ export default function SessionFeedbackDetailsPage({
                         <tr>
                           <td className={styles.infoTableKey}>Experiment Title</td>
                           <td className={styles.infoTableVal}>
-                            {session?.experiment_title || 'Graphs & Shortest Path'}
-                            <span className={styles.statusCompleted} style={{ marginLeft: 8, fontSize: 10.5, padding: '2px 7px' }}>
-                              Completed
-                            </span>
+                            {session?.experiment_title || '—'}
                           </td>
                         </tr>
                         <tr>
                           <td className={styles.infoTableKey}>Subject</td>
                           <td className={styles.infoTableVal}>
-                            {session?.subject_name || 'Data Structures & Algorithms'} ({session?.subject_code || 'CS301'})
+                            {session?.subject_name ? `${session.subject_name}${session.subject_code ? ` (${session.subject_code})` : ''}` : '—'}
                           </td>
                         </tr>
                         <tr>
                           <td className={styles.infoTableKey}>Section</td>
-                          <td className={styles.infoTableVal}>{session?.section_name || 'Section A'}</td>
+                          <td className={styles.infoTableVal}>{session?.section_name || '—'}</td>
                         </tr>
                         <tr>
                           <td className={styles.infoTableKey}>Batch</td>
-                          <td className={styles.infoTableVal}>{session?.batch_name || '2026-A'}</td>
+                          <td className={styles.infoTableVal}>{session?.batch_name || '—'}</td>
                         </tr>
                         <tr>
                           <td className={styles.infoTableKey}>Academic Year</td>
-                          <td className={styles.infoTableVal}>{session?.academic_year || '2025 - 2026'}</td>
+                          <td className={styles.infoTableVal}>{session?.academic_year || '—'}</td>
                         </tr>
                         <tr>
                           <td className={styles.infoTableKey}>Session Status</td>
                           <td className={styles.infoTableVal} style={{ textTransform: 'capitalize' }}>
-                            {session?.status || 'Completed'}
+                            {session?.status || '—'}
                           </td>
                         </tr>
                         <tr>
                           <td className={styles.infoTableKey}>Instructor</td>
                           <td className={styles.infoTableVal}>
-                            {details?.context?.instructor_name || 'Prof. Sharma'}
+                            {details?.context?.instructor_name || '—'}
                           </td>
                         </tr>
                         <tr>
@@ -1443,36 +1439,41 @@ export default function SessionFeedbackDetailsPage({
                   </h3>
 
                   <div className={styles.resourcesGrid}>
-                    {(details?.context?.resources || [
-                      { name: "Lab Manual", type: "PDF", size: "2.4 MB", format: "pdf", icon: "pdf" },
-                      { name: "Starter Code", type: "ZIP", size: "1.1 MB", format: "zip", icon: "code" },
-                      { name: "Sample Input", type: "TXT", size: "12 KB", format: "txt", icon: "txt" },
-                      { name: "Solution Guide", type: "PDF", size: "1.8 MB", format: "pdf", icon: "pdf" },
-                    ]).map((res, i) => {
-                      const isPdf = res.format === 'pdf';
-                      const isZip = res.format === 'zip';
-                      const badgeClass = isPdf ? styles.pdfBadge : isZip ? styles.zipBadge : styles.txtBadge;
-                      const badgeText = isPdf ? 'PDF' : isZip ? '</>' : 'TXT';
+                    {(details?.context?.resources && details.context.resources.length > 0) ? (
+                      details.context.resources.map((res: { name: string; type?: string; size?: string; format?: string; url?: string }, i: number) => {
+                        const isPdf = res.format === 'pdf';
+                        const isZip = res.format === 'zip';
+                        const badgeClass = isPdf ? styles.pdfBadge : isZip ? styles.zipBadge : styles.txtBadge;
+                        const badgeText = isPdf ? 'PDF' : isZip ? '</>' : (res.format || 'FILE').toUpperCase();
 
-                      return (
-                        <div key={i} className={styles.resourceTile}>
-                          <div className={`${styles.resourceIconBadge} ${badgeClass}`}>
-                            {badgeText}
+                        return (
+                          <div key={i} className={styles.resourceTile}>
+                            <div className={`${styles.resourceIconBadge} ${badgeClass}`}>
+                              {badgeText}
+                            </div>
+                            <div>
+                              <div className={styles.resourceName}>{res.name}</div>
+                              <div className={styles.resourceMeta}>{res.type || 'File'}{res.size ? ` • ${res.size}` : ''}</div>
+                            </div>
+                            {res.url && (
+                              <a
+                                href={res.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={styles.resourceDownloadBtn}
+                                style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                              >
+                                Download
+                              </a>
+                            )}
                           </div>
-                          <div>
-                            <div className={styles.resourceName}>{res.name}</div>
-                            <div className={styles.resourceMeta}>{res.type} • {res.size}</div>
-                          </div>
-                          <button
-                            type="button"
-                            className={styles.resourceDownloadBtn}
-                            onClick={() => handleDownloadResource(res)}
-                          >
-                            Download
-                          </button>
-                        </div>
-                      );
-                    })}
+                        );
+                      })
+                    ) : (
+                      <p style={{ margin: 0, color: '#94a3b8', fontSize: 13 }}>
+                        No resources attached to this session.
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1720,7 +1721,7 @@ export default function SessionFeedbackDetailsPage({
                     {paginatedOverviewFeedback.map(f => (
                       <div key={f.id} className={styles.commentCard}>
                         <div className={`${styles.sentimentAvatar} ${(f.overall_rating || 0) >= 4.5 ? styles.avatarGreen : (f.overall_rating || 0) >= 3 ? styles.avatarYellow : styles.avatarRed}`}>
-                          {(f.overall_rating || 0) >= 4.5 ? '😊' : (f.overall_rating || 0) >= 3 ? '😐' : '😟'}
+                          {(f.overall_rating || 0) >= 4.5 ? <Smile size={18} /> : (f.overall_rating || 0) >= 3 ? <Meh size={18} /> : <Frown size={18} />}
                         </div>
                         <div className={styles.commentContent}>
                           <p className={styles.commentText}>{f.comment || <em>No text provided</em>}</p>

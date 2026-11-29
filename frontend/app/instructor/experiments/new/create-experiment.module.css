@@ -1,10 +1,13 @@
 /* ── NexLab DS v2 Create New Experiment Form Styles ── */
 
 .container {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 24px;
-  padding-bottom: 40px;
+  padding-bottom: 64px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Breadcrumb */
@@ -34,10 +37,12 @@
 /* Header Top Bar */
 .topHeader {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 16px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .titleGroup {
@@ -188,12 +193,18 @@
 /* Main 2-Column Grid Layout */
 .formLayout {
   display: grid;
-  grid-template-columns: 1fr 340px;
+  grid-template-columns: minmax(0, 1fr) 340px;
   gap: 24px;
   align-items: flex-start;
 }
 
 @media (max-width: 1024px) {
+  .formLayout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@container (max-width: 960px) {
   .formLayout {
     grid-template-columns: 1fr;
   }
@@ -213,6 +224,10 @@
 
 /* Form Container Card */
 .formCard {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 20px;
@@ -322,6 +337,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .formLabel {
@@ -330,7 +346,9 @@
   color: #1e293b;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 4px;
+  flex-wrap: wrap;
 }
 
 .reqStar {
@@ -338,6 +356,7 @@
 }
 
 .charCount {
+  margin-left: auto;
   font-size: 11.5px;
   color: #94a3b8;
   font-weight: 600;
@@ -379,15 +398,26 @@
 
 .formSelect {
   width: 100%;
-  padding: 11px 14px;
+  padding: 11px 38px 11px 14px;
   border-radius: 12px;
   border: 1px solid #cbd5e1;
-  background: #ffffff;
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 16px 16px;
+  appearance: none;
+  -webkit-appearance: none;
   font-size: 14px;
+  font-weight: 500;
   color: #0f172a;
   outline: none;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.formSelect:hover {
+  border-color: #94a3b8;
 }
 
 .formSelectWithIcon {
@@ -556,6 +586,10 @@
 
 /* Rubric Weights Allocation Card */
 .rubricCard {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 16px;
@@ -816,4 +850,156 @@
 
 @media (max-width: 768px) {
   .stepperChevron { display: none; }
+}
+
+
+/* ── Modernized Delivery Mode & Exam Window Cards ─────────────────────────── */
+.deliveryModeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.deliveryModeCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1.5px solid #e2e8f0;
+  background: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.deliveryModeCard:hover {
+  border-color: #c4b5fd;
+  background: #faf8ff;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(124, 58, 237, 0.08);
+}
+
+.deliveryModeCard:focus-visible {
+  outline: 2px solid #7c3aed;
+  outline-offset: 2px;
+}
+
+.deliveryModeCardActive {
+  border-color: #7c3aed;
+  background: linear-gradient(180deg, #f8f5ff 0%, #f3ecff 100%);
+  box-shadow: 0 4px 14px rgba(124, 58, 237, 0.14);
+}
+
+.deliveryModeHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.deliveryModeIcon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: #f1f5f9;
+  color: #475569;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.deliveryModeCardActive .deliveryModeIcon {
+  background: #7c3aed;
+  color: #ffffff;
+}
+
+.deliveryModeTitle {
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.deliveryModeCardActive .deliveryModeTitle {
+  color: #5b21b6;
+}
+
+.deliveryModeDesc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #64748b;
+}
+
+.examWindowCard {
+  background: #faf5ff;
+  border: 1px solid #e9d5ff;
+  border-radius: 14px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.examWindowHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #6b21a8;
+}
+
+.emptySubjectHint {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px dashed #cbd5e1;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 13px;
+}
+
+@container (max-width: 880px) {
+  .stepperCard {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 14px 16px;
+    overflow-x: visible;
+  }
+  .stepperChevron {
+    display: none;
+  }
+  .stepItem {
+    min-width: 0;
+  }
+  .stepDesc {
+    white-space: normal;
+  }
+}
+
+@container (max-width: 600px) {
+  .gridTwo, .gridThree {
+    grid-template-columns: 1fr;
+  }
+  .deliveryModeGrid {
+    grid-template-columns: 1fr;
+  }
+  .formCard {
+    padding: 20px 16px;
+  }
+}
+
+@container (max-width: 440px) {
+  .stepperCard {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .deliveryModeGrid {
+    grid-template-columns: 1fr;
+  }
 }

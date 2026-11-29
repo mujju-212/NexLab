@@ -1,4 +1,5 @@
 'use client';
+import { analyticsService } from '@/services/analytics.service';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useParams } from 'next/navigation';
@@ -7,7 +8,8 @@ import {
   Rocket, Code2, Presentation, MonitorPlay, MicOff, VideoOff, Focus, UserMinus,
   MessageSquare, MousePointer2, Contact, Users, ChevronLeft, ChevronRight,
   ChevronDown, ChevronUp, GripVertical, PanelRightClose, PanelRightOpen, Lock,
-  ShieldCheck, ShieldAlert, Share2, Clock3
+  ShieldCheck, ShieldAlert, Share2, Clock3,
+  ClipboardList, FileText, Pause, BarChart3, Check, Maximize2, ArrowLeft, Shield,
 } from 'lucide-react';
 import InstructorShell from '@/components/layout/InstructorShell';
 import {
@@ -32,11 +34,11 @@ import chatStyles from './live.module.css';
 import { useAuthStore } from '@/store/auth-store';
 
 const MODES = [
-  { value: 'briefing',    label: 'Briefing',    icon: '📋' },
-  { value: 'working',     label: 'Working',     icon: '💻' },
-  { value: 'quiz_active', label: 'Quiz Active', icon: '📝' },
-  { value: 'paused',      label: 'Paused',      icon: '⏸' },
-  { value: 'debrief',     label: 'Debrief',     icon: '📊' },
+  { value: 'briefing',    label: 'Briefing',    Icon: ClipboardList },
+  { value: 'working',     label: 'Working',     Icon: Code2 },
+  { value: 'quiz_active', label: 'Quiz Active', Icon: FileText },
+  { value: 'paused',      label: 'Paused',      Icon: Pause },
+  { value: 'debrief',     label: 'Debrief',     Icon: BarChart3 },
 ];
 
 const PROCTOR_FIELDS: {
@@ -99,7 +101,8 @@ export default function ConductorPage() {
   const [chatInput, setChatInput] = useState('');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatTarget, setChatTarget] = useState<string>('');   // '' = everyone
-  const chatRef = useRef<HTMLDivElement>(null);
+  const videoChatRef = useRef<HTMLDivElement>(null);
+  const controlChatRef = useRef<HTMLDivElement>(null);
   const chatInputRef = useRef<HTMLInputElement>(null);
 
   // Right panel (Video tab) — tabbed Chat / Participants / Student Screens
@@ -128,7 +131,22 @@ export default function ConductorPage() {
   const [confirmDialog, setConfirmDialog] = useState<
     | { kind: 'end' }
     | { kind: 'force'; studentId?: string; who: string }
+    | { kind: 'remove'; studentId: string; who: string }
     | null>(null);
+  const [codeModal, setCodeModal] = useState<{
+    studentId: string;
+    studentName: string;
+    loading: boolean;
+    error?: string;
+    files?: Record<string, string>;
+    activeFile?: string;
+    savedAt?: string | null;
+    saveType?: string;
+    language?: string;
+    testCasesPassed?: number | null;
+    testCasesTotal?: number | null;
+    weightedScore?: number | null;
+  } | null>(null);
   const MAX_FRAMES = 5;
 
   // Video token — minted once when the session is active, kept for the
@@ -136,6 +154,7 @@ export default function ConductorPage() {
   const [videoToken, setVideoToken] = useState<string | null>(null);
   // Mint failure reason — shown in the Video tab instead of spinning forever.
   const [videoError, setVideoError] = useState<string | null>(null);
+  const [videoDisabled, setVideoDisabled] = useState<boolean>(false);
 
   // Screen share — primary path is LiveKit (students see it in the room);
   // ShareBridge exposes the room's toggle/pause API to this outer page.
@@ -165,7 +184,7 @@ export default function ConductorPage() {
   }, []);
 
   // ── Present Tab Sidebar Resize & Minimize ──────────────────────────────
-  const [presentSidebarWidth, setPresentSidebarWidth] = useState(220);
+  const [presentSidebarWidth, setPresentSidebarWidth] = useState(280);
   const [presentSidebarMinimized, setPresentSidebarMinimized] = useState(false);
   const [fullscreenPreviewOpen, setFullscreenPreviewOpen] = useState(false);
   const [isDraggingPresentSidebar, setIsDraggingPresentSidebar] = useState(false);
@@ -288,7 +307,18 @@ export default function ConductorPage() {
       setChatMessages(prev => [...prev, data as ChatMessage]);
     }, []),
     onProctorPolicy: useCallback((data: ProctorPolicyPayload) => {
-      setState(prev => prev ? { ...prev, proctor_policy: data.policy } : prev);
+      setState(prev => {
+        if (!prev) return prev;
+        const pol = data.policy as Record<string, boolean> | undefined;
+        const nextFocus = (data as { focus_ml_enabled?: boolean }).focus_ml_enabled ?? pol?.focus_ml ?? prev.focus_ml_enabled;
+        const nextLockdown = (data as { lockdown_enabled?: boolean }).lockdown_enabled ?? pol?.lockdown_fullscreen ?? prev.session?.lockdown_enabled;
+        return {
+          ...prev,
+          proctor_policy: data.policy,
+          focus_ml_enabled: nextFocus,
+          session: prev.session ? { ...prev.session, lockdown_enabled: nextLockdown } : prev.session,
+        };
+      });
     }, []),
     onFocusUpdate: useCallback((data: FocusUpdatePayload) => {
       setState(prev => {
@@ -335,7 +365,8 @@ export default function ConductorPage() {
 
   // Scroll chat to bottom on new message
   useEffect(() => {
-    chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: 'smooth' });
+    videoChatRef.current?.scrollTo({ top: videoChatRef.current.scrollHeight, behavior: 'smooth' });
+    controlChatRef.current?.scrollTo({ top: controlChatRef.current.scrollHeight, behavior: 'smooth' });
   }, [chatMessages]);
 
   // ── Lazy-load Present-tab content + language catalog on first open ───────
@@ -363,18 +394,26 @@ export default function ConductorPage() {
   // Done here (not on tab open) so the LiveKit connection is established once
   // and never drops when the instructor switches between tabs.
   useEffect(() => {
-    if (!isLive || videoToken || videoLeft || !sessionId) return;
+    if (!isLive || videoToken || videoLeft || videoDisabled || !sessionId) return;
     (async () => {
       try {
         const res = await sessionService.getVideoToken(sessionId);
         if (res.livekit_token) setVideoToken(res.livekit_token);
-        else setVideoError('Backend returned no video token — LiveKit is not configured on the server.');
+        else {
+          setVideoDisabled(true);
+          setVideoError('Video conferencing is not configured on this server.');
+        }
       } catch (e: any) {
-        // Surface the reason (e.g. 503 misconfig) instead of silently spinning.
-        setVideoError(e?.response?.data?.error || 'Could not reach the video server.');
+        const status = e?.response?.status;
+        if (status === 409 || status === 503) {
+          setVideoDisabled(true);
+          setVideoError(e?.response?.data?.error || 'Video conferencing is disabled for this session.');
+        } else {
+          setVideoError(e?.response?.data?.error || 'Could not reach the video server.');
+        }
       }
     })();
-  }, [isLive, videoToken, videoLeft, sessionId]);
+  }, [isLive, videoToken, videoLeft, videoDisabled, sessionId]);
 
   // Tick the header live timer once per second while the session is active
   useEffect(() => {
@@ -410,7 +449,18 @@ export default function ConductorPage() {
     setBusy('proctor');
     try {
       const res = await experienceService.setProctor(sessionId, null, { [key]: value });
-      setState(prev => prev ? { ...prev, proctor_policy: res.policy } : prev);
+      setState(prev => {
+        if (!prev) return prev;
+        const pol = res.policy as Record<string, boolean> | undefined;
+        return {
+          ...prev,
+          proctor_policy: res.policy,
+          focus_ml_enabled: key === 'focus_ml' ? value : (pol?.focus_ml ?? prev.focus_ml_enabled),
+          session: key === 'lockdown_fullscreen' && prev.session
+            ? { ...prev.session, lockdown_enabled: value }
+            : prev.session,
+        };
+      });
     } catch (e: any) { toast3(e?.response?.data?.error || 'Failed'); }
     finally { setBusy(null); }
   };
@@ -451,13 +501,88 @@ export default function ConductorPage() {
     finally { setBusy(null); }
   };
 
+  const launchQuizModule = async (moduleId: string, title?: string) => {
+    setBusy(`quiz-${moduleId}`);
+    try {
+      const res = await experienceService.launchQuiz(sessionId, moduleId);
+      setState(prev => prev ? { ...prev, live_page_state: res.live_page_state } : prev);
+      toast3(`Launched quiz "${title || 'Quiz'}" live to students`);
+    } catch (e: any) {
+      toast3(e?.response?.data?.error || 'Failed to launch quiz');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const [plagiarismResult, setPlagiarismResult] = useState<{ count: number; checkedAt: string } | null>(null);
+
+  const launchLiveExam = async (examId: string, title: string) => {
+    setBusy(`exam-${examId}`);
+    try {
+      await experienceService.launchExam(sessionId, examId);
+      toast3(`Live Timed Exam "${title}" launched & pushed to all students`);
+      await loadState();
+    } catch (e: any) {
+      toast3(e?.response?.data?.error || 'Could not launch timed exam');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const runPlagiarismScanNow = async () => {
+    setBusy('plagiarism-scan');
+    try {
+      const res: any = await analyticsService.checkPlagiarism(sessionId);
+      const count = res?.count ?? (res?.flagged_pairs?.length || 0);
+      setPlagiarismResult({ count, checkedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+      toast3(count > 0 ? `Plagiarism scan complete: ${count} pair(s) flagged` : 'Plagiarism scan complete: 0 suspicious pairs');
+    } catch (e: any) {
+      toast3(e?.response?.data?.error || 'Plagiarism scan failed');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const inspectStudentCode = async (studentId: string, studentName: string) => {
+    setCodeModal({ studentId, studentName, loading: true });
+    try {
+      const snap = await experienceService.studentCode(sessionId, studentId) as any;
+      const files: Record<string, string> = snap?.files || {};
+      const firstFile = Object.keys(files)[0] || 'main';
+      setCodeModal({
+        studentId,
+        studentName: snap?.student_name || studentName,
+        loading: false,
+        files,
+        activeFile: firstFile,
+        savedAt: snap?.saved_at || null,
+        saveType: snap?.save_type || 'snapshot',
+        language: snap?.language,
+        testCasesPassed: snap?.test_cases_passed ?? null,
+        testCasesTotal: snap?.test_cases_total ?? null,
+        weightedScore: snap?.weighted_score ?? null,
+      });
+    } catch (e: any) {
+      setCodeModal({
+        studentId,
+        studentName,
+        loading: false,
+        error: e?.response?.data?.error || (e instanceof Error ? e.message : 'No code saved yet for this student.'),
+      });
+    }
+  };
+
   const releasePage = async (pageId: string, makeLive: boolean) => {
     if (!experimentId) return;
     setBusy(`page-${pageId}`);
     try {
       await experienceService.releasePage(experimentId, pageId, { is_live: makeLive });
       setContent(prev => prev.map(p => p.id === pageId ? { ...p, is_live: makeLive } : p));
-      if (makeLive) await experienceService.launchPage(sessionId, pageId).catch(() => undefined);
+      if (makeLive) {
+        await experienceService.launchPage(sessionId, pageId).catch((err) => {
+          toast3(err?.response?.data?.error || 'Could not push live page state');
+        });
+      }
       toast3(makeLive ? 'Page released to students' : 'Page hidden from students');
     } catch (e: any) { toast3(e?.response?.data?.error || 'Failed'); }
     finally { setBusy(null); }
@@ -523,7 +648,7 @@ export default function ConductorPage() {
   const sendFocusSignal = async (studentId: string) => {
     try {
       // Sends a direct chat push to the student alerting them to focus
-      await experienceService.sendChat(sessionId, '⚡ Please pay attention to the session.', studentId);
+      await experienceService.sendChat(sessionId, 'Please pay attention to the session.', studentId);
       toast3('Focus signal sent');
     } catch { toast3('Failed to send focus signal'); }
   };
@@ -543,10 +668,10 @@ export default function ConductorPage() {
     } catch (e: any) {
       // Fallback request via direct chat
       const verb = action === 'mute'
-        ? (value ? '🔇 Please mute your microphone.' : '🎤 Please unmute your microphone.')
+        ? (value ? 'Please mute your microphone.' : 'Please unmute your microphone.')
         : action === 'camera'
-        ? (value ? '📵 Please turn off your camera.' : '📹 Please turn on your camera.')
-        : '⚠️ Please leave the session.';
+        ? (value ? 'Please turn off your camera.' : 'Please turn on your camera.')
+        : 'Please leave the session.';
       try {
         await experienceService.sendChat(sessionId, verb, studentId);
         toast3(`Request sent to ${name} (${action === 'mute' ? (value ? 'Mute' : 'Unmute') : (value ? 'Disable' : 'Enable')} cam)`);
@@ -561,8 +686,30 @@ export default function ConductorPage() {
   const mode = state?.mode ?? 'briefing';
   const proctor = (state?.proctor_policy ?? {}) as Record<string, boolean>;
 
+  const activeProctorKeys = useMemo(
+    () => Object.entries(proctor).filter(([, enabled]) => Boolean(enabled)).map(([k]) => k),
+    [proctor],
+  );
+  const screenShareEnforced = Boolean(
+    proctor.screen_share_required || proctor.lockdown_fullscreen || state?.session?.lockdown_enabled
+  );
+  const proctorSummary = useMemo(() => {
+    if (activeProctorKeys.length === 0 && !focusCollecting && !state?.session?.lockdown_enabled) {
+      return 'Off';
+    }
+    if (activeProctorKeys.length >= 4) return 'Full';
+    return `Custom (${activeProctorKeys.length || (focusCollecting ? 1 : 0)} active)`;
+  }, [activeProctorKeys, focusCollecting, state?.session?.lockdown_enabled]);
+
   const connected = useMemo(
-    () => grid.filter(r => screenshots[r.student_id] || r.focus_score !== null).length,
+    () => grid.filter(r =>
+      Boolean(screenshots[r.student_id]) ||
+      r.focus_score !== null ||
+      (r.attempts ?? 0) > 0 ||
+      (r.verified_checkpoints ?? 0) > 0 ||
+      Boolean((r as { attendance_status?: string; is_online?: boolean }).is_online) ||
+      ['present', 'late', 'partial'].includes(String((r as { attendance_status?: string }).attendance_status ?? '').toLowerCase())
+    ).length,
     [grid, screenshots],
   );
   const lowFocus = useMemo(
@@ -629,7 +776,7 @@ export default function ConductorPage() {
   if (loading) {
     return (
       <InstructorShell activePage="Live Conductor">
-        <div style={{ padding: 40, textAlign: 'center', color: '#9891a6' }}>
+        <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-3, #6b7280)' }}>
           <Loader2 size={24} className="animate-spin" style={{ margin: '0 auto 12px' }} /> Loading session…
         </div>
       </InstructorShell>
@@ -638,7 +785,16 @@ export default function ConductorPage() {
   if (!state) {
     return (
       <InstructorShell activePage="Live Conductor">
-        <div style={{ padding: 40, textAlign: 'center', color: '#ef4444' }}>Session not found or not assigned to you.</div>
+        <div style={{ padding: 48, textAlign: 'center', maxWidth: 480, margin: '40px auto' }}>
+          <div style={{ color: '#dc2626', fontWeight: 700, fontSize: 16, marginBottom: 8 }}>Unable to load live session</div>
+          <p style={{ color: 'var(--text-3, #6b7280)', fontSize: 13.5, marginBottom: 20 }}>
+            {'This session could not be loaded or is not assigned to your account.'}
+          </p>
+          <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+            <button onClick={() => window.location.reload()} style={{ padding: '8px 16px', borderRadius: 8, background: 'var(--primary, #7c3aed)', color: '#fff', border: 'none', fontWeight: 600, cursor: 'pointer' }}>Retry</button>
+            <button onClick={() => router.push('/instructor/sessions')} style={{ padding: '8px 16px', borderRadius: 8, background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', fontWeight: 600, cursor: 'pointer' }}>Back to Sessions</button>
+          </div>
+        </div>
       </InstructorShell>
     );
   }
@@ -661,48 +817,91 @@ export default function ConductorPage() {
       {/* Outer flex column — fills the shell content area, nothing overflows the page */}
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', gap: 0 }}>
 
-      {/* ── Header ── */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', marginBottom: 10, flexShrink: 0 }}>
-        <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#111827', flex: 1 }}>
-          Conductor — {(state.experiment?.title as string) || (state.session?.title as string) || 'Live Lab'}
-        </h2>
+      {/* ── 2-Tier Header ── */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 10, flexShrink: 0 }}>
+        {/* Row 1: Back link + Session Title on left; Live pill + Timer + End on right */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 260px' }}>
+            <button
+              type="button"
+              onClick={() => router.push('/instructor/sessions')}
+              title="Back to Sessions"
+              style={{
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4,
+                padding: '6px 10px', borderRadius: 8, border: '1px solid #e5e7eb',
+                background: '#fff', color: 'var(--text-2, #374151)', fontSize: 12.5,
+                fontWeight: 600, cursor: 'pointer', flexShrink: 0,
+              }}
+            >
+              <ArrowLeft size={14} /> Sessions
+            </button>
+            <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: 'var(--text-1, #111827)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {(state.experiment?.title as string) || (state.session?.title as string) || 'Live Lab'}
+            </h2>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            {isLive && (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 999, padding: '6px 12px', fontSize: 12, fontWeight: 700, color: '#059669' }}>
+                <span style={{ width: 7, height: 7, borderRadius: 99, background: '#10b981' }} />
+                Live
+                <span style={{ fontVariantNumeric: 'tabular-nums', color: '#065f46' }}>{elapsed}</span>
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setConfirmDialog({ kind: 'end' })}
+              disabled={busy === 'end'}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 6,
+                padding: '8px 14px', borderRadius: 10, border: 'none', cursor: 'pointer',
+                background: '#ef4444', color: '#fff', fontWeight: 700, fontSize: 13,
+              }}
+            >
+              {busy === 'end' ? <Loader2 size={14} className="animate-spin" /> : <Square size={13} />} End
+            </button>
+          </div>
+        </div>
+
+        {/* Row 2: Segmented Mode Switcher */}
         <div style={{
-          display: 'flex', gap: 4, background: 'rgba(245,243,255,.7)', borderRadius: 10, padding: 3,
-          border: '1px solid rgba(255,255,255,.9)', overflowX: 'auto', maxWidth: '100%',
+          display: 'flex', alignItems: 'center', gap: 4, background: 'var(--primary-tint, #f5f3ff)',
+          borderRadius: 10, padding: 3, border: '1px solid var(--primary-soft, #ede9fe)',
+          overflowX: 'auto', maxWidth: '100%', width: 'fit-content',
           WebkitOverflowScrolling: 'touch', scrollbarWidth: 'none',
         }}>
-          {MODES.map(m => (
-            <button key={m.value} onClick={() => changeMode(m.value)} disabled={busy === 'mode'}
-              style={{
-                padding: '6px 12px', borderRadius: 8, border: 'none', cursor: 'pointer',
-                fontSize: 12.5, fontWeight: 600,
-                background: mode === m.value ? 'linear-gradient(135deg,#7c3aed,#9333ea)' : 'transparent',
-                color: mode === m.value ? '#fff' : '#6b7280', opacity: busy === 'mode' ? .6 : 1,
-              }}>
-              {m.icon} {m.label}
-            </button>
-          ))}
+          {MODES.map(m => {
+            const ModeIcon = m.Icon;
+            const active = mode === m.value;
+            return (
+              <button
+                key={m.value}
+                type="button"
+                onClick={() => changeMode(m.value)}
+                disabled={busy === 'mode'}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap',
+                  padding: '6px 12px', borderRadius: 8, border: 'none', cursor: 'pointer',
+                  fontSize: 12.5, fontWeight: 600,
+                  background: active ? 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))' : 'transparent',
+                  color: active ? '#fff' : 'var(--text-3, #6b7280)',
+                  opacity: busy === 'mode' ? .6 : 1,
+                }}
+              >
+                <ModeIcon size={13.5} /> {m.label}
+              </button>
+            );
+          })}
         </div>
-        {isLive && (
-          <span style={{ display: 'flex', alignItems: 'center', gap: 7, background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 999, padding: '6px 12px', fontSize: 12, fontWeight: 700, color: '#059669' }}>
-            <span style={{ width: 7, height: 7, borderRadius: 99, background: '#10b981' }} />
-            Session Live
-            <span style={{ fontVariantNumeric: 'tabular-nums', color: '#065f46' }}>{elapsed}</span>
-          </span>
-        )}
-        <button onClick={() => setConfirmDialog({ kind: 'end' })} disabled={busy === 'end'}
-          style={{ padding: '8px 16px', borderRadius: 10, border: 'none', cursor: 'pointer', background: '#ef4444', color: '#fff', fontWeight: 700, fontSize: 13 }}>
-          {busy === 'end' ? <Loader2 size={14} className="animate-spin" /> : <Square size={14} />} End
-        </button>
       </div>
 
       {/* ── Rules strip ── */}
       <div style={{ marginBottom: 10, padding: '10px 16px', borderRadius: 10, flexShrink: 0,
         background: mode === 'paused' ? '#fef3c7' : mode === 'quiz_active' ? '#ede9fe' : '#f3f4f6',
         fontSize: 13, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-        <strong>Rules: {rules?.label}</strong>
-        <span>Code: {rules?.code}</span><span>Quiz: {rules?.quiz}</span>
-        <span>Submit: {String(rules?.submit)}</span><span>Proctor: {rules?.proctor}</span>
+        <strong>Rules: {rules?.label || 'Working'}</strong>
+        <span>Code: {rules?.code || 'open'}</span><span>Quiz: {rules?.quiz || 'open'}</span>
+        <span>Submit: {rules?.submit === false ? 'Locked' : 'Allowed'}</span><span>Proctor: {proctorSummary}</span>
       </div>
 
       {/* ── Navigation Tabs — Fixed Top ── */}
@@ -718,20 +917,12 @@ export default function ConductorPage() {
       {/* ── Main Tab Content Container — Scrollable ── */}
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
 
-      {/* ── LiveKit room — always mounted so it never drops on tab switch ──
-          Rendered visually hidden when not on the Video tab. The token is
-          minted once when the session goes live (see useEffect above).        */}
-      {videoToken && LIVEKIT_URL && isLive && (
-        <div hidden={tab !== 'video'} style={{ display: tab !== 'video' ? 'none' : undefined }}>
-          {/* The actual LiveKit room is rendered inside the Video tab JSX
-              below — this block intentionally left to hold future track hooks */}
-        </div>
-      )}
+
 
       {/* ── KPIs — only on SPARK tab ── */}
       {tab === 'spark' && (
         <div className={styles.kpiRow} style={{ marginBottom: 16, flexShrink: 0 }}>
-          <div className={styles.kpiCard}><p className={styles.kpiLabel}>Students</p><p className={styles.kpiValue} style={{ color: '#7c3aed' }}>{grid.length}</p><p className={styles.kpiSub}>{connected} active</p></div>
+          <div className={styles.kpiCard}><p className={styles.kpiLabel}>Students</p><p className={styles.kpiValue} style={{ color: 'var(--primary, #7c3aed)' }}>{grid.length}</p><p className={styles.kpiSub}>{connected} active</p></div>
           <div className={styles.kpiCard}>
             <p className={styles.kpiLabel}>Low Focus</p>
             <p className={styles.kpiValue} style={{ color: focusCollecting ? (lowFocus > 0 ? '#b45309' : '#16a34a') : '#9ca3af' }}>
@@ -739,8 +930,8 @@ export default function ConductorPage() {
             </p>
             <p className={styles.kpiSub}>{focusCollecting ? 'Focus below 60' : 'Monitoring off'}</p>
           </div>
-          <div className={styles.kpiCard}><p className={styles.kpiLabel}>Attempts</p><p className={styles.kpiValue} style={{ color: '#7c3aed' }}>{totalAttempts}</p><p className={styles.kpiSub}>Code executions</p></div>
-          <div className={styles.kpiCard}><p className={styles.kpiLabel}>Status</p><p className={styles.kpiValue} style={{ color: '#d946ef', textTransform: 'capitalize' }}>{isLive ? 'Active' : String(state.session?.status ?? '—')}</p><p className={styles.kpiSub}>{Object.keys(screenshots).length} sending frames</p></div>
+          <div className={styles.kpiCard}><p className={styles.kpiLabel}>Attempts</p><p className={styles.kpiValue} style={{ color: 'var(--primary, #7c3aed)' }}>{totalAttempts}</p><p className={styles.kpiSub}>Code executions</p></div>
+          <div className={styles.kpiCard}><p className={styles.kpiLabel}>Status</p><p className={styles.kpiValue} style={{ color: 'var(--primary-light, #9333ea)', textTransform: 'capitalize' }}>{isLive ? 'Active' : String(state.session?.status ?? '—')}</p><p className={styles.kpiSub}>{screenShareEnforced || focusCollecting ? `${Object.keys(screenshots).length} sending frames` : 'Capture off'}</p></div>
         </div>
       )}
 
@@ -797,7 +988,7 @@ export default function ConductorPage() {
                       <td style={{ color: '#9ca3af', fontSize: 12 }}>{i + 1}</td>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                          <div style={{ width: 30, height: 30, borderRadius: 9, flexShrink: 0, background: 'linear-gradient(135deg,#c4b5fd,#a78bfa)', color: '#fff', fontSize: 11.5, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <div style={{ width: 30, height: 30, borderRadius: 9, flexShrink: 0, background: 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))', color: '#fff', fontSize: 11.5, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                             {initials}
                           </div>
                           <span className={styles.tdStrong}>{row.full_name}</span>
@@ -827,6 +1018,10 @@ export default function ConductorPage() {
                       <td style={{ textAlign: 'center' }}>
                         <div style={{ display: 'flex', gap: 6, justifyContent: 'center' }}>
                           <button className={styles.secondaryBtn} style={{ fontSize: 11.5, padding: '4px 10px', minHeight: 0 }}
+                            onClick={(e) => { e.stopPropagation(); void inspectStudentCode(row.student_id, row.full_name); }}>
+                            Code
+                          </button>
+                          <button className={styles.secondaryBtn} style={{ fontSize: 11.5, padding: '4px 10px', minHeight: 0 }}
                             onClick={(e) => { e.stopPropagation(); setScreenViewId(row.student_id); }}>
                             Screen
                           </button>
@@ -840,7 +1035,7 @@ export default function ConductorPage() {
                   );
                 })}
                 {filteredGrid.length === 0 && (
-                  <tr><td colSpan={8} style={{ textAlign: 'center', color: '#9891a6', padding: 24 }}>
+                  <tr><td colSpan={8} style={{ textAlign: 'center', color: 'var(--text-3, #6b7280)', padding: 24 }}>
                     {grid.length === 0 ? 'No students in this session yet.' : 'No students match your search.'}
                   </td></tr>
                 )}
@@ -863,7 +1058,7 @@ export default function ConductorPage() {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <div style={{
                         width: 38, height: 38, borderRadius: 12, flexShrink: 0,
-                        background: 'linear-gradient(135deg, #7c3aed, #9333ea)',
+                        background: 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))',
                         color: '#fff', fontSize: 13, fontWeight: 800,
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         boxShadow: '0 2px 8px rgba(124, 58, 237, 0.25)',
@@ -871,8 +1066,8 @@ export default function ConductorPage() {
                         {initials}
                       </div>
                       <div>
-                        <div style={{ fontSize: 14.5, fontWeight: 800, color: '#0f172a' }}>{row.full_name}</div>
-                        <div style={{ fontSize: 11.5, color: '#64748b' }}>Roll: {row.roll_number || '—'}</div>
+                        <div style={{ fontSize: 14.5, fontWeight: 800, color: 'var(--text-1, #111827)' }}>{row.full_name}</div>
+                        <div style={{ fontSize: 11.5, color: 'var(--text-3, #6b7280)' }}>Roll: {row.roll_number || '—'}</div>
                       </div>
                     </div>
                     <span className={statusCls}>{statusLabel}</span>
@@ -881,9 +1076,13 @@ export default function ConductorPage() {
                   <div className={styles.mobileCardBody}>
                     <div className={styles.mobileCardStat}>
                       <span className={styles.mobileCardStatLabel}>Focus</span>
-                      <span className={styles.mobileCardStatValue} style={{ color: lowF ? '#dc2626' : '#16a34a' }}>
-                        {row.focus_score !== null ? `${Math.round(row.focus_score)}%` : '—'}
-                      </span>
+                      {focusCollecting ? (
+                        <span className={styles.mobileCardStatValue} style={{ color: lowF ? '#dc2626' : '#16a34a' }}>
+                          {row.focus_score !== null ? `${Math.round(row.focus_score)}%` : '—'}
+                        </span>
+                      ) : (
+                        <span className={styles.mobileCardStatValue} style={{ color: '#9ca3af' }}>off</span>
+                      )}
                     </div>
                     <div className={styles.mobileCardStat}>
                       <span className={styles.mobileCardStatLabel}>Checkpoints</span>
@@ -893,7 +1092,7 @@ export default function ConductorPage() {
                     </div>
                     <div className={styles.mobileCardStat}>
                       <span className={styles.mobileCardStatLabel}>Alerts</span>
-                      <span className={styles.mobileCardStatValue} style={{ color: row.proctor_events > 0 ? '#d97706' : '#64748b' }}>
+                      <span className={styles.mobileCardStatValue} style={{ color: row.proctor_events > 0 ? '#d97706' : 'var(--text-3, #6b7280)' }}>
                         {row.proctor_events}
                       </span>
                     </div>
@@ -902,10 +1101,10 @@ export default function ConductorPage() {
                   <div className={styles.mobileCardActions}>
                     <button
                       className={styles.secondaryBtn}
-                      style={{ minHeight: 44, borderRadius: 10, fontSize: 13, fontWeight: 700 }}
+                      style={{ minHeight: 44, borderRadius: 10, fontSize: 13, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
                       onClick={() => setScreenViewId(row.student_id)}
                     >
-                      🖥️ Watch Screen
+                      <Monitor size={14} /> Watch Screen
                     </button>
                     <button
                       className={styles.primaryBtn}
@@ -919,16 +1118,16 @@ export default function ConductorPage() {
               );
             })}
             {filteredGrid.length === 0 && (
-              <div style={{ textAlign: 'center', color: '#9891a6', padding: 32, background: '#f8fafc', borderRadius: 16 }}>
+              <div style={{ textAlign: 'center', color: 'var(--text-3, #6b7280)', padding: 32, background: '#f8fafc', borderRadius: 16 }}>
                 {grid.length === 0 ? 'No students enrolled in this session.' : 'No students match your search.'}
               </div>
             )}
           </div>
 
           <p className={styles.sectionSub} style={{ marginTop: 14, fontSize: 12 }}>
-            No screens are shown by default. Click a student's row (or <strong>Screen</strong>) to watch that one
-            student live — screen sharing is compulsory at join, so nothing is asked of them mid-session.
-            Screenshots keep recording every 30s in the background.
+            {screenShareEnforced
+              ? "No screens are shown by default. Click a student's row (or Screen) to inspect a live view when screen capture is enabled by this session's policy."
+              : "Screen sharing and background screenshot capture are disabled by this session's published policy. Roster activity reflects attendance, code attempts, and checkpoints."}
           </p>
         </div>
       )}
@@ -961,36 +1160,52 @@ export default function ConductorPage() {
               </div>
             </div>
 
-            {/* Page navigation — right side */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
+            {/* Page navigation & actions — right side */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
               {!contentLoaded ? (
-                <Loader2 size={16} className="animate-spin" style={{ color: '#9891a6' }} />
+                <Loader2 size={16} className="animate-spin" style={{ color: 'var(--text-3, #6b7280)' }} />
               ) : (
                 <>
                   <span style={{ fontSize: 12.5, color: '#9ca3af', whiteSpace: 'nowrap' }}>
                     Page {content.findIndex(p => p.modules.some(m => m.id === activeModuleId)) + 1} of {content.length}
                   </span>
                   {/* Prev / Next */}
-                  <button onClick={() => {
-                    const allMods = content.flatMap(p => p.modules);
-                    const idx = allMods.findIndex(m => m.id === activeModuleId);
-                    if (idx > 0) setActiveModuleId(allMods[idx - 1].id);
-                  }} style={{ width: 28, height: 28, borderRadius: 7, border: '1px solid #e5e7eb', background: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>‹</button>
-                  <button onClick={() => {
-                    const allMods = content.flatMap(p => p.modules);
-                    const idx = allMods.findIndex(m => m.id === activeModuleId);
-                    if (idx < allMods.length - 1) setActiveModuleId(allMods[idx + 1].id);
-                  }} style={{ width: 28, height: 28, borderRadius: 7, border: '1px solid #e5e7eb', background: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>›</button>
+                  <button
+                    type="button"
+                    aria-label="Previous module"
+                    onClick={() => {
+                      const allMods = content.flatMap(p => p.modules);
+                      const idx = allMods.findIndex(m => m.id === activeModuleId);
+                      if (idx > 0) setActiveModuleId(allMods[idx - 1].id);
+                    }}
+                    style={{ width: 28, height: 28, borderRadius: 7, border: '1px solid #e5e7eb', background: '#fff', color: '#374151', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <ChevronLeft size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next module"
+                    onClick={() => {
+                      const allMods = content.flatMap(p => p.modules);
+                      const idx = allMods.findIndex(m => m.id === activeModuleId);
+                      if (idx < allMods.length - 1) setActiveModuleId(allMods[idx + 1].id);
+                    }}
+                    style={{ width: 28, height: 28, borderRadius: 7, border: '1px solid #e5e7eb', background: '#fff', color: '#374151', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <ChevronRight size={14} />
+                  </button>
 
-                  {/* Page number pills */}
-                  <div style={{ display: 'flex', gap: 4 }}>
+                  {/* Page number pills — horizontally scrollable */}
+                  <div style={{ display: 'flex', gap: 4, overflowX: 'auto', maxWidth: 220, paddingBottom: 2, scrollbarWidth: 'none' }}>
                     {content.map((pg, pi) => {
                       const isPageActive = pg.modules.some(m => m.id === activeModuleId);
                       return (
                         <button key={pg.id ?? pi} onClick={() => { if (pg.modules[0]) setActiveModuleId(pg.modules[0].id); }}
-                          style={{ width: 28, height: 28, borderRadius: 7, border: 'none', cursor: 'pointer', fontWeight: 700, fontSize: 12.5,
-                            background: isPageActive ? 'linear-gradient(135deg,#7c3aed,#9333ea)' : '#f3f4f6',
-                            color: isPageActive ? '#fff' : '#6b7280' }}>
+                          style={{
+                            width: 28, height: 28, flexShrink: 0, borderRadius: 7, border: 'none', cursor: 'pointer', fontWeight: 700, fontSize: 12.5,
+                            background: isPageActive ? 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))' : '#f3f4f6',
+                            color: isPageActive ? '#fff' : '#6b7280',
+                          }}>
                           {pi + 1}
                         </button>
                       );
@@ -1004,20 +1219,70 @@ export default function ConductorPage() {
                     return (
                       <button onClick={() => releasePage(activePg.id as string, !activePg.is_live)}
                         disabled={busy === `page-${activePg.id}`}
-                        style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 12px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 12.5, fontWeight: 600,
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 12px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 12.5, fontWeight: 600,
                           background: activePg.is_live ? '#dcfce7' : '#f3f4f6', color: activePg.is_live ? '#16a34a' : '#6b7280' }}>
-                        {busy === `page-${activePg.id}` ? <Loader2 size={12} className="animate-spin" /> : <Rocket size={12} />}
-                        {activePg.is_live ? 'Live ✓' : 'Release'}
+                        {busy === `page-${activePg.id}` ? <Loader2 size={12} className="animate-spin" /> : activePg.is_live ? <Check size={12} /> : <Rocket size={12} />}
+                        {activePg.is_live ? 'Live' : 'Release'}
                       </button>
                     );
                   })()}
                 </>
               )}
 
-              {/* Open fullscreen (sandboxed in-app modal — no same-origin document.write XSS) */}
-              <button style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 12px', borderRadius: 8, border: '1px solid #e5e7eb', background: '#fff', cursor: 'pointer', fontSize: 12.5, color: '#374151' }}
-                onClick={() => { if (activeModule) setFullscreenPreviewOpen(true); }}>
-                <Square size={12} /> Fullscreen
+              {/* Share Screen inline controls (replaces floating FAB that overlapped Ask AI / Run) */}
+              {shareState === 'idle' ? (
+                <button
+                  type="button"
+                  onClick={() => { void startScreenShare(); }}
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 12px', borderRadius: 8,
+                    border: 'none', cursor: 'pointer', fontSize: 12.5, fontWeight: 600, color: '#fff',
+                    background: 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))',
+                  }}
+                >
+                  <Monitor size={13} /> Share Screen
+                </button>
+              ) : (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <span style={{
+                    display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 10px', borderRadius: 8,
+                    fontSize: 12, fontWeight: 700,
+                    background: shareState === 'sharing' ? '#dcfce7' : '#fef3c7',
+                    color: shareState === 'sharing' ? '#15803d' : '#b45309',
+                  }}>
+                    <span className={shareState === 'sharing' ? chatStyles.sharePulseDot : chatStyles.sharePulseDotPaused} />
+                    {shareState === 'sharing' ? 'Sharing' : 'Paused'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={pauseScreenShare}
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 9px', borderRadius: 8,
+                      border: '1px solid #e5e7eb', background: '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 600, color: '#374151',
+                    }}
+                  >
+                    <Pause size={12} /> {shareState === 'paused' ? 'Resume' : 'Pause'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={stopScreenShare}
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 9px', borderRadius: 8,
+                      border: '1px solid #fecaca', background: '#fef2f2', cursor: 'pointer', fontSize: 12, fontWeight: 600, color: '#dc2626',
+                    }}
+                  >
+                    <X size={12} /> Stop
+                  </button>
+                </div>
+              )}
+
+              {/* Open fullscreen (in-app modal rendering CellPreview) */}
+              <button
+                type="button"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 12px', borderRadius: 8, border: '1px solid #e5e7eb', background: '#fff', cursor: 'pointer', fontSize: 12.5, color: '#374151' }}
+                onClick={() => { if (activeModule) setFullscreenPreviewOpen(true); }}
+              >
+                <Maximize2 size={13} /> Fullscreen
               </button>
             </div>
           </div>
@@ -1074,25 +1339,104 @@ export default function ConductorPage() {
                   <div style={{ flex: 1, overflowY: 'auto', paddingRight: 2 }}>
                     {!contentLoaded ? null : content.map((pg, pi) => (
                       <div key={pg.id ?? pi} style={{ marginBottom: 8 }}>
-                        <div style={{ fontSize: 11, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '.05em', padding: '4px 6px' }}>
-                          {pg.title}
-                          {pg.is_live
-                            ? <span style={{ marginLeft: 6, fontSize: 9.5, background: '#dcfce7', color: '#16a34a', borderRadius: 4, padding: '1px 5px' }}>Live</span>
-                            : <span style={{ marginLeft: 6, fontSize: 9.5, background: '#f3f4f6', color: '#9ca3af', borderRadius: 4, padding: '1px 5px' }}>Draft</span>}
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '.04em', padding: '4px 6px' }}>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pg.title}</span>
+                          {pg.id ? (
+                            <button
+                              type="button"
+                              disabled={busy === `page-${pg.id}`}
+                              onClick={(e) => { e.stopPropagation(); void releasePage(pg.id as string, !pg.is_live); }}
+                              style={{
+                                flexShrink: 0, fontSize: 10, fontWeight: 700, borderRadius: 5, padding: '2px 7px', border: 'none', cursor: 'pointer',
+                                background: pg.is_live ? '#dcfce7' : '#ede9fe', color: pg.is_live ? '#15803d' : '#6d28d9',
+                              }}
+                              title={pg.is_live ? 'Hide page from students' : 'Release page live to students'}
+                            >
+                              {busy === `page-${pg.id}` ? '…' : pg.is_live ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>Live <Check size={10} /></span> : 'Release'}
+                            </button>
+                          ) : (
+                            <span style={{ flexShrink: 0, fontSize: 9.5, background: '#f3f4f6', color: '#9ca3af', borderRadius: 4, padding: '1px 5px' }}>Draft</span>
+                          )}
                         </div>
                         {pg.modules.map(m => (
                           <div key={m.id} onClick={() => setActiveModuleId(m.id)}
                             style={{ padding: '7px 10px', borderRadius: 8, cursor: 'pointer', fontSize: 12.5, marginBottom: 2,
-                              background: activeModuleId === m.id ? 'linear-gradient(135deg,rgba(124,58,237,.12),rgba(147,51,234,.08))' : 'transparent',
+                              background: activeModuleId === m.id ? 'linear-gradient(135deg,rgba(147,51,234,.12),rgba(124,58,237,.08))' : 'transparent',
                               color: activeModuleId === m.id ? '#6d28d9' : '#6b7280',
-                              borderLeft: activeModuleId === m.id ? '3px solid #7c3aed' : '3px solid transparent' }}>
-                            <p style={{ margin: 0, fontWeight: activeModuleId === m.id ? 600 : 400, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.title || m.module_type}</p>
-                            <p style={{ margin: 0, fontSize: 10.5, color: '#9ca3af' }}>{m.module_type}</p>
+                              borderLeft: activeModuleId === m.id ? '3px solid var(--primary, #7c3aed)' : '3px solid transparent' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                              <div style={{ minWidth: 0 }}>
+                                <p style={{ margin: 0, fontWeight: activeModuleId === m.id ? 600 : 400, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.title || m.module_type}</p>
+                                <p style={{ margin: 0, fontSize: 10.5, color: '#9ca3af' }}>{m.module_type}</p>
+                              </div>
+                              {m.module_type === 'quiz' && (
+                                <button
+                                  type="button"
+                                  disabled={busy === `quiz-${m.id}`}
+                                  onClick={(e) => { e.stopPropagation(); void launchQuizModule(m.id, m.title); }}
+                                  style={{
+                                    flexShrink: 0, padding: '3px 8px', borderRadius: 6, border: 'none',
+                                    fontSize: 10.5, fontWeight: 700, cursor: 'pointer',
+                                    background: state?.live_page_state?.launched_quiz_module_id === m.id ? '#dcfce7' : 'var(--primary, #7c3aed)',
+                                    color: state?.live_page_state?.launched_quiz_module_id === m.id ? '#15803d' : '#fff',
+                                  }}
+                                >
+                                  {state?.live_page_state?.launched_quiz_module_id === m.id ? 'Live Quiz' : 'Launch Quiz'}
+                                </button>
+                              )}
+                            </div>
                           </div>
                         ))}
                       </div>
                     ))}
                   </div>
+                  {(state?.subject_exams && state.subject_exams.length > 0) && (
+                    <div style={{ marginTop: 14, padding: 12, borderRadius: 10, border: '1px solid var(--primary-soft, #ede9fe)', background: 'var(--primary-pale, #faf5ff)' }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--primary-hover, #6d28d9)', marginBottom: 8 }}>
+                        Timed Exams — Launch Live in Session
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {state.subject_exams.map((ex) => {
+                          const isLive = state?.launched_exam?.id === ex.id || (state?.live_page_state as any)?.launched_exam_id === ex.id;
+                          return (
+                            <div key={ex.id} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 8, background: '#fff', border: '1px solid var(--primary-soft, #ede9fe)' }}>
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-1, #111827)', lineHeight: 1.3 }}>
+                                  {ex.title}
+                                </div>
+                                <div style={{ fontSize: 10.5, color: 'var(--text-3, #6b7280)', marginTop: 2 }}>
+                                  {ex.duration_minutes}m · {ex.question_count ?? 0} {(ex.question_count ?? 0) === 1 ? 'Q' : 'Qs'} · Grace {ex.grace_seconds ?? 15}s
+                                </div>
+                              </div>
+                              <div style={{ display: 'flex', gap: 6 }}>
+                                <button
+                                  type="button"
+                                  disabled={busy === `exam-${ex.id}`}
+                                  onClick={() => void launchLiveExam(ex.id, ex.title)}
+                                  style={{
+                                    flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4,
+                                    padding: '5px 8px', borderRadius: 6, border: 'none', fontSize: 11, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap',
+                                    background: isLive ? '#dcfce7' : 'var(--primary, #7c3aed)', color: isLive ? '#15803d' : '#fff',
+                                  }}
+                                >
+                                  {isLive ? <>Live Active <Check size={11} /></> : 'Launch Live'}
+                                </button>
+                                <a
+                                  href={`/instructor/exams/${ex.id}/edit?tab=live`}
+                                  style={{
+                                    padding: '5px 8px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap',
+                                    color: '#334155', textDecoration: 'none', background: '#f8fafc', textAlign: 'center',
+                                  }}
+                                >
+                                  Monitor
+                                </a>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Resize handle */}
@@ -1107,16 +1451,16 @@ export default function ConductorPage() {
             )}
 
             {/* Main content view — the only column that scrolls; includes content + scratchpad */}
-            <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', paddingBottom: 24 }}>
+            <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', paddingBottom: 96 }}>
               {/* Content card */}
               <div style={{ background: '#fff', borderRadius: 14, border: '1px solid #e5e7eb', overflow: 'hidden', minHeight: 400 }}>
                 {!contentLoaded ? (
-                  <div style={{ padding: 60, textAlign: 'center', color: '#9891a6' }}>
+                  <div style={{ padding: 60, textAlign: 'center', color: 'var(--text-3, #6b7280)' }}>
                     <Loader2 size={22} className="animate-spin" style={{ margin: '0 auto 12px' }} />
                     <p style={{ margin: 0, fontSize: 13 }}>Loading content…</p>
                   </div>
                 ) : !activeModule ? (
-                  <div style={{ padding: 60, textAlign: 'center', color: '#9891a6' }}>
+                  <div style={{ padding: 60, textAlign: 'center', color: 'var(--text-3, #6b7280)' }}>
                     <Presentation size={36} style={{ margin: '0 auto 12px', opacity: .3 }} />
                     <p style={{ margin: 0, fontSize: 13 }}>Select a module from the left to preview it.</p>
                   </div>
@@ -1124,7 +1468,7 @@ export default function ConductorPage() {
                   <div style={{ padding: '20px 24px' }}>
                     {/* Page badge */}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
-                      <span style={{ fontSize: 11.5, fontWeight: 700, color: '#7c3aed', textTransform: 'uppercase', letterSpacing: '.06em' }}>
+                      <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--primary, #7c3aed)', textTransform: 'uppercase', letterSpacing: '.06em' }}>
                         {(state.experiment?.title as string) || 'Experiment'}
                       </span>
                       <span style={{ fontSize: 11.5, color: '#9ca3af' }}>
@@ -1138,13 +1482,13 @@ export default function ConductorPage() {
 
               {/* Code scratchpad — below the content */}
               <div style={{ marginTop: 12, background: '#fff', borderRadius: 14, border: '1px solid #e5e7eb', padding: 16 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Code2 size={15} color="#7c3aed" />
-                    <span style={{ fontSize: 14, fontWeight: 700, color: '#111827' }}>Live Code Scratchpad</span>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <Code2 size={15} color="var(--primary, #7c3aed)" />
+                    <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-1, #111827)' }}>Live Code Scratchpad</span>
                     <span style={{ fontSize: 12, color: '#9ca3af' }}>Demo code live — runs in the sandbox</span>
                   </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                     <select className={styles.select} value={scratchLang} onChange={e => setScratchLang(e.target.value)} style={{ width: 'auto', fontSize: 12 }}>
                       {(languages.length ? languages : [{ id: 'python', label: 'Python' } as CompilerLanguage]).map(l => (
                         <option key={l.id} value={l.id}>{l.label}</option>
@@ -1156,11 +1500,11 @@ export default function ConductorPage() {
                   </div>
                 </div>
                 <textarea value={scratchCode} onChange={e => setScratchCode(e.target.value)} spellCheck={false}
-                  style={{ width: '100%', minHeight: 120, padding: 12, borderRadius: 8, background: '#0f0b17', color: '#e7e3f0', fontFamily: 'ui-monospace,monospace', fontSize: 13, border: '1px solid #2a2440', resize: 'vertical', whiteSpace: 'pre', boxSizing: 'border-box' }} />
+                  style={{ width: '100%', minHeight: 120, padding: 12, borderRadius: 8, background: 'var(--editor-bg, #18181b)', color: 'var(--editor-text, #f4f4f5)', fontFamily: 'ui-monospace,monospace', fontSize: 13, border: '1px solid var(--editor-border, #27272a)', resize: 'vertical', whiteSpace: 'pre', boxSizing: 'border-box' }} />
                 <input value={scratchStdin} onChange={e => setScratchStdin(e.target.value)} placeholder="stdin (optional)"
                   className={styles.input} style={{ marginTop: 8, fontSize: 12 }} />
                 {scratchResult && (
-                  <pre style={{ marginTop: 10, padding: 12, borderRadius: 8, background: '#0f0b17', color: '#e7e3f0', fontSize: 12.5, whiteSpace: 'pre-wrap', maxHeight: 160, overflow: 'auto', margin: '8px 0 0' }}>
+                  <pre style={{ marginTop: 10, padding: 12, borderRadius: 8, background: 'var(--editor-bg, #18181b)', color: 'var(--editor-text, #f4f4f5)', border: '1px solid var(--editor-border, #27272a)', fontSize: 12.5, whiteSpace: 'pre-wrap', maxHeight: 160, overflow: 'auto', margin: '8px 0 0' }}>
                     {scratchResult.compile_output || scratchResult.stderr || scratchResult.stdout || '(no output)'}
                     {`\n>>> ${scratchResult.status} · ${scratchResult.time_ms ?? '—'}ms`}
                   </pre>
@@ -1168,103 +1512,6 @@ export default function ConductorPage() {
               </div>
             </div>
           </div>
-
-          {/* ── Screen Share Floating Pop Icon (Docked at bottom-right, doesn't block content) ── */}
-          {!sharePanelOpen ? (
-            <button
-              type="button"
-              className={`${chatStyles.sharePopIcon} ${shareState !== 'idle' ? chatStyles.sharePopIconActive : ''}`}
-              onClick={() => setSharePanelOpen(true)}
-              title={shareState === 'sharing' ? 'Sharing Screen Live - Click for controls' : shareState === 'paused' ? 'Screen Share Paused - Click for controls' : 'Share Screen with Class'}
-            >
-              {shareState === 'idle' ? (
-                <>
-                  <div style={{ width: 28, height: 28, borderRadius: 99, background: 'linear-gradient(135deg,#7c3aed,#9333ea)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <Monitor size={15} color="#fff" />
-                  </div>
-                  <div style={{ textAlign: 'left' }}>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: '#1e293b', display: 'block' }}>Share Screen</span>
-                    <span style={{ fontSize: 10.5, color: '#9ca3af', display: 'block' }}>Live to students</span>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <span className={shareState === 'sharing' ? chatStyles.sharePulseDot : chatStyles.sharePulseDotPaused} />
-                  <Monitor size={15} color={shareState === 'sharing' ? '#16a34a' : '#d97706'} />
-                  <div style={{ textAlign: 'left' }}>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: shareState === 'sharing' ? '#15803d' : '#b45309', display: 'block' }}>
-                      {shareState === 'sharing' ? 'Sharing Live' : 'Share Paused'}
-                    </span>
-                    <span style={{ fontSize: 10.5, color: '#9ca3af', display: 'block' }}>Click for controls</span>
-                  </div>
-                </>
-              )}
-            </button>
-          ) : (
-            /* Popover Card docked at bottom-right */
-            <div className={chatStyles.shareDrawerCard}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 8, borderBottom: '1px solid #f1f5f9' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                  <div style={{ width: 28, height: 28, borderRadius: 8, background: shareState === 'sharing' ? '#dcfce7' : '#f5f3ff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <Monitor size={15} color={shareState === 'sharing' ? '#16a34a' : '#7c3aed'} />
-                  </div>
-                  <div>
-                    <p style={{ margin: 0, fontSize: 12.5, fontWeight: 700, color: '#0f172a' }}>Screen Sharing</p>
-                    <p style={{ margin: 0, fontSize: 10.5, color: '#64748b' }}>
-                      {shareState === 'sharing' ? 'Streaming live to students' : shareState === 'paused' ? 'Paused (frozen frame)' : 'Not broadcasting'}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className={chatStyles.cardHeaderBtn}
-                  onClick={() => setSharePanelOpen(false)}
-                  title="Close Controls"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-
-              {shareState === 'idle' ? (
-                <div style={{ padding: '6px 0' }}>
-                  <p style={{ margin: '0 0 10px', fontSize: 11.5, color: '#64748b' }}>
-                    Broadcast your display, browser tab, or application directly to all connected students.
-                  </p>
-                  <button
-                    onClick={() => { startScreenShare(); }}
-                    style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '9px 14px', borderRadius: 10, border: 'none', background: 'linear-gradient(135deg,#7c3aed,#9333ea)', color: '#fff', fontSize: 12.5, fontWeight: 700, cursor: 'pointer', boxShadow: '0 2px 8px rgba(124,58,237,0.25)' }}
-                  >
-                    <Monitor size={15} /> Start Screen Share
-                  </button>
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: 8, background: shareState === 'sharing' ? '#f0fdf4' : '#fffbeb', border: `1px solid ${shareState === 'sharing' ? '#bbf7d0' : '#fde68a'}` }}>
-                    <span className={shareState === 'sharing' ? chatStyles.sharePulseDot : chatStyles.sharePulseDotPaused} />
-                    <span style={{ fontSize: 11.5, fontWeight: 600, color: shareState === 'sharing' ? '#166534' : '#92400e' }}>
-                      {shareState === 'sharing' ? 'Students see your active screen' : 'Screen share paused for students'}
-                    </span>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 2 }}>
-                    <button
-                      onClick={pauseScreenShare}
-                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '8px', borderRadius: 8, border: '1px solid #e2e8f0', background: '#f8fafc', cursor: 'pointer', fontSize: 12, fontWeight: 600, color: '#334151' }}
-                    >
-                      <Square size={13} color="#475569" />
-                      {shareState === 'paused' ? 'Resume' : 'Pause'}
-                    </button>
-                    <button
-                      onClick={() => { stopScreenShare(); setSharePanelOpen(false); }}
-                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '8px', borderRadius: 8, border: '1px solid #fecaca', background: '#fef2f2', cursor: 'pointer', fontSize: 12, fontWeight: 600, color: '#dc2626' }}
-                    >
-                      <X size={14} color="#dc2626" />
-                      Stop Share
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
 
         </div>
       )}
@@ -1313,7 +1560,7 @@ export default function ConductorPage() {
               </LiveKitRoom>
             ) : (
               /* placeholder until token arrives / not configured */
-              <div style={{ flex: 1, borderRadius: 16, background: '#0f0a1e', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: '#9891a6', position: 'relative', overflow: 'hidden' }}>
+              <div style={{ flex: 1, borderRadius: 16, background: 'var(--editor-bg, #18181b)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: '#9ca3af', position: 'relative', overflow: 'hidden' }}>
                 <div style={{ position: 'absolute', top: 10, left: 12, background: 'rgba(255,255,255,.12)', borderRadius: 8, padding: '4px 10px', fontSize: 12, fontWeight: 600, color: '#fff' }}>
                   You (Instructor)
                 </div>
@@ -1326,7 +1573,7 @@ export default function ConductorPage() {
                   <>
                     <p style={{ fontSize: 13, margin: 0 }}>You left the video room.</p>
                     <button onClick={() => { setVideoLeft(false); setVideoError(null); }}
-                      style={{ padding: '8px 18px', borderRadius: 10, border: 'none', cursor: 'pointer', background: 'linear-gradient(135deg,#7c3aed,#9333ea)', color: '#fff', fontWeight: 700, fontSize: 12.5 }}>
+                      style={{ padding: '8px 18px', borderRadius: 10, border: 'none', cursor: 'pointer', background: 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))', color: '#fff', fontWeight: 700, fontSize: 12.5 }}>
                       Rejoin video
                     </button>
                   </>
@@ -1339,7 +1586,7 @@ export default function ConductorPage() {
             )}
           </div>
 
-          {/* ── Right panel: Chat / Participants / Screens + Student Controls (Identical to Experiment Side) ──
+          {/* ── Right panel: Chat / People / Screens + Student Controls ──
               Sticky so it stays in view while the left column scrolls.        */}
           {videoSidebarMinimized ? (
             <div className={chatStyles.timelineRail} style={{ position: 'sticky', top: 0, alignSelf: 'flex-start' }} title="Video Right Sidebar">
@@ -1354,14 +1601,14 @@ export default function ConductorPage() {
               <div
                 className={`${chatStyles.timelineRailNode} ${rightTab === 'chat' ? chatStyles.timelineRailNodeActive : ''}`}
                 onClick={() => { setVideoSidebarMinimized(false); setRightTab('chat'); setChatCardCollapsed(false); }}
-                title={`Live Chat (${chatMessages.length})`}
+                title={`Chat (${chatMessages.length})`}
               >
                 <MessageSquare size={14} />
               </div>
               <div
                 className={`${chatStyles.timelineRailNode} ${rightTab === 'participants' ? chatStyles.timelineRailNodeActive : ''}`}
                 onClick={() => { setVideoSidebarMinimized(false); setRightTab('participants'); setChatCardCollapsed(false); }}
-                title={`Participants (${grid.length})`}
+                title={`People (${grid.length})`}
               >
                 <Users size={14} />
               </div>
@@ -1416,24 +1663,27 @@ export default function ConductorPage() {
                       className={`${chatStyles.sidebarTabButton} ${rightTab === 'chat' ? chatStyles.sidebarTabActive : ''}`}
                       onClick={() => { setRightTab('chat'); if (chatCardCollapsed) setChatCardCollapsed(false); }}
                     >
-                      <MessageSquare size={15} />
-                      <span>Live Chat ({chatMessages.length})</span>
+                      <MessageSquare size={14} />
+                      <span>Chat</span>
+                      <span className={chatStyles.sidebarTabBadge}>{chatMessages.length}</span>
                     </button>
                     <button
                       type="button"
                       className={`${chatStyles.sidebarTabButton} ${rightTab === 'participants' ? chatStyles.sidebarTabActive : ''}`}
                       onClick={() => { setRightTab('participants'); if (chatCardCollapsed) setChatCardCollapsed(false); }}
                     >
-                      <Users size={15} />
-                      <span>Participants ({grid.length})</span>
+                      <Users size={14} />
+                      <span>People</span>
+                      <span className={chatStyles.sidebarTabBadge}>{grid.length}</span>
                     </button>
                     <button
                       type="button"
                       className={`${chatStyles.sidebarTabButton} ${rightTab === 'screens' ? chatStyles.sidebarTabActive : ''}`}
                       onClick={() => { setRightTab('screens'); if (chatCardCollapsed) setChatCardCollapsed(false); }}
                     >
-                      <Monitor size={15} />
-                      <span>Screens ({Object.keys(screenshots).length})</span>
+                      <Monitor size={14} />
+                      <span>Screens</span>
+                      <span className={chatStyles.sidebarTabBadge}>{Object.keys(screenshots).length}</span>
                     </button>
 
                     <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center' }}>
@@ -1546,7 +1796,7 @@ export default function ConductorPage() {
                       ) : null}
 
                       {/* Messages Stream */}
-                      <div ref={chatRef} className={chatStyles.chatMessagesStream}>
+                      <div ref={videoChatRef} className={chatStyles.chatMessagesStream}>
                         {visibleChat.length === 0 ? (
                           <div className={chatStyles.emptyChatBox}>
                             <MessageSquare size={24} color="#a1a1aa" />
@@ -1571,7 +1821,7 @@ export default function ConductorPage() {
                               <div key={m.id || idx} className={`${chatStyles.chatMessageRow} ${own ? chatStyles.chatMessageOwn : ''}`}>
                                 <div
                                   className={chatStyles.chatAvatarBubble}
-                                  style={{ background: own ? '#7c3aed' : isInst ? '#9333ea' : '#3b82f6' }}
+                                  style={{ background: own ? 'var(--primary, #7c3aed)' : isInst ? 'var(--primary-light, #9333ea)' : 'var(--text-3, #6b7280)' }}
                                 >
                                   {msgInitials}
                                 </div>
@@ -1645,7 +1895,7 @@ export default function ConductorPage() {
                       return (
                         <div key={r.student_id} className={chatStyles.participantItem}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-                            <div className={chatStyles.chatAvatarBubble} style={{ background: '#3b82f6' }}>
+                            <div className={chatStyles.chatAvatarBubble} style={{ background: 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))' }}>
                               {ini}
                             </div>
                             <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
@@ -1687,7 +1937,11 @@ export default function ConductorPage() {
                     <div className={chatStyles.emptyChatBox}>
                       <Monitor size={24} color="#a1a1aa" />
                       <p className={chatStyles.emptyChatTitle}>No screen frames yet</p>
-                      <p className={chatStyles.emptyChatSub}>Students stream frames every ~30s.</p>
+                      <p className={chatStyles.emptyChatSub}>
+                        {screenShareEnforced || focusCollecting
+                          ? 'Students stream frames every ~30s.'
+                          : 'Screen capture is disabled for this session.'}
+                      </p>
                     </div>
                   ) : (
                     Object.entries(screenshots).map(([sid, s]) => (
@@ -1785,7 +2039,11 @@ export default function ConductorPage() {
                       </div>
                       <div style={{ flex: 1, textAlign: 'left', minWidth: 0 }}>
                         <p style={{ margin: 0, fontSize: 12.5, fontWeight: 700 }}>{liveSpotlight ? 'Watching live screen' : 'View live screen'}</p>
-                        <p style={{ margin: 0, fontSize: 10.5, opacity: .85 }}>{liveSpotlight ? 'Tap to return to 30s snapshot' : 'Default shows the 30s snapshot'}</p>
+                        <p style={{ margin: 0, fontSize: 10.5, opacity: .85 }}>
+                          {screenShareEnforced || focusCollecting
+                            ? (liveSpotlight ? 'Tap to return to 30s snapshot' : 'Default shows the 30s snapshot')
+                            : (liveSpotlight ? 'Tap to stop live view' : 'On-demand live screen view')}
+                        </p>
                       </div>
                       <span style={{ width: 34, height: 20, borderRadius: 999, flexShrink: 0, background: liveSpotlight ? 'rgba(255,255,255,.35)' : '#d1d5db', position: 'relative', transition: 'background .15s' }}>
                         <span style={{ position: 'absolute', top: 2, left: liveSpotlight ? 16 : 2, width: 16, height: 16, borderRadius: 99, background: '#fff', transition: 'left .15s' }} />
@@ -1822,9 +2080,10 @@ export default function ConductorPage() {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7, marginBottom: 10 }}>
                       {[
                         { Icon: MessageSquare, label: 'Message',        action: () => { setRightTab('chat'); setChatAudience('direct'); setTimeout(() => chatInputRef.current?.focus(), 50); } },
+                        { Icon: Code2,         label: 'Inspect Code',   action: () => void inspectStudentCode(chatTarget, sel.full_name) },
                         { Icon: Focus,         label: 'Focus Nudge',    action: () => sendFocusSignal(chatTarget) },
                         { Icon: Contact,       label: 'Full Dossier',   action: () => router.push(`/instructor/sessions/${sessionId}/student/${chatTarget}`) },
-                        { Icon: Square,        label: 'Force Submit',   action: () => setConfirmDialog({ kind: 'force', studentId: chatTarget, who: state?.spark_grid.find(r => r.student_id === chatTarget)?.full_name || 'this student' }) },
+                        { Icon: Square,        label: 'Force Submit',   action: () => setConfirmDialog({ kind: 'force', studentId: chatTarget, who: sel.full_name || 'this student' }) },
                       ].map(({ Icon, label, action }) => (
                         <button key={label} onClick={action} disabled={busy === `vc-${chatTarget}`}
                           style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '8px 10px', borderRadius: 9, border: '1px solid #e5e7eb', background: '#fff', cursor: 'pointer', fontSize: 11.5, color: '#374151', fontWeight: 500 }}>
@@ -1832,12 +2091,9 @@ export default function ConductorPage() {
                         </button>
                       ))}
                     </div>
-                    {/* Remove student */}
+                    {/* Remove student — requires explicit confirmation modal */}
                     <button style={{ width: '100%', padding: '9px', borderRadius: 9, border: 'none', background: '#fee2e2', color: '#dc2626', fontWeight: 700, fontSize: 12.5, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
-                      onClick={() => {
-                        void forceSubmit(chatTarget).then(() =>
-                          videoControl('remove', chatTarget, sel.full_name).catch(() => undefined));
-                      }}>
+                      onClick={() => setConfirmDialog({ kind: 'remove', studentId: chatTarget, who: sel.full_name || 'this student' })}>
                       <UserMinus size={14} /> Remove Student
                     </button>
                   </>
@@ -1854,9 +2110,12 @@ export default function ConductorPage() {
       {/* ══ CONTROL & COMMS ══ */}
       {confirmDialog && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={confirmDialog.kind === 'end' ? 'End session confirmation' : confirmDialog.kind === 'remove' ? 'Remove student confirmation' : 'Force submission confirmation'}
           onClick={() => setConfirmDialog(null)}
           style={{
-            position: 'fixed', inset: 0, zIndex: 96000, background: 'rgba(10,7,20,.6)',
+            position: 'fixed', inset: 0, zIndex: 96000, background: 'rgba(15,23,42,.6)',
             backdropFilter: 'blur(2px)', display: 'flex', alignItems: 'center',
             justifyContent: 'center', padding: 20,
           }}>
@@ -1870,23 +2129,31 @@ export default function ConductorPage() {
                 background: confirmDialog.kind === 'end' ? '#fee2e2' : '#ede9fe',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
               }}>
-                {confirmDialog.kind === 'end'
-                  ? <Square size={16} color="#b91c1c" />
+                {confirmDialog.kind === 'end' || confirmDialog.kind === 'remove'
+                  ? <UserMinus size={16} color="#b91c1c" />
                   : <Send size={16} color="#7c3aed" />}
               </div>
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#111827' }}>
-                {confirmDialog.kind === 'end' ? 'End this session?' : 'Force submission?'}
+                {confirmDialog.kind === 'end'
+                  ? 'End this session?'
+                  : confirmDialog.kind === 'remove'
+                    ? `Remove ${confirmDialog.who} from session?`
+                    : 'Force submission?'}
               </h3>
             </div>
             <p style={{ margin: '0 0 6px', fontSize: 13, lineHeight: 1.6, color: '#475569' }}>
               {confirmDialog.kind === 'end'
                 ? 'Attendance is finalised and grades are computed for every student in this lab. Students lose access to the workbench, and anyone still sharing stops being recorded.'
-                : `The current code of ${'who' in confirmDialog ? confirmDialog.who : 'the student'} is submitted as their final attempt. They are told immediately, and a record is kept against them.`}
+                : confirmDialog.kind === 'remove'
+                  ? `${confirmDialog.who}'s current code will be force-submitted and they will be removed from this live session and prevented from rejoining.`
+                  : `The current code of ${'who' in confirmDialog ? confirmDialog.who : 'the student'} is submitted as their final attempt. They are told immediately, and a record is kept against them.`}
             </p>
             <p style={{ margin: '0 0 18px', fontSize: 12, color: '#94a3b8' }}>
               {confirmDialog.kind === 'end'
                 ? 'This cannot be undone from the conductor.'
-                : 'You can still regrade afterwards.'}
+                : confirmDialog.kind === 'remove'
+                  ? 'This action is logged against the student attendance record.'
+                  : 'You can still regrade afterwards.'}
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 9 }}>
               <button onClick={() => setConfirmDialog(null)} style={{
@@ -1896,17 +2163,118 @@ export default function ConductorPage() {
                 Cancel
               </button>
               <button
-                onClick={() => (confirmDialog.kind === 'end'
-                  ? void endSession()
-                  : void forceSubmit(confirmDialog.kind === 'force' ? confirmDialog.studentId : undefined))}
+                onClick={() => {
+                  if (confirmDialog.kind === 'end') {
+                    void endSession();
+                  } else if (confirmDialog.kind === 'remove') {
+                    const targetId = confirmDialog.studentId;
+                    const targetName = confirmDialog.who;
+                    setConfirmDialog(null);
+                    void forceSubmit(targetId).then(() =>
+                      videoControl('remove', targetId, targetName).catch(() => undefined)
+                    );
+                  } else {
+                    void forceSubmit(confirmDialog.studentId);
+                  }
+                }}
                 disabled={busy === 'end' || busy === 'force'}
                 style={{
                   padding: '9px 16px', borderRadius: 9, border: 'none',
-                  background: confirmDialog.kind === 'end' ? '#dc2626' : '#7c3aed',
+                  background: confirmDialog.kind === 'end' || confirmDialog.kind === 'remove' ? '#dc2626' : '#7c3aed',
                   color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer',
                 }}>
-                {confirmDialog.kind === 'end' ? 'End session' : 'Force submit'}
+                {confirmDialog.kind === 'end' ? 'End session' : confirmDialog.kind === 'remove' ? 'Remove student' : 'Force submit'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Inline Live Code Inspector Modal (M4) ── */}
+      {codeModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Live Code Inspector for ${codeModal.studentName}`}
+          onClick={() => setCodeModal(null)}
+          style={{
+            position: 'fixed', inset: 0, zIndex: 95000, background: 'rgba(15,23,42,.65)',
+            backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center',
+            justifyContent: 'center', padding: 20,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: 'min(780px, 95vw)', maxHeight: '85vh', background: '#fff',
+              borderRadius: 16, overflow: 'hidden', display: 'flex', flexDirection: 'column',
+              boxShadow: '0 24px 64px rgba(0,0,0,.35)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px', borderBottom: '1px solid #e5e7eb', background: '#faf5ff' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 800, color: '#111827' }}>
+                  Live Code Inspector — {codeModal.studentName}
+                </h3>
+                <p style={{ margin: '2px 0 0', fontSize: 12, color: '#64748b' }}>
+                  {codeModal.savedAt ? `Last saved ${new Date(codeModal.savedAt).toLocaleTimeString()}` : 'Latest session snapshot'}
+                  {codeModal.testCasesTotal ? ` · ${codeModal.testCasesPassed ?? 0}/${codeModal.testCasesTotal} tests passed` : ''}
+                  {codeModal.weightedScore != null ? ` · Score ${Math.round(codeModal.weightedScore)}%` : ''}
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => void inspectStudentCode(codeModal.studentId, codeModal.studentName)}
+                  style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd6fe', background: '#fff', color: '#6d28d9', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCodeModal(null)}
+                  style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid #e5e7eb', background: '#fff', color: '#374151', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <div style={{ flex: 1, overflow: 'auto', padding: 16, background: '#0f172a', color: '#e2e8f0' }}>
+              {codeModal.loading ? (
+                <div style={{ padding: 32, textAlign: 'center', color: '#94a3b8' }}>Loading latest code snapshot…</div>
+              ) : codeModal.error ? (
+                <div style={{ padding: 24, textAlign: 'center', color: '#fca5a5' }}>{codeModal.error}</div>
+              ) : (
+                <>
+                  {codeModal.files && Object.keys(codeModal.files).length > 1 && (
+                    <div style={{ display: 'flex', gap: 6, marginBottom: 12, flexWrap: 'wrap' }}>
+                      {Object.keys(codeModal.files).map((fname) => (
+                        <button
+                          key={fname}
+                          type="button"
+                          onClick={() => setCodeModal(prev => prev ? { ...prev, activeFile: fname } : prev)}
+                          style={{
+                            padding: '4px 10px', borderRadius: 6, border: 'none', cursor: 'pointer',
+                            fontSize: 12, fontWeight: 600,
+                            background: codeModal.activeFile === fname ? '#7c3aed' : '#1e293b',
+                            color: '#fff',
+                          }}
+                        >
+                          {fname}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <pre style={{ margin: 0, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 13, lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>
+                    {((codeModal.files && codeModal.activeFile && codeModal.files[codeModal.activeFile]) || '').split('\n').map((line, idx) => (
+                      <div key={idx} style={{ display: 'flex', gap: 14 }}>
+                        <span style={{ minWidth: 28, textAlign: 'right', color: '#64748b', userSelect: 'none' }}>{idx + 1}</span>
+                        <span>{line || ' '}</span>
+                      </div>
+                    ))}
+                  </pre>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -1923,20 +2291,22 @@ export default function ConductorPage() {
               experiences, so nothing here is a guess.
             </p>
 
-            {/* Non-negotiable part of the policy, stated up front. */}
+            {/* Session proctoring & screen-capture policy banner grounded in actual published policy. */}
             <div style={{
               display: 'flex', alignItems: 'flex-start', gap: 9, marginTop: 12,
-              padding: '9px 12px', borderRadius: 10, background: '#f5f3ff', border: '1px solid #ddd6fe',
+              padding: '9px 12px', borderRadius: 10,
+              background: screenShareEnforced ? '#f5f3ff' : '#f8fafc',
+              border: screenShareEnforced ? '1px solid #ddd6fe' : '1px solid #e2e8f0',
             }}>
-              <ShieldCheck size={15} color="#7c3aed" style={{ marginTop: 1, flexShrink: 0 }} />
+              <ShieldCheck size={15} color={screenShareEnforced ? '#7c3aed' : '#64748b'} style={{ marginTop: 1, flexShrink: 0 }} />
               <div>
-                <p style={{ margin: 0, fontSize: 12.5, fontWeight: 700, color: '#4c1d95' }}>
-                  Screen sharing is compulsory
+                <p style={{ margin: 0, fontSize: 12.5, fontWeight: 700, color: screenShareEnforced ? '#4c1d95' : '#334155' }}>
+                  {screenShareEnforced ? 'Screen capture active under session policy' : 'Screen sharing & background capture are off'}
                 </p>
-                <p style={{ margin: '2px 0 0', fontSize: 11.5, color: '#6d28d9', lineHeight: 1.5 }}>
-                  Every student shares from the moment they join until the session ends.
-                  Stopping it raises a <strong>high</strong> severity violation and re-blocks
-                  their room. No student screen is shown to you unless you open it.
+                <p style={{ margin: '2px 0 0', fontSize: 11.5, color: screenShareEnforced ? '#6d28d9' : '#64748b', lineHeight: 1.5 }}>
+                  {screenShareEnforced
+                    ? 'Screen sharing is enforced according to the published proctoring settings below. No student screen is shown to you unless you open it.'
+                    : 'This session is running without mandatory screen sharing or background screenshots. Enable proctoring switches below if required.'}
                 </p>
               </div>
             </div>
@@ -1978,9 +2348,32 @@ export default function ConductorPage() {
                 shown for this session. Turn it on to score students every 30 seconds.
               </p>
             )}
-            <button className={styles.secondaryBtn} style={{ marginTop: 14 }} onClick={() => setConfirmDialog({ kind: 'force', who: 'ALL students' })} disabled={busy === 'force'}>
-              {busy === 'force' ? <Loader2 size={14} className="animate-spin" /> : <Square size={14} />} Force Submit All
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 14 }}>
+              <button className={styles.secondaryBtn} onClick={() => setConfirmDialog({ kind: 'force', who: 'ALL students' })} disabled={busy === 'force'}>
+                {busy === 'force' ? <Loader2 size={14} className="animate-spin" /> : <Square size={14} />} Force Submit All
+              </button>
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                onClick={() => void runPlagiarismScanNow()}
+                disabled={busy === 'plagiarism-scan'}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                {busy === 'plagiarism-scan' ? <Loader2 size={14} className="animate-spin" /> : <ShieldAlert size={14} color="var(--primary, #7c3aed)" />}
+                {busy === 'plagiarism-scan' ? 'Scanning…' : 'Run Plagiarism Scan'}
+              </button>
+              {plagiarismResult && (
+                <span style={{
+                  fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 999,
+                  background: plagiarismResult.count > 0 ? '#fee2e2' : '#dcfce7',
+                  color: plagiarismResult.count > 0 ? '#b91c1c' : '#15803d',
+                }}>
+                  {plagiarismResult.count > 0
+                    ? `${plagiarismResult.count} suspicious pair${plagiarismResult.count === 1 ? '' : 's'} · ${plagiarismResult.checkedAt}`
+                    : `0 suspicious pairs · ${plagiarismResult.checkedAt}`}
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Chat + broadcast */}
@@ -1998,12 +2391,12 @@ export default function ConductorPage() {
                 {busy === 'chat' ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
               </button>
             </div>
-            <div ref={chatRef} style={{ marginTop: 12, maxHeight: 300, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div ref={controlChatRef} style={{ marginTop: 12, maxHeight: 300, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
               {chatMessages.length === 0 ? (
-                <div style={{ color: '#9891a6', fontSize: 12, textAlign: 'center', padding: 16 }}>No messages yet.</div>
+                <div style={{ color: 'var(--text-3, #6b7280)', fontSize: 12, textAlign: 'center', padding: 16 }}>No messages yet.</div>
               ) : chatMessages.slice(-40).map((m, i) => (
                 <div key={m.id || i} style={{ padding: '8px 10px', borderRadius: 8, fontSize: 13, background: m.to_id ? 'rgba(245,243,255,.8)' : 'rgba(236,253,245,.8)', border: '1px solid #e5e7eb' }}>
-                  <strong style={{ fontSize: 11, color: '#7c3aed' }}>{m.from_name || m.from_id?.slice(0, 8)}</strong>
+                  <strong style={{ fontSize: 11, color: 'var(--primary, #7c3aed)' }}>{m.from_name || m.from_id?.slice(0, 8)}</strong>
                   {m.to_id && <span style={{ fontSize: 11, color: '#9ca3af' }}> → DM</span>}
                   <div style={{ marginTop: 2 }}>{m.text}</div>
                 </div>
@@ -2026,7 +2419,7 @@ export default function ConductorPage() {
             </span>
           </div>
           {!state.proctor_feed?.length ? (
-            <p style={{ margin: '10px 0 0', fontSize: 12.5, color: '#9891a6' }}>
+            <p style={{ margin: '10px 0 0', fontSize: 12.5, color: 'var(--text-3, #6b7280)' }}>
               Nothing has been flagged yet. Screen-share stops, tab switches, blocked
               copy/paste and fullscreen exits will appear here the moment they happen.
             </p>
@@ -2071,40 +2464,43 @@ export default function ConductorPage() {
           role="dialog"
           aria-modal="true"
           aria-label="Fullscreen module preview"
+          onClick={() => setFullscreenPreviewOpen(false)}
           style={{
             position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(15, 23, 42, 0.72)',
             display: 'flex', flexDirection: 'column', padding: 20,
           }}
         >
-          <div style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-            background: '#fff', padding: '10px 16px', borderRadius: '12px 12px 0 0', borderBottom: '1px solid #e5e7eb',
-          }}>
-            <strong style={{ fontSize: 14, color: '#111827' }}>{activeModule.title || 'Preview'}</strong>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              background: '#fff', padding: '12px 18px', borderRadius: '12px 12px 0 0', borderBottom: '1px solid #e5e7eb',
+            }}
+          >
+            <strong style={{ fontSize: 14.5, color: 'var(--text-1, #111827)' }}>
+              {activeModule.title || activeModule.module_type || 'Preview'}
+            </strong>
             <button
               type="button"
               onClick={() => setFullscreenPreviewOpen(false)}
               style={{
-                padding: '5px 12px', borderRadius: 8, border: '1px solid #e5e7eb',
+                display: 'inline-flex', alignItems: 'center', gap: 5,
+                padding: '6px 12px', borderRadius: 8, border: '1px solid #e5e7eb',
                 background: '#f9fafb', cursor: 'pointer', fontSize: 12.5, fontWeight: 600, color: '#374151',
               }}
             >
-              Close
+              <X size={14} /> Close
             </button>
           </div>
-          <iframe
-            title={activeModule.title || 'Fullscreen preview'}
-            sandbox="allow-scripts"
-            referrerPolicy="no-referrer"
-            srcDoc={
-              activeModule.content_data?.html_content
-                ? String(activeModule.content_data.html_content)
-                : `<!doctype html><html><body style="margin:24px;font-family:system-ui,sans-serif;background:#fff;color:#111827"><h2>${String(activeModule.title || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] || c))}</h2></body></html>`
-            }
+          <div
+            onClick={(e) => e.stopPropagation()}
             style={{
-              flex: 1, width: '100%', border: 'none', background: '#fff', borderRadius: '0 0 12px 12px',
+              flex: 1, width: '100%', overflowY: 'auto', background: '#fff',
+              borderRadius: '0 0 12px 12px', padding: '24px 28px',
             }}
-          />
+          >
+            <CellPreview block={{ min_watch_pct: 0, ...activeModule } as ContentBlock} />
+          </div>
         </div>
       )}
     </InstructorShell>

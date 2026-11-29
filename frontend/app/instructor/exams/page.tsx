@@ -4,7 +4,7 @@ import { confirmDialog } from '@/components/ui/confirm';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  ClipboardList, Plus, Pencil, BarChart3, Trash2, Clock, CalendarClock,
+  ClipboardList, Plus, Pencil, BarChart3, Radio, Trash2, Clock, CalendarClock,
   Eye, EyeOff, HelpCircle, Code2, Layers, Search, Archive, Copy,
 } from 'lucide-react';
 import InstructorShell from '@/components/layout/InstructorShell';
@@ -371,6 +371,11 @@ export default function InstructorExamsPage() {
                           <button type="button" className={styles.rowAction} onClick={() => router.push(`/instructor/exams/${e.id}/edit`)}>
                             <Pencil size={14} /> Edit
                           </button>
+                          {!e.is_archived && e.is_published && (
+                            <button type="button" className={styles.rowAction} style={{ color: '#047857', borderColor: 'rgba(16,185,129,.28)', background: 'rgba(236,253,245,.8)' }} onClick={() => router.push(`/instructor/exams/${e.id}/edit?tab=live`)}>
+                              <Radio size={14} /> Live Monitor
+                            </button>
+                          )}
                           <button type="button" className={styles.rowAction} onClick={() => router.push(`/instructor/exams/${e.id}/edit?tab=results`)}>
                             <BarChart3 size={14} /> Results
                           </button>

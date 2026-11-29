@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft, Save, Sparkles, AlertCircle,
-  Code2, MessageSquare, HelpCircle, GripVertical, BookOpen, Check, X, Code, Lock, ShieldCheck
+  Code2, MessageSquare, HelpCircle, BookOpen, Check, X, Code, Lock, FlaskConical, Timer
 } from 'lucide-react';
 import InstructorShell from '@/components/layout/InstructorShell';
 import dynamic from 'next/dynamic';
@@ -36,6 +36,8 @@ interface Exp {
   aim: string | null;
   theory: string | null;
   problem_statement: string | null;
+  prerequisites?: string | null;
+  learning_outcomes?: string | null;
   difficulty_level: number;
   concept_tags: string[];
   allowed_languages: string[];
@@ -45,7 +47,7 @@ interface Exp {
   time_limit_sec: number;
   is_published: boolean;
   weightage: number;
-  grade_scale: 100 | 10;
+  grade_scale: number;
   delivery_mode?: 'lab' | 'exam' | 'practice';
   available_from?: string | null;
   due_at?: string | null;
@@ -81,6 +83,20 @@ const BLOCK_TYPE_LABEL: Record<string, string> = {
   viva:   'Viva',
 };
 
+function isoToLocalInput(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 16);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function localInputToIso(val: string): string | null {
+  if (!val) return null;
+  const d = new Date(val);
+  return Number.isNaN(d.getTime()) ? val : d.toISOString();
+}
+
 // ── Grading Block Weights Component ──────────────────────────────────────────
 
 function GradingSection({
@@ -98,9 +114,10 @@ function GradingSection({
     setLoading(true);
     try {
       const raw = await instructorService.listContent(experimentId) as {
+        flat?: { id: string; title: string; module_type: string; content_data?: Record<string, unknown> }[];
         modules?: { id: string; title: string; module_type: string; content_data?: Record<string, unknown> }[];
       };
-      const all = raw.modules ?? [];
+      const all = raw.flat ?? raw.modules ?? [];
       const gradable = all.filter(m => ['assign', 'quiz', 'viva'].includes(m.module_type));
       setBlocks(gradable.map(m => ({
         id: m.id,
@@ -169,43 +186,45 @@ function GradingSection({
         Assign point weights to each gradable block. The system converts them to final scores automatically.
       </p>
 
-      <table className={styles.table}>
-        <thead>
-          <tr>
-            <th style={{ width: 32 }}></th>
-            <th>Block</th>
-            <th>Type</th>
-            <th style={{ width: 120 }}>Weight (pts)</th>
-          </tr>
-        </thead>
-        <tbody>
-          {blocks.map(b => (
-            <tr key={b.id}>
-              <td>
-                <GripVertical size={14} color="#94a3b8" />
-              </td>
-              <td className={styles.tdStrong}>{b.title}</td>
-              <td>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-                  {BLOCK_TYPE_ICON[b.module_type]}
-                  {BLOCK_TYPE_LABEL[b.module_type]}
-                </span>
-              </td>
-              <td>
-                <input
-                  type="number"
-                  min={0}
-                  max={9999}
-                  className={createStyles.formInput}
-                  style={{ width: 90, padding: '6px 10px' }}
-                  value={b.weight}
-                  onChange={e => updateWeight(b.id, parseInt(e.target.value) || 0)}
-                />
-              </td>
+      <div style={{ width: '100%', overflowX: 'auto' }}>
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th style={{ width: 36 }}>#</th>
+              <th>Block</th>
+              <th>Type</th>
+              <th style={{ width: 120 }}>Weight (pts)</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {blocks.map((b, idx) => (
+              <tr key={b.id}>
+                <td style={{ color: '#94a3b8', fontWeight: 700, fontSize: 12 }}>
+                  {idx + 1}
+                </td>
+                <td className={styles.tdStrong}>{b.title}</td>
+                <td>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                    {BLOCK_TYPE_ICON[b.module_type]}
+                    {BLOCK_TYPE_LABEL[b.module_type]}
+                  </span>
+                </td>
+                <td>
+                  <input
+                    type="number"
+                    min={0}
+                    max={9999}
+                    className={createStyles.formInput}
+                    style={{ width: 90, padding: '6px 10px' }}
+                    value={b.weight}
+                    onChange={e => updateWeight(b.id, parseInt(e.target.value) || 0)}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
 
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
         <button className={createStyles.draftBtn} onClick={saveWeights} disabled={saving}>
@@ -247,7 +266,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
     enable_lockdown: true,
     allow_ai_hints: true,
     weightage: 100,
-    grade_scale: 100 as 100 | 10,
+    grade_scale: 100 as number,
     delivery_mode: 'lab' as 'lab' | 'exam' | 'practice',
     available_from: '',
     due_at: '',
@@ -313,16 +332,16 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
         enable_lockdown: found.enable_lockdown ?? true,
         allow_ai_hints: found.allow_ai_hints ?? true,
         weightage: found.weightage ?? 100,
-        grade_scale: (found.grade_scale === 10 ? 10 : 100) as 100 | 10,
-        delivery_mode: (found.delivery_mode || 'lab') as 'lab' | 'exam' | 'practice',
-        available_from: found.available_from ? found.available_from.slice(0, 16) : '',
-        due_at: found.due_at ? found.due_at.slice(0, 16) : '',
-        duration_minutes: found.time_limit_sec ? Math.round(found.time_limit_sec / 60) : 60,
+        grade_scale: Number(found.grade_scale || 100),
+        delivery_mode: (found.delivery_mode === 'exam' || found.delivery_mode === 'practice' ? found.delivery_mode : 'lab') as 'lab' | 'exam' | 'practice',
+        available_from: isoToLocalInput(found.available_from),
+        due_at: isoToLocalInput(found.due_at),
+        duration_minutes: found.time_limit_sec ? Math.max(5, Math.round(found.time_limit_sec / 60)) : 60,
         max_attempts: found.max_attempts ?? 1,
         pass_threshold: found.pass_threshold ?? 40,
         shuffle_questions: Boolean(found.shuffle_questions),
-        prerequisites: '',
-        learning_outcomes: '',
+        prerequisites: found.prerequisites ?? '',
+        learning_outcomes: found.learning_outcomes ?? '',
         rubric_test_cases: found.rubric_test_cases ?? 60,
         rubric_lab_report: found.rubric_lab_report ?? 20,
         rubric_code_quality: found.rubric_code_quality ?? 10,
@@ -374,7 +393,8 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
     setError(null);
     if (!form.title.trim()) { setError('Experiment title is required.'); return; }
     if (tagsList.length === 0) { setError('At least one concept tag is required.'); return; }
-    if (form.allowed_languages.length === 0) { setError('Select at least one allowed language.'); return; }
+    const requiresLanguage = form.experiment_type === 'coding' || form.experiment_type === 'mixed';
+    if (requiresLanguage && form.allowed_languages.length === 0) { setError('Select at least one allowed language.'); return; }
     if (rubricSum !== 100) { setError(`Rubric weight percentages must sum to 100% (Current sum: ${rubricSum}%).`); return; }
 
     setSaving(true);
@@ -384,6 +404,8 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
         exp_number: form.exp_number,
         title: form.title,
         aim: form.aim,
+        prerequisites: form.prerequisites.trim() || null,
+        learning_outcomes: form.learning_outcomes.trim() || null,
         difficulty_level: form.difficulty_level,
         concept_tags: tagsList,
         time_limit_sec: form.delivery_mode === 'exam' ? form.duration_minutes * 60 : form.time_limit_sec,
@@ -395,8 +417,8 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
         weightage: form.weightage,
         grade_scale: form.grade_scale,
         delivery_mode: form.delivery_mode,
-        available_from: form.delivery_mode === 'exam' && form.available_from ? form.available_from : null,
-        due_at: form.delivery_mode === 'exam' && form.due_at ? form.due_at : null,
+        available_from: form.delivery_mode === 'exam' ? localInputToIso(form.available_from) : null,
+        due_at: form.delivery_mode === 'exam' ? localInputToIso(form.due_at) : null,
         max_attempts: form.delivery_mode === 'exam' ? form.max_attempts : null,
         pass_threshold: form.delivery_mode === 'exam' ? form.pass_threshold : null,
         shuffle_questions: form.delivery_mode === 'exam' ? form.shuffle_questions : false,
@@ -436,15 +458,16 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
         </div>
       )}
 
+      <div className={createStyles.container}>
       {/* Header Tab Bar & Navigation */}
-      <div className={createStyles.topHeader} style={{ marginBottom: 20 }}>
+      <div className={createStyles.topHeader} style={{ marginBottom: 4 }}>
         <div className={createStyles.topActions}>
           <button className={createStyles.draftBtn} onClick={() => router.push('/instructor/experiments')}>
             <ArrowLeft size={15} /> Back to Experiments
           </button>
         </div>
 
-        <div className={styles.tabRow}>
+        <div className={styles.tabRow} style={{ marginBottom: 0 }}>
           {([
             { id: 'details', label: 'Details & Configuration' },
             { id: 'content', label: `Pre-lab Content${contentCount != null ? ` (${contentCount})` : ''}` },
@@ -481,7 +504,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
 
       {/* ══ DETAILS TAB ══ */}
       {tab === 'details' && (
-        <div className={createStyles.formCard} style={{ maxWidth: 1000, margin: '0 auto' }}>
+        <div className={createStyles.formCard} style={{ width: '100%', maxWidth: 'min(1000px, 100%)', margin: '0 auto' }}>
           <div className={createStyles.formHeader}>
             <div className={createStyles.formIconBox}>
               <BookOpen size={24} />
@@ -497,25 +520,32 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
             <span>1. Basics</span>
           </div>
 
-          {subjectOptions.length > 0 && (
-            <div className={createStyles.formGroup} style={{ marginBottom: 14 }}>
-              <label className={createStyles.formLabel} htmlFor="edit-exp-subject">
-                Assigned Subject <span className={createStyles.reqStar}>*</span>
-              </label>
-              <select
-                id="edit-exp-subject"
-                className={createStyles.selectInput}
-                value={form.subject_id}
-                onChange={e => setForm(f => ({ ...f, subject_id: e.target.value }))}
-              >
-                {subjectOptions.map(s => (
-                  <option key={s.subject_id} value={s.subject_id}>
-                    {s.subject_name} ({s.subject_code}){s.is_archived ? ' — Archived' : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+          <div className={createStyles.formGroup} style={{ marginBottom: 14 }}>
+            <label className={createStyles.formLabel} htmlFor="edit-exp-subject">
+              Assigned Subject <span className={createStyles.reqStar}>*</span>
+            </label>
+            {subjectOptions.length > 0 ? (
+              <div className={createStyles.inputWrapper}>
+                <BookOpen size={16} className={createStyles.inputIconPrefix} />
+                <select
+                  id="edit-exp-subject"
+                  className={`${createStyles.formSelect} ${createStyles.formSelectWithIcon}`}
+                  value={form.subject_id}
+                  onChange={e => setForm(f => ({ ...f, subject_id: e.target.value }))}
+                >
+                  {subjectOptions.map(s => (
+                    <option key={s.subject_id} value={s.subject_id}>
+                      {s.subject_name} ({s.subject_code}){s.is_archived ? ' — Archived' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className={createStyles.emptySubjectHint}>
+                No subjects are currently assigned to your instructor account. Ask your Institution Admin to assign a section subject.
+              </div>
+            )}
+          </div>
 
           <div className={createStyles.gridTwo}>
             <div className={createStyles.formGroup}>
@@ -543,7 +573,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
                 onChange={e => setForm(f => ({ ...f, weightage: parseInt(e.target.value) || 100 }))}
               />
               <p className={createStyles.inputHelpText} style={{ color: '#7c3aed', fontWeight: 600 }}>
-                Rolls up into subject grade: (score / grade_scale) × weightage
+                Rolls up into subject grade: (score / max marks) × weightage
               </p>
             </div>
           </div>
@@ -553,72 +583,54 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
             <label className={createStyles.formLabel}>
               Delivery Mode <span className={createStyles.reqStar}>*</span>
             </label>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginTop: 4 }}>
+            <div className={createStyles.deliveryModeGrid}>
               <button
                 type="button"
+                aria-pressed={form.delivery_mode === 'lab'}
                 onClick={() => setForm(f => ({ ...f, delivery_mode: 'lab' }))}
-                style={{
-                  padding: '14px 16px',
-                  borderRadius: 12,
-                  border: form.delivery_mode === 'lab' ? '2px solid #7c3aed' : '1px solid #e2e8f0',
-                  background: form.delivery_mode === 'lab' ? '#f5f3ff' : '#ffffff',
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 4
-                }}
+                className={`${createStyles.deliveryModeCard} ${form.delivery_mode === 'lab' ? createStyles.deliveryModeCardActive : ''}`}
               >
-                <span style={{ fontWeight: 700, fontSize: 14, color: form.delivery_mode === 'lab' ? '#6d28d9' : '#1e293b' }}>
-                  🧪 Lab Experiment
-                </span>
-                <span style={{ fontSize: 12, color: '#64748b' }}>
-                  Standard continuous lab with modules, code runner, and viva.
+                <div className={createStyles.deliveryModeHeader}>
+                  <span className={createStyles.deliveryModeIcon}>
+                    <FlaskConical size={16} />
+                  </span>
+                  <span className={createStyles.deliveryModeTitle}>Lab Experiment</span>
+                </div>
+                <span className={createStyles.deliveryModeDesc}>
+                  Standard continuous lab with pre-lab pages, code runner, and viva.
                 </span>
               </button>
 
               <button
                 type="button"
+                aria-pressed={form.delivery_mode === 'exam'}
                 onClick={() => setForm(f => ({ ...f, delivery_mode: 'exam' }))}
-                style={{
-                  padding: '14px 16px',
-                  borderRadius: 12,
-                  border: form.delivery_mode === 'exam' ? '2px solid #7c3aed' : '1px solid #e2e8f0',
-                  background: form.delivery_mode === 'exam' ? '#f5f3ff' : '#ffffff',
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 4
-                }}
+                className={`${createStyles.deliveryModeCard} ${form.delivery_mode === 'exam' ? createStyles.deliveryModeCardActive : ''}`}
               >
-                <span style={{ fontWeight: 700, fontSize: 14, color: form.delivery_mode === 'exam' ? '#6d28d9' : '#1e293b' }}>
-                  ⏱️ Timed Exam
-                </span>
-                <span style={{ fontSize: 12, color: '#64748b' }}>
+                <div className={createStyles.deliveryModeHeader}>
+                  <span className={createStyles.deliveryModeIcon}>
+                    <Timer size={16} />
+                  </span>
+                  <span className={createStyles.deliveryModeTitle}>Timed Exam</span>
+                </div>
+                <span className={createStyles.deliveryModeDesc}>
                   Scheduled time window, attempt limit, rolls up to subject grade.
                 </span>
               </button>
 
               <button
                 type="button"
+                aria-pressed={form.delivery_mode === 'practice'}
                 onClick={() => setForm(f => ({ ...f, delivery_mode: 'practice' }))}
-                style={{
-                  padding: '14px 16px',
-                  borderRadius: 12,
-                  border: form.delivery_mode === 'practice' ? '2px solid #7c3aed' : '1px solid #e2e8f0',
-                  background: form.delivery_mode === 'practice' ? '#f5f3ff' : '#ffffff',
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 4
-                }}
+                className={`${createStyles.deliveryModeCard} ${form.delivery_mode === 'practice' ? createStyles.deliveryModeCardActive : ''}`}
               >
-                <span style={{ fontWeight: 700, fontSize: 14, color: form.delivery_mode === 'practice' ? '#6d28d9' : '#1e293b' }}>
-                  ✨ Practice Mode
-                </span>
-                <span style={{ fontSize: 12, color: '#64748b' }}>
+                <div className={createStyles.deliveryModeHeader}>
+                  <span className={createStyles.deliveryModeIcon}>
+                    <Sparkles size={16} />
+                  </span>
+                  <span className={createStyles.deliveryModeTitle}>Practice Mode</span>
+                </div>
+                <span className={createStyles.deliveryModeDesc}>
                   Self-paced playground without exam or grading pressure.
                 </span>
               </button>
@@ -627,10 +639,10 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
 
           {/* Conditional Timed Exam Settings */}
           {form.delivery_mode === 'exam' && (
-            <div style={{ background: '#faf5ff', border: '1px solid #e9d5ff', borderRadius: 14, padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontSize: 16 }}>⏱️</span>
-                <strong style={{ fontSize: 14, color: '#6b21a8' }}>Exam Window & Delivery Settings</strong>
+            <div className={createStyles.examWindowCard}>
+              <div className={createStyles.examWindowHeader}>
+                <Timer size={16} />
+                <span>Exam Window &amp; Delivery Settings</span>
               </div>
 
               <div className={createStyles.gridTwo}>
@@ -694,7 +706,10 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
                     max={100}
                     className={createStyles.formInput}
                     value={form.pass_threshold}
-                    onChange={e => setForm(f => ({ ...f, pass_threshold: parseInt(e.target.value) || 40 }))}
+                    onChange={e => {
+                      const v = parseInt(e.target.value, 10);
+                      setForm(f => ({ ...f, pass_threshold: Number.isNaN(v) ? 0 : Math.min(100, Math.max(0, v)) }));
+                    }}
                   />
                 </div>
 
@@ -741,6 +756,30 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
             />
           </div>
 
+          <div className={createStyles.gridTwo}>
+            <div className={createStyles.formGroup}>
+              <label className={createStyles.formLabel}>Prerequisites</label>
+              <textarea
+                className={createStyles.formTextarea}
+                rows={2}
+                placeholder="e.g. Arrays, functions, basic Big-O notation"
+                value={form.prerequisites}
+                onChange={e => setForm(f => ({ ...f, prerequisites: e.target.value }))}
+              />
+            </div>
+
+            <div className={createStyles.formGroup}>
+              <label className={createStyles.formLabel}>Learning Outcomes</label>
+              <textarea
+                className={createStyles.formTextarea}
+                rows={2}
+                placeholder="e.g. Students will implement push/pop operations in O(1) time."
+                value={form.learning_outcomes}
+                onChange={e => setForm(f => ({ ...f, learning_outcomes: e.target.value }))}
+              />
+            </div>
+          </div>
+
           {/* ── SECTION 2: CLASSIFICATION & RULES ── */}
           <div className={createStyles.sectionSubHeader}>
             <span>2. Classification & Rules</span>
@@ -763,22 +802,24 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
               </select>
             </div>
 
-            <div className={createStyles.formGroup}>
-              <label className={createStyles.formLabel}>
-                Default Execution Time Limit <span className={createStyles.reqStar}>*</span>
-              </label>
-              <select
-                className={createStyles.formSelect}
-                value={form.time_limit_sec}
-                onChange={e => setForm(f => ({ ...f, time_limit_sec: parseInt(e.target.value) }))}
-              >
-                <option value={5}>5 seconds</option>
-                <option value={10}>10 seconds (Default)</option>
-                <option value={15}>15 seconds</option>
-                <option value={30}>30 seconds</option>
-                <option value={60}>60 seconds</option>
-              </select>
-            </div>
+            {form.delivery_mode !== 'exam' && (
+              <div className={createStyles.formGroup}>
+                <label className={createStyles.formLabel}>
+                  Default Execution Time Limit <span className={createStyles.reqStar}>*</span>
+                </label>
+                <select
+                  className={createStyles.formSelect}
+                  value={form.time_limit_sec}
+                  onChange={e => setForm(f => ({ ...f, time_limit_sec: parseInt(e.target.value) }))}
+                >
+                  <option value={5}>5 seconds</option>
+                  <option value={10}>10 seconds (Default)</option>
+                  <option value={15}>15 seconds</option>
+                  <option value={30}>30 seconds</option>
+                  <option value={60}>60 seconds</option>
+                </select>
+              </div>
+            )}
           </div>
 
           <div className={createStyles.gridTwo}>
@@ -787,10 +828,13 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
               <select
                 className={createStyles.formSelect}
                 value={form.grade_scale}
-                onChange={e => setForm(f => ({ ...f, grade_scale: parseInt(e.target.value) as 100 | 10 }))}
+                onChange={e => setForm(f => ({ ...f, grade_scale: parseInt(e.target.value) || 100 }))}
               >
                 <option value={100}>100-point scale (0 - 100%)</option>
-                <option value={10}>10-point scale</option>
+                <option value={80}>80-point scale (0 - 80 marks)</option>
+                <option value={50}>50-point scale (0 - 50 marks)</option>
+                <option value={25}>25-point scale (0 - 25 marks)</option>
+                <option value={10}>10-point scale (0 - 10 marks)</option>
               </select>
             </div>
 
@@ -1015,18 +1059,24 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
           languages={languages}
           onToast={toast3}
           onCount={setContentCount}
+          onSaved={() => queryClient.invalidateQueries({ queryKey: ['instructor', 'experiment', { id: experimentId }] })}
         />
       )}
 
       {/* ══ DESIGN — checkpoints / rubric / proctoring / type ══ */}
       {tab === 'design' && (
-        <ExperimentDesign experimentId={experimentId} onToast={toast3} />
+        <ExperimentDesign
+          experimentId={experimentId}
+          onToast={toast3}
+          onSaved={() => queryClient.invalidateQueries({ queryKey: ['instructor', 'experiment', { id: experimentId }] })}
+        />
       )}
 
       {/* ══ STUDENT RESPONSES — per-component modules, checkpoints, code & rubric ══ */}
       {tab === 'responses' && (
         <ExperimentResponsesPanel experimentId={experimentId} />
       )}
+      </div>
     </InstructorShell>
   );
 }
