@@ -27,11 +27,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     FLASK_APP=run.py \
     FLASK_ENV=production \
     SOCKETIO_ASYNC_MODE=eventlet \
+    RUN_SCHEDULER=false \
     PORT=5000
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libpq5 \
         curl \
+        libpango-1.0-0 \
+        libpangocairo-1.0-0 \
+        libgdk-pixbuf-2.0-0 \
+        libcairo2 \
+        libffi-dev \
+        shared-mime-info \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 1001 nexlab \
     && useradd --system --uid 1001 --gid nexlab --create-home --shell /bin/bash nexlab

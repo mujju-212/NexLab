@@ -7,6 +7,11 @@ if os.environ.get('SOCKETIO_ASYNC_MODE', '').strip().lower() == 'eventlet':
     try:
         import eventlet
         eventlet.monkey_patch()
+        try:
+            from psycogreen.eventlet import patch_psycopg
+            patch_psycopg()
+        except ImportError:
+            pass
     except ImportError:
         pass
 

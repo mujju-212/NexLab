@@ -21,7 +21,7 @@ services:
       POSTGRES_PASSWORD: vlabpass
       POSTGRES_DB: virtuallab
     ports:
-      - "5433:5432"         # 5433 on host → 5432 inside container
+      - "127.0.0.1:5433:5432"         # 5433 on host → 5432 inside container
     volumes:
       - vlab_app_pgdata:/var/lib/postgresql/data
     restart: unless-stopped
@@ -31,7 +31,7 @@ services:
     image: redis:7-alpine
     container_name: vlab_app_redis
     ports:
-      - "6380:6379"         # 6380 on host → 6379 inside container
+      - "127.0.0.1:6380:6379"         # 6380 on host → 6379 inside container
     restart: unless-stopped
 
 volumes:

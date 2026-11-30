@@ -135,3 +135,6 @@ backend/uploads/
 
 mobile-audit/
 build-log.txt
+
+# Local full-codebase technical documentation (never commit)
+technical_docs/
