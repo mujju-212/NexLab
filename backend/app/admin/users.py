@@ -476,7 +476,8 @@ def user_attempts(user_id):
                 'compile_status': getattr(a, 'compile_status', None),
                 'execution_time_ms': getattr(a, 'execution_time_ms', None),
                 'attempt_number': getattr(a, 'attempt_number', None),
-                'created_at': _iso(getattr(a, 'created_at', None)),
+                'submitted_at': _iso(getattr(a, 'submitted_at', None)),
+                'created_at': _iso(getattr(a, 'submitted_at', None)),
             } for a in lab_rows],
         },
         'practice_submissions': {
@@ -601,6 +602,13 @@ def activate_user(user_id):
     user, err = _user_or_404(user_id)
     if err:
         return err
+    if user.role == 'platform_admin':
+        return jsonify({'error': 'Platform admin accounts cannot be reactivated '
+                                 'from this endpoint (two-admin rule).'}), 403
+    if (user.status or '') == 'pending_deletion' or (
+        isinstance(user.email, str) and user.email.endswith('@anonymized.nexlab.local')
+    ):
+        return jsonify({'error': 'GDPR-erased accounts cannot be reactivated.'}), 409
     if (user.status or 'active') == 'active' and user.is_active:
         return jsonify({'user': _dir_row(user), 'activated': False}), 200
 
@@ -653,6 +661,9 @@ def force_logout_user(user_id):
         return err
     if user.id == g.user_id:
         return jsonify({'error': 'Use Sign Out to end your own session.'}), 400
+    if user.role == 'platform_admin':
+        return jsonify({'error': 'Platform admin accounts cannot be force-logged-out '
+                                 'from this endpoint (two-admin rule).'}), 403
 
     user.force_logout_at = datetime.utcnow()
     from app.auth.utils import invalidate_force_logout_cache
@@ -679,11 +690,14 @@ def adjust_user_xp(user_id):
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be a JSON object.'}), 400
     delta = data.get('delta')
-    reason = (data.get('reason') or '').strip()
+    reason = data.get('reason')
+    if not isinstance(reason, str) or not reason.strip():
+        return jsonify({'error': 'A reason is required for XP adjustments.'}), 400
+    reason = reason.strip()
     if isinstance(delta, bool) or not isinstance(delta, int) or delta == 0:
         return jsonify({'error': 'delta must be a non-zero integer.'}), 400
-    if not reason:
-        return jsonify({'error': 'A reason is required for XP adjustments.'}), 400
+    if delta < -100_000 or delta > 100_000:
+        return jsonify({'error': 'delta must be between -100000 and 100000.'}), 400
 
     from app.models.practice import StudentXP, xp_to_level
     xp = StudentXP.query.filter_by(student_id=user.id).first()

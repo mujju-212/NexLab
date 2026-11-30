@@ -10,16 +10,31 @@ from app.models.user import User
 from app.models.academic import AuditLog
 from app.models.session import LabSession
 from app.models.ai_usage import AIUsageLog
-from app.institution.quota import student_quota, PLAN_CATALOG_DEFAULTS, get_plan_spec, get_plans_catalog
-from app.models.billing import Invoice, PlanChangeRequest
+from app.institution.quota import student_quota, PLAN_CATALOG_DEFAULTS, get_plan_spec, get_plans_catalog, to_minor_units
+from app.models.billing import Invoice, PlanChangeRequest, WebhookEvent
 from app.models.feedback import Notification
+import hashlib
+import hmac
 import json as _json
 import math
+import os
+import time
 from datetime import datetime, timedelta
 from sqlalchemy import func, text
+from sqlalchemy.exc import IntegrityError
 import re
 
 platform_bp = Blueprint('platform', __name__)
+
+
+def _lock_for_update(query):
+    """Apply SELECT ... FOR UPDATE on dialects that support it (skip on SQLite)."""
+    try:
+        if db.engine.dialect.name != 'sqlite':
+            return query.with_for_update()
+    except Exception:
+        pass
+    return query
 
 def _safe_int(raw, default: int, lo: int, hi: int) -> int:
     try:
@@ -27,6 +42,86 @@ def _safe_int(raw, default: int, lo: int, hi: int) -> int:
     except (TypeError, ValueError):
         return default
     return max(lo, min(hi, val))
+
+
+def _parse_finite_float(raw, lo: float = 0.0, hi: float = None):
+    """Parse a finite float within [lo, hi], rejecting bool, NaN, Inf, and non-numeric values.
+    Returns (value, ok)."""
+    if isinstance(raw, bool) or raw is None:
+        return None, False
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None, False
+    if not math.isfinite(val) or val < lo:
+        return None, False
+    if hi is not None and val > hi:
+        return None, False
+    return val, True
+
+
+def _parse_nonneg_int(raw, hi: int = None):
+    """Parse a non-negative integer (rejecting bool, NaN, Inf, fractional floats, negative values).
+    Returns (value, ok)."""
+    if isinstance(raw, bool) or raw is None:
+        return None, False
+    try:
+        fval = float(raw)
+    except (TypeError, ValueError):
+        return None, False
+    if not math.isfinite(fval) or fval < 0 or not fval.is_integer():
+        return None, False
+    val = int(fval)
+    if hi is not None and val > hi:
+        return None, False
+    return val, True
+
+
+_CURRENCY_SYMBOL_MAP = {
+    '₹': 'INR',
+    'INR': 'INR',
+    '$': 'USD',
+    'USD': 'USD',
+    '€': 'EUR',
+    'EUR': 'EUR',
+    '£': 'GBP',
+    'GBP': 'GBP',
+    '¥': 'JPY',
+    'JPY': 'JPY',
+    'AED': 'AED',
+    'S$': 'SGD',
+    'SGD': 'SGD',
+    'A$': 'AUD',
+    'AUD': 'AUD',
+    'C$': 'CAD',
+    'CAD': 'CAD',
+    'KRW': 'KRW',
+}
+_ZERO_DECIMAL_CURRENCIES = frozenset({
+    'BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW',
+    'MGA', 'PYG', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF',
+})
+
+
+def _normalize_currency(cur) -> str:
+    raw = str(cur or 'INR').strip()
+    return _CURRENCY_SYMBOL_MAP.get(raw.upper(), _CURRENCY_SYMBOL_MAP.get(raw, raw.upper()[:10] or 'INR'))
+
+
+def _gateway_has_secret_configured(provider: str) -> bool:
+    """Derive whether a payment gateway secret is configured server-side from environment variables."""
+    if provider == 'stripe':
+        return bool(
+            (os.environ.get('STRIPE_SECRET_KEY') or '').strip()
+            or (os.environ.get('STRIPE_API_KEY') or '').strip()
+            or (os.environ.get('STRIPE_WEBHOOK_SECRET') or '').strip()
+        )
+    if provider == 'razorpay':
+        return bool(
+            (os.environ.get('RAZORPAY_KEY_SECRET') or '').strip()
+            or (os.environ.get('RAZORPAY_WEBHOOK_SECRET') or '').strip()
+        )
+    return False
 
 
 _COMPUTE_FLOAT_FIELDS = ('cpu_limit_per_run', 'storage_gb_limit')
@@ -186,7 +281,7 @@ def update_plan(iid):
     try:
         from app.models.plan_catalog import PlanTier
         active_tier_keys = {
-            r[0] for r in db.session.query(PlanTier.key).filter_by(is_active=True).all()
+            r[0] for r in db.session.query(PlanTier.key).filter_by(scope='institution', is_active=True).all()
         }
         valid_plans |= active_tier_keys
     except Exception:
@@ -299,7 +394,9 @@ def list_plan_change_requests():
 @platform_bp.route('/billing/requests/<req_id>/approve', methods=['POST'])
 @require_role('platform_admin')
 def approve_plan_change_request(req_id):
-    req_row = PlanChangeRequest.query.get_or_404(req_id)
+    req_row = _lock_for_update(PlanChangeRequest.query.filter_by(id=req_id)).first()
+    if not req_row:
+        return jsonify({'error': 'Plan change request not found.'}), 404
     if req_row.status != 'pending':
         return jsonify({'error': f'Only pending requests can be approved (current status: {req_row.status}).'}), 409
 
@@ -332,14 +429,11 @@ def approve_plan_change_request(req_id):
 
     created_inv = None
     if create_invoice:
-        default_price = (spec['price_yearly'] * 12) if (inst.billing_cycle == 'yearly' and spec.get('price_yearly')) else (spec.get('price_monthly') or 0)
+        default_price = spec['price_yearly'] if (inst.billing_cycle == 'yearly' and spec.get('price_yearly') is not None) else (spec.get('price_monthly') or 0)
         raw_amt = data.get('invoice_amount') if data.get('invoice_amount') is not None else data.get('amount')
-        try:
-            amt = float(raw_amt if raw_amt is not None else default_price)
-        except (TypeError, ValueError):
-            return jsonify({'error': 'invoice_amount must be a valid number.'}), 400
-        if amt < 0:
-            return jsonify({'error': 'invoice_amount must be non-negative.'}), 400
+        amt, ok = _parse_finite_float(raw_amt if raw_amt is not None else default_price, lo=0.0, hi=100_000_000.0)
+        if not ok:
+            return jsonify({'error': 'invoice_amount must be a finite non-negative number up to 100,000,000.'}), 400
         inv_status = str(data.get('invoice_status') or 'pending').strip().lower()
         if inv_status not in ('paid', 'pending', 'failed', 'void'):
             inv_status = 'pending'
@@ -402,7 +496,9 @@ def approve_plan_change_request(req_id):
 @platform_bp.route('/billing/requests/<req_id>/reject', methods=['POST'])
 @require_role('platform_admin')
 def reject_plan_change_request(req_id):
-    req_row = PlanChangeRequest.query.get_or_404(req_id)
+    req_row = _lock_for_update(PlanChangeRequest.query.filter_by(id=req_id)).first()
+    if not req_row:
+        return jsonify({'error': 'Plan change request not found.'}), 404
     if req_row.status != 'pending':
         return jsonify({'error': f'Only pending requests can be rejected (current status: {req_row.status}).'}), 409
 
@@ -449,14 +545,23 @@ def reject_plan_change_request(req_id):
 def list_institution_invoices(iid):
     Institution.query.get_or_404(iid)
     rows = Invoice.query.filter_by(institution_id=iid).order_by(Invoice.billing_date.desc()).all()
-    paid_total = sum(float(i.amount or 0) for i in rows if i.status == 'paid')
-    pending_total = sum(float(i.amount or 0) for i in rows if i.status == 'pending')
+    by_currency = {}
+    for i in rows:
+        cc = _normalize_currency(i.currency)
+        b = by_currency.setdefault(cc, {'paid_total': 0.0, 'pending_total': 0.0})
+        if i.status == 'paid':
+            b['paid_total'] = round(b['paid_total'] + float(i.amount or 0), 2)
+        elif i.status == 'pending':
+            b['pending_total'] = round(b['pending_total'] + float(i.amount or 0), 2)
+    paid_total = by_currency.get('INR', {}).get('paid_total', 0.0) if len(by_currency) > 1 else sum(b['paid_total'] for b in by_currency.values())
+    pending_total = by_currency.get('INR', {}).get('pending_total', 0.0) if len(by_currency) > 1 else sum(b['pending_total'] for b in by_currency.values())
     return jsonify({
         'invoices': [i.to_dict() for i in rows],
         'summary': {
             'total_count': len(rows),
-            'paid_total': paid_total,
-            'pending_total': pending_total,
+            'paid_total': round(paid_total, 2),
+            'pending_total': round(pending_total, 2),
+            'by_currency': by_currency,
         },
     }), 200
 
@@ -470,12 +575,9 @@ def create_institution_invoice(iid):
         return jsonify({'error': 'Request body must be an object.'}), 400
 
     spec = get_plan_spec(inst.plan)
-    try:
-        amount = float(data.get('amount'))
-    except (TypeError, ValueError):
-        return jsonify({'error': 'amount is required and must be a number.'}), 400
-    if amount < 0 or amount > 100_000_000:
-        return jsonify({'error': 'amount must be between 0 and 100,000,000.'}), 400
+    amount, ok = _parse_finite_float(data.get('amount'), lo=0.0, hi=100_000_000.0)
+    if not ok:
+        return jsonify({'error': 'amount is required and must be a finite number between 0 and 100,000,000.'}), 400
 
     status = str(data.get('status') or 'pending').strip().lower()
     if status not in ('paid', 'pending', 'failed', 'void'):
@@ -488,7 +590,11 @@ def create_institution_invoice(iid):
     plan_label = str(data.get('plan') or spec['name']).strip()[:50]
     payment_method = str(data.get('payment_method') or 'Bank Transfer').strip()[:50]
     notes = str(data.get('notes') or '').strip()[:1000]
-    inv_num = str(data.get('invoice_number') or '').strip()[:50] or _generate_invoice_number()
+    import re as _re_inv
+    raw_inv_num = str(data.get('invoice_number') or '').strip()[:50]
+    if raw_inv_num and not _re_inv.match(r'^[A-Za-z0-9._-]+$', raw_inv_num):
+        return jsonify({'error': 'invoice_number may only contain letters, numbers, hyphens, underscores, and dots.'}), 400
+    inv_num = raw_inv_num or _generate_invoice_number()
 
     if Invoice.query.filter_by(invoice_number=inv_num).first():
         return jsonify({'error': f'Invoice number {inv_num} already exists.'}), 409
@@ -540,21 +646,28 @@ def create_institution_invoice(iid):
 @platform_bp.route('/invoices/<invoice_id>', methods=['PATCH'])
 @require_role('platform_admin')
 def update_platform_invoice(invoice_id):
-    inv = Invoice.query.get_or_404(invoice_id)
+    inv = _lock_for_update(Invoice.query.filter_by(id=invoice_id)).first()
+    if not inv:
+        return jsonify({'error': 'Invoice not found.'}), 404
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be an object.'}), 400
 
+    original_status = inv.status
     changes = []
     if 'status' in data:
         new_status = str(data['status'] or '').strip().lower()
-        if new_status not in ('paid', 'pending', 'failed', 'void'):
-            return jsonify({'error': 'status must be paid, pending, failed, or void.'}), 400
+        if new_status not in ('paid', 'pending', 'overdue', 'failed', 'void', 'refunded'):
+            return jsonify({'error': 'status must be paid, pending, overdue, failed, void, or refunded.'}), 400
         if inv.status == 'void' and new_status != 'void':
             return jsonify({'error': 'A voided invoice cannot be reverted to another status.'}), 409
+        if original_status == 'paid' and new_status not in ('paid', 'refunded'):
+            return jsonify({'error': 'A paid invoice cannot be reverted to pending, overdue, failed, or void; only refunded is allowed.'}), 400
         if inv.status != new_status:
             changes.append(f'status {inv.status} -> {new_status}')
             inv.status = new_status
+            if new_status == 'paid' and not inv.paid_at:
+                inv.paid_at = datetime.utcnow()
     if 'payment_method' in data and isinstance(data['payment_method'], str):
         inv.payment_method = data['payment_method'].strip()[:50]
         changes.append('payment_method')
@@ -562,6 +675,8 @@ def update_platform_invoice(invoice_id):
         inv.notes = data['notes'].strip()[:1000]
         changes.append('notes')
     if 'amount' in data:
+        if original_status in ('paid', 'void'):
+            return jsonify({'error': f'Cannot modify amount on a {original_status} invoice.'}), 409
         if isinstance(data['amount'], bool):
             return jsonify({'error': 'amount must be a number.'}), 400
         try:
@@ -1154,15 +1269,15 @@ def create_billing_plan():
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be an object.'}), 400
 
-    key = str(data.get('key') or '').strip().lower()
-    if not key or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{1,48}', key):
-        return jsonify({'error': 'key must be 2-49 lowercase alphanumeric, underscore, or hyphen characters.'}), 400
-    if PlanTier.query.filter_by(key=key).first():
-        return jsonify({'error': f'Plan with key "{key}" already exists.'}), 409
-
     scope = str(data.get('scope') or 'institution').strip().lower()
     if scope not in ('institution', 'individual'):
         return jsonify({'error': 'scope must be institution or individual.'}), 400
+
+    key = str(data.get('key') or '').strip().lower()
+    if not key or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{1,48}', key):
+        return jsonify({'error': 'key must be 2-49 lowercase alphanumeric, underscore, or hyphen characters.'}), 400
+    if PlanTier.query.filter_by(scope=scope, key=key).first():
+        return jsonify({'error': f'Plan with key "{key}" already exists in scope "{scope}".'}), 409
 
     name = str(data.get('name') or '').strip()[:100]
     if not name:
@@ -1170,21 +1285,26 @@ def create_billing_plan():
 
     price_monthly = data.get('price_monthly')
     if price_monthly is not None:
-        try:
-            price_monthly = float(price_monthly)
-            if price_monthly < 0:
-                raise ValueError
-        except (TypeError, ValueError):
-            return jsonify({'error': 'price_monthly must be a non-negative number or null.'}), 400
+        price_monthly, ok = _parse_finite_float(price_monthly, lo=0.0, hi=100_000_000.0)
+        if not ok:
+            return jsonify({'error': 'price_monthly must be a finite non-negative number or null.'}), 400
 
     price_yearly = data.get('price_yearly')
     if price_yearly is not None:
-        try:
-            price_yearly = float(price_yearly)
-            if price_yearly < 0:
-                raise ValueError
-        except (TypeError, ValueError):
-            return jsonify({'error': 'price_yearly must be a non-negative number or null.'}), 400
+        price_yearly, ok = _parse_finite_float(price_yearly, lo=0.0, hi=100_000_000.0)
+        if not ok:
+            return jsonify({'error': 'price_yearly must be a finite non-negative number or null.'}), 400
+
+    parsed_limits = {}
+    for int_field in ('students_limit', 'instructors_limit', 'subjects_limit'):
+        raw_lim = data.get(int_field)
+        if raw_lim is None:
+            parsed_limits[int_field] = None
+        else:
+            iv, ok = _parse_nonneg_int(raw_lim, hi=10_000_000)
+            if not ok:
+                return jsonify({'error': f'{int_field} must be a non-negative integer or null.'}), 400
+            parsed_limits[int_field] = iv
 
     compute_fields, compute_err = _parse_compute_fields(data)
     if compute_err:
@@ -1200,9 +1320,9 @@ def create_billing_plan():
         price_yearly=price_yearly,
         currency=str(data.get('currency') or 'INR').strip().upper()[:10],
         price_label=(str(data.get('price_label')).strip()[:50] if data.get('price_label') else None),
-        students_limit=(int(data['students_limit']) if data.get('students_limit') is not None else None),
-        instructors_limit=(int(data['instructors_limit']) if data.get('instructors_limit') is not None else None),
-        subjects_limit=(int(data['subjects_limit']) if data.get('subjects_limit') is not None else None),
+        students_limit=parsed_limits['students_limit'],
+        instructors_limit=parsed_limits['instructors_limit'],
+        subjects_limit=parsed_limits['subjects_limit'],
         ai_daily_calls=_safe_int(data.get('ai_daily_calls'), 50, 0, 1_000_000),
         ai_tokens_monthly=_safe_int(data.get('ai_tokens_monthly'), 500_000, 0, 1_000_000_000),
         features_json=_json.dumps([str(f) for f in features]),
@@ -1226,7 +1346,7 @@ def create_billing_plan():
 def update_billing_plan(plan_id):
     """Update a PlanTier by id (or key)."""
     from app.models.plan_catalog import PlanTier
-    tier = PlanTier.query.get(plan_id) or PlanTier.query.filter_by(key=plan_id).first()
+    tier = PlanTier.query.get(plan_id) or PlanTier.query.filter_by(scope='institution', key=plan_id).first()
     if not tier:
         return jsonify({'error': 'Plan tier not found.'}), 404
 
@@ -1248,19 +1368,19 @@ def update_billing_plan(plan_id):
         if pm is None:
             tier.price_monthly = None
         else:
-            try:
-                tier.price_monthly = max(0.0, float(pm))
-            except (TypeError, ValueError):
-                return jsonify({'error': 'price_monthly must be a non-negative number or null.'}), 400
+            val, ok = _parse_finite_float(pm, lo=0.0, hi=100_000_000.0)
+            if not ok:
+                return jsonify({'error': 'price_monthly must be a finite non-negative number or null.'}), 400
+            tier.price_monthly = val
     if 'price_yearly' in data:
         py = data['price_yearly']
         if py is None:
             tier.price_yearly = None
         else:
-            try:
-                tier.price_yearly = max(0.0, float(py))
-            except (TypeError, ValueError):
-                return jsonify({'error': 'price_yearly must be a non-negative number or null.'}), 400
+            val, ok = _parse_finite_float(py, lo=0.0, hi=100_000_000.0)
+            if not ok:
+                return jsonify({'error': 'price_yearly must be a finite non-negative number or null.'}), 400
+            tier.price_yearly = val
     if 'currency' in data and isinstance(data['currency'], str) and data['currency'].strip():
         tier.currency = data['currency'].strip().upper()[:10]
     if 'price_label' in data:
@@ -1271,13 +1391,10 @@ def update_billing_plan(plan_id):
             if val is None:
                 setattr(tier, int_field, None)
             else:
-                try:
-                    iv = int(val)
-                    if iv < 0:
-                        raise ValueError
-                    setattr(tier, int_field, iv)
-                except (TypeError, ValueError):
+                iv, ok = _parse_nonneg_int(val, hi=10_000_000)
+                if not ok:
                     return jsonify({'error': f'{int_field} must be a non-negative integer or null.'}), 400
+                setattr(tier, int_field, iv)
     if 'ai_daily_calls' in data:
         tier.ai_daily_calls = _safe_int(data['ai_daily_calls'], tier.ai_daily_calls, 0, 1_000_000)
     if 'ai_tokens_monthly' in data:
@@ -1309,7 +1426,7 @@ def update_billing_plan(plan_id):
 def delete_billing_plan(plan_id):
     """Delete (or deactivate) a PlanTier if no active institution is assigned to it."""
     from app.models.plan_catalog import PlanTier
-    tier = PlanTier.query.get(plan_id) or PlanTier.query.filter_by(key=plan_id).first()
+    tier = PlanTier.query.get(plan_id) or PlanTier.query.filter_by(scope='institution', key=plan_id).first()
     if not tier:
         return jsonify({'error': 'Plan tier not found.'}), 404
 
@@ -1361,56 +1478,101 @@ def billing_summary():
         plan_key_expr, cycle_expr, func.count(Institution.id)
     ).filter(
         Institution.is_active.is_(True),
-        func.coalesce(Institution.subscription_status, 'active').in_(('active', 'past_due')),
+        func.coalesce(Institution.subscription_status, 'active') == 'active',
     ).group_by(plan_key_expr, cycle_expr).all()
 
-    mrr = 0.0
+    mrr_by_currency = {}
+    billed_institutions = 0
     for pkey, cycle, cnt in mrr_rows:
         tier = tiers.get(str(pkey))
         if tier and tier.price_monthly is not None:
-            if cycle == 'yearly' and tier.price_yearly is not None:
-                mrr += float(tier.price_yearly) * int(cnt or 0)
-            else:
-                mrr += float(tier.price_monthly) * int(cnt or 0)
+            unit_mrr = (float(tier.price_yearly) / 12.0) if (cycle == 'yearly' and tier.price_yearly is not None) else float(tier.price_monthly)
+            cur_code = _normalize_currency(getattr(tier, 'currency', None) or 'INR')
+            mrr_by_currency[cur_code] = round(mrr_by_currency.get(cur_code, 0.0) + unit_mrr * int(cnt or 0), 2)
+            if unit_mrr > 0:
+                billed_institutions += int(cnt or 0)
+    mrr = mrr_by_currency.get('INR', 0.0)
 
     is_overdue_expr = db.and_(
         Invoice.status == 'pending',
         Invoice.due_date.isnot(None),
         Invoice.due_date < now,
     )
-    inv_agg = db.session.query(
+    inv_rows = db.session.query(
+        Invoice.currency,
         func.coalesce(func.sum(db.case((Invoice.status == 'paid', Invoice.amount), else_=0.0)), 0.0),
         func.coalesce(func.sum(db.case((Invoice.status == 'pending', Invoice.amount), else_=0.0)), 0.0),
         func.coalesce(func.sum(db.case((is_overdue_expr, Invoice.amount), else_=0.0)), 0.0),
         func.coalesce(func.sum(db.case((is_overdue_expr, 1), else_=0)), 0),
-    ).one()
-    collected_total = float(inv_agg[0] or 0.0)
-    pending_total = float(inv_agg[1] or 0.0)
-    overdue_total = float(inv_agg[2] or 0.0)
-    overdue_count = int(inv_agg[3] or 0)
+    ).group_by(Invoice.currency).all()
+
+    by_currency = {}
+    collected_total = 0.0
+    pending_total = 0.0
+    overdue_total = 0.0
+    overdue_count = 0
+    for cur_raw, c_paid, c_pend, c_over, c_over_cnt in inv_rows:
+        cur_code = _normalize_currency(cur_raw)
+        bucket = by_currency.setdefault(cur_code, {
+            'collected_total': 0.0,
+            'pending_total': 0.0,
+            'overdue_total': 0.0,
+            'overdue_count': 0,
+        })
+        bucket['collected_total'] = round(bucket['collected_total'] + float(c_paid or 0.0), 2)
+        bucket['pending_total'] = round(bucket['pending_total'] + float(c_pend or 0.0), 2)
+        bucket['overdue_total'] = round(bucket['overdue_total'] + float(c_over or 0.0), 2)
+        bucket['overdue_count'] += int(c_over_cnt or 0)
+        if cur_code == 'INR':
+            collected_total += float(c_paid or 0.0)
+            pending_total += float(c_pend or 0.0)
+            overdue_total += float(c_over or 0.0)
+        overdue_count += int(c_over_cnt or 0)
 
     from app.models.certificates import UserSubscription
     ind_tiers = {t.key: t for t in PlanTier.query.filter_by(scope='individual', is_active=True).all()}
-    ind_subs = UserSubscription.query.filter(UserSubscription.status.in_(['active', 'trialing'])).all()
-    ind_mrr = 0.0
+    ind_subs = UserSubscription.query.filter(
+        UserSubscription.status == 'active',
+        db.or_(UserSubscription.current_period_end.is_(None), UserSubscription.current_period_end > now),
+    ).all()
+    ind_mrr_by_currency = {}
     ind_dist = {}
     for usub in ind_subs:
         pk = {'individual_free': 'basic', 'free': 'basic', 'individual_pro': 'pro', 'individual_ultra': 'ultimate'}.get((usub.plan_key or 'basic').lower(), (usub.plan_key or 'basic').lower())
         ind_dist[pk] = ind_dist.get(pk, 0) + 1
-        t = ind_tiers.get(pk)
+        t = ind_tiers.get((usub.plan_key or '').lower()) or ind_tiers.get(pk)
         if t:
-            ind_mrr += float((t.price_yearly if usub.billing_cycle == 'yearly' else t.price_monthly) or 0.0)
-    total_mrr = mrr + ind_mrr
+            cur_code = _normalize_currency(getattr(t, 'currency', None) or 'INR')
+            if usub.billing_cycle == 'yearly' and t.price_yearly is not None:
+                unit_mrr = float(t.price_yearly) / 12.0
+            else:
+                unit_mrr = float(t.price_monthly or 0.0)
+            ind_mrr_by_currency[cur_code] = round(ind_mrr_by_currency.get(cur_code, 0.0) + unit_mrr, 2)
+    ind_mrr = ind_mrr_by_currency.get('INR', 0.0)
+
+    total_mrr_by_currency = {}
+    for cur_code in set(mrr_by_currency.keys()) | set(ind_mrr_by_currency.keys()):
+        total_mrr_by_currency[cur_code] = round(
+            mrr_by_currency.get(cur_code, 0.0) + ind_mrr_by_currency.get(cur_code, 0.0), 2
+        )
+    arr_by_currency = {cur: round(val * 12, 2) for cur, val in total_mrr_by_currency.items()}
+    total_mrr_inr = total_mrr_by_currency.get('INR', 0.0)
     return jsonify({
         'individual_mrr': round(ind_mrr, 2),
+        'individual_mrr_by_currency': ind_mrr_by_currency,
         'individual_active_count': len(ind_subs),
         'individual_plan_distribution': ind_dist,
         'mrr': round(mrr, 2),
-        'arr': round(total_mrr * 12, 2),
+        'mrr_by_currency': total_mrr_by_currency,
+        'institution_mrr_by_currency': mrr_by_currency,
+        'arr_by_currency': arr_by_currency,
+        'billed_institutions': billed_institutions,
+        'arr': round(total_mrr_inr * 12, 2),
         'collected_total': round(collected_total, 2),
         'pending_total': round(pending_total, 2),
         'overdue_total': round(overdue_total, 2),
         'overdue_count': overdue_count,
+        'by_currency': by_currency,
         'plan_distribution': plan_distribution,
         'expiring_trials_count': expiring_trials,
         'total_institutions': total_institutions,
@@ -1498,6 +1660,8 @@ def global_billing_invoices():
 def extend_institution_trial(iid):
     """Extend an institution's trial_ends_at and set subscription_status='trialing'."""
     inst = Institution.query.get_or_404(iid)
+    if not inst.is_active or (getattr(inst, 'subscription_status', None) or '').lower() == 'suspended':
+        return jsonify({'error': 'Cannot extend trial for an inactive or suspended institution.'}), 409
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be an object.'}), 400
@@ -1577,7 +1741,8 @@ def update_payment_gateway():
         if mode not in ('test', 'live'):
             return jsonify({'error': 'mode must be test or live.'}), 400
         new_mode = mode
-    new_has_secret = bool(data['has_secret_configured']) if 'has_secret_configured' in data else bool(gw.has_secret_configured)
+    # Always derive has_secret_configured server-side; never trust client payload.
+    new_has_secret = _gateway_has_secret_configured(provider)
 
     if provider in ('stripe', 'razorpay') and new_enabled and new_mode == 'live' and not new_has_secret:
         return jsonify({
@@ -1774,6 +1939,14 @@ def update_institution_custom_limits(iid):
             parent = Institution.query.get(pid)
             if not parent:
                 return jsonify({'error': 'parent_institution_id not found.'}), 404
+            # Cycle detection: walk ancestor chain from proposed parent
+            seen = {inst.id}
+            cursor = parent
+            while cursor is not None:
+                if cursor.id in seen:
+                    return jsonify({'error': 'Setting this parent_institution_id would create a cycle in the institution hierarchy.'}), 400
+                seen.add(cursor.id)
+                cursor = Institution.query.get(cursor.parent_institution_id) if cursor.parent_institution_id else None
             inst.parent_institution_id = pid
 
     _audit_platform('admin.institution.custom_limits_update', 'institution', inst.id,
@@ -1874,4 +2047,318 @@ def bulk_institution_status():
         'updated_count': len(updated_ids),
         'updated_ids': updated_ids,
     }), 200
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# 7. PUBLIC PAYMENT WEBHOOKS (HMAC-verified, JWT-exempt)
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _activate_plan_for_invoice(inv: Invoice, now: datetime):
+    """Activate the institution or individual user subscription linked to a paid invoice."""
+    cycle = (inv.billing_cycle or 'monthly').lower()
+    period_days = 365 if cycle == 'yearly' else 30
+
+    if inv.institution_id:
+        inst = Institution.query.get(inv.institution_id)
+        if inst:
+            inst.subscription_status = 'active'
+            inst.current_period_start = now
+            inst.current_period_end = now + timedelta(days=period_days)
+            inst.next_billing_date = inst.current_period_end.strftime('%d %b %Y')
+            inst.plan_updated_at = now
+            # Resolve plan key if invoice stores a plan name/key
+            if inv.plan:
+                try:
+                    from app.models.plan_catalog import PlanTier
+                    p_low = inv.plan.strip().lower()
+                    tier = (
+                        PlanTier.query.filter_by(scope='institution', key=p_low).first()
+                        or PlanTier.query.filter(
+                            PlanTier.scope == 'institution',
+                            func.lower(PlanTier.name) == p_low,
+                        ).first()
+                    )
+                    if tier:
+                        inst.plan = tier.key
+                except Exception:
+                    pass
+
+    if inv.user_id:
+        from app.models.certificates import UserSubscription
+        sub = UserSubscription.query.filter_by(user_id=inv.user_id).first()
+        if not sub:
+            sub = UserSubscription(user_id=inv.user_id)
+            db.session.add(sub)
+        if inv.plan:
+            p_low = inv.plan.strip().lower()
+            try:
+                from app.models.plan_catalog import PlanTier
+                tier = (
+                    PlanTier.query.filter_by(scope='individual', key=p_low, is_active=True).first()
+                    or PlanTier.query.filter(
+                        PlanTier.scope == 'individual',
+                        PlanTier.is_active.is_(True),
+                        func.lower(PlanTier.name) == p_low,
+                    ).first()
+                )
+                if tier:
+                    sub.plan_key = tier.key
+            except Exception:
+                pass
+        sub.status = 'active'
+        sub.billing_cycle = cycle if cycle in ('monthly', 'yearly') else 'monthly'
+        sub.current_period_start = now
+        sub.current_period_end = now + timedelta(days=period_days)
+        sub.updated_at = now
+
+
+def _find_invoice_for_webhook(invoice_number=None, reference_id=None, external_payment_id=None):
+    """Idempotently locate an Invoice by invoice_number, reference_id, or provider_reference with row lock."""
+    candidates = []
+    if invoice_number:
+        candidates.append(('invoice_number', str(invoice_number).strip()))
+    if reference_id:
+        candidates.append(('provider_reference', str(reference_id).strip()))
+        candidates.append(('invoice_number', str(reference_id).strip()))
+    if external_payment_id:
+        candidates.append(('provider_reference', str(external_payment_id).strip()))
+
+    for field, val in candidates:
+        if not val:
+            continue
+        q = Invoice.query.filter(getattr(Invoice, field) == val)
+        inv = _lock_for_update(q).first()
+        if inv:
+            return inv
+    return None
+
+
+def _verify_webhook_amount_and_currency(inv, paid_minor, paid_currency):
+    """Verify webhook minor-unit amount and currency match invoice within 1 minor unit tolerance.
+    Returns (ok, error_message)."""
+    if paid_minor is None or isinstance(paid_minor, bool):
+        return False, 'Missing or invalid paid amount in webhook payload.'
+    try:
+        paid_minor_val = int(round(float(paid_minor)))
+    except (TypeError, ValueError):
+        return False, 'Invalid paid amount in webhook payload.'
+    if not math.isfinite(float(paid_minor)):
+        return False, 'Non-finite paid amount in webhook payload.'
+    expected_amt = float(inv.amount or 0.0)
+    if not math.isfinite(expected_amt) or expected_amt < 0:
+        return False, 'Invoice amount is invalid.'
+    inv_cur = _normalize_currency(inv.currency)
+    expected_minor = to_minor_units(expected_amt, inv_cur)
+    if abs(paid_minor_val - expected_minor) > 1:
+        return False, f'Paid amount mismatch (expected {expected_minor} minor units, got {paid_minor_val}).'
+    wh_cur = _normalize_currency(paid_currency) if paid_currency else ''
+    if not wh_cur or wh_cur != inv_cur:
+        return False, f'Currency mismatch (expected {inv_cur}, got {wh_cur or "missing"}).'
+    return True, None
+
+
+def _record_webhook_event(provider: str, event_id: str, event_type: str | None) -> bool:
+    """Atomically insert a WebhookEvent row inside the current transaction.
+
+    Returns True if newly recorded, False if already processed (IntegrityError).
+    """
+    ev = WebhookEvent(
+        provider=str(provider)[:32],
+        event_id=str(event_id)[:128],
+        event_type=str(event_type)[:64] if event_type else None,
+        processed_at=datetime.utcnow(),
+    )
+    try:
+        with db.session.begin_nested():
+            db.session.add(ev)
+            db.session.flush()
+        return True
+    except IntegrityError:
+        return False
+
+
+def _fallback_event_id(provider: str, event_type: str, *parts) -> str:
+    """Deterministic SHA-256 fallback event ID when a webhook payload omits an explicit ID."""
+    raw = '|'.join([str(provider), str(event_type)] + [str(p or '') for p in parts])
+    return 'sha256:' + hashlib.sha256(raw.encode('utf-8')).hexdigest()
+
+
+@platform_bp.route('/webhooks/razorpay', methods=['POST'])
+def razorpay_webhook():
+    """Public Razorpay webhook receiver verified via X-Razorpay-Signature (HMAC-SHA256)."""
+    secret = os.environ.get('RAZORPAY_WEBHOOK_SECRET') or ''
+    if not secret:
+        return jsonify({'error': 'Razorpay webhook secret is not configured.'}), 503
+
+    raw_body = request.get_data(cache=True)
+    sig = (request.headers.get('X-Razorpay-Signature') or '').strip()
+    expected = hmac.new(secret.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+    if not sig or not hmac.compare_digest(expected, sig):
+        return jsonify({'error': 'Invalid webhook signature.'}), 401
+
+    try:
+        payload = _json.loads(raw_body.decode('utf-8')) if raw_body else {}
+    except (ValueError, UnicodeDecodeError):
+        return jsonify({'error': 'Invalid JSON payload.'}), 400
+    if not isinstance(payload, dict):
+        return jsonify({'error': 'Webhook payload must be a JSON object.'}), 400
+
+    event = str(payload.get('event') or '').strip().lower()
+    if event not in ('payment.captured', 'invoice.paid'):
+        return jsonify({'status': 'ignored', 'event': event}), 200
+
+    ent = (payload.get('payload') or {}).get('payment', {}).get('entity') or {}
+    inv_ent = (payload.get('payload') or {}).get('invoice', {}).get('entity') or {}
+    notes = ent.get('notes') if isinstance(ent.get('notes'), dict) else (
+        inv_ent.get('notes') if isinstance(inv_ent.get('notes'), dict) else {}
+    )
+    invoice_number = notes.get('invoice_number') or inv_ent.get('receipt')
+    reference_id = ent.get('reference_id') or inv_ent.get('id') or ent.get('order_id')
+    external_payment_id = ent.get('id')
+
+    event_id = (
+        (request.headers.get('X-Razorpay-Event-Id') or '').strip()
+        or str(payload.get('event_id') or payload.get('id') or '').strip()
+        or _fallback_event_id('razorpay', event, external_payment_id, reference_id, invoice_number)
+    )
+
+    inv = _find_invoice_for_webhook(
+        invoice_number=invoice_number,
+        reference_id=reference_id,
+        external_payment_id=external_payment_id,
+    )
+    if not inv:
+        return jsonify({'status': 'unmatched', 'event': event}), 200
+    if inv.status == 'void':
+        return jsonify({'error': 'Cannot mark a voided invoice as paid.', 'invoice_number': inv.invoice_number}), 409
+    if inv.status == 'paid':
+        return jsonify({'status': 'already_paid', 'invoice_number': inv.invoice_number}), 200
+
+    paid_minor = ent.get('amount') if ent.get('amount') is not None else inv_ent.get('amount_paid')
+    paid_currency = ent.get('currency') or inv_ent.get('currency')
+    amt_ok, amt_err = _verify_webhook_amount_and_currency(inv, paid_minor, paid_currency)
+    if not amt_ok:
+        return jsonify({'error': amt_err, 'invoice_number': inv.invoice_number}), 400
+
+    if not _record_webhook_event('razorpay', event_id, event):
+        db.session.rollback()
+        return jsonify({'status': 'already_processed', 'invoice_number': inv.invoice_number}), 200
+
+    now = datetime.utcnow()
+    inv.status = 'paid'
+    inv.paid_at = now
+    inv.payment_provider = 'razorpay'
+    if external_payment_id:
+        inv.provider_reference = str(external_payment_id)[:128]
+    inv.payment_method = inv.payment_method or 'Razorpay'
+    _activate_plan_for_invoice(inv, now)
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'status': 'already_processed', 'invoice_number': inv.invoice_number}), 200
+    return jsonify({'status': 'processed', 'invoice_number': inv.invoice_number}), 200
+
+
+@platform_bp.route('/webhooks/stripe', methods=['POST'])
+def stripe_webhook():
+    """Public Stripe webhook receiver verified via Stripe-Signature (HMAC-SHA256, 5-min tolerance)."""
+    secret = os.environ.get('STRIPE_WEBHOOK_SECRET') or ''
+    if not secret:
+        return jsonify({'error': 'Stripe webhook secret is not configured.'}), 503
+
+    sig_header = (request.headers.get('Stripe-Signature') or '').strip()
+    if not sig_header:
+        return jsonify({'error': 'Missing Stripe-Signature header.'}), 401
+
+    ts_str = None
+    v1_sigs = []
+    for part in sig_header.split(','):
+        if '=' not in part:
+            continue
+        k, v = part.split('=', 1)
+        k = k.strip()
+        v = v.strip()
+        if k == 't':
+            ts_str = v
+        elif k == 'v1':
+            v1_sigs.append(v)
+
+    if not ts_str or not v1_sigs:
+        return jsonify({'error': 'Malformed Stripe-Signature header.'}), 401
+    try:
+        ts_val = int(ts_str)
+    except ValueError:
+        return jsonify({'error': 'Invalid Stripe-Signature timestamp.'}), 401
+    if abs(time.time() - ts_val) > 300:
+        return jsonify({'error': 'Stripe webhook timestamp outside 5-minute tolerance.'}), 401
+
+    raw_body = request.get_data(cache=True)
+    signed_payload = f'{ts_str}.'.encode('utf-8') + raw_body
+    expected = hmac.new(secret.encode('utf-8'), signed_payload, hashlib.sha256).hexdigest()
+    if not any(hmac.compare_digest(expected, cand) for cand in v1_sigs):
+        return jsonify({'error': 'Invalid webhook signature.'}), 401
+
+    try:
+        payload = _json.loads(raw_body.decode('utf-8')) if raw_body else {}
+    except (ValueError, UnicodeDecodeError):
+        return jsonify({'error': 'Invalid JSON payload.'}), 400
+    if not isinstance(payload, dict):
+        return jsonify({'error': 'Webhook payload must be a JSON object.'}), 400
+
+    event = str(payload.get('type') or '').strip().lower()
+    if event not in ('invoice.paid', 'checkout.session.completed'):
+        return jsonify({'status': 'ignored', 'event': event}), 200
+
+    obj = (payload.get('data') or {}).get('object') or {}
+    if event == 'checkout.session.completed' and str(obj.get('payment_status') or '').strip().lower() != 'paid':
+        return jsonify({'status': 'ignored', 'event': event, 'reason': 'payment_not_paid'}), 200
+
+    meta = obj.get('metadata') if isinstance(obj.get('metadata'), dict) else {}
+    invoice_number = meta.get('invoice_number') or obj.get('number')
+    reference_id = obj.get('client_reference_id') or meta.get('reference_id')
+    external_payment_id = obj.get('payment_intent') or obj.get('id')
+
+    event_id = (
+        str(payload.get('id') or '').strip()
+        or _fallback_event_id('stripe', event, external_payment_id, reference_id, invoice_number)
+    )
+
+    inv = _find_invoice_for_webhook(
+        invoice_number=invoice_number,
+        reference_id=reference_id,
+        external_payment_id=external_payment_id,
+    )
+    if not inv:
+        return jsonify({'status': 'unmatched', 'event': event}), 200
+    if inv.status == 'void':
+        return jsonify({'error': 'Cannot mark a voided invoice as paid.', 'invoice_number': inv.invoice_number}), 409
+    if inv.status == 'paid':
+        return jsonify({'status': 'already_paid', 'invoice_number': inv.invoice_number}), 200
+
+    paid_minor = obj.get('amount_paid') if event == 'invoice.paid' else obj.get('amount_total')
+    paid_currency = obj.get('currency')
+    amt_ok, amt_err = _verify_webhook_amount_and_currency(inv, paid_minor, paid_currency)
+    if not amt_ok:
+        return jsonify({'error': amt_err, 'invoice_number': inv.invoice_number}), 400
+
+    if not _record_webhook_event('stripe', event_id, event):
+        db.session.rollback()
+        return jsonify({'status': 'already_processed', 'invoice_number': inv.invoice_number}), 200
+
+    now = datetime.utcnow()
+    inv.status = 'paid'
+    inv.paid_at = now
+    inv.payment_provider = 'stripe'
+    if external_payment_id:
+        inv.provider_reference = str(external_payment_id)[:128]
+    inv.payment_method = inv.payment_method or 'Stripe'
+    _activate_plan_for_invoice(inv, now)
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'status': 'already_processed', 'invoice_number': inv.invoice_number}), 200
+    return jsonify({'status': 'processed', 'invoice_number': inv.invoice_number}), 200
+
 

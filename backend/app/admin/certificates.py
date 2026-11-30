@@ -3,7 +3,37 @@ app/admin/certificates.py — Platform Admin: Certificates, Templates,
 Public Verification & Direct Individual User Subscriptions/Upgrade Queue.
 """
 import json
-from datetime import datetime, timedelta
+import math
+import secrets
+from datetime import datetime, timedelta, timezone
+
+
+def _opt_str(data, key, default=''):
+    val = data.get(key)
+    if val is None:
+        return default, True
+    if not isinstance(val, str):
+        return None, False
+    return val.strip(), True
+
+
+def _is_valid_logo_url(url: str) -> bool:
+    if not url:
+        return True
+    low = url.lower()
+    if low.startswith('https://') or low.startswith('http://'):
+        return True
+    if url.startswith('/') and not url.startswith('//'):
+        return True
+    return False
+
+
+def _to_utc_iso(dt):
+    if not dt:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None).isoformat() + 'Z'
+    return dt.isoformat() + 'Z'
 
 from flask import Blueprint, g, jsonify, request
 from sqlalchemy.exc import IntegrityError
@@ -77,7 +107,7 @@ def list_certificates():
 
     q = IssuedCertificate.query
     if status == 'active':
-        q = q.filter(IssuedCertificate.status.in_(('active', 'valid')))
+        q = q.filter(IssuedCertificate.status.in_(('active', 'valid', 'issued')))
     elif status == 'revoked':
         q = q.filter(IssuedCertificate.status == 'revoked')
     if track_type in _TRACK_TYPES:
@@ -108,7 +138,7 @@ def list_certificates():
         IssuedCertificate.status, db.func.count(IssuedCertificate.id)
     ).group_by(IssuedCertificate.status).all()
     summary_map = {st: int(cnt or 0) for st, cnt in summary_rows}
-    active_count = summary_map.get('active', 0) + summary_map.get('valid', 0)
+    active_count = summary_map.get('active', 0) + summary_map.get('valid', 0) + summary_map.get('issued', 0)
     revoked_count = summary_map.get('revoked', 0)
     summary = {
         'active': active_count,
@@ -134,12 +164,17 @@ def issue_certificate():
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be a JSON object.'}), 400
 
-    user_id = (data.get('user_id') or '').strip()
-    course_title = (data.get('course_title') or '').strip()
-    track_type = (data.get('track_type') or 'manual').strip().lower()
-    course_slug = (data.get('course_slug') or '').strip() or None
-    template_id = (data.get('template_id') or '').strip() or None
-    recipient_name = (data.get('recipient_name') or '').strip()
+    user_id, ok1 = _opt_str(data, 'user_id')
+    course_title, ok2 = _opt_str(data, 'course_title')
+    track_type, ok3 = _opt_str(data, 'track_type', 'manual')
+    course_slug, ok4 = _opt_str(data, 'course_slug')
+    template_id, ok5 = _opt_str(data, 'template_id')
+    recipient_name, ok6 = _opt_str(data, 'recipient_name')
+    if not (ok1 and ok2 and ok3 and ok4 and ok5 and ok6):
+        return jsonify({'error': 'Certificate text fields must be strings.'}), 400
+    track_type = (track_type or 'manual').lower()
+    course_slug = course_slug or None
+    template_id = template_id or None
     metadata = data.get('metadata')
 
     if not user_id:
@@ -157,6 +192,8 @@ def issue_certificate():
         tpl = CertificateTemplate.query.get(template_id)
         if not tpl:
             return jsonify({'error': 'Certificate template not found.'}), 404
+        if not tpl.is_active:
+            return jsonify({'error': 'Cannot issue certificate with a deactivated template.'}), 409
     else:
         tpl = CertificateTemplate.query.filter_by(is_default=True, is_active=True).first()
         if not tpl:
@@ -203,12 +240,21 @@ def issue_certificate():
 @admin_certs_bp.route('/certificates/<cert_id>/reissue', methods=['POST'])
 @require_role('platform_admin')
 def reissue_certificate(cert_id):
-    """Regenerate verification code & timestamp and reactivate a certificate."""
+    """Regenerate verification code & timestamp and reactivate a certificate with a mandatory reason."""
     cert = IssuedCertificate.query.get(cert_id)
     if not cert:
         return jsonify({'error': 'Certificate not found.'}), 404
 
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    reason, ok = _opt_str(data, 'reason')
+    if not ok or not reason:
+        return jsonify({'error': 'A non-empty reason is required to reissue a certificate.'}), 400
+
     old_code = cert.certificate_code
+    old_status = cert.status
+    old_revocation_reason = cert.revocation_reason
     cert.certificate_code = _unique_code()
     cert.issued_at = datetime.utcnow()
     cert.status = 'active'
@@ -216,13 +262,16 @@ def reissue_certificate(cert_id):
     cert.revocation_reason = None
     cert.issued_by_user_id = g.user_id
 
+    audit_detail = f'Reissued certificate {old_code} -> {cert.certificate_code} for {cert.recipient_name}. Reason: {reason}'
+    if old_status == 'revoked' and old_revocation_reason:
+        audit_detail += f' (prior revocation reason: {old_revocation_reason})'
     _audit(
         'admin.certificate.reissue',
-        f'Reissued certificate {old_code} -> {cert.certificate_code} for {cert.recipient_name}',
+        audit_detail,
         'certificate',
         cert.id,
         institution_id=cert.institution_id,
-        severity='medium',
+        severity='high' if old_status == 'revoked' else 'medium',
     )
     db.session.commit()
     return jsonify({'certificate': cert.to_dict(include_template=True)}), 200
@@ -238,8 +287,8 @@ def revoke_certificate(cert_id):
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be a JSON object.'}), 400
-    reason = (data.get('reason') or '').strip()
-    if not reason:
+    reason, ok = _opt_str(data, 'reason')
+    if not ok or not reason:
         return jsonify({'error': 'A revocation reason is required.'}), 400
 
     cert.status = 'revoked'
@@ -277,10 +326,25 @@ def create_certificate_template():
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be a JSON object.'}), 400
 
-    name = (data.get('name') or '').strip()
-    slug = (data.get('slug') or '').strip().lower()
+    name, ok1 = _opt_str(data, 'name')
+    slug, ok2 = _opt_str(data, 'slug')
+    description, ok3 = _opt_str(data, 'description')
+    accent_color, ok4 = _opt_str(data, 'accent_color', '#4f46e5')
+    signatory_name, ok5 = _opt_str(data, 'signatory_name')
+    signatory_title, ok6 = _opt_str(data, 'signatory_title')
+    issuer_name, ok7 = _opt_str(data, 'issuer_name', 'NexLab')
+    logo_url, ok8 = _opt_str(data, 'logo_url')
+    if not (ok1 and ok2 and ok3 and ok4 and ok5 and ok6 and ok7 and ok8):
+        return jsonify({'error': 'Template text fields must be strings.'}), 400
+    slug = (slug or '').lower()
     if not name or not slug:
         return jsonify({'error': 'name and slug are required.'}), 400
+    import re as _re_hex
+    _hex_re = _re_hex.compile(r'^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$')
+    if accent_color and not _hex_re.match(accent_color.strip()):
+        return jsonify({'error': 'accent_color must be a valid hex color (e.g. #4f46e5).'}), 400
+    if logo_url and not _is_valid_logo_url(logo_url):
+        return jsonify({'error': 'logo_url must start with https://, http://, or a single-slash relative path /.'}), 400
     if CertificateTemplate.query.filter_by(slug=slug).first():
         return jsonify({'error': 'A template with this slug already exists.'}), 409
 
@@ -291,12 +355,12 @@ def create_certificate_template():
     tpl = CertificateTemplate(
         name=name,
         slug=slug,
-        description=(data.get('description') or '').strip() or None,
-        accent_color=(data.get('accent_color') or '#4f46e5').strip(),
-        signatory_name=(data.get('signatory_name') or '').strip() or None,
-        signatory_title=(data.get('signatory_title') or '').strip() or None,
-        issuer_name=(data.get('issuer_name') or 'NexLab').strip(),
-        logo_url=(data.get('logo_url') or '').strip() or None,
+        description=description or None,
+        accent_color=accent_color or '#4f46e5',
+        signatory_name=signatory_name or None,
+        signatory_title=signatory_title or None,
+        issuer_name=issuer_name or 'NexLab',
+        logo_url=logo_url or None,
         is_default=is_default,
         is_active=bool(data.get('is_active', True)),
     )
@@ -327,7 +391,14 @@ def update_certificate_template(tpl_id):
             val = data[field]
             if val is not None and not isinstance(val, str):
                 return jsonify({'error': f'{field} must be text or null.'}), 400
-            setattr(tpl, field, val.strip() if isinstance(val, str) else None)
+            cleaned = val.strip() if isinstance(val, str) else None
+            if field == 'accent_color' and cleaned:
+                import re as _re_hex
+                if not _re_hex.match(r'^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$', cleaned):
+                    return jsonify({'error': 'accent_color must be a valid hex color (e.g. #4f46e5).'}), 400
+            if field == 'logo_url' and cleaned and not _is_valid_logo_url(cleaned):
+                return jsonify({'error': 'logo_url must start with https://, http://, or a single-slash relative path /.'}), 400
+            setattr(tpl, field, cleaned or None if field == 'logo_url' else cleaned)
             changed.append(field)
     if 'is_active' in data:
         if not isinstance(data['is_active'], bool):
@@ -379,7 +450,7 @@ def verify_certificate(code):
         return jsonify({'valid': False, 'status': 'not_found', 'error': 'Certificate not found.'}), 404
 
     tpl = cert.template
-    is_valid = cert.status in ('active', 'valid')
+    is_valid = cert.status in ('active', 'valid', 'issued')
     return jsonify({
         'valid':             is_valid,
         'status':            cert.status,
@@ -388,9 +459,8 @@ def verify_certificate(code):
         'course_title':      cert.course_title,
         'course_slug':       cert.course_slug,
         'track_type':        cert.track_type,
-        'issued_at':         cert.issued_at.isoformat() + 'Z' if cert.issued_at else None,
-        'revoked_at':        cert.revoked_at.isoformat() + 'Z' if cert.revoked_at else None,
-        'revocation_reason': cert.revocation_reason if not is_valid else None,
+        'issued_at':         _to_utc_iso(cert.issued_at),
+        'revoked_at':        _to_utc_iso(cert.revoked_at),
         'issuer_name':       tpl.issuer_name if tpl else 'NexLab',
         'signatory_name':    tpl.signatory_name if tpl else 'NexLab Academic Team',
         'signatory_title':   tpl.signatory_title if tpl else 'Director of Curriculum',
@@ -446,7 +516,13 @@ def list_individual_plan_requests():
 @require_role('platform_admin')
 def approve_individual_plan_request(req_id):
     """Approve an individual user's plan upgrade and activate UserSubscription."""
-    plan_req = UserPlanRequest.query.get(req_id)
+    q = UserPlanRequest.query.filter_by(id=req_id)
+    try:
+        if db.engine.dialect.name != 'sqlite':
+            q = q.with_for_update()
+    except Exception:
+        pass
+    plan_req = q.first()
     if not plan_req:
         return jsonify({'error': 'Plan request not found.'}), 404
     if plan_req.status != 'pending':
@@ -455,13 +531,21 @@ def approve_individual_plan_request(req_id):
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be a JSON object.'}), 400
-    admin_note = (data.get('admin_note') or data.get('review_note') or '').strip() or None
+    note_key = 'admin_note' if 'admin_note' in data else 'review_note'
+    admin_note, ok_note = _opt_str(data, note_key)
+    if not ok_note:
+        return jsonify({'error': f'{note_key} must be a string.'}), 400
+    admin_note = admin_note or None
     amount_inr = data.get('amount_inr')
     if amount_inr is not None:
+        if isinstance(amount_inr, bool):
+            return jsonify({'error': 'amount_inr must be a finite non-negative number.'}), 400
         try:
             amount_inr = float(amount_inr)
         except (TypeError, ValueError):
-            return jsonify({'error': 'amount_inr must be a number.'}), 400
+            return jsonify({'error': 'amount_inr must be a finite non-negative number.'}), 400
+        if not math.isfinite(amount_inr) or amount_inr < 0 or amount_inr > 100_000_000:
+            return jsonify({'error': 'amount_inr must be a finite number between 0 and 100,000,000.'}), 400
 
     now = datetime.utcnow()
     cycle = plan_req.billing_cycle if plan_req.billing_cycle in _BILLING_CYCLES else 'monthly'
@@ -489,7 +573,7 @@ def approve_individual_plan_request(req_id):
             tier = PlanTier.query.filter_by(scope='individual', key=lookup_key).first()
             if tier:
                 if cycle == 'yearly' and tier.price_yearly is not None:
-                    effective_amount = float(tier.price_yearly) * 12.0 if tier.price_yearly < 2000 else float(tier.price_yearly)
+                    effective_amount = float(tier.price_yearly)
                 elif tier.price_monthly is not None:
                     effective_amount = float(tier.price_monthly)
         except Exception:
@@ -497,19 +581,25 @@ def approve_individual_plan_request(req_id):
     if effective_amount is None:
         pk_l = (plan_req.requested_plan or '').lower()
         if pk_l in ('ultimate', 'individual_ultra'):
-            effective_amount = 999.0 if cycle == 'monthly' else 9588.0
+            effective_amount = 999.0 if cycle == 'monthly' else 9990.0
         elif pk_l in ('pro', 'individual_pro'):
-            effective_amount = 499.0 if cycle == 'monthly' else 4788.0
+            effective_amount = 499.0 if cycle == 'monthly' else 4990.0
         else:
             effective_amount = 0.0
 
     created_invoice = None
-    if effective_amount and effective_amount > 0:
+    if (
+        effective_amount is not None
+        and not isinstance(effective_amount, bool)
+        and math.isfinite(float(effective_amount))
+        and float(effective_amount) > 0
+    ):
         from app.models.billing import Invoice
         import json as _json
         import uuid as _uuid
+        effective_amount = float(effective_amount)
         inv_prefix = f"IND-{now.strftime('%Y%m')}-"
-        inv_num = f"{inv_prefix}{_uuid.uuid4().hex[:6].upper()}"
+        inv_num = f"{inv_prefix}{_uuid.uuid4().hex[:8].upper()}-{secrets.token_hex(2).upper()}"
         created_invoice = Invoice(
             institution_id=None,
             user_id=plan_req.user_id,
@@ -577,7 +667,13 @@ def approve_individual_plan_request(req_id):
 @require_role('platform_admin')
 def reject_individual_plan_request(req_id):
     """Reject an individual user's plan upgrade request with a mandatory admin_note."""
-    plan_req = UserPlanRequest.query.get(req_id)
+    q = UserPlanRequest.query.filter_by(id=req_id)
+    try:
+        if db.engine.dialect.name != 'sqlite':
+            q = q.with_for_update()
+    except Exception:
+        pass
+    plan_req = q.first()
     if not plan_req:
         return jsonify({'error': 'Plan request not found.'}), 404
     if plan_req.status != 'pending':
@@ -586,8 +682,9 @@ def reject_individual_plan_request(req_id):
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be a JSON object.'}), 400
-    admin_note = (data.get('admin_note') or data.get('review_note') or '').strip()
-    if not admin_note:
+    note_key = 'admin_note' if 'admin_note' in data else 'review_note'
+    admin_note, ok_note = _opt_str(data, note_key)
+    if not ok_note or not admin_note:
         return jsonify({'error': 'admin_note is required when rejecting a request.'}), 400
 
     now = datetime.utcnow()
@@ -643,19 +740,33 @@ def override_user_subscription(user_id):
 
     changed = []
     if 'plan_key' in data:
-        pk = (data.get('plan_key') or '').strip()
-        if not pk:
+        pk, ok_pk = _opt_str(data, 'plan_key')
+        if not ok_pk or not pk:
             return jsonify({'error': 'plan_key cannot be empty.'}), 400
+        from app.models.plan_catalog import PlanTier
+        alias_map = {'individual_free': 'basic', 'free': 'basic', 'individual_pro': 'pro', 'individual_ultra': 'ultimate'}
+        pk_norm = alias_map.get(pk.lower(), pk.lower())
+        active_tiers = {
+            r[0].lower()
+            for r in db.session.query(PlanTier.key).filter_by(scope='individual', is_active=True).all()
+        }
+        if active_tiers:
+            if pk_norm not in active_tiers and pk.lower() not in active_tiers:
+                return jsonify({'error': f'Invalid individual plan_key "{pk}". Active plans: {sorted(active_tiers)}'}), 400
+        elif pk_norm not in ('basic', 'pro', 'ultimate'):
+            return jsonify({'error': f'Invalid individual plan_key "{pk}".'}), 400
         sub.plan_key = pk
         changed.append(f'plan_key={pk}')
     if 'status' in data:
-        st = (data.get('status') or '').strip().lower()
+        st, ok_st = _opt_str(data, 'status')
+        st = (st or '').lower() if ok_st else ''
         if st not in _SUB_STATUSES:
             return jsonify({'error': f'status must be one of {sorted(_SUB_STATUSES)}.'}), 400
         sub.status = st
         changed.append(f'status={st}')
     if 'billing_cycle' in data:
-        bc = (data.get('billing_cycle') or '').strip().lower()
+        bc, ok_bc = _opt_str(data, 'billing_cycle')
+        bc = (bc or '').lower() if ok_bc else ''
         if bc not in _BILLING_CYCLES:
             return jsonify({'error': f'billing_cycle must be one of {sorted(_BILLING_CYCLES)}.'}), 400
         sub.billing_cycle = bc
@@ -741,23 +852,40 @@ def list_user_subscriptions():
         like = f'%{q}%'
         query = query.filter(db.or_(User.full_name.ilike(like), User.email.ilike(like)))
 
-    users = query.order_by(User.created_at.desc()).all()
+    alias = {'individual_free': 'basic', 'free': 'basic', 'individual_pro': 'pro', 'individual_ultra': 'ultimate'}
+    query = query.outerjoin(UserSubscription, UserSubscription.user_id == User.id)
+
+    if plan_filter:
+        norm_filter = alias.get(plan_filter, plan_filter)
+        matching_keys = {norm_filter}
+        for raw_k, target_k in alias.items():
+            if target_k == norm_filter:
+                matching_keys.add(raw_k)
+        plan_col = db.func.lower(db.func.coalesce(UserSubscription.plan_key, 'basic'))
+        query = query.filter(plan_col.in_(sorted(matching_keys)))
+
+    if status_filter:
+        status_col = db.func.lower(db.func.coalesce(UserSubscription.status, 'active'))
+        query = query.filter(status_col == status_filter)
+
+    total = query.count()
+    users = (
+        query.order_by(User.created_at.desc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
+        .all()
+    )
     user_ids = [u.id for u in users]
     subs = {s.user_id: s for s in UserSubscription.query.filter(UserSubscription.user_id.in_(user_ids)).all()} if user_ids else {}
     inst_ids = {u.institution_id for u in users if u.institution_id}
     insts = {i.id: i.name for i in Institution.query.filter(Institution.id.in_(inst_ids)).all()} if inst_ids else {}
 
-    alias = {'individual_free': 'basic', 'free': 'basic', 'individual_pro': 'pro', 'individual_ultra': 'ultimate'}
     items = []
     for u in users:
         sub = subs.get(u.id)
         raw_pk = (sub.plan_key if sub else 'basic') or 'basic'
         norm_pk = alias.get(raw_pk.lower(), raw_pk.lower())
         st = (sub.status if sub else 'active') or 'active'
-        if plan_filter and norm_pk != alias.get(plan_filter, plan_filter):
-            continue
-        if status_filter and st.lower() != status_filter:
-            continue
         items.append({
             'user_id': u.id,
             'full_name': u.full_name,
@@ -770,16 +898,13 @@ def list_user_subscriptions():
             'billing_cycle': sub.billing_cycle if sub else 'monthly',
             'custom_ai_daily_calls': sub.custom_ai_daily_calls if sub else None,
             'auto_renew': bool(sub.auto_renew) if sub else False,
-            'current_period_end': sub.current_period_end.isoformat() + 'Z' if (sub and sub.current_period_end) else None,
-            'expires_at': sub.current_period_end.isoformat() + 'Z' if (sub and sub.current_period_end) else None,
+            'current_period_end': _to_utc_iso(sub.current_period_end) if sub else None,
+            'expires_at': _to_utc_iso(sub.current_period_end) if sub else None,
             'billing_notes': sub.billing_notes if sub else None,
         })
 
-    total = len(items)
-    start = (page - 1) * per_page
-    paged = items[start:start + per_page]
     return jsonify({
-        'subscriptions': paged,
+        'subscriptions': items,
         'total': total,
         'page': page,
         'per_page': per_page,

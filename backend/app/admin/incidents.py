@@ -184,6 +184,8 @@ def create_ticket_from_incident(incident_id):
     if incident.linked_ticket_id:
         existing = SupportTicket.query.get(incident.linked_ticket_id)
         if existing:
+            if existing.institution_id != incident.institution_id:
+                return jsonify({'error': 'Linked ticket institution mismatch'}), 409
             return jsonify({
                 'incident': incident.to_dict(),
                 'ticket': existing.to_dict(include_replies=False, include_internal=True),
@@ -194,15 +196,22 @@ def create_ticket_from_incident(incident_id):
     priority = _SEVERITY_TO_PRIORITY.get((incident.severity or 'high').lower(), 'high')
     fr_due, res_due = compute_sla_deadlines(priority, now)
 
+    raw_meta = incident.get_metadata() or {}
+    if isinstance(raw_meta, dict) and 'institution_id' in raw_meta:
+        meta_inst = raw_meta.get('institution_id')
+        if meta_inst != incident.institution_id:
+            raw_meta = {k: v for k, v in raw_meta.items() if k != 'institution_id'}
+
     ctx = {
         'incident_id': incident.id,
+        'institution_id': incident.institution_id,
         'fingerprint': incident.fingerprint,
         'source': incident.source,
         'severity': incident.severity,
         'occurrence_count': int(incident.occurrence_count or 1),
         'first_seen_at': incident.first_seen_at.isoformat() + 'Z' if incident.first_seen_at else None,
         'last_seen_at': incident.last_seen_at.isoformat() + 'Z' if incident.last_seen_at else None,
-        'metadata': incident.get_metadata(),
+        'metadata': raw_meta,
     }
     ticket = SupportTicket(
         ticket_number=_generate_ticket_number(),

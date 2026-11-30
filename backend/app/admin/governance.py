@@ -165,7 +165,7 @@ def create_user_change_request():
         return jsonify({'error': 'You cannot request a role or institution change for yourself.'}), 400
     if target.role == 'platform_admin':
         return jsonify({'error': 'Platform-admin accounts cannot be changed through this workflow.'}), 403
-    if not target.is_active:
+    if not target.is_active or (target.status or 'active') != 'active':
         return jsonify({'error': 'Reactivate the user before requesting a role or institution move.'}), 409
     if not isinstance(to_iid, str) or not to_iid:
         return jsonify({'error': 'A destination institution is required for managed tenant roles.'}), 400
@@ -195,7 +195,15 @@ def create_user_change_request():
 
 
 def _decide_user_change(change_id, decision):
-    change = PlatformUserChangeRequest.query.get_or_404(change_id)
+    q_change = PlatformUserChangeRequest.query.filter_by(id=change_id)
+    try:
+        if db.engine.dialect.name != 'sqlite':
+            q_change = q_change.with_for_update()
+    except Exception:
+        pass
+    change = q_change.first()
+    if not change:
+        return jsonify({'error': 'Change request not found.'}), 404
     if change.status != 'pending':
         return jsonify({'error': f'Request is already {change.status}.'}), 409
     if change.requested_by == g.user_id:
@@ -207,9 +215,17 @@ def _decide_user_change(change_id, decision):
     if not isinstance(note, str) or len(note.strip()) > 1000:
         return jsonify({'error': 'review_note must be text up to 1000 characters.'}), 400
 
-    target = User.query.get(change.user_id)
+    q_target = User.query.filter_by(id=change.user_id)
+    try:
+        if db.engine.dialect.name != 'sqlite':
+            q_target = q_target.with_for_update()
+    except Exception:
+        pass
+    target = q_target.first()
     if not target:
         return jsonify({'error': 'Target user no longer exists.'}), 409
+    if decision == 'approved' and (not target.is_active or (target.status or 'active') != 'active'):
+        return jsonify({'error': 'Cannot approve transfer for a suspended or inactive user.'}), 409
     if target.role != change.from_role or target.institution_id != change.from_institution_id:
         return jsonify({'error': 'The target user changed since this request was submitted. Reject and create a new request.'}), 409
 
@@ -301,6 +317,13 @@ def impersonate(user_id):
         return jsonify({'error': 'User not found.'}), 404
     if target.role == 'platform_admin':
         return jsonify({'error': 'Platform admin accounts cannot be impersonated.'}), 403
+    if not target.is_active:
+        return jsonify({'error': 'Inactive users cannot be impersonated.'}), 400
+    if getattr(target, 'is_suspended', False) or (
+        target.status == 'suspended'
+        and (target.suspended_until is None or target.suspended_until > datetime.utcnow())
+    ):
+        return jsonify({'error': 'Suspended users cannot be impersonated.'}), 400
 
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -309,6 +332,9 @@ def impersonate(user_id):
     if not isinstance(raw_reason, str) or not raw_reason.strip():
         return jsonify({'error': 'An impersonation reason is required.'}), 400
     reason = raw_reason.strip()
+
+    # Lock the admin row so concurrent impersonate requests serialize on PostgreSQL.
+    User.query.filter_by(id=g.user_id).with_for_update().first()
 
     active = ImpersonationSession.query.filter_by(
         admin_id=g.user_id, ended_at=None, revoked=False).first()
@@ -352,6 +378,8 @@ def end_impersonation():
         sess = ImpersonationSession.query.get(imp_sid)
         if not sess or sess.ended_at or sess.revoked:
             return jsonify({'ended': True, 'already': True}), 200
+        if str(sess.target_id) != str(g.user_id) and str(sess.admin_id) != str(g.user_id):
+            return jsonify({'error': 'Impersonation session does not match token identity.'}), 403
         sess.ended_at = datetime.utcnow()
         _audit('admin.user.impersonate_end',
                f'Impersonation session {sess.id[:8]} ended by the banner',
@@ -689,13 +717,14 @@ def integrity_escalations():
     kind = (request.args.get('type') or 'all').strip().lower()  # all | proctor | plagiarism
     institution_id = (request.args.get('institution_id') or '').strip()
     try:
-        page = max(int(request.args.get('page', 1) or 1), 1)
+        page = min(max(int(request.args.get('page', 1) or 1), 1), 100)
     except (TypeError, ValueError):
         page = 1
     try:
         per_page = min(max(int(request.args.get('per_page', 30) or 30), 1), 100)
     except (TypeError, ValueError):
         per_page = 30
+    fetch_limit = min(per_page * page, 5000)
 
     proctor_items = []
     plagiarism_items = []
@@ -707,14 +736,14 @@ def integrity_escalations():
         if institution_id:
             pq = pq.filter(ProctorEvent.institution_id == institution_id)
         proctor_total = pq.count()
-        proctor_items = pq.order_by(ProctorEvent.recorded_at.desc()).limit(per_page * page).all()
+        proctor_items = pq.order_by(ProctorEvent.recorded_at.desc()).limit(fetch_limit).all()
 
     if kind in ('all', 'plagiarism'):
         fq = PlagiarismFlag.query.filter(PlagiarismFlag.status.in_(['pending', 'open', 'flagged']))
         if institution_id:
             fq = fq.filter(PlagiarismFlag.institution_id == institution_id)
         plagiarism_total = fq.count()
-        plagiarism_items = fq.order_by(PlagiarismFlag.detected_at.desc()).limit(per_page * page).all()
+        plagiarism_items = fq.order_by(PlagiarismFlag.detected_at.desc()).limit(fetch_limit).all()
 
     inst_ids = (
         {e.institution_id for e in proctor_items if e.institution_id}
@@ -797,9 +826,15 @@ def gdpr_erase_user(user_id):
         return jsonify({'error': 'Platform admin accounts cannot be GDPR-erased via this endpoint.'}), 403
     if user.id == g.user_id:
         return jsonify({'error': 'You cannot erase your own account.'}), 400
+    if (user.status or '') == 'pending_deletion' or (
+        isinstance(user.email, str) and user.email.endswith('@anonymized.nexlab.local')
+    ):
+        return jsonify({'error': 'User account has already been GDPR-erased.'}), 409
 
-    reason = str(data.get('reason') or 'GDPR right-to-erasure request').strip()[:500]
-    original_email = user.email
+    raw_reason = data.get('reason')
+    if raw_reason is not None and not isinstance(raw_reason, str):
+        return jsonify({'error': 'reason must be a string.'}), 400
+    reason = (raw_reason or 'GDPR right-to-erasure request').strip()[:500]
     anon_token = user.id[:8]
 
     user.email = f'deleted-{user.id}@anonymized.nexlab.local'
@@ -824,13 +859,18 @@ def gdpr_erase_user(user_id):
 
     _audit(
         'admin.user.gdpr_erase',
-        f'GDPR erased PII for user {user.id} (formerly {original_email}). Reason: {reason}',
+        f'GDPR erased PII for user {user.id}. Reason: {reason}',
         'user', user.id, severity='critical',
     )
     db.session.commit()
     try:
         from app.auth.utils import invalidate_force_logout_cache
         invalidate_force_logout_cache(user.id)
+    except Exception:
+        pass
+    try:
+        from app.notifications import emit_session_revoked
+        emit_session_revoked(user_id=user.id, reason='Account GDPR-erased')
     except Exception:
         pass
     return jsonify({

@@ -3,7 +3,7 @@ Admin Blueprint — Platform Super Admin routes
 Manages institutions, system health, cross-institution visibility
 """
 from flask import Blueprint, request, jsonify, g
-from app.auth.utils import require_role
+from app.auth.utils import require_auth, require_role
 from app.extensions import db
 from app.models.institution import Institution
 from app.models.user import User
@@ -343,7 +343,7 @@ def system_health():
             r = subprocess.run(
                 [current_app.config.get('DOCKER_BIN', 'docker'),
                  'version', '--format', '{{.Server.Version}}'],
-                capture_output=True, timeout=5,
+                capture_output=True, timeout=1,
             )
             health['execution'] = 'online' if r.returncode == 0 else 'degraded'
         except Exception:
@@ -361,7 +361,7 @@ def system_health():
     if redis_url:
         try:
             import redis as _redis_mod
-            client = _redis_mod.from_url(redis_url, socket_connect_timeout=2, socket_timeout=2)
+            client = _redis_mod.from_url(redis_url, socket_connect_timeout=0.35, socket_timeout=0.35)
             client.ping()
             health['redis'] = 'online'
         except Exception:
@@ -798,44 +798,54 @@ def update_environment_resources(env_id):
     if not isinstance(data, dict) or not data:
         return jsonify({'error': 'Request body must be a non-empty JSON object.'}), 400
 
+    import math as _math
+
+    def _parse_int_limit(raw, lo, hi, label):
+        if isinstance(raw, bool):
+            return None, f'{label} must be an integer between {lo} and {hi}.'
+        try:
+            fv = float(raw)
+        except (TypeError, ValueError):
+            return None, f'{label} must be an integer between {lo} and {hi}.'
+        if not _math.isfinite(fv) or not fv.is_integer():
+            return None, f'{label} must be an integer between {lo} and {hi}.'
+        iv = int(fv)
+        if iv < lo or iv > hi:
+            return None, f'{label} must be between {lo} and {hi}.'
+        return iv, None
+
     changes = []
     if 'cpu_limit' in data:
+        raw_cpu = data['cpu_limit']
+        if isinstance(raw_cpu, bool):
+            return jsonify({'error': 'cpu_limit must be a number between 0.25 and 4.0.'}), 400
         try:
-            v = float(data['cpu_limit'])
+            v = float(raw_cpu)
         except (TypeError, ValueError):
             return jsonify({'error': 'cpu_limit must be a number between 0.25 and 4.0.'}), 400
-        if v < 0.25 or v > 4.0:
+        if not _math.isfinite(v) or v < 0.25 or v > 4.0:
             return jsonify({'error': 'cpu_limit must be between 0.25 and 4.0.'}), 400
         profile.cpu_limit = round(v, 2)
         changes.append(f'cpu_limit={profile.cpu_limit}')
 
     if 'memory_mb' in data:
-        try:
-            v = int(data['memory_mb'])
-        except (TypeError, ValueError):
-            return jsonify({'error': 'memory_mb must be an integer between 64 and 2048.'}), 400
-        if v < 64 or v > 2048:
-            return jsonify({'error': 'memory_mb must be between 64 and 2048.'}), 400
+        v, err = _parse_int_limit(data['memory_mb'], 64, 2048, 'memory_mb')
+        if err:
+            return jsonify({'error': err}), 400
         profile.memory_mb = v
         changes.append(f'memory_mb={v}')
 
     if 'disk_mb' in data:
-        try:
-            v = int(data['disk_mb'])
-        except (TypeError, ValueError):
-            return jsonify({'error': 'disk_mb must be an integer between 16 and 2048.'}), 400
-        if v < 16 or v > 2048:
-            return jsonify({'error': 'disk_mb must be between 16 and 2048.'}), 400
+        v, err = _parse_int_limit(data['disk_mb'], 16, 2048, 'disk_mb')
+        if err:
+            return jsonify({'error': err}), 400
         profile.disk_mb = v
         changes.append(f'disk_mb={v}')
 
     if 'timeout_sec' in data:
-        try:
-            v = int(data['timeout_sec'])
-        except (TypeError, ValueError):
-            return jsonify({'error': 'timeout_sec must be an integer between 1 and 60.'}), 400
-        if v < 1 or v > 60:
-            return jsonify({'error': 'timeout_sec must be between 1 and 60.'}), 400
+        v, err = _parse_int_limit(data['timeout_sec'], 1, 60, 'timeout_sec')
+        if err:
+            return jsonify({'error': err}), 400
         profile.timeout_sec = v
         changes.append(f'timeout_sec={v}')
 
@@ -844,22 +854,16 @@ def update_environment_resources(env_id):
         if raw_ct is None or (isinstance(raw_ct, str) and raw_ct.strip() == ''):
             pass  # leave unchanged when omitted or empty
         else:
-            try:
-                v = int(raw_ct)
-            except (TypeError, ValueError):
-                return jsonify({'error': 'compile_timeout_sec must be an integer between 1 and 120.'}), 400
-            if v < 1 or v > 120:
-                return jsonify({'error': 'compile_timeout_sec must be between 1 and 120.'}), 400
+            v, err = _parse_int_limit(raw_ct, 1, 120, 'compile_timeout_sec')
+            if err:
+                return jsonify({'error': err}), 400
             profile.compile_timeout_sec = v
             changes.append(f'compile_timeout_sec={v}')
 
     if 'pids_limit' in data:
-        try:
-            v = int(data['pids_limit'])
-        except (TypeError, ValueError):
-            return jsonify({'error': 'pids_limit must be an integer between 32 and 256.'}), 400
-        if v < 32 or v > 256:
-            return jsonify({'error': 'pids_limit must be between 32 and 256.'}), 400
+        v, err = _parse_int_limit(data['pids_limit'], 32, 256, 'pids_limit')
+        if err:
+            return jsonify({'error': err}), 400
         profile.pids_limit = v
         changes.append(f'pids_limit={v}')
 
@@ -1003,8 +1007,12 @@ _VALID_PRIORITIES = {'info', 'warning', 'critical'}
 
 
 def _resolve_announcement_recipients(audience_type: str, target_filter: dict):
-    """Return active User query matching the requested audience & filter."""
-    q = User.query.filter_by(is_active=True)
+    """Return active, non-suspended User query matching the requested audience & filter."""
+    from sqlalchemy import func
+    q = User.query.filter(
+        User.is_active.is_(True),
+        func.coalesce(User.status, 'active') == 'active',
+    )
     if audience_type == 'all':
         return q
     if audience_type == 'institution_admins':
@@ -1134,6 +1142,7 @@ def platform_announcement():
             created_by=g.user_id,
         )
         db.session.add(ann)
+        db.session.flush()
         _audit_platform(
             'admin.platform.announcement', 'platform_announcement', ann.id,
             json.dumps({'title': clean_title, 'audience_type': audience_type, 'status': ann_status}),
@@ -1180,6 +1189,7 @@ def platform_announcement():
         created_by=g.user_id,
     )
     db.session.add(ann)
+    db.session.flush()
     for usr in final_recipients:
         n = Notification(
             user_id=usr.id, type='announcement', title=clean_title, message=clean_body,
@@ -1240,7 +1250,15 @@ def retry_platform_announcement(announcement_id):
     from app.models.platform_ops import PlatformAnnouncement
     from app.models.feedback import Notification
 
-    ann = PlatformAnnouncement.query.get_or_404(announcement_id)
+    q_ann = PlatformAnnouncement.query.filter_by(id=announcement_id)
+    try:
+        if db.engine.dialect.name != 'sqlite':
+            q_ann = q_ann.with_for_update()
+    except Exception:
+        pass
+    ann = q_ann.first()
+    if not ann:
+        return jsonify({'error': 'Announcement not found.'}), 404
     if ann.status not in ('failed', 'scheduled', 'draft'):
         return jsonify({'error': f'Cannot retry announcement with status {ann.status!r}.'}), 409
 
@@ -2059,11 +2077,9 @@ help_bp = Blueprint('help_portal', __name__, url_prefix='/api/help')
 
 
 @help_bp.route('/faqs', methods=['GET'])
+@require_auth
 def list_help_faqs():
     """Return published Help FAQs for any authenticated user."""
-    from flask_jwt_extended import verify_jwt_in_request
-    verify_jwt_in_request()
-
     from app.models.help import FAQArticle
     from app.institution.routes import _ensure_default_faqs
 

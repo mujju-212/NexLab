@@ -699,9 +699,19 @@ def unit_economics():
     from app.models.certificates import UserSubscription
     from app.models.plan_catalog import PlanTier
 
+    _CUR_MAP = {
+        '₹': 'INR', 'INR': 'INR', '$': 'USD', 'USD': 'USD',
+        '€': 'EUR', 'EUR': 'EUR', '£': 'GBP', 'GBP': 'GBP',
+        '¥': 'JPY', 'JPY': 'JPY', 'AED': 'AED', 'S$': 'SGD',
+        'SGD': 'SGD', 'A$': 'AUD', 'AUD': 'AUD', 'C$': 'CAD', 'CAD': 'CAD',
+    }
+    def _norm_cur(raw):
+        s = str(raw or 'INR').strip()
+        return _CUR_MAP.get(s.upper(), _CUR_MAP.get(s, s.upper()[:10] or 'INR'))
+
     insts = Institution.query.filter_by(is_active=True).all()
     plan_mix = defaultdict(int)
-    assigned_plan_mrr_inr = 0.0
+    inst_mrr_by_currency = defaultdict(float)
     billed_institutions = 0
     past_due_institutions = 0
     for inst in insts:
@@ -717,12 +727,14 @@ def unit_economics():
         cycle = (getattr(inst, 'billing_cycle', None) or 'monthly').lower()
         monthly_price = 0.0
         if cycle == 'yearly' and spec.get('price_yearly') is not None:
-            monthly_price = float(spec['price_yearly'])
+            monthly_price = round(float(spec['price_yearly']) / 12.0, 2)
         elif spec.get('price_monthly') is not None:
             monthly_price = float(spec['price_monthly'])
         if monthly_price > 0:
-            assigned_plan_mrr_inr += monthly_price
+            cur_code = _norm_cur(spec.get('currency') or 'INR')
+            inst_mrr_by_currency[cur_code] += monthly_price
             billed_institutions += 1
+    assigned_plan_mrr_inr = round(inst_mrr_by_currency.get('INR', 0.0), 2)
 
     # Individual learner MRR (from active non-expired UserSubscription rows)
     ind_plan_tiers = {}
@@ -732,32 +744,42 @@ def unit_economics():
     except Exception:
         pass
     _ind_alias = {'individual_free': 'basic', 'free': 'basic', 'individual_pro': 'pro', 'individual_ultra': 'ultimate'}
-    _ind_default_prices = {'pro': (499.0, 399.0), 'ultimate': (999.0, 799.0)}
+    _ind_default_prices = {'pro': (499.0, 4990.0), 'ultimate': (999.0, 9990.0)}
     now_dt = datetime.utcnow()
-    individual_mrr_inr = 0.0
+    ind_mrr_by_currency = defaultdict(float)
     billed_individual_users = 0
     for sub in UserSubscription.query.filter(UserSubscription.status == 'active').all():
         if sub.current_period_end and sub.current_period_end <= now_dt:
             continue
-        norm_key = _ind_alias.get((sub.plan_key or 'basic').lower(), (sub.plan_key or 'basic').lower())
+        raw_key = (sub.plan_key or 'basic').lower()
+        norm_key = _ind_alias.get(raw_key, raw_key)
         cycle = (sub.billing_cycle or 'monthly').lower()
         monthly_price = 0.0
-        tier = ind_plan_tiers.get(norm_key)
+        cur_code = 'INR'
+        tier = ind_plan_tiers.get(raw_key) or ind_plan_tiers.get(norm_key)
         if tier:
+            cur_code = _norm_cur(getattr(tier, 'currency', None) or 'INR')
             if cycle == 'yearly' and tier.price_yearly is not None:
-                monthly_price = float(tier.price_yearly)
+                monthly_price = round(float(tier.price_yearly) / 12.0, 2)
             elif tier.price_monthly is not None:
                 monthly_price = float(tier.price_monthly)
         elif norm_key in _ind_default_prices:
             pm, py = _ind_default_prices[norm_key]
-            monthly_price = py if cycle == 'yearly' else pm
+            monthly_price = round(py / 12.0, 2) if cycle == 'yearly' else pm
         if monthly_price > 0:
-            individual_mrr_inr += monthly_price
+            ind_mrr_by_currency[cur_code] += monthly_price
             billed_individual_users += 1
+    individual_mrr_inr = round(ind_mrr_by_currency.get('INR', 0.0), 2)
+    mrr_by_currency = {
+        cur: round(inst_mrr_by_currency.get(cur, 0.0) + ind_mrr_by_currency.get(cur, 0.0), 2)
+        for cur in set(inst_mrr_by_currency.keys()) | set(ind_mrr_by_currency.keys())
+    }
+    arr_by_currency = {cur: round(val * 12.0, 2) for cur, val in mrr_by_currency.items()}
 
+    _inr_filter = db.or_(Invoice.currency.is_(None), Invoice.currency.in_(['₹', 'INR', 'inr']))
     invoiced_paid_inr_window = float(
         db.session.query(func.coalesce(func.sum(Invoice.amount), 0.0))
-        .filter(Invoice.status == 'paid', Invoice.billing_date >= since)
+        .filter(Invoice.status == 'paid', Invoice.billing_date >= since, _inr_filter)
         .scalar() or 0.0
     )
     individual_paid_inr_window = float(
@@ -765,6 +787,7 @@ def unit_economics():
         .filter(
             Invoice.status == 'paid',
             Invoice.billing_date >= since,
+            _inr_filter,
             db.or_(Invoice.billing_scope == 'individual', Invoice.user_id.isnot(None)),
         )
         .scalar() or 0.0
@@ -776,7 +799,7 @@ def unit_economics():
     )
     invoiced_pending_inr_window = float(
         db.session.query(func.coalesce(func.sum(Invoice.amount), 0.0))
-        .filter(Invoice.status == 'pending', Invoice.billing_date >= since)
+        .filter(Invoice.status == 'pending', Invoice.billing_date >= since, _inr_filter)
         .scalar() or 0.0
     )
     collected_mrr_inr = round(invoiced_paid_inr_window * (30.0 / max(days, 1)), 2)
@@ -817,6 +840,10 @@ def unit_economics():
         'collected_mrr_inr': collected_mrr_inr,
         'mrr_inr': round(mrr_inr, 2),
         'arr_inr': round(arr_inr, 2),
+        'mrr_by_currency': mrr_by_currency,
+        'arr_by_currency': arr_by_currency,
+        'institution_mrr_by_currency': {k: round(v, 2) for k, v in inst_mrr_by_currency.items()},
+        'individual_mrr_by_currency': {k: round(v, 2) for k, v in ind_mrr_by_currency.items()},
         'mrr_usd': mrr_usd,
         'arr_usd': arr_usd,
         'ai_cost_usd_window': round(ai_cost_usd, 4),

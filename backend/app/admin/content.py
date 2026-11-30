@@ -34,6 +34,175 @@ _BLOCK_CONTENT_FIELDS = {
 }
 
 
+def _is_safe_html_url(raw_url: str) -> bool:
+    import html as _html
+    decoded = raw_url
+    for _ in range(3):
+        next_decoded = _html.unescape(decoded)
+        if next_decoded == decoded:
+            break
+        decoded = next_decoded
+    # Strip ASCII control chars and whitespace used to bypass scheme checks (e.g. java\tscript:)
+    compact = re.sub(r'[\x00-\x20\x7f]+', '', decoded).lower()
+    if compact.startswith(('javascript:', 'vbscript:', 'data:', 'file:', '//')):
+        return False
+    parsed = urlparse(compact)
+    if parsed.scheme and parsed.scheme not in ('http', 'https', 'mailto'):
+        return False
+    return True
+
+
+def _sanitize_text_html(value: str) -> str:
+    """Sanitize rich-text HTML: use nh3/bleach when installed, else strict HTMLParser allowlist."""
+    try:
+        import nh3
+        return nh3.clean(
+            value,
+            tags={
+                'a', 'abbr', 'b', 'blockquote', 'br', 'code', 'dd', 'del', 'div', 'dl', 'dt',
+                'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'img', 'li', 'ol', 'p',
+                'pre', 's', 'span', 'strong', 'sub', 'sup', 'table', 'tbody', 'td', 'th', 'thead',
+                'tr', 'u', 'ul',
+            },
+            attributes={
+                '*': {'class', 'id', 'title'},
+                'a': {'href', 'target', 'rel'},
+                'img': {'src', 'alt', 'width', 'height'},
+                'th': {'colspan', 'rowspan'},
+                'td': {'colspan', 'rowspan'},
+            },
+            url_schemes={'http', 'https', 'mailto'},
+        )
+    except ImportError:
+        pass
+    try:
+        import bleach
+        cleaned = bleach.clean(
+            value,
+            tags=[
+                'a', 'abbr', 'b', 'blockquote', 'br', 'code', 'dd', 'del', 'div', 'dl', 'dt',
+                'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'img', 'li', 'ol', 'p',
+                'pre', 's', 'span', 'strong', 'sub', 'sup', 'table', 'tbody', 'td', 'th', 'thead',
+                'tr', 'u', 'ul',
+            ],
+            attributes={
+                '*': ['class', 'id', 'title'],
+                'a': ['href', 'target', 'rel'],
+                'img': ['src', 'alt', 'width', 'height'],
+                'th': ['colspan', 'rowspan'],
+                'td': ['colspan', 'rowspan'],
+            },
+            protocols=['http', 'https', 'mailto'],
+            strip=True,
+        )
+        return cleaned
+    except ImportError:
+        pass
+
+    import html as _html
+    from html.parser import HTMLParser
+
+    allowed_tags = {
+        'a', 'abbr', 'b', 'blockquote', 'br', 'code', 'dd', 'del', 'div', 'dl', 'dt',
+        'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'img', 'li', 'ol', 'p',
+        'pre', 's', 'span', 'strong', 'sub', 'sup', 'table', 'tbody', 'td', 'th', 'thead',
+        'tr', 'u', 'ul',
+    }
+    void_tags = {'br', 'hr', 'img'}
+    drop_content_tags = {
+        'script', 'iframe', 'object', 'embed', 'style', 'link', 'meta', 'base',
+        'svg', 'math', 'form', 'input', 'button', 'textarea', 'select', 'noscript',
+    }
+    allowed_attrs = {
+        '*': {'class', 'id', 'title'},
+        'a': {'href', 'target', 'rel'},
+        'img': {'src', 'alt', 'width', 'height'},
+        'th': {'colspan', 'rowspan'},
+        'td': {'colspan', 'rowspan'},
+    }
+    url_attrs = {'href', 'src', 'action', 'formaction', 'xlink:href'}
+
+    class _SafeHTMLSanitizer(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.parts = []
+            self.drop_depth = 0
+            self.open_tags = []
+
+        def handle_starttag(self, tag, attrs):
+            t = tag.lower()
+            if t in drop_content_tags:
+                self.drop_depth += 1
+                return
+            if self.drop_depth > 0 or t not in allowed_tags:
+                return
+            safe_attrs = []
+            allowed = allowed_attrs.get('*', set()) | allowed_attrs.get(t, set())
+            for k, v in attrs:
+                if not k:
+                    continue
+                kl = k.lower().strip()
+                if kl.startswith('on') or kl == 'style' or kl not in allowed:
+                    continue
+                val = '' if v is None else str(v)
+                if kl in url_attrs and not _is_safe_html_url(val):
+                    val = '#'
+                safe_attrs.append(f' {kl}="{_html.escape(val, quote=True)}"')
+            self.parts.append(f'<{t}{"".join(safe_attrs)}>')
+            if t not in void_tags:
+                self.open_tags.append(t)
+
+        def handle_startendtag(self, tag, attrs):
+            t = tag.lower()
+            if t in drop_content_tags or self.drop_depth > 0 or t not in allowed_tags:
+                return
+            safe_attrs = []
+            allowed = allowed_attrs.get('*', set()) | allowed_attrs.get(t, set())
+            for k, v in attrs:
+                if not k:
+                    continue
+                kl = k.lower().strip()
+                if kl.startswith('on') or kl == 'style' or kl not in allowed:
+                    continue
+                val = '' if v is None else str(v)
+                if kl in url_attrs and not _is_safe_html_url(val):
+                    val = '#'
+                safe_attrs.append(f' {kl}="{_html.escape(val, quote=True)}"')
+            self.parts.append(f'<{t}{"".join(safe_attrs)} />')
+
+        def handle_endtag(self, tag):
+            t = tag.lower()
+            if t in drop_content_tags:
+                if self.drop_depth > 0:
+                    self.drop_depth -= 1
+                return
+            if self.drop_depth > 0 or t not in allowed_tags or t in void_tags:
+                return
+            if t in self.open_tags:
+                while self.open_tags:
+                    opened = self.open_tags.pop()
+                    self.parts.append(f'</{opened}>')
+                    if opened == t:
+                        break
+
+        def handle_data(self, data):
+            if self.drop_depth == 0:
+                self.parts.append(_html.escape(data, quote=False))
+
+        def handle_comment(self, data):
+            return
+
+        def get_html(self):
+            while self.open_tags:
+                self.parts.append(f'</{self.open_tags.pop()}>')
+            return ''.join(self.parts)
+
+    parser = _SafeHTMLSanitizer()
+    parser.feed(value)
+    parser.close()
+    return parser.get_html()
+
+
 def _validate_content_blocks(blocks):
     if blocks is None:
         return None
@@ -65,11 +234,7 @@ def _validate_content_blocks(blocks):
         if not isinstance(value, str) or len(value) > limit:
             return f'Lesson block {index} {field} must be text up to {limit} characters.'
         if kind == 'text' and value:
-            cleaned = re.sub(r'(?is)<(script|iframe|object|embed|style|link|meta|base)[^>]*>.*?</\1>', '', value)
-            cleaned = re.sub(r'(?is)<(script|iframe|object|embed|style|link|meta|base)[^>]*/?>', '', cleaned)
-            cleaned = re.sub(r'(?i)[\s/]on[a-z]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', '', cleaned)
-            cleaned = re.sub(r"""(?i)(href|src|action)\s*=\s*(["']?)\s*(?:javascript|vbscript|data):""", r'\1=\2#', cleaned)
-            data[field] = cleaned
+            data[field] = _sanitize_text_html(value)
         if kind in {'image', 'video', 'pdf', 'link'} and value.strip():
             parsed = urlparse(value.strip())
             is_local = value.startswith('/') and not value.startswith('//') and '..' not in value.split('/')
