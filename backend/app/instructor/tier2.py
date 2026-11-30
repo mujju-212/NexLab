@@ -435,6 +435,16 @@ def curve_grades():
 
     scale = 100.0
     grades = _load_grades(exp.id)
+    if g.role != 'institution_admin':
+        ss_q = _instructor_ss_query()
+        if exp.subject_id:
+            ss_q = ss_q.filter(SectionSubject.subject_id == exp.subject_id)
+        sec_ids = [s.section_id for s in ss_q.all() if s.section_id]
+        allowed_sids = {
+            r[0] for r in db.session.query(SectionStudent.student_id)
+            .filter(SectionStudent.section_id.in_(sec_ids)).all()
+        } if sec_ids else set()
+        grades = [g_ for g_ in grades if g_.student_id in allowed_sids]
 
     def _apply(v):
         return max(0, min(scale, v + value if mode == 'add' else v * value))
@@ -456,6 +466,21 @@ def curve_grades():
             g_.final_grade = round(_apply(g_.final_grade), 2)
             changed += 1
         db.session.commit()
+        from app.institution.audit import write_audit
+        write_audit(
+            g.user_id,
+            g.institution_id,
+            'grade_curve_applied',
+            'experiment',
+            exp.id,
+            {
+                'mode': mode,
+                'value': value,
+                'changed': changed,
+                'locked_skipped': len(locked),
+            },
+            module='Grading',
+        )
         return jsonify({
             'applied': True,
             'changed': changed,

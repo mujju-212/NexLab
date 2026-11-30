@@ -331,10 +331,15 @@ def patch_experiment_extras(exp_id):
         return jsonify({'error': 'Experiment not found.'}), 404
     if g.role != 'institution_admin' and exp.instructor_id != g.user_id:
         from app.models.academic import SectionSubject as _FeSS
-        _assigned = _FeSS.query.filter(
-            _FeSS.subject_id == exp.subject_id,
-            (_FeSS.instructor_id == g.user_id) | (_FeSS.co_instructor_id == g.user_id),
-        ).first()
+        _assigned = (
+            _FeSS.query.filter(
+                _FeSS.institution_id == g.institution_id,
+                _FeSS.subject_id == exp.subject_id,
+                (_FeSS.instructor_id == g.user_id) | (_FeSS.co_instructor_id == g.user_id),
+            ).first()
+            if exp.subject_id
+            else None
+        )
         if not _assigned:
             return jsonify({'error': 'Experiment not found.'}), 404
 
@@ -468,7 +473,29 @@ def bulk_grading():
             ).all()
         }
 
+    allowed_sids = None
+    if g.role != 'institution_admin':
+        from app.models.academic import SectionSubject as _BGSS, SectionStudent as _BGST
+        ss_q = _BGSS.query.filter(
+            _BGSS.institution_id == g.institution_id,
+            db.or_(_BGSS.instructor_id == g.user_id, _BGSS.co_instructor_id == g.user_id),
+        )
+        if exp.subject_id:
+            ss_q = ss_q.filter(_BGSS.subject_id == exp.subject_id)
+        sec_ids = [s.section_id for s in ss_q.all() if s.section_id]
+        allowed_sids = {
+            r[0] for r in db.session.query(_BGST.student_id)
+            .filter(_BGST.section_id.in_(sec_ids)).all()
+        } if sec_ids else set()
+
     if mode == 'auto':
+        if allowed_sids is not None and not allowed_sids:
+            return jsonify({
+                'updated': [],
+                'count': 0,
+                'skipped_locked': [],
+                'skipped_locked_count': 0,
+            }), 200
         # Find all final submissions for the experiment/session
         q = CodeAttempt.query.join(
             User, User.id == CodeAttempt.student_id
@@ -479,6 +506,8 @@ def bulk_grading():
         )
         if session_id:
             q = q.filter(CodeAttempt.session_id == session_id)
+        if allowed_sids is not None:
+            q = q.filter(CodeAttempt.student_id.in_(list(allowed_sids)))
         attempts = q.all()
 
         by_student = {}
@@ -494,9 +523,26 @@ def bulk_grading():
             if gr and gr.is_locked:
                 skipped_locked.append(sid)
                 continue
-            synced_gr = sync_student_experiment_grade(sid, experiment_id, session_id=session_id)
+            synced_gr = sync_student_experiment_grade(
+                sid, experiment_id, session_id=session_id, commit=False
+            )
             if synced_gr:
                 updated.append({'student_id': sid, 'final_grade': synced_gr.final_grade})
+        db.session.commit()
+        from app.institution.audit import write_audit
+        write_audit(
+            g.user_id,
+            g.institution_id,
+            'bulk_grade_auto',
+            'experiment',
+            experiment_id,
+            {
+                'session_id': session_id,
+                'count': len(updated),
+                'skipped_locked_count': len(skipped_locked),
+            },
+            module='Grading',
+        )
         return jsonify({
             'updated': updated,
             'count': len(updated),
@@ -528,6 +574,8 @@ def bulk_grading():
         foreign_sids = set(req_sids) - valid_sids
         if foreign_sids:
             return jsonify({'error': 'One or more students do not belong to your institution.'}), 404
+        if allowed_sids is not None and (set(req_sids) - allowed_sids):
+            return jsonify({'error': 'One or more students are not enrolled in your assigned sections.'}), 403
 
     def _parse_grade_num(val, field_name):
         import math as _math
@@ -579,6 +627,20 @@ def bulk_grading():
         db.session.rollback()
         return jsonify({'error': f'Invalid grade value: {exc}'}), 400
     db.session.commit()
+    from app.institution.audit import write_audit
+    write_audit(
+        g.user_id,
+        g.institution_id,
+        'bulk_grade_batch',
+        'experiment',
+        experiment_id,
+        {
+            'session_id': session_id,
+            'count': len(updated),
+            'skipped_locked_count': len(skipped_locked),
+        },
+        module='Grading',
+    )
     return jsonify({
         'updated': updated,
         'count': len(updated),
@@ -643,6 +705,24 @@ def grades_recompute():
         Grade.experiment_id == experiment_id)
     if session_id:
         grade_rows = grade_rows.filter(Grade.session_id == session_id)
+    if g.role != 'institution_admin':
+        from app.models.academic import SectionSubject as _RCSS, SectionStudent as _RCST
+        ss_q = _RCSS.query.filter(
+            _RCSS.institution_id == g.institution_id,
+            db.or_(_RCSS.instructor_id == g.user_id, _RCSS.co_instructor_id == g.user_id),
+        )
+        if exp.subject_id:
+            ss_q = ss_q.filter(_RCSS.subject_id == exp.subject_id)
+        sec_ids = [s.section_id for s in ss_q.all() if s.section_id]
+        allowed_sids = {
+            r[0] for r in db.session.query(_RCST.student_id)
+            .filter(_RCST.section_id.in_(sec_ids)).all()
+        } if sec_ids else set()
+        if student_id and student_id not in allowed_sids:
+            return jsonify({'error': 'Student is not enrolled in your assigned sections.'}), 403
+        if not allowed_sids:
+            return jsonify({'error': 'No enrolled students found in your assigned sections.'}), 403
+        grade_rows = grade_rows.filter(Grade.student_id.in_(list(allowed_sids)))
     if student_id:
         grade_rows = grade_rows.filter(Grade.student_id == student_id)
     grade_rows = grade_rows.all()
@@ -688,9 +768,26 @@ def grades_recompute():
     for gr in grade_rows:
         if gr.is_locked:
             continue
-        synced_gr = sync_student_experiment_grade(gr.student_id, experiment_id, session_id=gr.session_id)
+        synced_gr = sync_student_experiment_grade(
+            gr.student_id, experiment_id, session_id=gr.session_id, commit=False
+        )
         if synced_gr:
             updated.append({'student_id': gr.student_id, 'final_grade': synced_gr.final_grade})
+    db.session.commit()
+    from app.institution.audit import write_audit
+    write_audit(
+        g.user_id,
+        g.institution_id,
+        'grades_recompute',
+        'experiment',
+        experiment_id,
+        {
+            'session_id': session_id,
+            'student_id': student_id,
+            'count': len(updated),
+        },
+        module='Grading',
+    )
 
     return jsonify({'updated': updated, 'count': len(updated)}), 200
 
@@ -1151,7 +1248,7 @@ def dashboard_attention():
         sev = 1 if max_sim < 70 else (2 if max_sim < 90 else 3)
         attention.append({
             'signal': 'plagiarism',
-            'title': f'{len(open_flags)} plagiarism flag(s) pending',
+            'title': f"{len(open_flags)} plagiarism {'flag' if len(open_flags) == 1 else 'flags'} pending",
             'detail': f'Highest similarity {max_sim:.0f}%',
             'severity': sev,
             'link': '/instructor/grading',
@@ -1184,7 +1281,7 @@ def dashboard_attention():
             sev = min(3, sev + 1)
         attention.append({
             'signal': 'ungraded',
-            'title': f'{len(ungraded)} submission(s) ungraded',
+            'title': f"{len(ungraded)} {'submission' if len(ungraded) == 1 else 'submissions'} ungraded",
             'detail': f'{len(old_ungraded)} older than 48h',
             'severity': sev,
             'link': '/instructor/grading',

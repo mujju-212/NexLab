@@ -11,6 +11,7 @@ Timing model:
   - Grace       : a small (~15s) allowance past expires_at before an attempt is
                   force-marked 'expired' (still graded from saved answers).
 """
+import math
 import random
 from datetime import datetime, timedelta
 
@@ -48,6 +49,20 @@ def _attempt_questions_source(exam, attempt):
     if isinstance(snap, list) and len(snap) > 0:
         return snap
     return [q.to_dict(instructor=True) for q in _get_exam_questions_list(exam)]
+
+
+def _exam_requires_runner(exam) -> bool:
+    """Return True if the exam contains coding questions requiring the execution runner."""
+    if isinstance(exam, Experiment):
+        from app.models.experiment import TestCase
+        return (
+            TestCase.query.filter_by(experiment_id=exam.id).first() is not None
+            or getattr(exam, 'starter_code', None) is not None
+        )
+    return (
+        getattr(exam, 'exam_type', None) in ('coding', 'mixed')
+        or ExamQuestion.query.filter_by(exam_id=exam.id, question_type='coding').first() is not None
+    )
 
 
 def _compute_lock_info(exam, now, attempts_remaining, has_in_progress, code_execution_available=True):
@@ -103,7 +118,7 @@ def _norm_mcq(val):
         return s.lower()
 
 
-def _visible_exam_or_404(exam_id):
+def _visible_exam_or_404(exam_id, allow_archived=False):
     """Return (exam, None) if published + the student is enrolled; else (None, err)."""
     exam = Exam.query.filter_by(id=exam_id, institution_id=g.institution_id).first()
     if not exam:
@@ -113,7 +128,7 @@ def _visible_exam_or_404(exam_id):
         ).first()
         if exp:
             exam = exp
-    if not exam or not exam.is_published or getattr(exam, 'is_archived', False):
+    if not exam or not exam.is_published or (getattr(exam, 'is_archived', False) and not allow_archived):
         return None, (jsonify({'error': 'Exam not found.'}), 404)
     if exam.subject_id not in _enrolled_subject_ids():
         return None, (jsonify({'error': 'You are not enrolled in this exam.'}), 403)
@@ -199,7 +214,11 @@ def _grade_attempt(exam, raw_answers):
 
     for q in questions:
         qid = _qget(q, 'id')
-        pts = float(_qget(q, 'points') or 0)
+        try:
+            _raw_pts = float(_qget(q, 'points') or 0)
+        except (TypeError, ValueError):
+            _raw_pts = 0.0
+        pts = _raw_pts if (math.isfinite(_raw_pts) and _raw_pts > 0) else 0.0
         max_points += pts
         raw = (raw_answers or {}).get(qid)
         qtype = _qget(q, 'question_type') or 'mcq'
@@ -230,6 +249,8 @@ def _grade_attempt(exam, raw_answers):
         q_total_w = 0.0
         results = []
         docker_error = None
+        if not execution_is_enabled():
+            return None, 'runner_disabled'
         import math as _math
         for i, tc in enumerate(cases):
             try:
@@ -280,14 +301,38 @@ def _grade_attempt(exam, raw_answers):
 
 
 def _answers_released(exam) -> bool:
-    if bool(getattr(exam, 'results_released', False)):
-        return True
-    if hasattr(exam, 'window_state'):
-        try:
-            return exam.window_state(datetime.utcnow()) == 'closed'
-        except Exception:
-            return False
-    return False
+    return bool(getattr(exam, 'results_released', False))
+
+
+def _effective_expires_at(exam, attempt):
+    """Return the tighter of attempt.expires_at and a shortened exam.due_at."""
+    due = getattr(exam, 'due_at', None)
+    exp = getattr(attempt, 'expires_at', None)
+    if exp and due:
+        return min(exp, due)
+    return exp or due
+
+
+def _strip_unreleased_attempt(att_dict, exam):
+    """Null out scores and answers on an attempt dict when results_released is False."""
+    if not isinstance(att_dict, dict) or _answers_released(exam):
+        return att_dict
+    for key in ('score', 'total_points', 'max_points', 'passed', 'total_score', 'max_score', 'percentage', 'answers'):
+        if key in att_dict:
+            att_dict[key] = None
+    return att_dict
+
+
+def _attempt_payload(attempt):
+    """Return attempt dict with an ISO updated_at timestamp for offline-draft comparison."""
+    d = attempt.to_dict()
+    d['updated_at'] = _iso_z(
+        getattr(attempt, 'updated_at', None)
+        or attempt.submitted_at
+        or attempt.started_at
+        or attempt.created_at
+    )
+    return d
 
 
 def _is_grading_pending(attempt) -> bool:
@@ -297,10 +342,24 @@ def _is_grading_pending(attempt) -> bool:
     return attempt.score is None or gs in ('pending', 'failed')
 
 
-def _finalize_attempt(exam, attempt, raw_answers, force_expired=False, submitted_at=None):
-    """Grade + persist an attempt using a receipt-first timestamp and frozen question snapshot."""
+def _finalize_attempt(exam, attempt, raw_answers, force_expired=False, submitted_at=None, already_claimed=False):
+    """Grade + persist an attempt using an atomic claim, receipt-first timestamp, and frozen question snapshot."""
     receipt_at = submitted_at or attempt.submitted_at or datetime.utcnow()
-    expired = force_expired or (attempt.expires_at and receipt_at > attempt.expires_at + timedelta(seconds=_exam_grace_seconds(exam)))
+    eff_expires = _effective_expires_at(exam, attempt)
+    expired = force_expired or (eff_expires and receipt_at > eff_expires + timedelta(seconds=_exam_grace_seconds(exam)))
+
+    if not already_claimed:
+        claimed = ExamAttempt.query.filter_by(
+            id=attempt.id, status='in_progress'
+        ).update(
+            {'status': 'grading', 'grading_status': 'pending'},
+            synchronize_session=False,
+        )
+        db.session.commit()
+        if claimed != 1:
+            db.session.refresh(attempt)
+            return None, 'already_grading'
+        db.session.refresh(attempt)
 
     # Commit server-timestamped receipt BEFORE running grading with NULL score so runner
     # errors never record a fake 0 score or flip an on-time submission to expired.
@@ -310,14 +369,23 @@ def _finalize_attempt(exam, attempt, raw_answers, force_expired=False, submitted
     attempt.total_points = None
     attempt.max_points = None
     attempt.passed = None
-    attempt.status = 'expired' if expired else 'submitted'
+    attempt.status = 'grading'
     attempt.grading_status = 'pending'
     attempt.grading_error = None
     db.session.commit()
 
     grade_target = (exam, attempt.question_snapshot) if getattr(attempt, 'question_snapshot', None) else exam
     graded, err = _grade_attempt(grade_target, raw_answers)
+    if err == 'runner_disabled':
+        attempt.status = 'grading_pending'
+        attempt.grading_status = 'pending'
+        attempt.grading_error = 'Code execution runner is temporarily unavailable.'
+        attempt.score = None
+        attempt.passed = None
+        db.session.commit()
+        return None, None
     if err:
+        attempt.status = 'grading_pending'
         attempt.grading_status = 'failed'
         attempt.grading_error = str(err)[:500]
         attempt.score = None
@@ -359,7 +427,7 @@ def _finalize_attempt(exam, attempt, raw_answers, force_expired=False, submitted
             grade = Grade(student_id=attempt.student_id, exam_id=attempt.exam_id)
             db.session.add(grade)
 
-    if grade is not None:
+    if grade is not None and not getattr(grade, 'is_locked', False):
         # Keep the best result across attempts; never let a worse retake
         # overwrite a better score, and never overwrite a real 0 with null.
         current_final = grade.final_grade
@@ -488,20 +556,42 @@ def list_exams():
         s.id: s for s in Subject.query.filter(Subject.id.in_(subject_ids)).all()
     }
 
+    # Batch-fetch question / test-case counts to avoid N+1 per-exam queries.
+    from sqlalchemy import func as _func
+    from app.models.experiment import TestCase as _TestCase
+    _exam_ids = [e.id for e in all_assessment_items if not isinstance(e, Experiment)]
+    _exp_ids = [e.id for e in all_assessment_items if isinstance(e, Experiment)]
+    _eq_counts = {}
+    if _exam_ids:
+        for eid, cnt in (
+            db.session.query(ExamQuestion.exam_id, _func.count(ExamQuestion.id))
+            .filter(ExamQuestion.exam_id.in_(_exam_ids))
+            .group_by(ExamQuestion.exam_id)
+            .all()
+        ):
+            _eq_counts[eid] = int(cnt)
+    _tc_counts = {}
+    if _exp_ids:
+        for xid, cnt in (
+            db.session.query(_TestCase.experiment_id, _func.count(_TestCase.id))
+            .filter(_TestCase.experiment_id.in_(_exp_ids))
+            .group_by(_TestCase.experiment_id)
+            .all()
+        ):
+            _tc_counts[xid] = int(cnt)
+
     result = []
     for e in all_assessment_items:
         atts = by_exam.get(e.id, [])
         latest = max(atts, key=lambda a: a.started_at or a.created_at) if atts else None
-        completed_attempts = [a for a in atts if a.status in ('submitted', 'expired')]
-        best_score = max([a.score for a in completed_attempts if a.score is not None], default=None)
+        completed_attempts = [a for a in atts if a.status in ('submitted', 'expired', 'grading_pending')]
+        released = _answers_released(e)
+        best_score = max([a.score for a in completed_attempts if a.score is not None], default=None) if released else None
 
-        q_count = 0
-        if hasattr(e, 'questions') and e.questions:
-            q_count = e.questions.count()
-        elif hasattr(e, 'exam_questions') and e.exam_questions:
-            q_count = e.exam_questions.count()
-        if q_count == 0 and hasattr(e, 'test_cases') and e.test_cases:
-            q_count = e.test_cases.count()
+        if isinstance(e, Experiment):
+            q_count = _tc_counts.get(e.id, 0)
+        else:
+            q_count = _eq_counts.get(e.id, 0)
 
         dur = getattr(e, 'duration_minutes', None)
         if dur is None:
@@ -516,7 +606,7 @@ def list_exams():
         submitted_at = None
         passed_any = False
         if atts:
-            passed_any = any(bool(a.passed) for a in completed_attempts)
+            passed_any = any(bool(a.passed) for a in completed_attempts) if released else False
             completed_atts = [a for a in atts if a.submitted_at]
             if completed_atts:
                 latest_sub = max(completed_atts, key=lambda a: a.submitted_at)
@@ -543,8 +633,9 @@ def list_exams():
             'attempts_used': len(atts),
             'attempts_remaining': max(0, (e.max_attempts or 1) - len(atts)),
             'latest_status': latest.status if latest else None,
-            'best_score': best_score,
-            'passed': passed_any or (best_score is not None and best_score >= (e.pass_threshold or 40)),
+            'best_score': best_score if released else None,
+            'passed': (passed_any or (best_score is not None and best_score >= (e.pass_threshold or 40))) if released else None,
+            'results_released': released,
             'submitted_at': submitted_at,
             'has_in_progress': any(a.status == 'in_progress' for a in atts),
         })
@@ -566,17 +657,7 @@ def exam_detail(exam_id):
     attempts_used = len(atts)
     attempts_remaining = max(0, (exam.max_attempts or 1) - attempts_used)
 
-    if isinstance(exam, Experiment):
-        from app.models.experiment import TestCase
-        has_coding = (
-            TestCase.query.filter_by(experiment_id=exam.id).first() is not None
-            or getattr(exam, 'starter_code', None) is not None
-        )
-    else:
-        has_coding = (
-            getattr(exam, 'exam_type', None) in ('coding', 'mixed')
-            or ExamQuestion.query.filter_by(exam_id=exam.id, question_type='coding').first() is not None
-        )
+    has_coding = _exam_requires_runner(exam)
     code_execution_available = not has_coding or execution_is_enabled()
     can_start = (
         exam.window_state(now) == 'open'
@@ -605,8 +686,8 @@ def exam_detail(exam_id):
         'lock_reason': lock_reason,
         'lock_message': lock_message,
         'code_execution_available': code_execution_available,
-        'in_progress_attempt': in_progress.to_dict() if in_progress else None,
-        'latest_attempt': latest.to_dict() if latest else None,
+        'in_progress_attempt': _attempt_payload(in_progress) if in_progress else None,
+        'latest_attempt': _strip_unreleased_attempt(latest.to_dict(), exam) if latest else None,
     }), 200
 
 
@@ -621,13 +702,17 @@ def start_exam(exam_id):
     now = datetime.utcnow()
 
     # Reject if a coding exam can't be graded (engine off) — fail fast before starting.
-    if isinstance(exam, Experiment):
-        from app.models.experiment import TestCase
-        has_coding = TestCase.query.filter_by(experiment_id=exam.id).count() > 0 or getattr(exam, 'starter_code', None) is not None
-    else:
-        has_coding = ExamQuestion.query.filter_by(exam_id=exam.id, question_type='coding').first() is not None
+    has_coding = _exam_requires_runner(exam)
     if has_coding and not execution_is_enabled():
         return jsonify({'error': 'Code execution is disabled by the platform or unavailable on this server.'}), 503
+
+    # Lock exam row to serialize concurrent start requests (no-op fallback on SQLite).
+    _is_unified_lock = isinstance(exam, Experiment) or not hasattr(exam, 'duration_minutes')
+    _exam_lock_model = Experiment if _is_unified_lock else Exam
+    try:
+        _exam_lock_model.query.filter_by(id=exam.id).with_for_update().first()
+    except Exception:
+        db.session.rollback()
 
     atts = _attempts_for(exam_id)
     in_progress = next((a for a in atts if a.status == 'in_progress'), None)
@@ -638,23 +723,28 @@ def start_exam(exam_id):
 
     # Resume a live attempt, or auto-finalize a stale (expired) one.
     if in_progress:
+        eff_exp = _effective_expires_at(exam, in_progress)
         if state == 'closed':
             _, ferr = _finalize_attempt(exam, in_progress, in_progress.answers or {}, force_expired=True)
-            if ferr:
-                return ferr
+            if ferr and ferr != 'already_grading':
+                if isinstance(ferr, tuple):
+                    return ferr
+                return jsonify({'error': 'Exam submission is still finalizing. Please retry shortly.'}), 202
             in_progress = None
-        elif in_progress.expires_at and now > in_progress.expires_at + timedelta(seconds=_exam_grace_seconds(exam)):
+        elif eff_exp and now > eff_exp + timedelta(seconds=_exam_grace_seconds(exam)):
             _, ferr = _finalize_attempt(exam, in_progress, in_progress.answers or {}, force_expired=True)
-            if ferr:
-                return ferr
+            if ferr and ferr != 'already_grading':
+                if isinstance(ferr, tuple):
+                    return ferr
+                return jsonify({'error': 'Exam submission is still finalizing. Please retry shortly.'}), 202
             in_progress = None
         else:
             return jsonify({
-                'attempt': in_progress.to_dict(),
+                'attempt': _attempt_payload(in_progress),
                 'exam': exam.to_dict(),
                 'questions': _questions_for_attempt(exam, in_progress),
                 'answers': in_progress.answers or {},
-                'expires_at': _iso_z(in_progress.expires_at),
+                'expires_at': _iso_z(eff_exp),
                 'server_now': _iso_z(now),
                 'resumed': True,
                 'grace_seconds': _exam_grace_seconds(exam),
@@ -680,6 +770,29 @@ def start_exam(exam_id):
     natural_expiry = now + timedelta(minutes=dur_mins)
     expires_at = min(natural_expiry, exam.due_at) if exam.due_at else natural_expiry
 
+    # Guard against concurrent duplicate in_progress attempts (no-op lock on SQLite).
+    _lock_q = ExamAttempt.query.filter_by(student_id=g.user_id, status='in_progress')
+    _lock_q = _lock_q.filter_by(experiment_id=exam.id) if is_unified else _lock_q.filter_by(exam_id=exam.id)
+    try:
+        _existing_live = _lock_q.with_for_update().first()
+    except Exception:
+        db.session.rollback()
+        _existing_live = _lock_q.first()
+    if _existing_live:
+        return jsonify({
+            'attempt': _attempt_payload(_existing_live),
+            'exam': exam.to_dict(),
+            'questions': _questions_for_attempt(exam, _existing_live),
+            'answers': _existing_live.answers or {},
+            'expires_at': _iso_z(_effective_expires_at(exam, _existing_live)),
+            'server_now': _iso_z(now),
+            'resumed': True,
+            'grace_seconds': _exam_grace_seconds(exam),
+            'proctor': _proctor_config(exam),
+            'violations': _violation_summary(
+                getattr(exam, 'id', exam_id), _existing_live.id),
+        }), 200
+
     import uuid as _uuid
     new_attempt_id = str(_uuid.uuid4())
     snapshot = _snapshot_questions(exam, new_attempt_id)
@@ -703,7 +816,7 @@ def start_exam(exam_id):
     db.session.commit()
 
     return jsonify({
-        'attempt': attempt.to_dict(),
+        'attempt': _attempt_payload(attempt),
         'exam': exam.to_dict(),
         'questions': _questions_for_attempt(exam, attempt),
         'answers': {},
@@ -730,6 +843,7 @@ _VIOLATION_TYPES = {
 
 @student_exam_bp.route('/exams/<exam_id>/attempt/<attempt_id>/violation', methods=['POST'])
 @require_role('student')
+@limiter.limit("30 per minute")
 def record_violation(exam_id, attempt_id):
     """Record one proctoring violation against a timed-exam attempt.
 
@@ -741,11 +855,16 @@ def record_violation(exam_id, attempt_id):
     if err:
         return err
 
-    attempt = ExamAttempt.query.filter(
+    _att_q = ExamAttempt.query.filter(
         ExamAttempt.id == attempt_id,
         ExamAttempt.student_id == g.user_id,
         or_(ExamAttempt.exam_id == exam_id, ExamAttempt.experiment_id == exam_id),
-    ).first_or_404()
+    )
+    try:
+        attempt = _att_q.with_for_update().first_or_404()
+    except Exception:
+        db.session.rollback()
+        attempt = _att_q.first_or_404()
 
     cfg = _proctor_config(exam)
     if not (cfg['focus_enabled'] or cfg['lockdown_enabled']):
@@ -791,10 +910,7 @@ def record_violation(exam_id, attempt_id):
     finalize_error = None
     if limit and summary['total'] >= limit:
         _, ferr = _finalize_attempt(exam, attempt, attempt.answers or {}, force_expired=False)
-        if ferr is None:
-            if attempt.status != 'expired':
-                attempt.status = 'submitted'
-            db.session.commit()
+        if ferr is None or ferr == 'already_grading':
             auto_submitted = True
         else:
             db.session.rollback()
@@ -820,26 +936,34 @@ def save_attempt(exam_id, attempt_id):
     exam, err = _visible_exam_or_404(exam_id)
     if err:
         return err
-    attempt = ExamAttempt.query.filter(
+    _save_q = ExamAttempt.query.filter(
         ExamAttempt.id == attempt_id,
         ExamAttempt.student_id == g.user_id,
         or_(ExamAttempt.exam_id == exam_id, ExamAttempt.experiment_id == exam_id),
-    ).first_or_404()
+    )
+    try:
+        attempt = _save_q.with_for_update().first()
+    except Exception:
+        db.session.rollback()
+        attempt = _save_q.first()
+    if not attempt:
+        return jsonify({'error': 'Attempt not found'}), 404
     if attempt.status != 'in_progress':
         return jsonify({'error': 'This attempt is no longer active.'}), 409
 
-    # The clock is the clock: once expires_at has passed (plus a small grace for
-    # network latency), answers can no longer be changed. The attempt stays
-    # in_progress until submit/next-start finalises it as 'expired'.
+    # The clock is the clock: once effective expires_at (min of attempt.expires_at
+    # and exam.due_at) has passed (plus a small grace for network latency), answers
+    # can no longer be changed.
     now = datetime.utcnow()
-    if attempt.expires_at and now > attempt.expires_at + timedelta(seconds=_exam_grace_seconds(exam)):
+    eff_expires = _effective_expires_at(exam, attempt)
+    if eff_expires and now > eff_expires + timedelta(seconds=_exam_grace_seconds(exam)):
         return jsonify({
             'error': 'Time is up for this attempt. New changes were not saved; submit to finalize previously saved answers.',
             'saved': False,
             'submitted': False,
             'expired': True,
             'attempt_status': attempt.status,
-            'expires_at': _iso_z(attempt.expires_at),
+            'expires_at': _iso_z(eff_expires),
             'server_now': _iso_z(now),
         }), 403
 
@@ -855,7 +979,15 @@ def save_attempt(exam_id, attempt_id):
     filtered_raw = {str(k): v for k, v in raw.items() if str(k) in valid_qids}
     merged = dict(attempt.answers or {})
     merged.update(filtered_raw)
-    attempt.answers = merged
+    updated = (
+        ExamAttempt.query.filter(
+            ExamAttempt.id == attempt.id,
+            ExamAttempt.status == 'in_progress',
+        ).update({'answers': merged}, synchronize_session=False)
+    )
+    if updated != 1:
+        db.session.rollback()
+        return jsonify({'error': 'This attempt is no longer active.'}), 409
     db.session.commit()
     return jsonify({'saved': True, 'server_now': _iso_z(datetime.utcnow())}), 200
 
@@ -868,25 +1000,71 @@ def submit_attempt(exam_id, attempt_id):
     exam, err = _visible_exam_or_404(exam_id)
     if err:
         return err
-    attempt = ExamAttempt.query.filter(
+    _att_q = ExamAttempt.query.filter(
         ExamAttempt.id == attempt_id,
         ExamAttempt.student_id == g.user_id,
         or_(ExamAttempt.exam_id == exam_id, ExamAttempt.experiment_id == exam_id),
-    ).first_or_404()
+    )
+    try:
+        attempt = _att_q.with_for_update().first_or_404()
+    except Exception:
+        db.session.rollback()
+        attempt = _att_q.first_or_404()
+
+    if attempt.status == 'grading':
+        return jsonify({
+            'attempt': _strip_unreleased_attempt(attempt.to_dict(include_answers=False), exam),
+            'receipt': True,
+            'submitted_at': _iso_z(attempt.submitted_at),
+            'score': None,
+            'passed': None,
+            'status': 'grading',
+            'grading_pending': True,
+            'already_submitted': True,
+            'error': 'Submission is currently being graded.',
+        }), 202
 
     if attempt.status != 'in_progress':
         if _is_grading_pending(attempt):
+            prev_status = attempt.status
+            claimed = ExamAttempt.query.filter(
+                ExamAttempt.id == attempt.id,
+                ExamAttempt.status == prev_status,
+                or_(
+                    ExamAttempt.grading_status.in_(['pending', 'failed']),
+                    ExamAttempt.grading_status.is_(None),
+                ),
+            ).update(
+                {'status': 'grading', 'grading_status': 'pending'},
+                synchronize_session=False,
+            )
+            db.session.commit()
+            if claimed != 1:
+                db.session.refresh(attempt)
+                return jsonify({
+                    'attempt': _strip_unreleased_attempt(attempt.to_dict(include_answers=False), exam),
+                    'receipt': True,
+                    'submitted_at': _iso_z(attempt.submitted_at),
+                    'score': None,
+                    'passed': None,
+                    'status': attempt.status,
+                    'grading_pending': True,
+                    'already_submitted': True,
+                    'error': 'Submission received and timestamped; grading is still pending.',
+                }), 202
+            db.session.refresh(attempt)
             # Retryable grading recovery: re-grade stored receipt without losing original timestamp.
             finalized, ferr = _finalize_attempt(
                 exam,
                 attempt,
                 attempt.answers or {},
-                force_expired=(attempt.status == 'expired'),
+                force_expired=(prev_status == 'expired'),
                 submitted_at=attempt.submitted_at,
+                already_claimed=True,
             )
-            if ferr:
+            if ferr or finalized is None:
                 return jsonify({
-                    'attempt': attempt.to_dict(include_answers=False),
+                    'attempt': _strip_unreleased_attempt(attempt.to_dict(include_answers=False), exam),
                     'receipt': True,
                     'submitted_at': _iso_z(attempt.submitted_at),
                     'score': None,
@@ -898,11 +1076,11 @@ def submit_attempt(exam_id, attempt_id):
                 }), 202
             released = _answers_released(exam)
             return jsonify({
-                'attempt': finalized.to_dict(include_answers=released),
+                'attempt': _strip_unreleased_attempt(finalized.to_dict(include_answers=released), exam),
                 'receipt': True,
                 'submitted_at': _iso_z(finalized.submitted_at),
-                'score': finalized.score,
-                'passed': finalized.passed,
+                'score': finalized.score if released else None,
+                'passed': finalized.passed if released else None,
                 'status': finalized.status,
                 'grading_pending': False,
                 'answers_released': released,
@@ -910,14 +1088,15 @@ def submit_attempt(exam_id, attempt_id):
             }), 200
         released = _answers_released(exam)
         return jsonify({
-            'attempt': attempt.to_dict(include_answers=released),
-            'score': attempt.score,
-            'passed': bool(attempt.passed) if attempt.passed is not None else None,
+            'attempt': _strip_unreleased_attempt(attempt.to_dict(include_answers=released), exam),
+            'score': attempt.score if released else None,
+            'passed': (bool(attempt.passed) if attempt.passed is not None else None) if released else None,
             'status': attempt.status,
             'grading_pending': False,
             'answers_released': released,
             'already_submitted': True,
-        }), 200
+            'error': 'This attempt has already been submitted.',
+        }), 409
 
     data = request.get_json(silent=True)
     if data is None:
@@ -927,20 +1106,42 @@ def submit_attempt(exam_id, attempt_id):
     body_answers = data.get('answers') or {}
     if not isinstance(body_answers, dict):
         return jsonify({'error': 'answers must be an object keyed by question id.'}), 400
-    # Reject fresh body_answers after expiry + grace; grade only previously saved answers as expired.
+
+    # Atomically claim the attempt before releasing the DB lock to run Docker grading.
+    claimed = ExamAttempt.query.filter_by(
+        id=attempt.id, status='in_progress'
+    ).update(
+        {'status': 'grading', 'grading_status': 'pending'},
+        synchronize_session=False,
+    )
+    db.session.commit()
+    if claimed != 1:
+        db.session.refresh(attempt)
+        return jsonify({
+            'attempt': _strip_unreleased_attempt(attempt.to_dict(include_answers=False), exam),
+            'score': None,
+            'passed': None,
+            'status': attempt.status,
+            'grading_pending': attempt.status in ('grading', 'grading_pending') or _is_grading_pending(attempt),
+            'already_submitted': True,
+            'error': 'This attempt has already been submitted.',
+        }), 409
+    db.session.refresh(attempt)
+    # Reject fresh body_answers after effective expiry + grace; grade only previously saved answers as expired.
     now = datetime.utcnow()
-    is_past_deadline = bool(attempt.expires_at and now > attempt.expires_at + timedelta(seconds=_exam_grace_seconds(exam)))
+    eff_expires = _effective_expires_at(exam, attempt)
+    is_past_deadline = bool(eff_expires and now > eff_expires + timedelta(seconds=_exam_grace_seconds(exam)))
     raw = dict(attempt.answers or {})
     if not is_past_deadline:
         valid_qids = {str(q.get('id')) for q in _attempt_questions_source(exam, attempt) if q.get('id')}
         raw.update({str(k): v for k, v in body_answers.items() if str(k) in valid_qids})
 
     finalized, ferr = _finalize_attempt(
-        exam, attempt, raw, force_expired=is_past_deadline, submitted_at=now
+        exam, attempt, raw, force_expired=is_past_deadline, submitted_at=now, already_claimed=True
     )
-    if ferr:
+    if ferr or finalized is None:
         return jsonify({
-            'attempt': attempt.to_dict(include_answers=False),
+            'attempt': _strip_unreleased_attempt(attempt.to_dict(include_answers=False), exam),
             'receipt': True,
             'submitted_at': _iso_z(attempt.submitted_at),
             'score': None,
@@ -950,10 +1151,11 @@ def submit_attempt(exam_id, attempt_id):
             'error': 'Submission received and timestamped; grading is temporarily deferred.',
         }), 202
     released = _answers_released(exam)
-    return jsonify({'attempt': finalized.to_dict(include_answers=released),
+    return jsonify({'attempt': _strip_unreleased_attempt(finalized.to_dict(include_answers=released), exam),
                     'receipt': True,
                     'submitted_at': _iso_z(finalized.submitted_at),
-                    'score': finalized.score, 'passed': finalized.passed,
+                    'score': finalized.score if released else None,
+                    'passed': finalized.passed if released else None,
                     'status': finalized.status, 'grading_pending': False,
                     'answers_released': released}), 200
 
@@ -962,11 +1164,13 @@ def submit_attempt(exam_id, attempt_id):
 @require_role('student')
 def exam_result(exam_id):
     """Per-question review of the student's latest graded attempt."""
-    exam, err = _visible_exam_or_404(exam_id)
+    exam, err = _visible_exam_or_404(exam_id, allow_archived=True)
     if err:
         return err
     atts = _attempts_for(exam_id)
-    graded = [a for a in atts if a.status in ('submitted', 'expired')]
+    if getattr(exam, 'is_archived', False) and not atts:
+        return jsonify({'error': 'Exam not found.'}), 404
+    graded = [a for a in atts if a.status in ('submitted', 'expired', 'grading_pending')]
     if not graded:
         return jsonify({'error': 'No submitted attempt found for this exam.'}), 404
     attempt = max(graded, key=lambda a: a.submitted_at or a.started_at or a.created_at)
@@ -978,7 +1182,7 @@ def exam_result(exam_id):
     }
     if _is_grading_pending(attempt):
         return jsonify({
-            'attempt': attempt.to_dict(include_answers=False),
+            'attempt': _strip_unreleased_attempt(attempt.to_dict(include_answers=False), exam),
             'exam': exam_meta,
             'score': None,
             'passed': None,
@@ -1012,7 +1216,7 @@ def exam_result(exam_id):
             'question_type': qtype,
             'prompt': q.get('prompt'),
             'points': q.get('points'),
-            'your_answer': d.get('answer'),
+            'your_answer': d.get('answer') if answers_released else None,
             'earned': d.get('earned', 0.0) if answers_released else None,
             'correct': d.get('correct', False) if answers_released else None,
             'explanation': q.get('explanation') if answers_released else None,
@@ -1025,19 +1229,16 @@ def exam_result(exam_id):
             if answers_released:
                 item['results'] = d.get('results', [])  # hidden cases already masked at grade time
             else:
-                item['results'] = [
-                    {'passed': bool(r.get('passed')), 'status': r.get('status')}
-                    for r in (d.get('results') or []) if isinstance(r, dict)
-                ]
+                item['results'] = []
         review.append(item)
 
     return jsonify({
-        'attempt': attempt.to_dict(include_answers=False),
+        'attempt': _strip_unreleased_attempt(attempt.to_dict(include_answers=False), exam),
         'exam': exam_meta,
-        'score': attempt.score,
-        'passed': bool(attempt.passed) if attempt.passed is not None else None,
-        'total_points': attempt.total_points,
-        'max_points': attempt.max_points,
+        'score': attempt.score if answers_released else None,
+        'passed': (bool(attempt.passed) if attempt.passed is not None else None) if answers_released else None,
+        'total_points': attempt.total_points if answers_released else None,
+        'max_points': attempt.max_points if answers_released else None,
         'grading_pending': False,
         'answers_released': answers_released,
         'review': review,
@@ -1065,7 +1266,8 @@ def run_exam_code(exam_id):
     _att_q = ExamAttempt.query.filter_by(student_id=g.user_id, status='in_progress')
     _att_q = _att_q.filter_by(experiment_id=exam.id) if _is_u else _att_q.filter_by(exam_id=exam.id)
     _live_att = _att_q.order_by(ExamAttempt.started_at.desc()).first()
-    if not _live_att or (_live_att.expires_at and datetime.utcnow() > _live_att.expires_at + timedelta(seconds=_exam_grace_seconds(exam))):
+    _eff_exp = _effective_expires_at(exam, _live_att) if _live_att else None
+    if not _live_att or (_eff_exp and datetime.utcnow() > _eff_exp + timedelta(seconds=_exam_grace_seconds(exam))):
         return jsonify({'error': 'An active in-progress exam attempt is required to run code.'}), 403
 
     data = request.get_json(silent=True)
@@ -1077,20 +1279,40 @@ def run_exam_code(exam_id):
         return jsonify({'error': 'No code provided.'}), 400
     code = raw_code.strip()
 
-    questions = _get_exam_questions_list(exam)
-    q = next((item for item in questions if item.id == question_id), None)
+    q = None
+    q_snap = None
+    snap_list = getattr(_live_att, 'question_snapshot', None)
+    if isinstance(snap_list, list) and snap_list:
+        q_snap = next((item for item in snap_list if isinstance(item, dict) and item.get('id') == question_id), None)
+    else:
+        questions = _get_exam_questions_list(exam)
+        q = next((item for item in questions if item.id == question_id), None)
 
+    q_lang = (q_snap.get('language') if q_snap else None) or (getattr(q, 'language', None) if q else None)
+    allowed_langs = getattr(exam, 'allowed_languages', None) or []
     raw_lang = data.get('language')
     if raw_lang is not None and not isinstance(raw_lang, str):
         return jsonify({'error': 'language must be a string.'}), 400
-    language = (raw_lang.strip() if isinstance(raw_lang, str) and raw_lang.strip() else None) or (getattr(q, 'language', None) if q else None) or 'python'
+    req_lang = raw_lang.strip() if isinstance(raw_lang, str) and raw_lang.strip() else None
+    if q_lang:
+        language = q_lang
+    elif allowed_langs:
+        if req_lang and req_lang.lower() not in [str(l).lower() for l in allowed_langs]:
+            return jsonify({'error': f'Language {req_lang} is not allowed for this exam.'}), 400
+        language = req_lang or str(allowed_langs[0])
+    else:
+        language = req_lang or 'python'
     spec = resolve_language(language)
     if not spec:
         return jsonify({'error': f'Unsupported language: {language}'}), 400
+    if spec.get('engine') == 'browser':
+        return jsonify({'error': 'Browser languages run client-side only.'}), 400
 
     # Extract non-hidden test cases only
     sample_cases = []
-    if q and getattr(q, 'test_cases', None):
+    if q_snap and q_snap.get('test_cases'):
+        sample_cases = [tc for tc in q_snap['test_cases'] if not tc.get('hidden')]
+    elif q and getattr(q, 'test_cases', None):
         sample_cases = [tc for tc in q.test_cases if not tc.get('hidden')]
     elif isinstance(exam, Experiment):
         from app.models.experiment import TestCase

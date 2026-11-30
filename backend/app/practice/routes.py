@@ -16,7 +16,7 @@ POST /api/practice/plans/<id>/enroll           - enroll in plan
 """
 from flask import Blueprint, request, jsonify, g
 from app.auth.utils import require_role
-from app.extensions import db
+from app.extensions import db, limiter
 from app.exec_engine.availability import execution_is_enabled
 from app.models.practice import (
     Problem, PracticeTestCase, PracticeSubmission,
@@ -27,13 +27,23 @@ from datetime import date, datetime, timedelta, time
 import hashlib
 import calendar
 import re
+import logging
 from sqlalchemy import func, or_
+
+logger = logging.getLogger(__name__)
 
 practice_bp = Blueprint('practice', __name__)
 
 
-def _get_or_create_xp(student_id):
-    xp = StudentXP.query.filter_by(student_id=student_id).first()
+def _get_or_create_xp(student_id, lock=False):
+    q = StudentXP.query.filter_by(student_id=student_id)
+    if lock:
+        try:
+            xp = q.with_for_update().first()
+        except Exception:
+            xp = q.first()
+    else:
+        xp = q.first()
     if not xp:
         xp = StudentXP(student_id=student_id)
         db.session.add(xp)
@@ -209,19 +219,31 @@ def _reward_solve(student_id, problem, xp_earned, elapsed_sec=None):
     if xp.hard_solved >= 5:
         _award_badge(student_id, 'hard_5')
 
-    # Speed demon — accepted within 5 minutes of opening (frontend passes elapsed_sec)
-    if isinstance(elapsed_sec, (int, float)) and not isinstance(elapsed_sec, bool) and 0 < elapsed_sec <= 300:
+    # Speed demon — accepted within 5 minutes of opening (server-verified elapsed_sec)
+    if isinstance(elapsed_sec, (int, float)) and not isinstance(elapsed_sec, bool) and 10 <= elapsed_sec <= 300:
         _award_badge(student_id, 'speed_demon')
 
     # Top 10 of the learner's leaderboard (institution board for students, global board for direct users)
     me = User.query.get(student_id)
     if me:
-        top_q = db.session.query(func.count(StudentXP.id)).join(
-            User, User.id == StudentXP.student_id
-        ).filter(StudentXP.total_xp > xp.total_xp)
         if me.institution_id:
-            top_q = top_q.filter(User.institution_id == me.institution_id)
-        higher = top_q.scalar() or 0
+            higher = (
+                db.session.query(func.count(StudentXP.id))
+                .join(User, User.id == StudentXP.student_id)
+                .filter(User.institution_id == me.institution_id, StudentXP.total_xp > xp.total_xp)
+                .scalar()
+                or 0
+            )
+        else:
+            from app.db_rls import rls_bypass_context
+            with rls_bypass_context():
+                higher = (
+                    db.session.query(func.count(StudentXP.id))
+                    .join(User, User.id == StudentXP.student_id)
+                    .filter(StudentXP.total_xp > xp.total_xp)
+                    .scalar()
+                    or 0
+                )
         if higher < 10:
             _award_badge(student_id, 'top_10')
 
@@ -230,10 +252,11 @@ def _reward_solve(student_id, problem, xp_earned, elapsed_sec=None):
 
     # Precompute and update Track-2 PlatformRating in DB for fast O(1) reads
     try:
-        from app.platform_rank.rating import compute_student_platform_rating
+        from app.platform_rank.rating import compute_student_platform_rating, update_all_platform_ranks
         compute_student_platform_rating(student_id, commit=False)
+        update_all_platform_ranks(commit=False)
     except Exception:
-        pass
+        logger.exception("Failed to update platform rating for student_id=%s", student_id)
 
     return xp
 
@@ -259,19 +282,47 @@ def list_problems():
     if search:
         q = q.filter(Problem.title.ilike(f'%{search}%'))
 
-    problems = q.order_by(db.cast(Problem.lc_id, db.Integer).asc()).all()
+    total = q.count()
+    from sqlalchemy.orm import defer
+    ordered_q = q.options(defer(Problem.description), defer(Problem.examples), defer(Problem.constraints), defer(Problem.hints), defer(Problem.starter_code)).order_by(db.cast(Problem.lc_id, db.Integer).asc())
 
-    # Fetch this student's solved slugs
+    raw_page = request.args.get('page')
+    raw_per_page = request.args.get('per_page')
+    fetch_all = request.args.get('all', '').strip() == '1'
+
+    if raw_page is not None or raw_per_page is not None:
+        try:
+            page = max(1, int(raw_page or 1))
+            per_page = max(1, min(int(raw_per_page or 100), 100))
+        except (ValueError, TypeError):
+            return jsonify({'error': 'page and per_page must be integers'}), 400
+        problems = ordered_q.offset((page - 1) * per_page).limit(per_page).all()
+    elif fetch_all:
+        page = 1
+        per_page = total
+        problems = ordered_q.all()
+    else:
+        page = 1
+        per_page = 100
+        problems = ordered_q.limit(per_page).all()
+
+    # Fetch this student's solved/attempted statuses scoped to the returned page
     solved = set()
     attempted = set()
-    subs = PracticeSubmission.query.filter_by(
-        student_id=g.user_id, is_run=False
-    ).with_entities(PracticeSubmission.problem_id, PracticeSubmission.status).all()
-    for sub in subs:
-        if sub.status == 'Accepted':
-            solved.add(sub.problem_id)
-        else:
-            attempted.add(sub.problem_id)
+    problem_ids = [p.id for p in problems]
+    if problem_ids:
+        subs = PracticeSubmission.query.filter(
+            PracticeSubmission.student_id == g.user_id,
+            PracticeSubmission.is_run.is_(False),
+            PracticeSubmission.problem_id.in_(problem_ids),
+        ).with_entities(
+            PracticeSubmission.problem_id, PracticeSubmission.status
+        ).distinct().all()
+        for sub in subs:
+            if sub.status == 'Accepted':
+                solved.add(sub.problem_id)
+            else:
+                attempted.add(sub.problem_id)
 
     result = []
     for p in problems:
@@ -284,7 +335,12 @@ def list_problems():
             d['status'] = 'todo'
         result.append(d)
 
-    return jsonify({'problems': result, 'total': len(result)}), 200
+    return jsonify({
+        'problems': result,
+        'total': total,
+        'page': page,
+        'per_page': per_page,
+    }), 200
 
 
 # ── Problem Detail ────────────────────────────────────────────────────────────
@@ -427,7 +483,8 @@ def profile_overview():
         'total_xp': xp.total_xp,
         'streak_days': xp.streak_days or 0,
         'longest_streak': getattr(xp, 'longest_streak', None) or xp.streak_days or 0,
-        'total_solved': len(solved_problem_ids),
+        'problems_solved': xp.problems_solved or len(solved_problem_ids),
+        'total_solved': max(len(solved_problem_ids), xp.problems_solved or 0),
         'total_attempted': len(attempted_problem_ids),
         'total_submissions': total_submissions,
         'acceptance_rate': acceptance_rate,
@@ -563,45 +620,70 @@ def list_topics():
 
 # ── Daily Challenge ───────────────────────────────────────────────────────────
 
+def _get_daily_index_cached():
+    """Cached lightweight index of active problem IDs and explicit daily dates (avoids hydrating huge Text/JSON columns)."""
+    from app.analytics.freshness import cached
+    def _load():
+        rows = db.session.query(Problem.id, Problem.is_daily, Problem.daily_date).filter(
+            Problem.is_active.is_(True)
+        ).order_by(Problem.id).all()
+        active_ids = [r[0] for r in rows]
+        daily_id_map = {r[2]: r[0] for r in rows if r[1] and r[2] is not None}
+        return active_ids, daily_id_map
+    return cached('practice:daily_index:v1', _load, ttl=300)
+
+
+def _get_daily_problem_id_for_date(target_date: date, active_ids=None, daily_id_map=None):
+    if active_ids is None or daily_id_map is None:
+        active_ids, daily_id_map = _get_daily_index_cached()
+    pid = daily_id_map.get(target_date)
+    if pid:
+        return pid
+    if not active_ids:
+        return None
+    day_hash = int(hashlib.md5(f"nexlab-daily-{target_date.isoformat()}".encode()).hexdigest(), 16)
+    return active_ids[day_hash % len(active_ids)]
+
+
 def _get_daily_problem_for_date(target_date: date, active_problems=None, daily_problem_map=None):
     """Retrieve the daily challenge problem for a date, using a stable fallback."""
     if daily_problem_map is not None:
         p = daily_problem_map.get(target_date)
-    else:
-        p = Problem.query.filter_by(is_daily=True, daily_date=target_date, is_active=True).first()
-    if p:
-        return p
-    active = active_problems
-    if active is None:
-        active = Problem.query.filter_by(is_active=True).order_by(Problem.id).all()
-    if not active:
+        if p is not None:
+            return db.session.get(Problem, p) if isinstance(p, str) else p
+    if active_problems is not None and active_problems and isinstance(active_problems[0], str):
+        pid = _get_daily_problem_id_for_date(target_date, active_problems, daily_problem_map or {})
+        return db.session.get(Problem, pid) if pid else None
+    if active_problems is None and daily_problem_map is None:
+        pid = _get_daily_problem_id_for_date(target_date)
+        return db.session.get(Problem, pid) if pid else None
+    if not active_problems:
         return None
     day_hash = int(hashlib.md5(f"nexlab-daily-{target_date.isoformat()}".encode()).hexdigest(), 16)
-    return active[day_hash % len(active)]
+    return active_problems[day_hash % len(active_problems)]
 
 
 def _daily_completion_history(student_id: str):
-    """Return dates on which this student solved that date's assigned challenge."""
-    active = Problem.query.filter_by(is_active=True).order_by(Problem.id).all()
-    daily_map = {
-        p.daily_date: p for p in Problem.query.filter(
-            Problem.is_daily.is_(True), Problem.daily_date.isnot(None),
-            Problem.is_active.is_(True),
-        ).all()
-    }
-    rows = PracticeSubmission.query.filter_by(
-        student_id=student_id, status='Accepted', is_run=False
-    ).filter(PracticeSubmission.submitted_at.isnot(None)).all()
+    """Return dates on which this student solved that date's assigned challenge (lightweight column projection)."""
+    active_ids, daily_id_map = _get_daily_index_cached()
+    rows = db.session.query(
+        PracticeSubmission.problem_id, PracticeSubmission.submitted_at
+    ).filter(
+        PracticeSubmission.student_id == student_id,
+        PracticeSubmission.status == 'Accepted',
+        PracticeSubmission.is_run.is_(False),
+        PracticeSubmission.submitted_at.isnot(None),
+    ).all()
     submitted_by_date = {}
-    for row in rows:
-        submitted_by_date.setdefault(row.submitted_at.date(), set()).add(row.problem_id)
+    for problem_id, submitted_at in rows:
+        submitted_by_date.setdefault(submitted_at.date(), set()).add(problem_id)
 
     solved_dates = set()
     for submitted_date, problem_ids in submitted_by_date.items():
-        challenge = _get_daily_problem_for_date(submitted_date, active, daily_map)
-        if challenge and challenge.id in problem_ids:
+        challenge_id = _get_daily_problem_id_for_date(submitted_date, active_ids, daily_id_map)
+        if challenge_id and challenge_id in problem_ids:
             solved_dates.add(submitted_date)
-    return solved_dates, active, daily_map
+    return solved_dates, active_ids, daily_id_map
 
 
 def _streak_from_dates(solved_dates: set, today: date):
@@ -663,6 +745,8 @@ def daily_challenge():
     # Challenge progress is tied to this date's assigned problem, not any accepted solve.
     solved_dates, active_problems, daily_problem_map = _daily_completion_history(g.user_id)
     explicitly_assigned = daily_problem_map.get(today)
+    if isinstance(explicitly_assigned, str):
+        explicitly_assigned = db.session.get(Problem, explicitly_assigned)
     problem = explicitly_assigned or _get_daily_problem_for_date(
         today, active_problems, daily_problem_map
     )
@@ -724,6 +808,7 @@ def daily_challenge():
     problem_dict['assignment_source'] = (
         'explicit' if explicitly_assigned else 'deterministic_fallback'
     )
+    problem_dict['xp_reward'] = 15
     problem_dict['reward_xp'] = 15
     problem_dict['prize_xp'] = 15
     problem_dict['solvers_today'] = f"{solvers_count / 1000:.1f}K" if solvers_count >= 1000 else str(solvers_count)
@@ -869,7 +954,7 @@ def quest_claim():
     quest_key = data.get('quest_key')
     if not isinstance(quest_key, str) or not quest_key.strip():
         return jsonify({'error': 'quest_key is required'}), 400
-    res = claim_quest_reward(g.user_id, quest_key)
+    res = claim_quest_reward(g.user_id, quest_key, role=g.role, institution_id=g.institution_id)
     if 'error' in res:
         return jsonify(res), 400
     return jsonify(res), 200
@@ -898,18 +983,26 @@ def quest_leaderboard():
     if requested == 'institution' and not can_scope_institution:
         requested = 'global'   # free users can't have an institution board
 
-    q = db.session.query(StudentXP, User).join(User, User.id == StudentXP.student_id).filter(
-        StudentXP.problems_solved > 0
-    )
-    if requested == 'institution':
-        q = q.filter(User.institution_id == g.institution_id)
+    from app.db_rls import rls_bypass_context
 
-    # Stable tie-breaks keep positions deterministic across requests. Rank is
-    # computed over the full cohort even when the visible list is limited.
-    rows = q.order_by(
-        StudentXP.total_xp.desc(), StudentXP.problems_solved.desc(),
-        User.full_name.asc(), User.id.asc(),
-    ).all()
+    def _run_leaderboard_query():
+        q = db.session.query(StudentXP, User).join(User, User.id == StudentXP.student_id).filter(
+            StudentXP.problems_solved > 0
+        )
+        if requested == 'institution':
+            q = q.filter(User.institution_id == g.institution_id)
+        # Stable tie-breaks keep positions deterministic across requests. Rank is
+        # computed over the full cohort even when the visible list is limited.
+        return q.order_by(
+            StudentXP.total_xp.desc(), StudentXP.problems_solved.desc(),
+            User.full_name.asc(), User.id.asc(),
+        ).all()
+
+    if requested == 'global':
+        with rls_bypass_context():
+            rows = _run_leaderboard_query()
+    else:
+        rows = _run_leaderboard_query()
 
     entries = []
     my_rank = None
@@ -924,7 +1017,7 @@ def quest_leaderboard():
             'rank':            i,
             'student_id':      user.id if show_identity else f'anon-{i}',
             'name':            user.full_name if show_identity else 'Anonymous Learner',
-            'account_type':    'institution' if user.institution_id else 'individual',
+            'account_type':    ('institution' if user.institution_id else 'individual') if show_identity else None,
             'total_xp':        xp.total_xp,
             'level':           xp.level,
             'level_name':      xp.level_name,
@@ -945,8 +1038,8 @@ def quest_leaderboard():
 @require_role('student', 'platform_user')
 def daily_checkin():
     """Log a daily visit — advances the streak at most once per day, small XP on first check-in."""
-    xp = _get_or_create_xp(g.user_id)
-    already = xp.streak_last_date == date.today()
+    xp = _get_or_create_xp(g.user_id, lock=True)
+    already = xp.streak_last_date == datetime.utcnow().date()
     xp.update_streak()
 
     bonus = 0
@@ -1002,7 +1095,7 @@ def list_plans():
 
     accepted_problem_ids = {
         row[0] for row in db.session.query(PracticeSubmission.problem_id)
-        .filter_by(student_id=g.user_id, status='Accepted')
+        .filter_by(student_id=g.user_id, status='Accepted', is_run=False)
         .distinct()
         .all()
     }
@@ -1118,8 +1211,12 @@ def get_plan(plan_id):
     plan_data['locked'] = bool(plan.is_premium and not has_pro)
     progress_data = prog.to_dict() if prog else None
     if progress_data is not None:
-        progress_data['solved_slugs'] = sorted(solved_set)
-        progress_data['solved_count'] = len(solved_set)
+        if plan_data['locked']:
+            progress_data['solved_slugs'] = []
+            progress_data['solved_count'] = 0
+        else:
+            progress_data['solved_slugs'] = sorted(solved_set)
+            progress_data['solved_count'] = len(solved_set)
 
     return jsonify({
         'plan': plan_data,
@@ -1141,16 +1238,29 @@ def download_plan_certificate(plan_id):
     if not prog or not prog.completed_at:
         return jsonify({'error': 'Complete the plan first to earn your certificate.'}), 400
     path = prog.certificate_path
-    if not path or not os.path.exists(path):
-        # regenerate once if the file was cleaned up
+    resp_path = os.path.realpath(path) if path else None
+    cert_dir = os.path.realpath(os.path.join(current_app.root_path, '..', 'certificates'))
+    if (
+        not resp_path
+        or os.path.commonpath([resp_path, cert_dir]) != cert_dir
+        or not os.path.exists(resp_path)
+    ):
+        # regenerate once if the file was cleaned up or invalid
         try:
             prog.certificate_path = _generate_plan_certificate(g.user_id, plan)
             db.session.commit()
             path = prog.certificate_path
+            resp_path = os.path.realpath(path) if path else None
         except Exception as exc:
             current_app.logger.warning('[practice] certificate regeneration failed: %s', exc)
             return jsonify({'error': 'Certificate unavailable.'}), 404
-    resp = send_file(path, as_attachment=True,
+    if (
+        not resp_path
+        or os.path.commonpath([resp_path, cert_dir]) != cert_dir
+        or not os.path.exists(resp_path)
+    ):
+        return jsonify({'error': 'Certificate unavailable.'}), 404
+    resp = send_file(resp_path, as_attachment=True,
                      download_name=f'nexlab_certificate_{plan.slug}.pdf')
     try:
         from app.models.certificates import IssuedCertificate
@@ -1188,6 +1298,18 @@ def enroll_plan(plan_id):
 
 # ── Run / Submit ──────────────────────────────────────────────────────────────
 
+def _sanitize_stderr(raw):
+    return re.sub(r'/tmp/nexlab_local_[^/\s"\']+/', '', (raw or '').strip())
+
+
+def _norm_stdout(raw):
+    if raw is None:
+        return ''
+    text = str(raw).replace('\r\n', '\n').replace('\r', '\n')
+    lines = [ln.rstrip() for ln in text.split('\n')]
+    return '\n'.join(lines).strip()
+
+
 def _exec_case(lang_id, code, stdin):
     """Run one test case via the Docker runner. Returns (result, err_response)."""
     from app.exec_engine import runner as _runner
@@ -1206,6 +1328,7 @@ def _exec_case(lang_id, code, stdin):
 
 @practice_bp.route('/problems/<slug>/run', methods=['POST'])
 @require_role('student', 'platform_user')
+@limiter.limit("30 per minute")
 def run_problem(slug):
     """Run code against visible sample test cases only."""
     from flask import current_app
@@ -1227,6 +1350,8 @@ def run_problem(slug):
     spec = resolve_language(language)
     if not spec:
         return jsonify({'error': f'Unsupported language: {language}'}), 400
+    if spec.get('engine') == 'browser':
+        return jsonify({'error': 'Browser languages run client-side only.'}), 400
 
     if not execution_is_enabled():
         return jsonify({
@@ -1239,8 +1364,7 @@ def run_problem(slug):
         if err:
             return err
         stdout = (res.get('stdout') or '').strip()
-        import re as _re
-        stderr = _re.sub(r'/tmp/nexlab_local_[^/\s"\']+/', '', (res.get('stderr') or '').strip())
+        stderr = _sanitize_stderr(res.get('stderr'))
         output = stdout if not stderr else f"{stdout}\n[stderr]: {stderr}".strip()
         status_id = res.get('status_id')
         status = res.get('status', 'Unknown')
@@ -1265,7 +1389,7 @@ def run_problem(slug):
         if err:
             return err
         stdout = (res.get('stdout') or '').strip()
-        stderr = (res.get('stderr') or '').strip()
+        stderr = _sanitize_stderr(res.get('stderr'))
         output = stdout if not stderr else f"{stdout}\n[stderr]: {stderr}".strip()
         status_id = res.get('status_id')
         status = res.get('status', 'Unknown')
@@ -1285,7 +1409,7 @@ def run_problem(slug):
             return err
         stdout = (res.get('stdout') or '').strip()
         expected = (tc.expected or '').strip()
-        passed = stdout == expected and res.get('status_id') == 3
+        passed = _norm_stdout(stdout) == _norm_stdout(expected) and res.get('status_id') == 3
         results.append({
             'input':    tc.input_data,
             'expected': expected,
@@ -1300,6 +1424,7 @@ def run_problem(slug):
 
 @practice_bp.route('/problems/<slug>/submit', methods=['POST'])
 @require_role('student', 'platform_user')
+@limiter.limit("20 per minute")
 def submit_problem(slug):
     """Submit code — run all hidden cases, store submission, award XP + badges."""
     from flask import current_app
@@ -1332,8 +1457,24 @@ def submit_problem(slug):
     spec = resolve_language(language)
     if not spec:
         return jsonify({'error': f'Unsupported language: {language}'}), 400
+    if spec.get('engine') == 'browser':
+        return jsonify({'error': 'Browser languages run client-side only.'}), 400
 
     xp_reward = XP_TABLE.get(problem.difficulty, 10)
+
+    # Derive elapsed time server-side from earliest run/attempt on this problem
+    # rather than trusting client-supplied elapsed_sec for the speed_demon badge.
+    server_elapsed_sec = None
+    _earliest_sub = (
+        PracticeSubmission.query
+        .filter_by(student_id=g.user_id, problem_id=problem.id)
+        .order_by(PracticeSubmission.created_at.asc())
+        .first()
+    )
+    if _earliest_sub is not None and _earliest_sub.created_at is not None:
+        server_elapsed_sec = max(0.0, (datetime.utcnow() - _earliest_sub.created_at).total_seconds())
+    # Ignore unverified client elapsed_sec when no server-side start record exists.
+    elapsed_sec = server_elapsed_sec
 
     # XP is awarded only on the FIRST accepted solve of this problem
     already_solved = PracticeSubmission.query.filter_by(
@@ -1369,7 +1510,7 @@ def submit_problem(slug):
         sid      = res.get('status_id')
         total_ms += res.get('time_ms', 0) or 0
         total_kb += res.get('memory_kb', 0) or 0
-        if stdout == expected and sid == 3:
+        if _norm_stdout(stdout) == _norm_stdout(expected) and sid == 3:
             passed_count += 1
         elif fail_input is None:
             # capture first failing case for feedback — mask hidden judge cases
@@ -1422,6 +1563,14 @@ def submit_problem(slug):
         passed=passed_count, total=n,
         time_ms=avg_ms, memory_kb=avg_kb, is_run=False,
     )
+
+    # Lock the user's StudentXP row before re-checking already_solved and awarding XP
+    # to prevent concurrent accepted submissions from double-awarding XP.
+    _get_or_create_xp(g.user_id, lock=True)
+    already_solved = PracticeSubmission.query.filter_by(
+        student_id=g.user_id, problem_id=problem.id,
+        status='Accepted', is_run=False
+    ).first() is not None
 
     xp_earned = 0
     if accepted and not already_solved:

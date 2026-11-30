@@ -21,6 +21,7 @@ from datetime import datetime
 
 from flask import g, jsonify, request
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 
 from app.auth.utils import require_auth
 from app.extensions import db
@@ -143,21 +144,26 @@ def creator_create_course():
     description = str(body.get('description') or '').strip()
     objectives = _normalize_objectives(body.get('objectives'))
 
-    slug = _unique_slug_for_user(g.user_id, title)
-    course = PersonalCourse(
-        creator_user_id=g.user_id,
-        title=title,
-        slug=slug,
-        description=description,
-        objectives=objectives,
-        language=language,
-        visibility='private',  # Always private for independent learners
-        status='draft',
-        published_version=0,
-    )
-    db.session.add(course)
-    db.session.commit()
-    return jsonify({'course': course.to_dict(include_lessons=True, include_revisions=True)}), 201
+    for _ in range(5):
+        slug = _unique_slug_for_user(g.user_id, title)
+        course = PersonalCourse(
+            creator_user_id=g.user_id,
+            title=title,
+            slug=slug,
+            description=description,
+            objectives=objectives,
+            language=language,
+            visibility='private',  # Always private for independent learners
+            status='draft',
+            published_version=0,
+        )
+        db.session.add(course)
+        try:
+            db.session.commit()
+            return jsonify({'course': course.to_dict(include_lessons=True, include_revisions=True)}), 201
+        except IntegrityError:
+            db.session.rollback()
+    return jsonify({'error': 'Could not allocate a unique course slug. Please try again.'}), 409
 
 
 @practice_bp.route('/creator/courses/<course_id>', methods=['GET'])
@@ -177,30 +183,42 @@ def creator_update_course(course_id):
         return jsonify({'error': 'Personal course not found.'}), 404
 
     body = request.get_json(silent=True) or {}
+    new_title = None
     if 'title' in body:
         title = str(body.get('title') or '').strip()
         if not title:
             return jsonify({'error': 'Course title cannot be empty.'}), 400
         if len(title) > 200:
             return jsonify({'error': 'Course title must be 200 characters or fewer.'}), 400
-        if title != course.title:
-            course.title = title
-            course.slug = _unique_slug_for_user(g.user_id, title, exclude_course_id=course.id)
+        new_title = title
 
-    if 'description' in body:
-        course.description = str(body.get('description') or '').strip()
-    if 'objectives' in body:
-        course.objectives = _normalize_objectives(body.get('objectives'))
-    if 'language' in body:
-        lang = str(body.get('language') or '').strip()[:40]
-        if lang:
-            course.language = lang
+    new_description = str(body.get('description') or '').strip() if 'description' in body else None
+    new_objectives = _normalize_objectives(body.get('objectives')) if 'objectives' in body else None
+    new_language = (str(body.get('language') or '').strip()[:40] or None) if 'language' in body else None
 
-    # Always keep personal courses strictly private
-    course.visibility = 'private'
-    course.updated_at = datetime.utcnow()
-    db.session.commit()
-    return jsonify({'course': course.to_dict(include_lessons=True, include_revisions=True)}), 200
+    for _ in range(5):
+        course = _get_owned_course(course_id)
+        if not course:
+            return jsonify({'error': 'Personal course not found.'}), 404
+        if new_title is not None and new_title != course.title:
+            course.title = new_title
+            course.slug = _unique_slug_for_user(g.user_id, new_title, exclude_course_id=course.id)
+        if new_description is not None:
+            course.description = new_description
+        if new_objectives is not None:
+            course.objectives = new_objectives
+        if new_language is not None:
+            course.language = new_language
+
+        # Always keep personal courses strictly private
+        course.visibility = 'private'
+        course.updated_at = datetime.utcnow()
+        try:
+            db.session.commit()
+            return jsonify({'course': course.to_dict(include_lessons=True, include_revisions=True)}), 200
+        except IntegrityError:
+            db.session.rollback()
+    return jsonify({'error': 'Could not allocate a unique course slug. Please try again.'}), 409
 
 
 @practice_bp.route('/creator/courses/<course_id>', methods=['DELETE'])
@@ -237,11 +255,16 @@ def creator_add_lesson(course_id):
         }), 400
 
     if 'order_index' in body and body.get('order_index') is not None:
+        raw_order = body['order_index']
+        if isinstance(raw_order, bool):
+            return jsonify({'error': 'order_index must be an integer.'}), 400
         try:
-            order_index = int(body['order_index'])
+            order_index = int(raw_order)
         except (TypeError, ValueError):
             return jsonify({'error': 'order_index must be an integer.'}), 400
     else:
+        # Lock parent course row to serialize order_index assignment (no-op on SQLite).
+        PersonalCourse.query.filter_by(id=course.id).with_for_update().first()
         max_order = (
             db.session.query(func.max(PersonalCourseLesson.order_index))
             .filter_by(course_id=course.id)
@@ -296,8 +319,11 @@ def creator_update_lesson(course_id, lesson_id):
         lesson.lesson_type = lt
 
     if 'order_index' in body and body.get('order_index') is not None:
+        raw_order = body['order_index']
+        if isinstance(raw_order, bool):
+            return jsonify({'error': 'order_index must be an integer.'}), 400
         try:
-            lesson.order_index = int(body['order_index'])
+            lesson.order_index = int(raw_order)
         except (TypeError, ValueError):
             return jsonify({'error': 'order_index must be an integer.'}), 400
 
@@ -343,7 +369,10 @@ def creator_delete_lesson(course_id, lesson_id):
 @practice_bp.route('/creator/courses/<course_id>/publish', methods=['POST'])
 @require_auth
 def creator_publish_course(course_id):
-    course = _get_owned_course(course_id)
+    q = PersonalCourse.query.filter_by(id=course_id, creator_user_id=g.user_id)
+    if db.engine.dialect.name != 'sqlite':
+        q = q.with_for_update()
+    course = q.first()
     if not course:
         return jsonify({'error': 'Personal course not found.'}), 404
 
@@ -359,19 +388,50 @@ def creator_publish_course(course_id):
 
     validation_errors = []
     for idx, lesson in enumerate(lessons, start=1):
-        if lesson.lesson_type == 'code':
-            has_starter = bool((lesson.starter_code or '').strip())
-            has_tests = isinstance(lesson.test_cases, list) and len(lesson.test_cases) > 0
-            if not has_starter and not has_tests:
+        if lesson.lesson_type == 'text':
+            if not (lesson.content_markdown or '').strip():
                 validation_errors.append(
-                    f'Lesson {idx} ("{lesson.title}") is a code lesson and must include starter_code or test_cases.'
+                    f'Lesson {idx} ("{lesson.title}") is a text lesson and must include non-empty content_markdown.'
+                )
+        elif lesson.lesson_type == 'simulation':
+            sim_path = (lesson.simulation_path or '').strip()
+            if not sim_path or not sim_path.startswith('/simulations/') or '..' in sim_path:
+                validation_errors.append(
+                    f'Lesson {idx} ("{lesson.title}") is a simulation lesson and must include a valid simulation_path starting with /simulations/ and containing no "..".'
+                )
+        elif lesson.lesson_type == 'code':
+            has_starter = bool((lesson.starter_code or '').strip())
+            has_valid_test = isinstance(lesson.test_cases, list) and any(
+                isinstance(tc, dict) and bool(str(tc.get('expected', '')).strip())
+                for tc in lesson.test_cases
+            )
+            if not has_starter and not has_valid_test:
+                validation_errors.append(
+                    f'Lesson {idx} ("{lesson.title}") is a code lesson and must include starter_code or at least one test case with a non-empty expected value.'
                 )
         elif lesson.lesson_type == 'quiz':
-            has_questions = isinstance(lesson.quiz_questions, list) and len(lesson.quiz_questions) > 0
-            if not has_questions:
+            questions = lesson.quiz_questions if isinstance(lesson.quiz_questions, list) else []
+            if len(questions) == 0:
                 validation_errors.append(
                     f'Lesson {idx} ("{lesson.title}") is a quiz lesson and must include at least one question.'
                 )
+            else:
+                for q_idx, q_item in enumerate(questions, start=1):
+                    if not isinstance(q_item, dict):
+                        validation_errors.append(
+                            f'Lesson {idx} ("{lesson.title}") question {q_idx} must be a valid object.'
+                        )
+                        continue
+                    options = q_item.get('options') if isinstance(q_item.get('options'), list) else []
+                    answer = q_item.get('answer')
+                    if len(options) < 2:
+                        validation_errors.append(
+                            f'Lesson {idx} ("{lesson.title}") question {q_idx} must have at least 2 options.'
+                        )
+                    if not (isinstance(answer, int) and not isinstance(answer, bool)) or not (0 <= answer < len(options)):
+                        validation_errors.append(
+                            f'Lesson {idx} ("{lesson.title}") question {q_idx} must have a valid integer answer index within options range.'
+                        )
 
     if validation_errors:
         return jsonify({
@@ -379,7 +439,12 @@ def creator_publish_course(course_id):
             'details': validation_errors,
         }), 400
 
-    next_version = int(course.published_version or 0) + 1
+    existing_max_version = (
+        db.session.query(func.max(PersonalCourseRevision.version_number))
+        .filter_by(course_id=course.id)
+        .scalar()
+    ) or 0
+    next_version = max(int(existing_max_version), int(course.published_version or 0)) + 1
     now = datetime.utcnow()
     snapshot = copy.deepcopy({
         'course_id': course.id,
@@ -405,9 +470,27 @@ def creator_publish_course(course_id):
     course.status = 'published'
     course.visibility = 'private'
     course.updated_at = now
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': 'Publish conflict, please retry.'}), 409
 
     return jsonify({
         'revision': revision.to_dict(include_snapshot=True),
         'course': course.to_dict(lesson_count=len(lessons)),
     }), 201
+
+
+@practice_bp.route('/creator/courses/<course_id>/revisions/<int:version_number>', methods=['GET'])
+@require_auth
+def creator_get_revision(course_id, version_number):
+    course = _get_owned_course(course_id)
+    if not course:
+        return jsonify({'error': 'Personal course not found.'}), 404
+    revision = PersonalCourseRevision.query.filter_by(
+        course_id=course.id, version_number=version_number
+    ).first()
+    if not revision:
+        return jsonify({'error': 'Revision not found.'}), 404
+    return jsonify({'revision': revision.to_dict(include_snapshot=True)}), 200

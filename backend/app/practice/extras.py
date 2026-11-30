@@ -20,7 +20,15 @@ from app.models.practice_extras import (
     CollectionItem, CodingContest, ContestParticipant,
 )
 from app.models.institution import PlatformConfig
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+
+
+def _to_utc_iso(dt):
+    if not dt:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None).isoformat() + 'Z'
+    return dt.isoformat() + 'Z'
 
 extra_bp = Blueprint('practice_extra', __name__)
 
@@ -485,8 +493,14 @@ def get_shared_playground(share_slug):
         return jsonify({'error': 'Shared session not found.'}), 404
     owner = User.query.get(row.user_id)
     if owner and owner.full_name:
-        parts = owner.full_name.split()
-        author = parts[0] + (' ' + parts[-1][0] + '.' if len(parts) > 1 else '')
+        alpha_parts = [p for p in owner.full_name.split() if any(ch.isalpha() for ch in p)]
+        if not alpha_parts:
+            author = 'A NexLab user'
+        elif len(alpha_parts) == 1:
+            author = alpha_parts[0]
+        else:
+            initial = next(ch.upper() for ch in alpha_parts[-1] if ch.isalpha())
+            author = f'{alpha_parts[0]} {initial}.'
     else:
         author = 'A NexLab user'
     return jsonify({
@@ -495,7 +509,7 @@ def get_shared_playground(share_slug):
             'language':   row.language,
             'code':       row.code,
             'stdin_data': row.stdin_data,
-            'updated_at': row.updated_at.isoformat() + 'Z' if row.updated_at else None,
+            'updated_at': _to_utc_iso(row.updated_at),
         },
         'author': author,
     }), 200
@@ -516,7 +530,10 @@ def toggle_showcase():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be a JSON object'}), 400
-    xp.profile_public = bool(data.get('profile_public'))
+    profile_public = data.get('profile_public')
+    if not isinstance(profile_public, bool):
+        return jsonify({'error': 'profile_public must be a boolean'}), 400
+    xp.profile_public = profile_public
     if xp.profile_public and not xp.profile_slug:
         user = User.query.get(g.user_id)
         xp.profile_slug = _slugify_name(user.full_name if user else '', g.user_id[:8])
@@ -575,7 +592,7 @@ def public_showcase(slug):
             'title':      problems[s.problem_id].title if s.problem_id in problems else 'Problem',
             'slug':       problems[s.problem_id].slug if s.problem_id in problems else None,
             'difficulty': problems[s.problem_id].difficulty if s.problem_id in problems else None,
-            'solved_at':  s.submitted_at.isoformat() + 'Z' if s.submitted_at else None,
+            'solved_at':  _to_utc_iso(s.submitted_at),
         } for s in solved],
     }), 200
 
@@ -711,9 +728,18 @@ def join_contest(contest_id):
     if existing:
         return jsonify({'message': 'Already joined.', 'participant': existing.to_dict()}), 200
 
+    from sqlalchemy.exc import IntegrityError
     row = ContestParticipant(contest_id=contest_id, user_id=g.user_id, solved_slugs=[])
     db.session.add(row)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        existing = ContestParticipant.query.filter_by(
+            contest_id=contest_id, user_id=g.user_id).first()
+        if existing:
+            return jsonify({'message': 'Already joined.', 'participant': existing.to_dict()}), 200
+        return jsonify({'error': 'Could not join contest.'}), 409
     return jsonify({'participant': row.to_dict()}), 201
 
 
@@ -736,9 +762,11 @@ def contest_leaderboard(contest_id):
 
     participants = ContestParticipant.query.filter_by(contest_id=contest_id).all()
     participant_ids = {p.user_id for p in participants}
+    if not participant_ids:
+        return jsonify({'leaderboard': []}), 200
     users_by_id = {
         u.id: u for u in User.query.filter(User.id.in_(list(participant_ids))).all()
-    } if participant_ids else {}
+    }
     problems_by_id = {p.id: p for p in resolved_problems}
 
     rows = db.session.query(
@@ -747,6 +775,7 @@ def contest_leaderboard(contest_id):
         func.min(PracticeSubmission.submitted_at).label('first_accept'),
     ).filter(
         PracticeSubmission.problem_id.in_(problem_ids),
+        PracticeSubmission.student_id.in_(list(participant_ids)),
         PracticeSubmission.status == 'Accepted',
         PracticeSubmission.is_run == False,  # noqa: E712
         PracticeSubmission.submitted_at >= c.starts_at,
@@ -774,7 +803,7 @@ def contest_leaderboard(contest_id):
             'name':     (u.full_name.split()[0] + ' ' + (u.full_name.split()[-1][0] + '.' if len(u.full_name.split()) > 1 else '')) if u else '—',
             'solved':   t['solved'],
             'score':    t['score'],
-            'last_at':  t['last_at'].isoformat() + 'Z' if t['last_at'] else None,
+            'last_at':  _to_utc_iso(t['last_at']),
         })
     board.sort(key=lambda x: (-x['score'], x['last_at'] or ''))
     for i, b in enumerate(board):

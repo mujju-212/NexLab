@@ -52,6 +52,42 @@ def _instructor_exam_subject_ids():
     }
 
 
+def _instructor_section_ids_for_subject(subject_id):
+    """Return SectionSubject.section_id set for the instructor's sections in subject_id,
+    or None for institution_admin / super_admin."""
+    if g.role in ('institution_admin', 'super_admin'):
+        return None
+    if not subject_id:
+        return set()
+    from app.models.academic import SectionSubject
+    return {
+        row[0] for row in db.session.query(SectionSubject.section_id).filter(
+            SectionSubject.institution_id == g.institution_id,
+            SectionSubject.subject_id == subject_id,
+            db.or_(
+                SectionSubject.instructor_id == g.user_id,
+                SectionSubject.co_instructor_id == g.user_id,
+            ),
+        ).all() if row[0]
+    }
+
+
+def _instructor_allowed_student_ids(subject_id):
+    """Return set of student_ids enrolled in the instructor's sections for subject_id,
+    or None for institution_admin / super_admin."""
+    allowed_section_ids = _instructor_section_ids_for_subject(subject_id)
+    if allowed_section_ids is None:
+        return None
+    if not allowed_section_ids:
+        return set()
+    from app.models.academic import SectionStudent
+    return {
+        row[0] for row in db.session.query(SectionStudent.student_id).filter(
+            SectionStudent.section_id.in_(allowed_section_ids)
+        ).all() if row[0]
+    }
+
+
 def _exam_or_404(exam_id):
     from flask import abort
     exam = Exam.query.filter_by(
@@ -108,11 +144,28 @@ def list_exams():
 
     # Attempt & question counts per exam (single grouped queries each — zero N+1)
     exam_ids = [e.id for e in exams]
-    counts = dict(
-        db.session.query(ExamAttempt.exam_id, func.count(ExamAttempt.id))
-        .filter(ExamAttempt.exam_id.in_(exam_ids))
-        .group_by(ExamAttempt.exam_id).all()
-    ) if exam_ids else {}
+    if g.role == 'instructor' and exam_ids:
+        subj_allowed = {
+            sid: _instructor_allowed_student_ids(sid)
+            for sid in {e.subject_id for e in exams}
+        }
+        attempt_rows = (
+            db.session.query(ExamAttempt.exam_id, ExamAttempt.student_id)
+            .filter(ExamAttempt.exam_id.in_(exam_ids))
+            .all()
+        )
+        exam_subj_map = {e.id: e.subject_id for e in exams}
+        counts = {}
+        for eid, stid in attempt_rows:
+            allowed = subj_allowed.get(exam_subj_map.get(eid))
+            if allowed is None or stid in allowed:
+                counts[eid] = counts.get(eid, 0) + 1
+    else:
+        counts = dict(
+            db.session.query(ExamAttempt.exam_id, func.count(ExamAttempt.id))
+            .filter(ExamAttempt.exam_id.in_(exam_ids))
+            .group_by(ExamAttempt.exam_id).all()
+        ) if exam_ids else {}
     q_counts = dict(
         db.session.query(ExamQuestion.exam_id, func.count(ExamQuestion.id))
         .filter(ExamQuestion.exam_id.in_(exam_ids))
@@ -218,7 +271,14 @@ def get_exam(exam_id):
     d = exam.to_dict(include_questions=True)
     d['subject_name'] = subj.name if subj else ''
     d['subject_code'] = subj.code if subj else ''
-    d['attempt_count'] = exam.attempts.count()
+    if g.role == 'instructor':
+        allowed_student_ids = _instructor_allowed_student_ids(exam.subject_id)
+        if allowed_student_ids:
+            d['attempt_count'] = exam.attempts.filter(ExamAttempt.student_id.in_(list(allowed_student_ids))).count()
+        else:
+            d['attempt_count'] = 0
+    else:
+        d['attempt_count'] = exam.attempts.count()
     return jsonify({'exam': d}), 200
 
 
@@ -227,6 +287,7 @@ def get_exam(exam_id):
 def update_exam(exam_id):
     """Update exam settings (whitelisted fields only)."""
     exam = _exam_or_404(exam_id)
+    exam = Exam.query.filter_by(id=exam.id, institution_id=g.institution_id).with_for_update().first()
     data = request.get_json() or {}
 
     text_fields = ('title', 'description', 'exam_type')
@@ -239,7 +300,16 @@ def update_exam(exam_id):
     has_attempts = _exam_has_attempts(exam.id)
 
     if has_attempts:
-        locked_fields = ('exam_type', 'duration_minutes', 'max_attempts', 'pass_threshold', 'shuffle_questions')
+        if 'questions' in data:
+            return jsonify({
+                'error': 'Cannot modify questions after students have started attempts.',
+                'code': 'exam_locked',
+            }), 409
+        locked_fields = (
+            'exam_type', 'duration_minutes', 'grace_seconds', 'max_attempts',
+            'pass_threshold', 'shuffle_questions', 'proctor_focus_enabled',
+            'proctor_lockdown_enabled', 'max_violations', 'grade_weight',
+        )
         for lf in locked_fields:
             if lf in data and data[lf] is not None:
                 cur_val = getattr(exam, lf)
@@ -249,6 +319,8 @@ def update_exam(exam_id):
                         new_val = bool(new_val)
                     elif isinstance(cur_val, int):
                         new_val = int(new_val)
+                    elif isinstance(cur_val, float):
+                        new_val = float(new_val)
                 except (TypeError, ValueError):
                     pass
                 if new_val != cur_val:
@@ -256,6 +328,21 @@ def update_exam(exam_id):
                         'error': f'Cannot change {lf} after students have started attempts.',
                         'code': 'exam_locked',
                     }), 409
+        if 'due_at' in data:
+            try:
+                new_due = _parse_dt(data['due_at'])
+            except ValueError:
+                return jsonify({'error': 'Invalid due_at format (expected ISO-8601).'}), 400
+            if new_due != exam.due_at:
+                return jsonify({
+                    'error': 'Cannot change due_at after students have started attempts.',
+                    'code': 'exam_locked',
+                }), 409
+        if 'is_archived' in data and bool(data['is_archived']) != bool(exam.is_archived):
+            return jsonify({
+                'error': 'Cannot change is_archived via PATCH after students have started attempts; use /archive.',
+                'code': 'exam_locked',
+            }), 409
         if 'is_published' in data and not bool(data['is_published']) and was_published:
             return jsonify({
                 'error': 'Cannot unpublish an exam that already has student attempts; archive it instead.',
@@ -406,6 +493,9 @@ def clone_exam(exam_id):
 def delete_exam(exam_id):
     """Delete a draft exam with zero student attempts; block hard-delete once administered."""
     exam = _exam_or_404(exam_id)
+    exam = Exam.query.filter_by(id=exam.id, institution_id=g.institution_id).with_for_update().first()
+    if not exam:
+        return jsonify({'error': 'Exam not found.'}), 404
 
     if _exam_has_attempts(exam.id):
         return jsonify({
@@ -464,7 +554,7 @@ def _apply_question_fields(q, data):
         q.options = norm_opts
         norm_ans = normalize_mcq_correct_answer(raw_options, raw_answer)
         valid_indices = {str(i) for i in range(len(norm_opts))}
-        if norm_ans is not None and str(norm_ans) not in valid_indices:
+        if norm_ans is None or str(norm_ans) not in valid_indices:
             valid_letters = [chr(65 + i) for i in range(len(norm_opts))]
             raise ValueError(f'correct_answer must match a valid option ({", ".join(valid_letters)} or index 0..{len(norm_opts) - 1}).')
         q.correct_answer = norm_ans
@@ -474,7 +564,26 @@ def _apply_question_fields(q, data):
     if 'starter_code' in data:
         q.starter_code = data['starter_code']
     if 'test_cases' in data:
-        q.test_cases = data['test_cases']
+        tc_val = data['test_cases']
+        if tc_val is not None:
+            if not isinstance(tc_val, list):
+                raise ValueError('test_cases must be a list of objects.')
+            for idx, tc in enumerate(tc_val):
+                if not isinstance(tc, dict):
+                    raise ValueError(f'test_cases[{idx}] must be an object.')
+                if 'expected' not in tc and 'expected_output' not in tc:
+                    raise ValueError(f'test_cases[{idx}] must include expected output.')
+                if 'weight' in tc and tc['weight'] is not None:
+                    import math as _math
+                    if isinstance(tc['weight'], bool):
+                        raise ValueError(f'test_cases[{idx}].weight must be numeric.')
+                    try:
+                        w = float(tc['weight'])
+                    except (TypeError, ValueError):
+                        raise ValueError(f'test_cases[{idx}].weight must be numeric.')
+                    if not _math.isfinite(w) or w <= 0:
+                        raise ValueError(f'test_cases[{idx}].weight must be > 0.')
+        q.test_cases = tc_val
 
 
 @exam_bp.route('/exams/<exam_id>/questions', methods=['POST'])
@@ -482,6 +591,9 @@ def _apply_question_fields(q, data):
 def add_question(exam_id):
     """Add a question to an exam. Appends at the end by default."""
     exam = _exam_or_404(exam_id)
+    exam = Exam.query.filter_by(id=exam.id, institution_id=g.institution_id).with_for_update().first()
+    if not exam:
+        return jsonify({'error': 'Exam not found.'}), 404
     lock = _guard_paper_mutable(exam)
     if lock:
         return lock
@@ -528,6 +640,9 @@ def update_question(qid):
     """Update a question (verify it belongs to this institution)."""
     q = ExamQuestion.query.get_or_404(qid)
     exam = _exam_or_404(q.exam_id)   # institution scoping
+    exam = Exam.query.filter_by(id=exam.id, institution_id=g.institution_id).with_for_update().first()
+    if not exam:
+        return jsonify({'error': 'Exam not found.'}), 404
     lock = _guard_paper_mutable(exam)
     if lock:
         return lock
@@ -551,6 +666,9 @@ def delete_question(qid):
     """Delete a question."""
     q = ExamQuestion.query.get_or_404(qid)
     exam = _exam_or_404(q.exam_id)   # institution scoping
+    exam = Exam.query.filter_by(id=exam.id, institution_id=g.institution_id).with_for_update().first()
+    if not exam:
+        return jsonify({'error': 'Exam not found.'}), 404
     lock = _guard_paper_mutable(exam)
     if lock:
         return lock
@@ -564,6 +682,9 @@ def delete_question(qid):
 def reorder_questions(exam_id):
     """Reorder questions. Body: { "order": [qid, qid, ...] }."""
     exam = _exam_or_404(exam_id)
+    exam = Exam.query.filter_by(id=exam.id, institution_id=g.institution_id).with_for_update().first()
+    if not exam:
+        return jsonify({'error': 'Exam not found.'}), 404
     lock = _guard_paper_mutable(exam)
     if lock:
         return lock
@@ -589,9 +710,22 @@ def reorder_questions(exam_id):
 def exam_attempts(exam_id):
     """Per-student attempt results for grading review."""
     exam = _exam_or_404(exam_id)
-    attempts = ExamAttempt.query.filter_by(exam_id=exam.id)\
-        .order_by(ExamAttempt.submitted_at.desc().nullslast(),
-                  ExamAttempt.started_at.desc()).all()
+    attempts_q = ExamAttempt.query.filter_by(exam_id=exam.id)
+    if g.role == 'instructor':
+        allowed_student_ids = _instructor_allowed_student_ids(exam.subject_id)
+        if allowed_student_ids:
+            attempts_q = attempts_q.filter(ExamAttempt.student_id.in_(list(allowed_student_ids)))
+            attempts = attempts_q.order_by(
+                ExamAttempt.submitted_at.desc().nullslast(),
+                ExamAttempt.started_at.desc(),
+            ).all()
+        else:
+            attempts = []
+    else:
+        attempts = attempts_q.order_by(
+            ExamAttempt.submitted_at.desc().nullslast(),
+            ExamAttempt.started_at.desc(),
+        ).all()
 
     students = {u.id: u for u in User.query.filter(
         User.id.in_({a.student_id for a in attempts})).all()} if attempts else {}
@@ -740,17 +874,17 @@ def exam_attempts(exam_id):
     grouped = {}
     for row in result:
         sid = row['student_id']
-        g = grouped.setdefault(sid, {
+        grp = grouped.setdefault(sid, {
             'student_id': sid,
             'student_name': row['student_name'],
             'student_email': row['student_email'],
             'attempts': [],
         })
-        g['attempts'].append(row)
+        grp['attempts'].append(row)
 
     students = []
-    for g in grouped.values():
-        ats = g['attempts']
+    for grp in grouped.values():
+        ats = grp['attempts']
         scored = [x for x in ats if x['score'] is not None]
         best = max(scored, key=lambda x: x['score']) if scored else None
         latest = max(
@@ -758,9 +892,9 @@ def exam_attempts(exam_id):
             key=lambda x: (x['submitted_at'] or x['started_at'] or ''),
         )
         students.append({
-            'student_id': g['student_id'],
-            'student_name': g['student_name'],
-            'student_email': g['student_email'],
+            'student_id': grp['student_id'],
+            'student_name': grp['student_name'],
+            'student_email': grp['student_email'],
             'attempts_count': len(ats),
             'attempts_used': len([x for x in ats if x['status'] in ('submitted', 'expired')]),
             'best_score': best['score'] if best else None,
@@ -812,9 +946,19 @@ def exam_live_monitor(exam_id):
     total_questions = ExamQuestion.query.filter_by(exam_id=exam.id).count()
 
     # Enrolled students across sections assigned to this subject
-    ss_rows = SectionSubject.query.filter_by(
+    ss_q = SectionSubject.query.filter_by(
         subject_id=exam.subject_id, institution_id=g.institution_id
-    ).all()
+    )
+    allowed_section_ids = None
+    if g.role == 'instructor':
+        allowed_section_ids = _instructor_section_ids_for_subject(exam.subject_id)
+        if allowed_section_ids:
+            ss_q = ss_q.filter(SectionSubject.section_id.in_(allowed_section_ids))
+            ss_rows = ss_q.all()
+        else:
+            ss_rows = []
+    else:
+        ss_rows = ss_q.all()
     section_ids = [r.section_id for r in ss_rows]
     enrolled_ids = set()
     if section_ids:
@@ -823,7 +967,16 @@ def exam_live_monitor(exam_id):
         ).all():
             enrolled_ids.add(sid)
 
-    attempts = ExamAttempt.query.filter_by(exam_id=exam.id).order_by(ExamAttempt.started_at.desc()).all()
+    if g.role == 'instructor':
+        attempts = (
+            ExamAttempt.query.filter(
+                ExamAttempt.exam_id == exam.id,
+                ExamAttempt.student_id.in_(list(enrolled_ids)),
+            ).order_by(ExamAttempt.started_at.desc()).all()
+            if enrolled_ids else []
+        )
+    else:
+        attempts = ExamAttempt.query.filter_by(exam_id=exam.id).order_by(ExamAttempt.started_at.desc()).all()
     latest_by_student = {}
     for a in attempts:
         enrolled_ids.add(a.student_id)
@@ -835,7 +988,16 @@ def exam_live_monitor(exam_id):
     } if enrolled_ids else {}
 
     # Violation counts & latest violation per student
-    viol_rows = ProctorEvent.query.filter_by(exam_id=exam.id).order_by(ProctorEvent.recorded_at.desc()).all()
+    if g.role == 'instructor':
+        viol_rows = (
+            ProctorEvent.query.filter(
+                ProctorEvent.exam_id == exam.id,
+                ProctorEvent.student_id.in_(list(enrolled_ids)),
+            ).order_by(ProctorEvent.recorded_at.desc()).all()
+            if enrolled_ids else []
+        )
+    else:
+        viol_rows = ProctorEvent.query.filter_by(exam_id=exam.id).order_by(ProctorEvent.recorded_at.desc()).all()
     viol_count = {}
     latest_viol = {}
     for v in viol_rows:
@@ -917,6 +1079,7 @@ def exam_live_monitor(exam_id):
 @require_role('instructor', 'institution_admin')
 def exam_force_submit(exam_id):
     """Force-submit one in-progress exam attempt (or all active attempts) immediately."""
+    from app.models.academic import SectionStudent
     from app.student.exams import _finalize_attempt
 
     exam = _exam_or_404(exam_id)
@@ -925,28 +1088,57 @@ def exam_force_submit(exam_id):
     student_id = data.get('student_id')
     submit_all = bool(data.get('all'))
 
+    allowed_student_ids = None
+    if g.role == 'instructor':
+        allowed_section_ids = _instructor_section_ids_for_subject(exam.subject_id)
+        allowed_student_ids = set()
+        if allowed_section_ids:
+            for (sid,) in db.session.query(SectionStudent.student_id).filter(
+                SectionStudent.section_id.in_(allowed_section_ids)
+            ).all():
+                allowed_student_ids.add(sid)
+
     q = ExamAttempt.query.filter_by(exam_id=exam.id, status='in_progress')
     if attempt_id:
+        if allowed_student_ids is not None:
+            cand = ExamAttempt.query.filter_by(exam_id=exam.id, id=attempt_id).first()
+            if cand and cand.student_id not in allowed_student_ids:
+                return jsonify({'error': 'Forbidden: student is outside your assigned sections.'}), 403
         targets = q.filter_by(id=attempt_id).all()
     elif student_id:
+        if allowed_student_ids is not None and student_id not in allowed_student_ids:
+            return jsonify({'error': 'Forbidden: student is outside your assigned sections.'}), 403
         targets = q.filter_by(student_id=student_id).all()
     elif submit_all:
-        targets = q.all()
+        if allowed_student_ids is not None:
+            targets = q.filter(ExamAttempt.student_id.in_(list(allowed_student_ids))).all() if allowed_student_ids else []
+        else:
+            targets = q.all()
     else:
         return jsonify({'error': 'Provide attempt_id, student_id, or all=true.'}), 400
 
     now = datetime.utcnow()
     finalized_ids = []
+    pending_ids = []
     errors = []
+    orig_user_id = getattr(g, 'user_id', None)
     for att in targets:
-        fin, err = _finalize_attempt(exam, att, att.answers or {}, force_expired=False, submitted_at=now)
+        try:
+            g.user_id = att.student_id
+            fin, err = _finalize_attempt(exam, att, att.answers or {}, force_expired=False, submitted_at=now)
+        finally:
+            g.user_id = orig_user_id
         if err:
             errors.append({'attempt_id': att.id, 'error': 'Grading deferred'})
         elif fin:
             finalized_ids.append(fin.id)
+        elif att.status == 'grading_pending':
+            pending_ids.append(att.id)
+            errors.append({'attempt_id': att.id, 'error': 'runner_disabled'})
 
     return jsonify({
         'submitted_count': len(finalized_ids),
         'attempt_ids': finalized_ids,
+        'pending_ids': pending_ids,
         'errors': errors,
     }), 200

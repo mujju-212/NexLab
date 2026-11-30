@@ -359,6 +359,10 @@ def set_mode(session_id):
     if not sess:
         return jsonify({'error': 'Session not found or not assigned to you.'}), 404
 
+    sess = LabSession.query.filter_by(id=session_id).with_for_update().first()
+    if not sess or sess.status != 'active':
+        return jsonify({'error': 'Session is not active.'}), 409
+
     data = request.get_json() or {}
     to_mode = data.get('mode')
     reason = data.get('reason', '')
@@ -431,6 +435,8 @@ def launch_page(session_id):
     sess = _require_my_session(session_id)
     if not sess:
         return jsonify({'error': 'Session not found or not assigned to you.'}), 404
+    if sess.status != 'active':
+        return jsonify({'error': 'Session is not active.'}), 409
 
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -469,10 +475,12 @@ def launch_page(session_id):
 
     lps = _get_or_create_live_state(session_id, g.user_id)
     lps.current_page_id = page_id
-    launched = lps.launched_page_ids or []
+    launched = list(lps.launched_page_ids or [])
     if page_id not in launched:
         launched.append(page_id)
     lps.launched_page_ids = launched
+    from sqlalchemy.orm.attributes import flag_modified
+    flag_modified(lps, 'launched_page_ids')
     lps.page_timer_ends_at = (
         datetime.utcnow() + timedelta(seconds=timer_sec)
         if timer_sec else None
@@ -516,6 +524,8 @@ def launch_exam(session_id):
     sess = _require_my_session(session_id)
     if not sess:
         return jsonify({'error': 'Session not found or not assigned to you.'}), 404
+    if sess.status != 'active':
+        return jsonify({'error': 'Session is not active.'}), 409
     data = request.get_json(silent=True) or {}
     exam_id = data.get('exam_id')
     if not exam_id:
@@ -523,6 +533,20 @@ def launch_exam(session_id):
     exam = Exam.query.filter_by(id=exam_id, institution_id=sess.institution_id).first()
     if not exam:
         return jsonify({'error': 'Exam not found'}), 404
+
+    from app.models.academic import SectionSubject as _LESS_Check
+    from app.models.experiment import Experiment as _ExpCheck
+    _ss_check = _LESS_Check.query.get(sess.section_subject_id) if sess.section_subject_id else None
+    _sess_subject_id = _ss_check.subject_id if _ss_check else None
+    if not _sess_subject_id and sess.experiment_id:
+        _exp_check = _ExpCheck.query.get(sess.experiment_id)
+        _sess_subject_id = _exp_check.subject_id if _exp_check else None
+    if not _sess_subject_id or str(exam.subject_id) != str(_sess_subject_id):
+        return jsonify({'error': 'Exam does not belong to this session subject.'}), 403
+    if getattr(exam, 'is_archived', False):
+        return jsonify({'error': 'Cannot launch an archived exam.'}), 409
+    if exam.questions.count() == 0:
+        return jsonify({'error': 'Cannot launch an exam with no questions.', 'question_count': 0}), 400
 
     now = datetime.utcnow()
     exam.is_published = True
@@ -569,6 +593,8 @@ def launch_quiz(session_id):
     sess = _require_my_session(session_id)
     if not sess:
         return jsonify({'error': 'Session not found or not assigned to you.'}), 404
+    if sess.status != 'active':
+        return jsonify({'error': 'Session is not active.'}), 409
 
     data = request.get_json() or {}
     module_id = data.get('module_id')
@@ -610,9 +636,14 @@ def set_proctor(session_id):
     sess = _require_my_session(session_id)
     if not sess:
         return jsonify({'error': 'Session not found or not assigned to you.'}), 404
+    if sess.status != 'active':
+        return jsonify({'error': 'Session is not active.'}), 409
 
     data = request.get_json() or {}
     page_id = data.get('page_id')   # optional — NULL = session-wide
+    if page_id is not None:
+        if not isinstance(page_id, str) or not sess.experiment_id or not ContentPage.query.filter_by(id=page_id, experiment_id=sess.experiment_id).first():
+            return jsonify({'error': 'Page not found for this session.'}), 404
     allowed_keys = {
         'lockdown_fullscreen', 'block_copy_paste', 'block_tab_switch',
         'plagiarism_scan', 'focus_ml', 'webcam_required',
@@ -666,6 +697,8 @@ def force_submit(session_id):
     sess = _require_my_session(session_id)
     if not sess:
         return jsonify({'error': 'Session not found or not assigned to you.'}), 404
+    if sess.status != 'active':
+        return jsonify({'error': 'Session is not active.'}), 409
 
     data = request.get_json(silent=True)
     if data is None:
@@ -852,7 +885,7 @@ def checkpoint_override(session_id, checkpoint_id):
     if not _co_ss or not _CoSSt.query.filter_by(section_id=_co_ss.section_id, student_id=student_id).first():
         return jsonify({'error': 'Student is not enrolled in this session.'}), 403
     cp_obj = Checkpoint.query.get(checkpoint_id)
-    if not cp_obj or (sess.experiment_id and cp_obj.experiment_id != sess.experiment_id):
+    if not sess.experiment_id or not cp_obj or cp_obj.experiment_id != sess.experiment_id:
         return jsonify({'error': 'Checkpoint not found for this session.'}), 404
 
     progress = CheckpointProgress.query.filter_by(
@@ -964,8 +997,10 @@ def send_chat(session_id):
     if role == 'student':
         # If student specified a target (direct chat with instructor), resolve instructor ID
         if to_id:
-            ss = SectionSubject.query.get(sess.section_subject_id)
-            to_id = ss.instructor_id if ss else to_id
+            ss = SectionSubject.query.get(sess.section_subject_id) if sess.section_subject_id else None
+            if not ss or not ss.instructor_id:
+                return jsonify({'error': 'Instructor not found for this session.'}), 400
+            to_id = ss.instructor_id
         else:
             to_id = None
     else:

@@ -613,7 +613,7 @@ def serve_content_media(exp_id, filename):
     Accepts JWT from either Authorization Bearer header or access_token cookie so <img>,
     <video>, <iframe>, and direct download links work natively in the browser.
     """
-    from flask_jwt_extended import decode_token
+    from app.auth.utils import validate_manual_token_user
 
     token = None
     auth_hdr = request.headers.get('Authorization', '')
@@ -624,20 +624,41 @@ def serve_content_media(exp_id, filename):
     if not token:
         return jsonify({'error': 'Authentication required'}), 401
 
-    try:
-        claims = decode_token(token)
-    except Exception:
-        return jsonify({'error': 'Invalid or expired token'}), 401
+    user, err = validate_manual_token_user(token)
+    if err:
+        return err
 
     exp = Experiment.query.get_or_404(exp_id)
-    role = claims.get('role')
-    inst_id = claims.get('institution_id')
+    role = user.role
+    inst_id = user.institution_id
     if role != 'platform_admin' and (not inst_id or str(inst_id) != str(exp.institution_id)):
         return jsonify({'error': 'Access denied'}), 403
 
     safe = secure_filename(filename)
     if not safe or safe != filename:
         return jsonify({'error': 'Invalid filename'}), 400
+
+    # Block students from accessing media for subjects they are not enrolled in
+    # or media attached to unpublished/draft content items
+    if role == 'student':
+        from app.models.academic import SectionStudent, SectionSubject
+        enrolled = (
+            SectionStudent.query
+            .join(SectionSubject, SectionSubject.section_id == SectionStudent.section_id)
+            .filter(
+                SectionStudent.student_id == user.id,
+                SectionSubject.subject_id == exp.subject_id,
+                SectionSubject.institution_id == user.institution_id,
+            )
+            .first()
+        )
+        if not enrolled:
+            return jsonify({'error': 'Access denied'}), 403
+        if not exp.is_published:
+            return jsonify({'error': 'Media not found'}), 404
+        if exp.published_content is not None and safe not in json.dumps(exp.published_content):
+            return jsonify({'error': 'Media not found'}), 404
+
     dest_dir = _content_media_dir(exp.institution_id, exp.id)
     full_path = os.path.abspath(os.path.join(dest_dir, safe))
     if os.path.commonpath((dest_dir, full_path)) != dest_dir or not os.path.isfile(full_path):

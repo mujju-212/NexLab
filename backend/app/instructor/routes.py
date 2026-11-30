@@ -25,6 +25,7 @@ from datetime import datetime, timedelta, timezone
 import uuid
 import re
 import json
+import statistics
 import subprocess
 
 instructor_bp = Blueprint('instructor', __name__)
@@ -86,6 +87,23 @@ def _require_instructor_session(session_id: str):
         if not assigned:
             return None
     return sess
+
+
+def _instructor_assigned_student_ids(subject_id=None):
+    """Return set of student_ids enrolled in the instructor's assigned sections (optionally
+    filtered to subject_id), or None for institution_admin."""
+    if g.role == 'institution_admin':
+        return None
+    ss_q = _instructor_ss_query()
+    if subject_id:
+        ss_q = ss_q.filter(SectionSubject.subject_id == subject_id)
+    sec_ids = [s.section_id for s in ss_q.all() if s.section_id]
+    if not sec_ids:
+        return set()
+    return {
+        r[0] for r in db.session.query(SectionStudent.student_id)
+        .filter(SectionStudent.section_id.in_(sec_ids)).all()
+    }
 
 
 # ── Instructor Dashboard + Teaching Assignments ────────────────────────────────
@@ -565,17 +583,26 @@ def instructor_dashboard():
     total_ranks = exc + good + needs + risk
     # Only fall back to institution-level StudentRanking when no subject filter is active
     if total_ranks == 0 and enrolled_sids and not filter_subject_id:
-        rank_score = func.coalesce(StudentRanking.rank_score, 0)
-        first_res = db.session.query(
-            func.sum(case((rank_score >= 75, 1), else_=0)),
-            func.sum(case((and_(rank_score >= 60, rank_score < 75), 1), else_=0)),
-            func.sum(case((and_(rank_score >= 40, rank_score < 60), 1), else_=0)),
-            func.sum(case((rank_score < 40, 1), else_=0)),
+        # Deduplicate strictly to 1 canonical institution-level row per student with a real score > 0
+        subq = db.session.query(
+            StudentRanking.student_id,
+            func.max(StudentRanking.rank_score).label('score'),
         ).filter(
             StudentRanking.institution_id == g.institution_id,
             StudentRanking.student_id.in_(enrolled_sids),
-        ).first()
-        exc, good, needs, risk = [(int(v or 0)) for v in first_res] if first_res else (0, 0, 0, 0)
+            StudentRanking.rank_score.isnot(None),
+            StudentRanking.rank_score > 0,
+        ).group_by(StudentRanking.student_id).all()
+        for _, sc in subq:
+            val = float(sc or 0)
+            if val >= 75:
+                exc += 1
+            elif val >= 60:
+                good += 1
+            elif val >= 40:
+                needs += 1
+            else:
+                risk += 1
         total_ranks = exc + good + needs + risk
 
     well_pct = round(((exc + good) / max(total_ranks, 1)) * 100) if total_ranks > 0 else 0
@@ -658,13 +685,19 @@ def _dashboard_activity(my_ss_ids, my_exp_ids, enrolled_sids=None,
                 CodeAttempt.submitted_at
             ).filter(*attempt_filter).order_by(CodeAttempt.submitted_at.desc()).limit(20).all()
 
-        # 2. Plagiarism raised (column-only)
-        pf_rows = db.session.query(
+        # 2. Plagiarism raised (column-only, scoped to enrolled_sids when present)
+        pf_q = db.session.query(
             PlagiarismFlag.experiment_id, PlagiarismFlag.similarity_pct, PlagiarismFlag.detected_at
         ).filter(
             PlagiarismFlag.experiment_id.in_(my_exp_ids),
             PlagiarismFlag.detected_at >= week_ago,
-        ).order_by(PlagiarismFlag.detected_at.desc()).limit(10).all()
+        )
+        if enrolled_sids:
+            pf_q = pf_q.filter(or_(
+                PlagiarismFlag.student_a_id.in_(enrolled_sids),
+                PlagiarismFlag.student_b_id.in_(enrolled_sids),
+            ))
+        pf_rows = pf_q.order_by(PlagiarismFlag.detected_at.desc()).limit(10).all()
 
         # 3. Grades saved (column-only, scoped to enrolled_sids when present)
         gr_q = db.session.query(
@@ -1000,12 +1033,21 @@ def _enriched_sessions(sessions):
             .group_by(CodeAttempt.session_id)
             .all()
         )
-        avg_rows = (
-            db.session.query(Grade.experiment_id, func.avg(Grade.final_grade))
-            .filter(Grade.experiment_id.in_(exp_ids), Grade.final_grade.isnot(None))
-            .group_by(Grade.experiment_id)
-            .all()
-        ) if exp_ids else []
+        avg_rows = []
+        if exp_ids and sec_ids:
+            enrolled_sids_subq = db.session.query(SectionStudent.student_id).filter(
+                SectionStudent.section_id.in_(sec_ids)
+            )
+            avg_rows = (
+                db.session.query(Grade.experiment_id, func.avg(Grade.final_grade))
+                .filter(
+                    Grade.experiment_id.in_(exp_ids),
+                    Grade.student_id.in_(enrolled_sids_subq),
+                    Grade.final_grade.isnot(None),
+                )
+                .group_by(Grade.experiment_id)
+                .all()
+            )
         avg_score_map = {eid: round(float(avg), 1) for eid, avg in avg_rows if avg is not None}
         from app.models.conductor import ProctorPolicy
         from app.models.proctor_event import ProctorEvent
@@ -1430,6 +1472,8 @@ def manage_experiment_by_id(exp_id):
         exp = _require_instructor_experiment(exp_id)
         if not exp:
             return jsonify({'error': 'Experiment not found'}), 404
+        if g.role != 'institution_admin' and exp.instructor_id != g.user_id:
+            return jsonify({'error': 'Only the experiment owner or an admin can delete this experiment.'}), 403
 
         has_sessions = LabSession.query.filter_by(experiment_id=exp_id).first() is not None
         has_grades = Grade.query.filter_by(experiment_id=exp_id).first() is not None
@@ -2149,6 +2193,10 @@ def start_session(session_id):
     if not session:
         return jsonify({'error': 'Session not found'}), 404
 
+    session = LabSession.query.filter_by(id=session_id).with_for_update().first()
+    if not session:
+        return jsonify({'error': 'Session not found'}), 404
+
     if session.status != 'scheduled':
         return jsonify({'error': f'Session is already {session.status}'}), 400
 
@@ -2292,7 +2340,7 @@ def end_session(session_id):
     return jsonify(outcome), 200
 
 
-def _finalize_session_grades(session_id, experiment_id):
+def _finalize_session_grades(session_id, experiment_id, commit: bool = True):
     """Recompute grades for all students in a session (D3). Reuses the
     conductor finalize logic without requiring a route request context."""
     if not experiment_id:
@@ -2323,7 +2371,7 @@ def _finalize_session_grades(session_id, experiment_id):
 
     from app.services.grading_service import sync_student_experiment_grade
     for sid in student_ids:
-        sync_student_experiment_grade(sid, experiment_id, session_id=session_id)
+        sync_student_experiment_grade(sid, experiment_id, session_id=session_id, commit=commit)
 
 
 def _finalize_attendance(session_id):
@@ -2352,6 +2400,7 @@ def _finalize_attendance(session_id):
         else 15
     )
     started_at = session.started_at if session else None
+    closed_at = (session.ended_at if (session and session.ended_at) else datetime.utcnow())
 
     duration_min = (
         session.duration_minutes
@@ -2362,8 +2411,12 @@ def _finalize_attendance(session_id):
     present_threshold_sec = min(1800, max(60, int(duration_min * 60 * 0.5)))
 
     for att in attendances:
-        if att.override_reason:  # manually overridden — don't touch
+        if att.override_reason or att.status == 'removed':  # manually overridden or removed — don't overwrite
             continue
+        if att.joined_at and att.left_at is None:
+            open_sec = max(0, int((closed_at - att.joined_at).total_seconds()))
+            att.total_time_seconds = max(att.total_time_seconds or 0, open_sec)
+            att.left_at = closed_at
         total_sec = att.total_time_seconds or 0
         if not att.joined_at:
             att.status = 'absent'
@@ -2393,9 +2446,11 @@ def live_dashboard(session_id):
     its roster).
     """
     session = LabSession.query.get(session_id)
-    if session and session.institution_id != g.institution_id:
+    if not session:
+        return jsonify({'error': 'Session not found'}), 404
+    if session.institution_id != g.institution_id:
         return jsonify({'error': 'Forbidden'}), 403
-    if session and g.role == 'instructor':
+    if g.role == 'instructor':
         my_ss = {ss.id for ss in _instructor_ss_query().all()}
         if session.section_subject_id not in my_ss:
             return jsonify({'error': 'Forbidden'}), 403
@@ -2405,17 +2460,19 @@ def live_dashboard(session_id):
     if not student_ids:
         return jsonify({
             'session_id': session_id,
-            'session_status': session.status if session else None,
+            'session_status': session.status,
             'students': [],
         }), 200
 
     users = {u.id: u for u in User.query.filter(User.id.in_(student_ids)).all()}
 
-    # total attempt count per student (same semantics as the old per-row
-    # filter_by(student_id).count()) — one GROUP BY
+    # Scoped attempt count per student for this session/experiment — one GROUP BY
+    attempt_filters = [CodeAttempt.student_id.in_(student_ids), CodeAttempt.session_id == session_id]
+    if session.experiment_id:
+        attempt_filters.append(CodeAttempt.experiment_id == session.experiment_id)
     attempt_map = dict(
         db.session.query(CodeAttempt.student_id, func.count(CodeAttempt.id))
-        .filter(CodeAttempt.student_id.in_(student_ids))
+        .filter(*attempt_filters)
         .group_by(CodeAttempt.student_id).all()
     )
 
@@ -2697,12 +2754,18 @@ def subject_grade_summary(subject_id):
             for e in graded_exps
             if exp_scores.get(e.id) is not None
         )
+        assessed_weightage = sum(
+            (e.weightage or 0)
+            for e in graded_exps
+            if exp_scores.get(e.id) is not None
+        )
         # Add contribution from standalone exams
         for x in standalone_exams:
             exam_val = exp_scores.get(x.id)
             if exam_val is not None:
                 exam_weight = (x.grade_weight or 0.0) * total_marks
                 rollup += (exam_val / 100.0) * exam_weight
+                assessed_weightage += exam_weight
 
         # Points vs percentage. `subject_score` keeps its historical meaning —
         # weighted points earned out of `total_weightage`. A subject that has
@@ -2714,7 +2777,8 @@ def subject_grade_summary(subject_id):
         assessed_count = sum(1 for e in graded_exps if e.id in lab_graded)
         assessed_count += sum(1 for x in standalone_exams if x.id in exam_grade_map.get(sid, {}))
         assessed_total = len(graded_exps) + len(standalone_exams)
-        subject_percent = round((rollup / total_weightage) * 100, 1) if total_weightage > 0 else None
+        subject_percent = round((rollup / total_weightage) * 100, 1) if (total_weightage > 0 and assessed_count > 0) else None
+        assessed_percent = round((rollup / assessed_weightage) * 100, 1) if assessed_weightage > 0 else None
 
         u = users.get(sid)
         student_details = detail_map.get(sid, {})
@@ -2727,7 +2791,7 @@ def subject_grade_summary(subject_id):
                 last_active = sub_at
 
         if subject_percent is None:
-            risk_level = 'critical' if pending_count == 0 and assessed_count == 0 else 'watch'
+            risk_level = 'unassessed' if assessed_count == 0 else 'watch'
         elif subject_percent < 45:
             risk_level = 'critical'
         elif subject_percent < 60:
@@ -2754,6 +2818,8 @@ def subject_grade_summary(subject_id):
             'subject_score': round(rollup, 2),
             'points_earned': round(rollup, 2),
             'points_allocated': round(total_weightage, 2),
+            'assessed_weightage': round(assessed_weightage, 2),
+            'assessed_percent': assessed_percent,
             'subject_percent': subject_percent,
             'assessed_count': assessed_count,
             'assessment_count': assessed_total,
@@ -2837,8 +2903,7 @@ def subject_grade_summary(subject_id):
     # Global aggregate stats — None (not a fake number) when nothing is graded yet
     valid_scores = [s['subject_percent'] for s in students_out if s['subject_percent'] is not None]
     class_average = round(sum(valid_scores) / len(valid_scores), 1) if valid_scores else None
-    sorted_scores = sorted(valid_scores)
-    median_score = round(sorted_scores[len(sorted_scores) // 2], 1) if sorted_scores else None
+    median_score = round(statistics.median(valid_scores), 1) if valid_scores else None
     pass_rate = round((sum(1 for sc in valid_scores if sc >= 50) / len(valid_scores)) * 100, 1) if valid_scores else None
     top_performers = sum(1 for sc in valid_scores if sc >= 90)
     at_risk = sum(1 for s in students_out if s.get('risk_level') in ('critical', 'high'))
@@ -2889,7 +2954,17 @@ def subject_grade_summary(subject_id):
         })
     recent_events.sort(key=lambda x: x['timestamp'] or '', reverse=True)
 
-    flag_count = PlagiarismFlag.query.filter(PlagiarismFlag.experiment_id.in_(exp_ids)).count() if exp_ids else 0
+    flag_count = (
+        PlagiarismFlag.query.filter(
+            PlagiarismFlag.experiment_id.in_(exp_ids),
+            or_(
+                PlagiarismFlag.student_a_id.in_(enrolled_student_ids),
+                PlagiarismFlag.student_b_id.in_(enrolled_student_ids),
+            ),
+        ).count()
+        if (exp_ids and enrolled_student_ids)
+        else 0
+    )
 
     return jsonify({
         'subject': {
@@ -2919,6 +2994,7 @@ def subject_grade_summary(subject_id):
             'pending_submissions': pending_submissions,
             'not_submitted_count': not_submitted,
             'total_enrolled': total_enrolled,
+            'assessed_student_count': len(valid_scores),
             'flag_count': flag_count,
         },
         'recent_activity': recent_events[:8],
@@ -3302,6 +3378,8 @@ def save_grade():
             }), 409
 
     from app.services.grading_service import sync_student_experiment_grade
+    prev_final = grade.final_grade if grade else None
+    was_locked = bool(grade and grade.is_locked)
     try:
         grade = sync_student_experiment_grade(
             student_id=student_id,
@@ -3313,11 +3391,37 @@ def save_grade():
             component_scores=component_scores,
             assessed=assessed,
             force=bool(data.get('force')),
+            commit=False,
         )
+        if not grade:
+            db.session.rollback()
+            return jsonify({'error': 'No grade components or evidence provided.'}), 400
+        write_audit(
+            actor_id=g.user_id,
+            institution_id=g.institution_id,
+            action='grade.manual_override' if (was_locked and data.get('force')) else 'grade.manual_update',
+            target_type='grade',
+            target_id=grade.id,
+            detail={
+                'student_id': student_id,
+                'experiment_id': experiment_id,
+                'previous_final_grade': prev_final,
+                'new_final_grade': grade.final_grade,
+                'manual_grade': manual_grade,
+                'force': bool(data.get('force')),
+                'was_locked': was_locked,
+            },
+            commit=False,
+            raise_on_error=True,
+        )
+        db.session.commit()
     except TypeError as exc:
+        db.session.rollback()
         return jsonify({'error': str(exc)}), 400
-    if not grade:
-        return jsonify({'error': 'No grade components or evidence provided.'}), 400
+    except Exception as exc:
+        db.session.rollback()
+        current_app.logger.exception('Manual grade update failed atomically: %s', exc)
+        return jsonify({'error': 'Failed to persist grade and audit record.'}), 500
 
     out = grade.to_dict()
     out['was_overridden'] = bool(data.get('force'))
@@ -3383,14 +3487,18 @@ def add_inline_comment(grade_id):
     exp_check = Experiment.query.filter_by(id=grade.experiment_id, institution_id=g.institution_id).first()
     if not exp_check:
         return jsonify({'error': 'Access denied'}), 403
-    if g.role != 'institution_admin' and exp_check.instructor_id != g.user_id:
-        assigned = SectionSubject.query.filter(
-            SectionSubject.institution_id == g.institution_id,
-            SectionSubject.subject_id == exp_check.subject_id,
-            or_(SectionSubject.instructor_id == g.user_id, SectionSubject.co_instructor_id == g.user_id),
-        ).first() if exp_check.subject_id else None
-        if not assigned:
-            return jsonify({'error': 'Access denied: not assigned to this experiment.'}), 403
+    if g.role != 'institution_admin':
+        if exp_check.instructor_id != g.user_id:
+            assigned = SectionSubject.query.filter(
+                SectionSubject.institution_id == g.institution_id,
+                SectionSubject.subject_id == exp_check.subject_id,
+                or_(SectionSubject.instructor_id == g.user_id, SectionSubject.co_instructor_id == g.user_id),
+            ).first() if exp_check.subject_id else None
+            if not assigned:
+                return jsonify({'error': 'Access denied: not assigned to this experiment.'}), 403
+        allowed_sids = _instructor_assigned_student_ids(exp_check.subject_id)
+        if grade.student_id not in allowed_sids:
+            return jsonify({'error': 'Access denied: student not in your assigned sections.'}), 403
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be a JSON object'}), 400
@@ -3425,6 +3533,10 @@ def code_replay(student_id, experiment_id):
     if not exp:
         return jsonify({'error': 'Access denied: experiment not found or not assigned to you.'}), 403
     User.query.filter_by(id=student_id, institution_id=g.institution_id).first_or_404()
+    if g.role != 'institution_admin':
+        allowed_sids = _instructor_assigned_student_ids(exp.subject_id)
+        if student_id not in allowed_sids:
+            return jsonify({'error': 'Access denied: student not in your assigned sections.'}), 403
     versions = CodeVersion.query.filter_by(
         student_id=student_id, experiment_id=experiment_id
     ).order_by(CodeVersion.version_number).all()
@@ -3463,13 +3575,22 @@ def plagiarism_flags():
     query = PlagiarismFlag.query.filter_by(institution_id=g.institution_id)
     if g.role != 'institution_admin':
         _, my_sess_ids, my_exp_ids = _instructor_plagiarism_scope()
-        if not my_sess_ids and not my_exp_ids:
+        allowed_sids = _instructor_assigned_student_ids()
+        if not my_sess_ids and not (my_exp_ids and allowed_sids):
             return jsonify({'flags': []}), 200
         conds = []
         if my_sess_ids:
             conds.append(PlagiarismFlag.session_id.in_(my_sess_ids))
-        if my_exp_ids:
-            conds.append(PlagiarismFlag.experiment_id.in_(my_exp_ids))
+        if my_exp_ids and allowed_sids:
+            conds.append(
+                db.and_(
+                    PlagiarismFlag.experiment_id.in_(my_exp_ids),
+                    or_(
+                        PlagiarismFlag.student_a_id.in_(list(allowed_sids)),
+                        PlagiarismFlag.student_b_id.in_(list(allowed_sids)),
+                    ),
+                )
+            )
         query = query.filter(or_(*conds))
     if exp_id:
         query = query.filter_by(experiment_id=exp_id)
@@ -3516,7 +3637,13 @@ def review_flag(flag_id):
     ).first_or_404()
     if g.role != 'institution_admin':
         _, my_sess_ids, my_exp_ids = _instructor_plagiarism_scope()
-        if flag.session_id not in my_sess_ids and flag.experiment_id not in my_exp_ids:
+        allowed_sids = _instructor_assigned_student_ids()
+        in_session = flag.session_id in my_sess_ids
+        in_exp_section = (
+            flag.experiment_id in my_exp_ids
+            and (flag.student_a_id in allowed_sids or flag.student_b_id in allowed_sids)
+        )
+        if not in_session and not in_exp_section:
             return jsonify({'error': 'You are not assigned to this plagiarism flag.'}), 403
     data = request.get_json(silent=True) or {}
     status = data.get('status')
@@ -3767,10 +3894,16 @@ def session_feedback_details(session_id):
         p = round((c / total_resp * 100)) if total_resp > 0 else 0
         dist_formatted[str(star)] = {'count': c, 'pct': p}
 
-    # Comparative subject averages
+    # Comparative subject averages (scoped to instructor's assigned sections when role is instructor)
     all_subj_sessions = []
     if subj:
-        all_subj_ss_ids = [s.id for s in SectionSubject.query.filter_by(institution_id=g.institution_id, subject_id=subj.id).all()]
+        _ss_q = SectionSubject.query.filter_by(institution_id=g.institution_id, subject_id=subj.id)
+        if g.role == 'instructor':
+            _ss_q = _ss_q.filter(or_(
+                SectionSubject.instructor_id == g.user_id,
+                SectionSubject.co_instructor_id == g.user_id,
+            ))
+        all_subj_ss_ids = [s.id for s in _ss_q.all()]
         if all_subj_ss_ids:
             all_subj_sessions = LabSession.query.filter(
                 LabSession.institution_id == g.institution_id,
@@ -4295,13 +4428,12 @@ def feedback_overview():
     }), 200
 
 
-_FEEDBACK_UPVOTES = {}
-
-
 @instructor_bp.route('/feedback/<feedback_id>/upvote', methods=['POST'])
 @require_role('instructor', 'institution_admin')
 def upvote_feedback(feedback_id):
-    """Toggle helpful upvote count for student feedback (deduped per user, scoped to assigned classes)."""
+    """Toggle helpful upvote count for student feedback (persisted per-user dedup, scoped to assigned classes)."""
+    from sqlalchemy.exc import IntegrityError
+    from app.models.feedback import SessionFeedbackUpvote
     fb = SessionFeedback.query.join(
         LabSession, LabSession.id == SessionFeedback.session_id
     ).filter(
@@ -4314,16 +4446,38 @@ def upvote_feedback(feedback_id):
     if not _require_instructor_session(fb.session_id):
         return jsonify({'error': 'Forbidden'}), 403
 
-    voters = _FEEDBACK_UPVOTES.setdefault(fb.id, set())
-    if g.user_id in voters:
-        voters.remove(g.user_id)
-        fb.helpful_count = max(0, (fb.helpful_count or 0) - 1)
+    existing = SessionFeedbackUpvote.query.filter_by(
+        feedback_id=fb.id, user_id=g.user_id
+    ).first()
+    if existing:
+        db.session.delete(existing)
+        SessionFeedback.query.filter_by(id=fb.id).update(
+            {
+                SessionFeedback.helpful_count: db.case(
+                    (func.coalesce(SessionFeedback.helpful_count, 0) > 0, func.coalesce(SessionFeedback.helpful_count, 0) - 1),
+                    else_=0,
+                )
+            },
+            synchronize_session=False,
+        )
         upvoted = False
     else:
-        voters.add(g.user_id)
-        fb.helpful_count = (fb.helpful_count or 0) + 1
-        upvoted = True
+        try:
+            db.session.add(SessionFeedbackUpvote(feedback_id=fb.id, user_id=g.user_id))
+            db.session.flush()
+            SessionFeedback.query.filter_by(id=fb.id).update(
+                {SessionFeedback.helpful_count: func.coalesce(SessionFeedback.helpful_count, 0) + 1},
+                synchronize_session=False,
+            )
+            upvoted = True
+        except IntegrityError:
+            db.session.rollback()
+            fb = SessionFeedback.query.get(feedback_id)
+            if not fb:
+                return jsonify({'error': 'Feedback not found'}), 404
+            upvoted = True
     db.session.commit()
+    db.session.refresh(fb)
 
     return jsonify({
         'id': fb.id,
@@ -4358,6 +4512,11 @@ def list_vivas():
         return jsonify({'vivas': []}), 200
 
     query = VivaSession.query.filter(VivaSession.experiment_id.in_(my_exp_ids))
+    if g.role != 'institution_admin':
+        allowed_sids = _instructor_assigned_student_ids()
+        if not allowed_sids:
+            return jsonify({'vivas': []}), 200
+        query = query.filter(VivaSession.student_id.in_(list(allowed_sids)))
     if exp_id and exp_id in my_exp_ids:
         query = query.filter_by(experiment_id=exp_id)
     if status:
@@ -4396,6 +4555,10 @@ def viva_detail(viva_id):
     exp = _require_instructor_experiment(viva.experiment_id)
     if not exp:
         return jsonify({'error': 'Not your experiment'}), 403
+    if g.role != 'institution_admin':
+        allowed_sids = _instructor_assigned_student_ids(exp.subject_id)
+        if viva.student_id not in allowed_sids:
+            return jsonify({'error': 'Access denied: student not in your assigned sections.'}), 403
 
     student = User.query.get(viva.student_id)
     answers = sorted(viva.answers.all(), key=lambda a: a.question_index)
@@ -5016,6 +5179,7 @@ def duplicate_instructor_subject(subject_id):
 @require_role('instructor', 'institution_admin')
 def delete_instructor_subject(subject_id):
     """Remove an instructor's subject assignment (or delete the subject if unused and unreferenced)."""
+    from app.models.exam import Exam
     subj = Subject.query.filter_by(id=subject_id, institution_id=g.institution_id).first_or_404()
     if g.role == 'instructor':
         my_links = SectionSubject.query.filter(
@@ -5039,7 +5203,8 @@ def delete_instructor_subject(subject_id):
             remaining_q = remaining_q.filter(~SectionSubject.id.in_(owned_ss_ids))
         remaining_ss = remaining_q.first()
         remaining_exp = Experiment.query.filter_by(subject_id=subj.id).first()
-        if not remaining_ss and not remaining_exp:
+        remaining_exam = Exam.query.filter_by(subject_id=subj.id).first()
+        if not remaining_ss and not remaining_exp and not remaining_exam:
             db.session.delete(subj)
         db.session.commit()
         return jsonify({'message': 'Subject removed from your workspace.'}), 200
@@ -5049,6 +5214,8 @@ def delete_instructor_subject(subject_id):
         return jsonify({'error': 'Cannot delete a subject that has existing lab sessions.'}), 409
     if Experiment.query.filter_by(institution_id=g.institution_id, subject_id=subj.id).first():
         return jsonify({'error': 'Delete or reassign experiments under this subject before deleting it.'}), 409
+    if Exam.query.filter_by(institution_id=g.institution_id, subject_id=subj.id).first():
+        return jsonify({'error': 'Cannot delete a subject that has existing exams.'}), 409
     for ss in SectionSubject.query.filter_by(institution_id=g.institution_id, subject_id=subj.id).all():
         db.session.delete(ss)
     db.session.delete(subj)
@@ -5078,6 +5245,16 @@ def experiment_component_responses(exp_id):
         r[0] for r in db.session.query(SectionStudent.student_id)
         .filter(SectionStudent.section_id.in_(section_ids)).all()
     }) if section_ids else []
+
+    if g.role == 'instructor' and not enrolled_sids:
+        return jsonify({
+            'experiment_id': exp.id,
+            'title': exp.title,
+            'enrolled_count': 0,
+            'modules': [],
+            'checkpoints': [],
+            'submissions': [],
+        }), 200
 
     # 1. Content modules + ContentProgress
     modules = ContentModule.query.filter_by(experiment_id=exp.id).order_by(ContentModule.display_order).all()

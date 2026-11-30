@@ -598,7 +598,6 @@ def update_instructor_announcement(announcement_id):
 
     if emit_to is not None:
         _emit_announcement_to_users(ann, emit_to, author_label='Your Instructor')
-        _emit_notification_to_users(emit_to, 'announcement', ann.title, ann.message or '')
     if old_url and old_url != ann.attachment_url:
         _cleanup_attachment_file(old_url)
 

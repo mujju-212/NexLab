@@ -485,12 +485,13 @@ def analytics_experiments_overview():
     for a in all_attempts:
         attempts_by_exp.setdefault(a.experiment_id, []).append(a)
 
-    # 1. Class Quality Distribution (Authentic database submissions)
-    total_submissions = len(all_grades)
-    count_a = sum(1 for g in all_grades if (g.final_grade or 0) >= 80)
-    count_b = sum(1 for g in all_grades if 60 <= (g.final_grade or 0) < 80)
-    count_c = sum(1 for g in all_grades if 40 <= (g.final_grade or 0) < 60)
-    count_d = sum(1 for g in all_grades if (g.final_grade or 0) < 40)
+    # 1. Class Quality Distribution (Authentic database submissions with a final grade)
+    graded_rows = [g for g in all_grades if g.final_grade is not None]
+    total_submissions = len(graded_rows)
+    count_a = sum(1 for g in graded_rows if g.final_grade >= 80)
+    count_b = sum(1 for g in graded_rows if 60 <= g.final_grade < 80)
+    count_c = sum(1 for g in graded_rows if 40 <= g.final_grade < 60)
+    count_d = sum(1 for g in graded_rows if g.final_grade < 40)
 
     pct_a = round(count_a * 100 / max(1, total_submissions)) if total_submissions else 0
     pct_b = round(count_b * 100 / max(1, total_submissions)) if total_submissions else 0
@@ -520,7 +521,7 @@ def analytics_experiments_overview():
         autos = [g.auto_grade for g in g_list if g.auto_grade is not None]
         manuals = [g.manual_grade for g in g_list if g.manual_grade is not None]
 
-        final_avg = round(sum(finals) / len(finals)) if finals else 0
+        final_avg = round(sum(finals) / len(finals)) if finals else None
         auto_avg = round(sum(autos) / len(autos)) if autos else final_avg
         manual_avg = round(sum(manuals) / len(manuals)) if manuals else final_avg
 
@@ -535,7 +536,11 @@ def analytics_experiments_overview():
         exec_times = [a.execution_time_ms for a in finals_attempts if a.execution_time_ms]
         avg_exec_s = f"{round(sum(exec_times) / (len(exec_times) * 1000), 1)}s" if exec_times else ("0.8s" if finals else "0.0s")
 
-        if final_avg >= 80:
+        if final_avg is None:
+            diff_label = "Unassessed"
+            disc_val = None
+            diff_color = "slate"
+        elif final_avg >= 80:
             diff_label = "Easy"
             disc_val = 1.00
             diff_color = "green"
@@ -1786,18 +1791,35 @@ def roster():
     for a in att_rows:
         att_by_sid[a.student_id].append(a.status in ('present', 'late', 'partial'))
     att_map = {
-        sid: round((sum(1 for p in flags if p) / len(flags)) * 100.0, 1) if flags else 0.0
+        sid: round((sum(1 for p in flags if p) / len(flags)) * 100.0, 1)
         for sid, flags in att_by_sid.items()
+        if flags
     }
 
     roster = []
     for uid, name, roll in users:
-        g_avg = grade_map.get(uid, 0.0)
-        m_pct = mastery_map.get(uid, 0.0)
-        a_rate = att_map.get(uid, 0.0)
-        academic_score = (0.4 * g_avg) + (0.3 * m_pct) + (0.3 * a_rate)
-        risk_score = round(max(0.0, min(100.0, 100.0 - academic_score)), 1)
-        risk_band = 'critical' if risk_score >= 70 else 'high' if risk_score >= 45 else 'watch' if risk_score >= 25 else 'low'
+        g_avg = grade_map.get(uid)
+        m_pct = mastery_map.get(uid)
+        a_rate = att_map.get(uid)
+
+        weighted_parts = [
+            (val, w)
+            for val, w in ((g_avg, 0.4), (m_pct, 0.3), (a_rate, 0.3))
+            if val is not None
+        ]
+        if weighted_parts:
+            total_w = sum(w for _, w in weighted_parts)
+            academic_score = sum(val * w for val, w in weighted_parts) / total_w
+            risk_score = round(max(0.0, min(100.0, 100.0 - academic_score)), 1)
+            risk_band = (
+                'critical' if risk_score >= 70
+                else 'high' if risk_score >= 50
+                else 'watch' if risk_score >= 35
+                else 'ok'
+            )
+        else:
+            risk_score = None
+            risk_band = 'unassessed'
 
         roster.append({
             'student_id': uid,
@@ -2074,19 +2096,29 @@ def analytics_overview():
     # students whose risk could not be computed at all
     unknown_count = sum(1 for s in all_student_evals if s['risk_band'] not in
                         ('critical', 'high', 'watch', 'ok'))
-    total_at_risk = crit_count + high_count + watch_count
+    total_at_risk = crit_count + high_count
 
     # 5. Risk Distribution (100% Real Database Scoped)
-    _banded = max(1, crit_count + high_count + watch_count + ok_count)
+    assessed_count = crit_count + high_count + watch_count + ok_count
+    _denom = max(1, total_enrolled)
     risk_distribution = {
         'total_students': total_enrolled,
+        'assessed_students': assessed_count,
         'unmeasured_students': unknown_count,
+        'band_percentages': {
+            'critical': round(crit_count * 100 / _denom, 1),
+            'high': round(high_count * 100 / _denom, 1),
+            'watch': round(watch_count * 100 / _denom, 1),
+            'ok': round(ok_count * 100 / _denom, 1),
+            'unmeasured': round(unknown_count * 100 / _denom, 1),
+        },
         'bands': [
-            {'name': 'Critical', 'count': crit_count, 'percentage': round(crit_count * 100 / _banded, 1), 'color': '#ef4444'},
-            {'name': 'High',     'count': high_count, 'percentage': round(high_count * 100 / _banded, 1), 'color': '#f97316'},
-            {'name': 'Watch',    'count': watch_count, 'percentage': round(watch_count * 100 / _banded, 1), 'color': '#f59e0b'},
-            {'name': 'On Track', 'count': ok_count,   'percentage': round(ok_count * 100 / _banded, 1),   'color': '#10b981'},
-        ]
+            {'name': 'Critical',   'count': crit_count,    'percentage': round(crit_count * 100 / _denom, 1),    'color': '#ef4444'},
+            {'name': 'High',       'count': high_count,    'percentage': round(high_count * 100 / _denom, 1),    'color': '#f97316'},
+            {'name': 'Watch',      'count': watch_count,   'percentage': round(watch_count * 100 / _denom, 1),   'color': '#f59e0b'},
+            {'name': 'On Track',   'count': ok_count,      'percentage': round(ok_count * 100 / _denom, 1),      'color': '#10b981'},
+            {'name': 'Unmeasured', 'count': unknown_count, 'percentage': round(unknown_count * 100 / _denom, 1), 'color': '#94a3b8'},
+        ],
     }
 
     # 6. Risk Trend Timeline — read from the real nightly StudentMetricSnapshot

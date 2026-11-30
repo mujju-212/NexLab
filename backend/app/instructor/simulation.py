@@ -154,11 +154,19 @@ def upload_simulation(exp_id):
                         dest = os.path.realpath(os.path.join(base_real, info.filename))
                         if os.path.commonpath([base_real, dest]) != base_real:
                             return jsonify({'error': f'Unsafe path in zip: {info.filename}'}), 400
+                    actual_bytes_written = 0
                     for info in infos:
                         dest = os.path.realpath(os.path.join(base_real, info.filename))
                         os.makedirs(os.path.dirname(dest), exist_ok=True)
                         with zf.open(info, 'r') as src, open(dest, 'wb') as dst:
-                            shutil.copyfileobj(src, dst)
+                            while True:
+                                chunk = src.read(65536)
+                                if not chunk:
+                                    break
+                                actual_bytes_written += len(chunk)
+                                if actual_bytes_written > MAX_ZIP_TOTAL_BYTES:
+                                    return jsonify({'error': 'Uncompressed zip size exceeds 25 MB limit'}), 400
+                                dst.write(chunk)
             except zipfile.BadZipFile:
                 return jsonify({'error': 'Invalid zip archive'}), 400
             finally:
@@ -178,13 +186,19 @@ def upload_simulation(exp_id):
             entry  = 'index.html'
             files_extracted = ['index.html']
 
-        # Atomic swap: move old live dir to backup, promote validated stage_dir, then clean backup
+        # Atomic swap + DB metadata commit before removing backup_dir
         had_previous = os.path.exists(sim_dir)
         try:
             if had_previous:
                 os.replace(sim_dir, backup_dir)
             os.replace(stage_dir, sim_dir)
+            exp.simulation_entry  = entry
+            exp.simulation_files  = json.dumps(files_extracted)
+            db.session.commit()
         except Exception:
+            db.session.rollback()
+            if os.path.exists(sim_dir) and had_previous and os.path.exists(backup_dir):
+                shutil.rmtree(sim_dir, ignore_errors=True)
             if had_previous and os.path.exists(backup_dir) and not os.path.exists(sim_dir):
                 os.replace(backup_dir, sim_dir)
             raise
@@ -194,11 +208,6 @@ def upload_simulation(exp_id):
     finally:
         if os.path.exists(stage_dir):
             shutil.rmtree(stage_dir, ignore_errors=True)
-
-    # Save simulation metadata on the experiment
-    exp.simulation_entry  = entry
-    exp.simulation_files  = json.dumps(files_extracted)
-    db.session.commit()
 
     return jsonify({
         'message':         'Simulation uploaded successfully',
@@ -231,15 +240,45 @@ def preview_simulation(exp_id):
 @simulation_bp.route('/experiments/<exp_id>/simulation/asset/<path:filename>', methods=['GET'])
 @require_auth
 def serve_simulation_asset(exp_id, filename):
-    """Serve simulation assets (CSS, JS, images) to authenticated same-tenant users."""
+    """Serve simulation assets (CSS, JS, images) to authorized users."""
     exp = Experiment.query.get_or_404(exp_id)
-    if g.role != 'platform_admin' and (not g.institution_id or exp.institution_id != g.institution_id):
-        return jsonify({'error': 'Access denied'}), 403
-    sim_dir = _sim_dir(exp_id)
-    safe    = secure_filename(filename)
-    if not safe or not os.path.exists(os.path.join(sim_dir, safe)):
+    if g.role != 'platform_admin':
+        if not g.institution_id or exp.institution_id != g.institution_id:
+            return jsonify({'error': 'Access denied'}), 403
+        if g.role == 'instructor':
+            from app.instructor.routes import _require_instructor_experiment
+            if not _require_instructor_experiment(exp_id):
+                return jsonify({'error': 'Access denied'}), 403
+        elif g.role == 'student':
+            if not exp.is_published:
+                return jsonify({'error': 'Access denied'}), 403
+            from app.models.academic import SectionStudent, SectionSubject
+            enrolled = (
+                db.session.query(SectionStudent.id)
+                .join(SectionSubject, SectionSubject.section_id == SectionStudent.section_id)
+                .filter(
+                    SectionStudent.student_id == g.user_id,
+                    SectionSubject.subject_id == exp.subject_id,
+                    SectionSubject.institution_id == g.institution_id,
+                )
+                .first()
+            )
+            if not enrolled:
+                return jsonify({'error': 'Access denied'}), 403
+        elif g.role != 'institution_admin':
+            return jsonify({'error': 'Access denied'}), 403
+
+    if not filename or '\x00' in filename or '\\' in filename or filename.startswith('/'):
         return jsonify({'error': 'Asset not found'}), 404
-    resp = make_response(send_from_directory(sim_dir, safe))
+    parts = [p for p in filename.split('/') if p]
+    if not parts or any(p in ('.', '..') for p in parts):
+        return jsonify({'error': 'Asset not found'}), 404
+    rel_path = '/'.join(parts)
+    sim_dir = os.path.realpath(_sim_dir(exp_id))
+    target = os.path.realpath(os.path.join(sim_dir, rel_path))
+    if not os.path.isdir(sim_dir) or os.path.commonpath([sim_dir, target]) != sim_dir or not os.path.isfile(target):
+        return jsonify({'error': 'Asset not found'}), 404
+    resp = make_response(send_from_directory(sim_dir, rel_path))
     resp.headers['Content-Security-Policy'] = "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data: blob:;"
     resp.headers['X-Content-Type-Options'] = 'nosniff'
     return resp
