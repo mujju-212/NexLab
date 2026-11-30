@@ -59,11 +59,24 @@ def ensure_issued_certificate(
         issued_at=issued_at or datetime.utcnow(),
         recipient_name=recipient_name or 'Learner',
     )
+    from sqlalchemy.exc import IntegrityError
     db.session.add(cert_row)
-    if commit:
-        db.session.commit()
-    else:
-        db.session.flush()
+    try:
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
+    except IntegrityError:
+        db.session.rollback()
+        existing = IssuedCertificate.query.filter_by(
+            user_id=user_id,
+            course_slug=course_slug,
+            track_type=track_type,
+        ).first()
+        if existing:
+            tpl = existing.template or CertificateTemplate.query.filter_by(is_default=True, is_active=True).first()
+            return existing, tpl
+        raise
     return cert_row, default_tpl
 
 
@@ -149,7 +162,9 @@ def render_certificate_html(
     issuer = _html.escape((template.issuer_name if template and template.issuer_name else 'NexLab Academy').upper())
     variant_key = (layout_style or (getattr(template, 'layout_style', None) if template else None) or 'executive_parchment').strip().lower()
     theme = CERTIFICATE_VARIANTS.get(variant_key, CERTIFICATE_VARIANTS['executive_parchment'])
-    accent = _html.escape(template.accent_color if (template and template.accent_color and variant_key == 'executive_parchment') else theme['accent'])
+    import re as _re_hex
+    raw_accent = template.accent_color.strip() if (template and template.accent_color and variant_key == 'executive_parchment') else ''
+    accent = raw_accent if _re_hex.match(r'^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$', raw_accent) else theme['accent']
     signatory_name = _html.escape(
         template.signatory_name if template and template.signatory_name else 'NexLab Academic Team'
     )
@@ -442,16 +457,22 @@ def write_certificate_pdf_or_html(html: str, out_dir: pathlib.Path, stem: str) -
             'margin-bottom': '0mm',
             'margin-left': '0mm',
             'margin-right': '0mm',
+            'disable-local-file-access': '',
+            'disable-javascript': '',
         })
-        pdf_path.write_bytes(pdf_bytes)
-        return pdf_path, True
-    except Exception:
-        try:
-            from app.services.pdf_service import _render_pdf
-            pdf_bytes = _render_pdf(html)
+        if pdf_bytes and pdf_bytes.startswith(b'%PDF'):
             pdf_path.write_bytes(pdf_bytes)
             return pdf_path, True
-        except Exception:
-            html_path = out_dir / f'{stem}.html'
-            html_path.write_text(html, encoding='utf-8')
-            return html_path, False
+    except Exception:
+        pass
+    try:
+        from app.services.pdf_service import _render_pdf
+        pdf_bytes = _render_pdf(html)
+        if pdf_bytes and pdf_bytes.startswith(b'%PDF'):
+            pdf_path.write_bytes(pdf_bytes)
+            return pdf_path, True
+    except Exception:
+        pass
+    html_path = out_dir / f'{stem}.html'
+    html_path.write_text(html, encoding='utf-8')
+    return html_path, False

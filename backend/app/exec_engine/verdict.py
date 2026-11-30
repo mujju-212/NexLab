@@ -34,6 +34,7 @@ def from_meta(
     oom_killed: bool = False,
     timed_out: bool = False,
     timeout_phase: str = 'run',
+    memory_mb: int = 256,
 ) -> dict:
     """
     Convert runner meta-data into a verdict dict.
@@ -45,8 +46,27 @@ def from_meta(
     timed_out     : True when the host deadline fired before the container exited
     timeout_phase : 'compile' | 'run' — which phase was alive when killed
     """
-    compile_exit = int(meta.get('compile_exit', 0))
-    run_exit     = int(meta.get('run_exit', 0))
+    if not isinstance(meta, dict) or not meta:
+        if timed_out:
+            if timeout_phase == 'compile':
+                return _make(6, "Compilation Error",
+                             note="compiler timed out — partial output above")
+            return _make(5, "Time Limit Exceeded")
+        return internal_error("Execution metadata missing or empty.")
+
+    if 'compile_exit' not in meta and 'run_exit' not in meta and 'exit_code' not in meta:
+        if timed_out:
+            if timeout_phase == 'compile':
+                return _make(6, "Compilation Error",
+                             note="compiler timed out — partial output above")
+            return _make(5, "Time Limit Exceeded")
+        return internal_error("Execution metadata incomplete.")
+
+    try:
+        compile_exit = int(meta.get('compile_exit', 0))
+        run_exit     = int(meta.get('run_exit', meta.get('exit_code', 0)))
+    except (TypeError, ValueError):
+        return internal_error("Execution metadata corrupt.")
 
     # ── Timeout ──────────────────────────────────────────────────────────────
     if timed_out:
@@ -61,7 +81,7 @@ def from_meta(
 
     # ── OOM ──────────────────────────────────────────────────────────────────
     if oom_killed:
-        return _make(11, "Runtime Error", note="memory limit exceeded (256 MB)")
+        return _make(11, "Runtime Error", note=f"memory limit exceeded ({int(memory_mb or 256)} MB)")
 
     # ── Clean exit ────────────────────────────────────────────────────────────
     if run_exit == 0:

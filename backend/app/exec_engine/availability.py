@@ -9,8 +9,19 @@ import os
 from flask import current_app
 
 
+_ALLOWED_LOCAL_FALLBACK_ENVS = frozenset({'development', 'testing', 'local'})
+
+
 def local_fallback_enabled() -> bool:
-    return os.environ.get('NEXLAB_LOCAL_EXEC_FALLBACK', 'false').strip().lower() == 'true'
+    flask_env = os.environ.get('FLASK_ENV', '').strip().lower()
+    app_env = os.environ.get('APP_ENV', '').strip().lower()
+    if not flask_env and not app_env:
+        return False
+    if flask_env and flask_env not in _ALLOWED_LOCAL_FALLBACK_ENVS:
+        return False
+    if app_env and app_env not in _ALLOWED_LOCAL_FALLBACK_ENVS:
+        return False
+    return os.environ.get('NEXLAB_LOCAL_EXEC_FALLBACK', 'false').strip().lower() in ('1', 'true', 'yes')
 
 
 def execution_is_enabled() -> bool:

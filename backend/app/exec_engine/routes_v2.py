@@ -11,7 +11,7 @@ Code execution itself is served by /api/execution/playground and /run
 import subprocess
 from flask import Blueprint, jsonify, current_app
 from app.auth.utils import require_role
-from app.exec_engine.availability import execution_is_enabled
+from app.exec_engine.availability import execution_is_enabled, local_fallback_enabled
 
 exec_v2_bp = Blueprint('exec_v2', __name__)
 
@@ -136,8 +136,8 @@ def capability_status():
             ready = (r.returncode == 0)
         except Exception:
             ready = False
-        # Allow local fallback mode if explicitly configured
-        if not ready and current_app.config.get('LOCAL_EXEC_FALLBACK'):
+        # Allow local fallback mode only when explicitly enabled via availability policy
+        if not ready and local_fallback_enabled():
             ready = True
     return jsonify({
         'enabled': enabled,

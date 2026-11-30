@@ -33,6 +33,12 @@ def generate_lab_record_pdf(student_id: str, subject_id: str, institution_id: st
 
     lab_entries = []
     for exp in experiments:
+        is_unreleased_exam = (
+            (getattr(exp, 'delivery_mode', None) or '').lower() == 'exam'
+            and not bool(getattr(exp, 'results_released', False))
+        )
+        if is_unreleased_exam:
+            continue
         submission = CodeAttempt.query.filter_by(
             student_id=student_id,
             experiment_id=exp.id,
@@ -107,14 +113,83 @@ def generate_lab_record_pdf(student_id: str, subject_id: str, institution_id: st
         return _save_local(pdf_bytes, institution_id, student_id, subject_id)
 
 
+_SAFE_DATA_IMG_RE = __import__('re').compile(r'^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=\s]+$')
+
+
+def _safe_url_fetcher(url: str, timeout: int = 10, ssl_context=None):
+    """Deny-by-default WeasyPrint URL fetcher: blocks file://, non-https, and private/loopback IPs."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    if not url or not isinstance(url, str):
+        raise ValueError('Blocked empty URL in PDF render')
+    if url.startswith('data:'):
+        if not _SAFE_DATA_IMG_RE.match(url):
+            raise ValueError('Blocked disallowed data URI in PDF render')
+        from weasyprint import default_url_fetcher
+        return default_url_fetcher(url, timeout=timeout, ssl_context=ssl_context)
+
+    parsed = urlparse(url)
+    if parsed.scheme != 'https' or not parsed.hostname:
+        raise ValueError(f'Blocked disallowed URL scheme in PDF render: {parsed.scheme}')
+
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, parsed.port or 443, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError(f'Blocked unresolvable host in PDF render: {exc}') from exc
+
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            raise ValueError('Blocked private/loopback IP in PDF render')
+
+    import requests
+    max_bytes = 5 * 1024 * 1024
+    with requests.get(url, timeout=(5, min(int(timeout or 10), 15)), allow_redirects=False, stream=True) as resp:
+        if resp.status_code >= 300:
+            raise ValueError(f'Blocked redirect/error HTTP {resp.status_code} in PDF render')
+        content_length = resp.headers.get('Content-Length')
+        if content_length:
+            try:
+                if int(content_length) > max_bytes:
+                    raise ValueError('Blocked oversized response (>5MB) in PDF render')
+            except ValueError as exc:
+                if 'oversized' in str(exc):
+                    raise
+        chunks = []
+        total = 0
+        for chunk in resp.iter_content(chunk_size=65536):
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError('Blocked oversized response (>5MB) in PDF render')
+            chunks.append(chunk)
+        mime = (resp.headers.get('Content-Type') or 'application/octet-stream').split(';')[0].strip()
+        return {'string': b''.join(chunks), 'mime_type': mime}
+
+
 def _render_pdf(html_string: str) -> bytes:
     """Try WeasyPrint directly first; fall back to pdfkit only when wkhtmltopdf is installed."""
     # Option 1: WeasyPrint (preferred — pure Python API, full CSS @page support)
     try:
         from weasyprint import HTML
-        pdf = HTML(string=html_string).write_pdf()
+        pdf = HTML(string=html_string, url_fetcher=_safe_url_fetcher).write_pdf()
         if pdf and pdf.startswith(b'%PDF'):
             return pdf
+    except ValueError as ssrf_err:
+        if 'Blocked ' in str(ssrf_err):
+            current_app.logger.error(f"WeasyPrint SSRF guard blocked URL: {ssrf_err}")
+            raise
+        current_app.logger.warning(f"WeasyPrint failed: {ssrf_err} — checking wkhtmltopdf fallback")
     except Exception as wp_err:
         current_app.logger.warning(f"WeasyPrint failed: {wp_err} — checking wkhtmltopdf fallback")
 
@@ -131,6 +206,8 @@ def _render_pdf(html_string: str) -> bytes:
                 'margin-right': '15mm',
                 'encoding': 'UTF-8',
                 'quiet': '',
+                'disable-local-file-access': '',
+                'disable-javascript': '',
             }
             pdf = pdfkit.from_string(html_string, False, options=options)
             if pdf and pdf.startswith(b'%PDF'):

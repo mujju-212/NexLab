@@ -16,10 +16,18 @@ _SEVERITY_RANK = {
 }
 
 
-def _compute_fingerprint(source: str, title: str, fingerprint: str | None = None) -> str:
+def _compute_fingerprint(
+    source: str,
+    title: str,
+    fingerprint: str | None = None,
+    institution_id: str | None = None,
+) -> str:
+    tenant_scope = str(institution_id).strip() if institution_id else '_platform'
     if fingerprint:
-        return str(fingerprint).strip()[:128]
-    raw = f'{source}:{title}'.encode('utf-8', errors='replace')
+        base = str(fingerprint).strip()[:128]
+        raw = f'{tenant_scope}:{base}'.encode('utf-8', errors='replace')
+        return hashlib.sha256(raw).hexdigest()[:32]
+    raw = f'{tenant_scope}:{source}:{title}'.encode('utf-8', errors='replace')
     return hashlib.sha256(raw).hexdigest()[:32]
 
 
@@ -61,16 +69,22 @@ def report_incident(
         sev = str(severity or 'high').strip().lower()
         if sev not in _SEVERITY_RANK:
             sev = 'high'
-        fp = _compute_fingerprint(src, ttl, fingerprint)
+        fp = _compute_fingerprint(src, ttl, fingerprint, institution_id=institution_id)
         now = datetime.utcnow()
         cutoff = now - timedelta(hours=24)
 
         meta_obj = metadata if isinstance(metadata, dict) else {}
         meta_json = json.dumps(meta_obj, default=str)[:8000] if meta_obj else None
 
+        inst_filter = (
+            PlatformIncident.institution_id.is_(None)
+            if institution_id is None
+            else PlatformIncident.institution_id == institution_id
+        )
         existing = (
             PlatformIncident.query.filter(
                 PlatformIncident.fingerprint == fp,
+                inst_filter,
                 PlatformIncident.status.in_(('open', 'acknowledged')),
                 PlatformIncident.last_seen_at >= cutoff,
             )

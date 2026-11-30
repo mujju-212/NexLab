@@ -115,18 +115,23 @@ class AdmissionControl:
                     tenant_acquired = True
 
             # Global queue cap
+            saturated = False
             with self._queue_lock:
                 if self._queue_size >= self._queue_max:
-                    _report_admission_saturation(
-                        'Execution queue saturated',
-                        f'Queue reached max capacity ({self._queue_max}).',
-                        self.stats(),
-                    )
-                    raise AdmissionError(
-                        "The lab is busy. Please try again in a few seconds.",
-                        retry_after=10
-                    )
-                self._queue_size += 1
+                    saturated = True
+                else:
+                    self._queue_size += 1
+            if saturated:
+                _report_admission_saturation(
+                    'Execution queue saturated',
+                    f'Queue reached max capacity ({self._queue_max}).',
+                    self.stats(),
+                )
+                raise AdmissionError(
+                    "The lab is busy. Please try again in a few seconds.",
+                    retry_after=10
+                )
+            dequeued = False
             try:
                 # Wait for a concurrency slot
                 acquired = self._sem.acquire(timeout=self._wait_timeout)
@@ -140,6 +145,9 @@ class AdmissionControl:
                         "The lab is busy. Please try again in a few seconds.",
                         retry_after=self._wait_timeout
                     )
+                with self._queue_lock:
+                    self._queue_size = max(0, self._queue_size - 1)
+                dequeued = True
                 with self._active_lock:
                     self._active_runs += 1
                 try:
@@ -149,8 +157,9 @@ class AdmissionControl:
                         self._active_runs = max(0, self._active_runs - 1)
                     self._sem.release()
             finally:
-                with self._queue_lock:
-                    self._queue_size -= 1
+                if not dequeued:
+                    with self._queue_lock:
+                        self._queue_size = max(0, self._queue_size - 1)
         finally:
             if tenant_acquired and institution_id:
                 self._tenant_counter.release(institution_id)
@@ -185,8 +194,8 @@ _admission: AdmissionControl | None = None
 def get() -> AdmissionControl:
     global _admission
     if _admission is None:
-        import os
-        if os.environ.get('NEXLAB_LOCAL_EXEC_FALLBACK', '').lower() in ('1', 'true', 'yes'):
+        from app.exec_engine.availability import local_fallback_enabled
+        if local_fallback_enabled():
             _admission = AdmissionControl(max_concurrent=4, queue_max=12, per_user=2, wait_timeout=20)
         else:
             raise RuntimeError("AdmissionControl not initialised — call admission.init_app(app) first")

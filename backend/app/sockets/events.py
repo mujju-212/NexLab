@@ -16,38 +16,68 @@ import logging
 _log = logging.getLogger(__name__)
 
 import time as _time
-from collections import deque as _deque
+from app.sockets.state_store import state_store as _state_store
+# Backward-compatible aliases to local fallback dicts for unit tests & diagnostics
+_LATEST_SCREENSHOTS = _state_store._screenshots
+_ACTIVE_SOCKETS = _state_store._active_sockets
+_ACTIVE_SESSION_USER_SIDS = _state_store._session_user_sids
+_LAST_HEARTBEAT = _state_store._last_heartbeat
+_SOCKET_RATE_BUCKETS = _state_store._rate_buckets
 
-# Cache of latest screenshots: (session_id, student_id) -> {'full_name': str, 'frame': str, 'timestamp': str}
-_LATEST_SCREENSHOTS = {}
-# Active socket memberships: sid -> (session_id, user_id, role, full_name)
-_ACTIVE_SOCKETS = {}
-# Server-side last heartbeat timestamp: (session_id, student_id) -> float (monotonic/epoch seconds)
-_LAST_HEARTBEAT = {}
-# Per-(user_id, event_name) sliding-window timestamps for Socket.IO rate limiting
-_SOCKET_RATE_BUCKETS = {}
 # Max high-severity proctor events that receive inline base64 screenshot evidence per (session_id, student_id)
 _MAX_SCREENSHOT_EVIDENCE_PER_SESSION = 3
+_MAX_SCREENSHOT_BYTES = 512 * 1024
+
+
+def _is_valid_image_data_url(frame) -> bool:
+    """Validate data-URL prefix, base64 encoding, size limit, and real magic bytes for JPEG/PNG/WebP."""
+    import base64
+    if not isinstance(frame, str) or len(frame) > _MAX_SCREENSHOT_BYTES:
+        return False
+    allowed = (
+        ('data:image/jpeg;base64,', 'jpeg'),
+        ('data:image/png;base64,', 'png'),
+        ('data:image/webp;base64,', 'webp'),
+    )
+    img_type = None
+    b64_part = None
+    for prefix, kind in allowed:
+        if frame.startswith(prefix):
+            img_type = kind
+            b64_part = frame[len(prefix):]
+            break
+    if not img_type or not b64_part:
+        return False
+    try:
+        raw = base64.b64decode(b64_part, validate=True)
+    except Exception:
+        return False
+    if img_type == 'jpeg':
+        return raw.startswith(b'\xff\xd8\xff')
+    if img_type == 'png':
+        return raw.startswith(b'\x89PNG\r\n\x1a\n')
+    if img_type == 'webp':
+        return len(raw) >= 12 and raw[:4] == b'RIFF' and raw[8:12] == b'WEBP'
+    return False
+
+
+def _count_screenshot_evidence(session_id: str, student_id: str, institution_id: str | None = None) -> int:
+    """Count high/critical ProctorEvent rows that actually contain an evidence_screenshot."""
+    from app.models.proctor_event import ProctorEvent
+    q = ProctorEvent.query.filter(
+        ProctorEvent.session_id == session_id,
+        ProctorEvent.student_id == student_id,
+        ProctorEvent.severity.in_(['high', 'critical']),
+        ProctorEvent.payload.isnot(None),
+    )
+    if institution_id:
+        q = q.filter(ProctorEvent.institution_id == institution_id)
+    rows = q.with_entities(ProctorEvent.payload).all()
+    return sum(1 for (pl,) in rows if isinstance(pl, dict) and pl.get('evidence_screenshot'))
 
 
 def _allow_socket_event(user_id: str, event_name: str, max_calls: int, window_sec: float) -> bool:
-    if not user_id:
-        return False
-    now = _time.monotonic()
-    key = (user_id, event_name)
-    if len(_SOCKET_RATE_BUCKETS) > 5000:
-        _SOCKET_RATE_BUCKETS.clear()
-    bucket = _SOCKET_RATE_BUCKETS.get(key)
-    if bucket is None:
-        bucket = _deque()
-        _SOCKET_RATE_BUCKETS[key] = bucket
-    cutoff = now - window_sec
-    while bucket and bucket[0] < cutoff:
-        bucket.popleft()
-    if len(bucket) >= max_calls:
-        return False
-    bucket.append(now)
-    return True
+    return _state_store.allow_event(user_id, event_name, max_calls, window_sec)
 
 
 def _get_live_socket_user():
@@ -106,14 +136,12 @@ def _persist_proctor_event(institution_id: str, session_id: str, student_id: str
                     institution_id = u.institution_id
 
         if severity in ('high', 'critical') and not payload.get('evidence_screenshot'):
-            cached_shot = _LATEST_SCREENSHOTS.get((session_id, student_id))
+            cached_shot = _state_store.get_screenshot(session_id, student_id)
             if cached_shot and cached_shot.get('frame'):
-                existing_high = ProctorEvent.query.filter(
-                    ProctorEvent.session_id == session_id,
-                    ProctorEvent.student_id == student_id,
-                    ProctorEvent.severity.in_(['high', 'critical']),
-                ).count()
-                if existing_high < _MAX_SCREENSHOT_EVIDENCE_PER_SESSION:
+                existing_with_evidence = _count_screenshot_evidence(
+                    session_id, student_id, institution_id=institution_id
+                )
+                if existing_with_evidence < _MAX_SCREENSHOT_EVIDENCE_PER_SESSION:
                     payload['evidence_screenshot'] = cached_shot['frame']
 
         row = ProctorEvent(
@@ -322,8 +350,29 @@ def handle_connect(auth):
     if auth is not None and not isinstance(auth, dict):
         return False
     token = auth.get('token') if isinstance(auth, dict) else None
+    from_cookie = False
+    if not token:
+        cookie_name = current_app.config.get('JWT_ACCESS_COOKIE_NAME', 'nexlab_access')
+        token = request.cookies.get(cookie_name) or request.cookies.get('access_token')
+        from_cookie = bool(token)
     if not token:
         return False   # reject connection
+
+    if from_cookie:
+        origin = (request.headers.get('Origin') or '').strip().rstrip('/')
+        if origin:
+            allowed_raw = current_app.config.get('CORS_ORIGINS') or []
+            if isinstance(allowed_raw, str):
+                allowed_list = [o.strip().rstrip('/') for o in allowed_raw.split(',') if o.strip()]
+            else:
+                allowed_list = [str(o).strip().rstrip('/') for o in allowed_raw if o and str(o).strip()]
+            if not allowed_list:
+                fallback = current_app.config.get('FRONTEND_URL') or ''
+                if fallback:
+                    allowed_list = [str(fallback).strip().rstrip('/')]
+            if '*' not in allowed_list and origin not in allowed_list:
+                _log.warning('[sockets] Rejected cookie-authenticated connect from disallowed Origin: %s', origin)
+                return False
 
     user = get_user_from_token(token)
     if not user:
@@ -350,11 +399,14 @@ def handle_connect(auth):
 @socketio.on('disconnect')
 def handle_disconnect():
     sid = getattr(request, 'sid', None)
-    meta = _ACTIVE_SOCKETS.pop(sid, None) if sid else None
+    meta, has_other_tabs = _state_store.unregister_socket(sid) if sid else (None, False)
     if not meta:
         return
     session_id, user_id, role, full_name = meta
     if role == 'student' and session_id:
+        if has_other_tabs:
+            # Another tab for this student is still connected to this session.
+            return
         try:
             att = SessionAttendance.query.filter_by(
                 session_id=session_id, student_id=user_id
@@ -404,14 +456,13 @@ def handle_join_session(data):
         join_room(f"session_{session_id}_instructor")
         emit('joined', {'room': 'instructor', 'session_id': session_id})
         # Hydrate instructor with latest screenshots cached for this session
-        for (sid, stid), shot in list(_LATEST_SCREENSHOTS.items()):
-            if sid == session_id:
-                emit('student_screenshot', {
-                    'student_id': stid,
-                    'full_name':  shot.get('full_name', ''),
-                    'frame':      shot.get('frame', ''),
-                    'timestamp':  shot.get('timestamp', ''),
-                })
+        for stid, shot in _state_store.list_session_screenshots(session_id):
+            emit('student_screenshot', {
+                'student_id': stid,
+                'full_name':  shot.get('full_name', ''),
+                'frame':      shot.get('frame', ''),
+                'timestamp':  shot.get('timestamp', ''),
+            })
     else:
         if not _is_enrolled_student(sess, user['user_id']):
             emit('session_error', {'error': 'You are not enrolled in this session.'})
@@ -454,10 +505,10 @@ def handle_join_session(data):
                 emit('session_error', {'error': 'Could not join session.'})
                 return
 
-            # Track active socket and join rooms only after attendance commits
-            sid = getattr(request, 'sid', None)
-            if sid:
-                _ACTIVE_SOCKETS[sid] = (session_id, user['user_id'], role, user.get('full_name', ''))
+        # Track active socket even for non-active sessions so disconnect cleans up properly
+        sid = getattr(request, 'sid', None)
+        if sid:
+            _state_store.register_socket(sid, session_id, user['user_id'], role, user.get('full_name', ''))
 
         join_room(f"session_{session_id}_students")
         join_room(f"student_{user['user_id']}")  # private room for targeted messages
@@ -505,15 +556,18 @@ def handle_join_session(data):
                         db.or_(_Chat.to_id.is_(None), _Chat.to_id == user['user_id']),
                     )
                     .order_by(_Chat.at.desc()).limit(25).all())[::-1]
+            from app.models.user import User as _U
+            author_ids = list({m.from_id for m in msgs if m.from_id})
+            author_map = {}
+            if author_ids:
+                try:
+                    author_map = {u.id: u.full_name for u in _U.query.filter(_U.id.in_(author_ids)).all()}
+                except Exception:
+                    author_map = {}
             chat = []
             for m in msgs:
                 d = m.to_dict()
-                try:
-                    from app.models.user import User as _U
-                    u = _U.query.get(m.from_id) if m.from_id else None
-                    d['from_name'] = u.full_name if u else 'Instructor'
-                except Exception:
-                    d['from_name'] = 'Instructor'
+                d['from_name'] = author_map.get(m.from_id) or 'Instructor'
                 chat.append(d)
 
             from app.instructor.conductor import _resolve_policy
@@ -554,9 +608,9 @@ def handle_leave_session(data):
         sess = _get_session_or_none(session_id)
         if not sess or not _is_enrolled_student(sess, user['user_id']):
             return
-        if sid:
-            _ACTIVE_SOCKETS.pop(sid, None)
         leave_room(f"session_{session_id}_students")
+        if _state_store.leave_session_socket(sid, session_id, user['user_id']):
+            return
         try:
             if session_id:
                 attendance = SessionAttendance.query.filter_by(
@@ -581,7 +635,7 @@ def handle_leave_session(data):
         }, room=f"session_{session_id}_instructor")
     elif user['role'] in ('instructor', 'institution_admin', 'platform_admin') and isinstance(session_id, str) and session_id:
         if sid:
-            _ACTIVE_SOCKETS.pop(sid, None)
+            _state_store.unregister_socket(sid)
         leave_room(f"session_{session_id}_instructor")
 
 
@@ -608,25 +662,27 @@ def handle_heartbeat(data):
     if not sess or not _is_enrolled_student(sess, user['user_id']):
         return
 
-    now_mono = _time.monotonic()
-    hb_key = (session_id, user['user_id'])
-    if len(_LAST_HEARTBEAT) > 5000:
-        _LAST_HEARTBEAT.clear()
-    last_ts = _LAST_HEARTBEAT.get(hb_key)
+    from app.services.session_utils import evaluate_student_session_admission
+    adm = evaluate_student_session_admission(sess, user['user_id'], mint_token=False)
+    if adm['was_removed'] or not adm['allowed']:
+        return
+
+    now_epoch = _time.time()
+    last_ts = _state_store.get_last_heartbeat(session_id, user['user_id'])
     if last_ts is not None:
-        wall_delta = max(0, int(now_mono - last_ts))
+        wall_delta = max(0, int(now_epoch - last_ts))
         if wall_delta < 5:
             return
         elapsed = min(elapsed, wall_delta)
     else:
         elapsed = min(elapsed, 35)
-    _LAST_HEARTBEAT[hb_key] = now_mono
+    _state_store.set_last_heartbeat(session_id, user['user_id'], now_epoch)
 
     try:
         attendance = SessionAttendance.query.filter_by(
             session_id=session_id, student_id=user['user_id']
         ).first()
-        if attendance:
+        if attendance and attendance.joined_at is not None and attendance.status != 'removed':
             attendance.total_time_seconds = (attendance.total_time_seconds or 0) + elapsed
             db.session.commit()
     except Exception as exc:
@@ -653,16 +709,20 @@ def handle_poll_vote(data):
     if not isinstance(poll_id, str) or not poll_id:
         return
     try:
-        poll = SessionPoll.query.filter_by(id=poll_id).with_for_update().first()
+        poll_preview = SessionPoll.query.filter_by(id=poll_id).first()
     except Exception as exc:
         db.session.rollback()
         _log.warning('[sockets] poll lookup failed: %s', exc)
         return
-    if not poll or not poll.is_open:
+    if not poll_preview or not poll_preview.is_open:
         return
 
-    sess = _get_session_or_none(poll.session_id, require_active=True)
+    sess = _get_session_or_none(poll_preview.session_id, require_active=True)
     if not sess or not _is_enrolled_student(sess, user['user_id']):
+        return
+    from app.services.session_utils import evaluate_student_session_admission
+    adm = evaluate_student_session_admission(sess, user['user_id'], mint_token=False)
+    if adm['was_removed'] or not adm['allowed']:
         return
 
     if isinstance(option_idx, bool):
@@ -671,7 +731,16 @@ def handle_poll_vote(data):
         option_idx = int(option_idx)
     except (TypeError, ValueError):
         return
-    if option_idx < 0 or option_idx >= len(poll.options or []):
+    if option_idx < 0 or option_idx >= len(poll_preview.options or []):
+        return
+
+    try:
+        poll = SessionPoll.query.filter_by(id=poll_id).with_for_update().first()
+    except Exception as exc:
+        db.session.rollback()
+        _log.warning('[sockets] poll lock failed: %s', exc)
+        return
+    if not poll or not poll.is_open:
         return
 
     responses = dict(poll.responses or {})
@@ -999,7 +1068,11 @@ def handle_tab_switch(data):
         return
 
     session_id   = data.get('session_id')
-    switch_count = max(1, _safe_int(data.get('count', 1), 1))
+    raw_count    = data.get('count', 1)
+    parsed_count = _safe_float(raw_count, default=-1.0)
+    if parsed_count < 0:
+        return
+    switch_count = max(1, min(1000, int(parsed_count)))
     severity     = 'high' if switch_count >= 3 else 'medium'
 
     # Tenancy: a forged/foreign session_id must not poison integrity analytics.
@@ -1206,57 +1279,50 @@ def handle_screenshot_frame(data):
     if not sess or not _is_enrolled_student(sess, user['user_id']):
         return
     frame = data.get('frame')
-    _allowed_img = ('data:image/jpeg;base64,', 'data:image/png;base64,', 'data:image/webp;base64,')
-    if not isinstance(frame, str) or not frame.startswith(_allowed_img) or len(frame) > 512 * 1024:
+    if not _is_valid_image_data_url(frame):
         return
 
     # If any recent high-severity ProctorEvent occurred within the last 60s, attach screenshot evidence BEFORE caching/emitting
     try:
         from app.models.proctor_event import ProctorEvent
         from datetime import timedelta
-        all_high_events = ProctorEvent.query.filter(
-            ProctorEvent.institution_id == sess.institution_id,
-            ProctorEvent.session_id == session_id,
-            ProctorEvent.student_id == user['user_id'],
-            ProctorEvent.severity.in_(['high', 'critical']),
-        ).all()
-        attached = sum(
-            1 for pe in all_high_events
-            if isinstance(pe.payload, dict) and pe.payload.get('evidence_screenshot')
-        )
         cutoff_dt = datetime.utcnow() - timedelta(seconds=60)
-        modified = False
-        for pe in all_high_events:
-            if attached >= _MAX_SCREENSHOT_EVIDENCE_PER_SESSION:
-                break
-            if pe.recorded_at and pe.recorded_at < cutoff_dt:
-                continue
-            p_load = dict(pe.payload or {})
-            if p_load.get('evidence_screenshot'):
-                continue
-            p_load['evidence_screenshot'] = frame
-            pe.payload = p_load
-            attached += 1
-            modified = True
-        if modified:
-            db.session.commit()
+        # Count existing high/critical events that already hold an evidence screenshot
+        attached = _count_screenshot_evidence(
+            session_id, user['user_id'], institution_id=sess.institution_id
+        )
+        if attached < _MAX_SCREENSHOT_EVIDENCE_PER_SESSION:
+            recent_high_events = ProctorEvent.query.filter(
+                ProctorEvent.institution_id == sess.institution_id,
+                ProctorEvent.session_id == session_id,
+                ProctorEvent.student_id == user['user_id'],
+                ProctorEvent.severity.in_(['high', 'critical']),
+                ProctorEvent.recorded_at >= cutoff_dt,
+            ).order_by(ProctorEvent.recorded_at.desc()).limit(_MAX_SCREENSHOT_EVIDENCE_PER_SESSION).all()
+            modified = False
+            for pe in recent_high_events:
+                if attached >= _MAX_SCREENSHOT_EVIDENCE_PER_SESSION:
+                    break
+                p_load = dict(pe.payload or {})
+                if p_load.get('evidence_screenshot'):
+                    continue
+                p_load['evidence_screenshot'] = frame
+                pe.payload = p_load
+                attached += 1
+                modified = True
+            if modified:
+                db.session.commit()
     except Exception as exc:
         db.session.rollback()
         _log.warning('[sockets] screenshot evidence attach failed: %s', exc)
         return
 
     ts = datetime.utcnow().isoformat()
-    if len(_LATEST_SCREENSHOTS) >= 500:
-        try:
-            oldest_key = next(iter(_LATEST_SCREENSHOTS))
-            _LATEST_SCREENSHOTS.pop(oldest_key, None)
-        except Exception:
-            _LATEST_SCREENSHOTS.clear()
-    _LATEST_SCREENSHOTS[(session_id, user['user_id'])] = {
+    _state_store.set_screenshot(session_id, user['user_id'], {
         'full_name': user.get('full_name', ''),
         'frame':     frame,
         'timestamp': ts,
-    }
+    })
 
     emit('student_screenshot', {
         'student_id': user['user_id'],
@@ -1369,13 +1435,31 @@ def handle_behavioral_signals(data):
     if not sess_for_focus.focus_ml_enabled:
         return
 
+    def _validated_signal_float(key: str, default: float, upper: float) -> float | None:
+        if key not in data or data.get(key) is None:
+            return default
+        val = _safe_float(data.get(key), default=float('nan'))
+        import math
+        if not math.isfinite(val) or val < 0.0:
+            return None
+        return min(val, upper)
+
+    tab_sw = _validated_signal_float('tab_switches_per_min', 0.0, 120.0)
+    idle_s = _validated_signal_float('idle_seconds', 0.0, 86400.0)
+    wpm = _validated_signal_float('typing_speed_wpm', 0.0, 300.0)
+    bs_ratio = _validated_signal_float('backspace_ratio', 0.0, 1.0)
+    cp_raw = _validated_signal_float('copy_paste_count', 0.0, 1000.0)
+    wf_ratio = _validated_signal_float('window_focus_ratio', 1.0, 1.0)
+    if None in (tab_sw, idle_s, wpm, bs_ratio, cp_raw, wf_ratio):
+        return
+
     signals = {
-        'tab_switches_per_min': max(0.0, _safe_float(data.get('tab_switches_per_min', 0), 0.0)),
-        'idle_seconds':         max(0.0, _safe_float(data.get('idle_seconds', 0), 0.0)),
-        'typing_speed_wpm':     max(0.0, _safe_float(data.get('typing_speed_wpm', 0), 0.0)),
-        'backspace_ratio':      max(0.0, min(1.0, _safe_float(data.get('backspace_ratio', 0), 0.0))),
-        'copy_paste_count':     max(0, _safe_int(data.get('copy_paste_count', 0), 0)),
-        'window_focus_ratio':   max(0.0, min(1.0, _safe_float(data.get('window_focus_ratio', 1.0), 1.0))),
+        'tab_switches_per_min': tab_sw,
+        'idle_seconds':         idle_s,
+        'typing_speed_wpm':     wpm,
+        'backspace_ratio':      bs_ratio,
+        'copy_paste_count':     int(cp_raw),
+        'window_focus_ratio':   wf_ratio,
     }
 
     # Score via ML model
@@ -1483,6 +1567,10 @@ def handle_ai_harness_message(data):
     session_id = raw_sid if isinstance(raw_sid, str) and raw_sid.strip() else None
     page_context = data.get('page_context') if isinstance(data.get('page_context'), dict) else {}
 
+    _sentinel = object()
+    prev_uid = getattr(g, 'user_id', _sentinel)
+    prev_iid = getattr(g, 'institution_id', _sentinel)
+    prev_role = getattr(g, 'role', _sentinel)
     g.user_id = uid
     g.institution_id = iid
     g.role = role
@@ -1511,3 +1599,12 @@ def handle_ai_harness_message(data):
             pass
         _log.warning('[sockets.ai] ai:message error: %s', exc)
         emit('ai:error', {'error': 'AI request failed. Please try again.'})
+    finally:
+        for _attr, _prev in (('user_id', prev_uid), ('institution_id', prev_iid), ('role', prev_role)):
+            if _prev is _sentinel:
+                try:
+                    delattr(g, _attr)
+                except Exception:
+                    pass
+            else:
+                setattr(g, _attr, _prev)

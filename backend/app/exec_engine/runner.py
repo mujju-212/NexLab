@@ -107,6 +107,8 @@ def detect_packages(code: str, language: str, explicit_packages: list | str | No
     return pkgs
 
 
+_MAX_IMAGES = 10
+_ALLOWED_IMAGE_EXTS = ('.png', '.jpg', '.jpeg', '.webp')
 _ENV_LIMIT_CACHE: dict[str, tuple[float, dict | None]] = {}
 _ENV_LIMIT_CACHE_LOCK = threading.Lock()
 _ENV_LIMIT_CACHE_TTL_SEC = 30.0
@@ -116,15 +118,19 @@ def invalidate_env_limit_cache(env_id: str | None = None) -> None:
     """Clear cached EnvironmentProfile runtime limits (single env_id or all)."""
     with _ENV_LIMIT_CACHE_LOCK:
         if env_id:
-            _ENV_LIMIT_CACHE.pop(str(env_id), None)
+            suffix = f":{env_id}"
+            for k in [k for k in _ENV_LIMIT_CACHE if k == str(env_id) or k.endswith(suffix)]:
+                _ENV_LIMIT_CACHE.pop(k, None)
         else:
             _ENV_LIMIT_CACHE.clear()
 
 
-def _get_env_limits(language: str, spec: dict) -> dict:
-    """Return cached EnvironmentProfile overrides for a language/env_id (30s TTL)."""
+def _get_env_limits(language: str, spec: dict, institution_id: str | None = None) -> dict:
+    """Return cached EnvironmentProfile overrides for (institution_id, language/env_id) (30s TTL)."""
     import time as _time
-    cache_key = str(language or spec.get('id') or '')
+    raw_key = str(language or spec.get('id') or '')
+    inst_scope = str(institution_id) if institution_id else ''
+    cache_key = f"{inst_scope}:{raw_key}"
     now = _time.monotonic()
     with _ENV_LIMIT_CACHE_LOCK:
         entry = _ENV_LIMIT_CACHE.get(cache_key)
@@ -134,9 +140,17 @@ def _get_env_limits(language: str, spec: dict) -> dict:
     limits: dict = {}
     try:
         from app.models.subject import EnvironmentProfile
-        profile = EnvironmentProfile.query.filter(
-            (EnvironmentProfile.id == cache_key) | (EnvironmentProfile.name == cache_key)
-        ).first()
+        q = EnvironmentProfile.query.filter(
+            (EnvironmentProfile.id == raw_key) | (EnvironmentProfile.name == raw_key)
+        )
+        if institution_id:
+            q = q.filter(
+                (EnvironmentProfile.institution_id == institution_id)
+                | (EnvironmentProfile.institution_id.is_(None))
+            ).order_by(EnvironmentProfile.institution_id.is_(None))
+        else:
+            q = q.filter(EnvironmentProfile.institution_id.is_(None))
+        profile = q.first()
         if profile:
             if getattr(profile, 'memory_mb', None) is not None:
                 limits['memory_mb'] = int(profile.memory_mb)
@@ -156,7 +170,8 @@ def _get_env_limits(language: str, spec: dict) -> dict:
     return limits
 
 
-def run(code: str, language: str, stdin: str = '', packages: list | str | None = None, extra_files: dict | None = None) -> dict:
+def run(code: str, language: str, stdin: str = '', packages: list | str | None = None,
+        extra_files: dict | None = None, institution_id: str | None = None) -> dict:
     """
     Execute `code` in the language's Docker container.
 
@@ -172,6 +187,13 @@ def run(code: str, language: str, stdin: str = '', packages: list | str | None =
     if spec['engine'] == 'browser':
         return internal_error("Browser languages are rendered client-side.") | _empty_io()
 
+    if institution_id is None:
+        try:
+            from flask import g as _g
+            institution_id = getattr(_g, 'institution_id', None)
+        except RuntimeError:
+            institution_id = None
+
     from app.exec_engine.availability import local_fallback_enabled
     try:
         from flask import current_app as _ca
@@ -183,7 +205,7 @@ def run(code: str, language: str, stdin: str = '', packages: list | str | None =
     if not _docker_on and local_fallback_enabled():
         return _run_local_fallback(code, spec, stdin, _local_timeout, extra_files=extra_files)
 
-    env_limits = _get_env_limits(language, spec)
+    env_limits = _get_env_limits(language, spec, institution_id=institution_id)
     try:
         from flask import current_app
         cfg = current_app.config
@@ -226,111 +248,111 @@ def run(code: str, language: str, stdin: str = '', packages: list | str | None =
         except OSError:
             pass
 
-        # Write extra dataset/workspace files (e.g. CSVs, JSON, helper scripts) into /work
-        if extra_files and isinstance(extra_files, dict):
-            base_dir = tmpdir_path.resolve()
-            written_extra = 0
-            for fname, content in extra_files.items():
-                if written_extra >= 32:
-                    break
-                if not isinstance(fname, str) or not fname.strip() or fname in ('main', spec['filename']):
-                    continue
-                if Path(fname).is_absolute() or '..' in Path(fname).parts:
-                    raise _DockerError("Invalid extra_files path.")
-                extra_path = (base_dir / fname).resolve()
-                if extra_path == base_dir or base_dir not in extra_path.parents:
-                    raise _DockerError("Invalid extra_files path.")
-                extra_path.parent.mkdir(parents=True, exist_ok=True)
-                raw = content if isinstance(content, bytes) else str(content or '').encode('utf-8')
-                if len(raw) > 2 * 1024 * 1024:
-                    raise _DockerError("extra_files entry exceeds 2 MB limit.")
-                extra_path.write_bytes(raw)
-                written_extra += 1
-
-        # Write source, stdin, wrapper into the temp dir
-        code_to_write = code
-        if language == 'python' and ('matplotlib' in code or 'matplotlib' in pkg_list):
-            mpl_hook = (
-                "import matplotlib\n"
-                "matplotlib.use('Agg')\n"
-                "import matplotlib.pyplot as plt\n"
-                "_orig_show = plt.show\n"
-                "def _auto_show(*args, **kwargs):\n"
-                "    try:\n"
-                "        plt.savefig('matplotlib_auto_plot.png', bbox_inches='tight')\n"
-                "    except Exception:\n"
-                "        pass\n"
-                "    return _orig_show(*args, **kwargs)\n"
-                "plt.show = _auto_show\n"
-            )
-            code_to_write = mpl_hook + "\n" + code
-
-        (tmpdir_path / spec['filename']).write_text(code_to_write, encoding='utf-8')
-        (tmpdir_path / 'stdin.txt').write_text(stdin or '', encoding='utf-8')
-
-        # wrapper.sh — normalise to Unix line endings
-        wrapper_bytes = _WRAPPER_SH.read_bytes().replace(b'\r\n', b'\n')
-        (tmpdir_path / 'wrapper.sh').write_bytes(wrapper_bytes)
-
-        # Build env vars for the wrapper (COMPILE_CMD, RUN_CMD, timeouts)
-        env = {}
-        if language == 'python':
-            env['MPLBACKEND'] = 'Agg'
-        if compile_cmd:
-            env['COMPILE_CMD'] = compile_cmd
-        env['RUN_CMD'] = spec['run_cmd']
-        # Per-phase timeouts enforced INSIDE the container by wrapper.sh's
-        # `timeout` calls, so EXEC_RUN_TIMEOUT_SEC is a real wall-clock cap
-        # (not just the host-side backstop). Values are whole seconds.
-        env['RUN_TIMEOUT'] = str(run_timeout)
-        env['COMPILE_TIMEOUT'] = str(compile_timeout)
-        # Per-language env overrides (e.g. C# needs HOME=/tmp). Applied last so
-        # a spec can override the sandbox default HOME=/work.
-        env.update(spec.get('env_extra') or {})
-
-        # Align container uid with 0o700 staging dir without ever running as root inside container.
-        host_uid = os.getuid() if hasattr(os, 'getuid') else 65534
-        host_gid = os.getgid() if hasattr(os, 'getgid') else 65534
-        if host_uid == 0:
-            container_user = '65534:65534'
-            try:
-                os.chown(tmpdir, 65534, 65534)
-                for root_d, dirs, files in os.walk(tmpdir):
-                    for dname in dirs:
-                        os.chown(os.path.join(root_d, dname), 65534, 65534)
-                    for fname_w in files:
-                        os.chown(os.path.join(root_d, fname_w), 65534, 65534)
-            except OSError:
-                pass
-        else:
-            container_user = f'{host_uid}:{host_gid}'
-
-        # Get security flags. Network is unconditionally disabled (--network none).
-        fsize_bytes = spec.get('fsize_bytes', 8388608)
-        flags = build_flags(spec['image'], memory_mb, env,
-                             tmpfs=spec.get('tmpfs'),
-                             fsize_bytes=fsize_bytes,
-                             allow_network=False,
-                             cpus=cpus,
-                             pids_limit=pids_limit,
-                             user=container_user)
-
-        # Bind-mount only the isolated per-run temp dir as /work (no shared /pip_cache).
-        host_path = str(tmpdir_path).replace('\\', '/')
-        volume_flag = ['-v', f'{host_path}:/work']
-
-        # Unique container name so we can kill THIS run on host-deadline without
-        # touching another student's container (the old label lookup grabbed the
-        # first nexlab container, which under load could be someone else's).
-        container_name = f"nexlab_{uuid.uuid4().hex[:16]}"
-
-        # --rm means Docker removes the container on exit — cleaner than manual rm
-        # We still label it nexlab.run=1 so the reaper catches any orphans
-        run_flags = ['run', '--rm', '--name', container_name] + volume_flag + flags
-
         container_id = None
         try:
-            stdout_buf, stderr_buf, timed_out, container_id = _docker_run(
+            # Write extra dataset/workspace files (e.g. CSVs, JSON, helper scripts) into /work
+            if extra_files and isinstance(extra_files, dict):
+                base_dir = tmpdir_path.resolve()
+                written_extra = 0
+                for fname, content in extra_files.items():
+                    if written_extra >= 32:
+                        break
+                    if not isinstance(fname, str) or not fname.strip() or fname in ('main', spec['filename']):
+                        continue
+                    if Path(fname).is_absolute() or '..' in Path(fname).parts:
+                        raise _DockerError("Invalid extra_files path.")
+                    extra_path = (base_dir / fname).resolve()
+                    if extra_path == base_dir or base_dir not in extra_path.parents:
+                        raise _DockerError("Invalid extra_files path.")
+                    extra_path.parent.mkdir(parents=True, exist_ok=True)
+                    raw = content if isinstance(content, bytes) else str(content or '').encode('utf-8')
+                    if len(raw) > 2 * 1024 * 1024:
+                        raise _DockerError("extra_files entry exceeds 2 MB limit.")
+                    extra_path.write_bytes(raw)
+                    written_extra += 1
+
+            # Write source, stdin, wrapper into the temp dir
+            code_to_write = code
+            if language == 'python' and ('matplotlib' in code or 'matplotlib' in pkg_list):
+                mpl_hook = (
+                    "import matplotlib\n"
+                    "matplotlib.use('Agg')\n"
+                    "import matplotlib.pyplot as plt\n"
+                    "_orig_show = plt.show\n"
+                    "def _auto_show(*args, **kwargs):\n"
+                    "    try:\n"
+                    "        plt.savefig('matplotlib_auto_plot.png', bbox_inches='tight')\n"
+                    "    except Exception:\n"
+                    "        pass\n"
+                    "    return _orig_show(*args, **kwargs)\n"
+                    "plt.show = _auto_show\n"
+                )
+                code_to_write = mpl_hook + "\n" + code
+
+            (tmpdir_path / spec['filename']).write_text(code_to_write, encoding='utf-8')
+            (tmpdir_path / 'stdin.txt').write_text(stdin or '', encoding='utf-8')
+
+            # wrapper.sh — normalise to Unix line endings
+            wrapper_bytes = _WRAPPER_SH.read_bytes().replace(b'\r\n', b'\n')
+            (tmpdir_path / 'wrapper.sh').write_bytes(wrapper_bytes)
+
+            # Build env vars for the wrapper (COMPILE_CMD, RUN_CMD, timeouts)
+            env = {}
+            if language == 'python':
+                env['MPLBACKEND'] = 'Agg'
+            if compile_cmd:
+                env['COMPILE_CMD'] = compile_cmd
+            env['RUN_CMD'] = spec['run_cmd']
+            # Per-phase timeouts enforced INSIDE the container by wrapper.sh's
+            # `timeout` calls, so EXEC_RUN_TIMEOUT_SEC is a real wall-clock cap
+            # (not just the host-side backstop). Values are whole seconds.
+            env['RUN_TIMEOUT'] = str(run_timeout)
+            env['COMPILE_TIMEOUT'] = str(compile_timeout)
+            # Per-language env overrides (e.g. C# needs HOME=/tmp). Applied last so
+            # a spec can override the sandbox default HOME=/work.
+            env.update(spec.get('env_extra') or {})
+
+            # Align container uid with 0o700 staging dir without ever running as root inside container.
+            host_uid = os.getuid() if hasattr(os, 'getuid') else 65534
+            host_gid = os.getgid() if hasattr(os, 'getgid') else 65534
+            if host_uid == 0:
+                container_user = '65534:65534'
+                try:
+                    os.chown(tmpdir, 65534, 65534)
+                    for root_d, dirs, files in os.walk(tmpdir):
+                        for dname in dirs:
+                            os.chown(os.path.join(root_d, dname), 65534, 65534)
+                        for fname_w in files:
+                            os.chown(os.path.join(root_d, fname_w), 65534, 65534)
+                except OSError:
+                    pass
+            else:
+                container_user = f'{host_uid}:{host_gid}'
+
+            # Get security flags. Network is unconditionally disabled (--network none).
+            fsize_bytes = spec.get('fsize_bytes', 8388608)
+            flags = build_flags(spec['image'], memory_mb, env,
+                                 tmpfs=spec.get('tmpfs'),
+                                 fsize_bytes=fsize_bytes,
+                                 allow_network=False,
+                                 cpus=cpus,
+                                 pids_limit=pids_limit,
+                                 user=container_user)
+
+            # Bind-mount only the isolated per-run temp dir as /work (no shared /pip_cache).
+            host_path = str(tmpdir_path).replace('\\', '/')
+            volume_flag = ['-v', f'{host_path}:/work']
+
+            # Unique container name so we can kill THIS run on host-deadline without
+            # touching another student's container (the old label lookup grabbed the
+            # first nexlab container, which under load could be someone else's).
+            container_name = f"nexlab_{uuid.uuid4().hex[:16]}"
+
+            # --rm means Docker removes the container on exit — cleaner than manual rm
+            # We still label it nexlab.run=1 so the reaper catches any orphans
+            run_flags = ['run', '--rm', '--name', container_name] + volume_flag + flags
+
+            stdout_buf, stderr_buf, timed_out, container_id, docker_rc = _docker_run(
                 docker_bin, run_flags, spec['image'], hard_deadline, container_name
             )
 
@@ -353,15 +375,25 @@ def run(code: str, language: str, stdin: str = '', packages: list | str | None =
             effective_timeout = timed_out or container_timed_out
 
             # Read meta.json written by wrapper.sh
-            meta = {}
+            meta = None
             meta_file = tmpdir_path / 'meta.json'
-            if meta_file.exists():
+            if meta_file.exists() and not meta_file.is_symlink():
                 try:
                     raw_meta = _safe_read_work_file(tmpdir_path, meta_file, binary=False, max_bytes=64 * 1024)
-                    if raw_meta:
-                        meta = json.loads(raw_meta)
+                    if raw_meta and raw_meta.strip():
+                        parsed_meta = json.loads(raw_meta)
+                        if isinstance(parsed_meta, dict) and parsed_meta:
+                            meta = parsed_meta
                 except Exception:
-                    pass
+                    meta = None
+
+            if not effective_timeout and meta is None:
+                err_tail = _decode_truncate(stderr_buf, 512).strip()
+                if docker_rc not in (0, None):
+                    raise _DockerError(f"docker run failed (rc={docker_rc}): {err_tail or 'no metadata produced'}")
+                raise _DockerError("Execution engine produced missing or corrupt meta.json.")
+
+            meta_dict = meta or {}
 
             # OOMKilled — only inspectable if container still exists (--rm removes
             # it), so we can't `docker inspect`. wrapper.sh distinguishes OOM from
@@ -370,7 +402,7 @@ def run(code: str, language: str, stdin: str = '', packages: list | str | None =
             # clearer "memory limit exceeded" message instead of a bare exit code.
             oom_killed = False
             try:
-                if not effective_timeout and int(meta.get('run_exit', 0)) == 137:
+                if not effective_timeout and int(meta_dict.get('run_exit', 0)) == 137:
                     oom_killed = True
             except (TypeError, ValueError):
                 pass
@@ -378,23 +410,27 @@ def run(code: str, language: str, stdin: str = '', packages: list | str | None =
             # Read compile output
             compile_out = _safe_read_work_file(tmpdir_path, tmpdir_path / 'compile.txt', binary=False, max_bytes=256 * 1024)
 
-            verdict = from_meta(meta, oom_killed=oom_killed,
-                                 timed_out=effective_timeout, timeout_phase=timeout_phase)
+            verdict = from_meta(meta_dict, oom_killed=oom_killed,
+                                 timed_out=effective_timeout, timeout_phase=timeout_phase,
+                                 memory_mb=memory_mb)
 
             cap       = _get_output_cap()
             stdout    = _decode_truncate(stdout_buf, cap)
             stderr    = _decode_truncate(stderr_buf, cap)
             truncated = (len(stdout_buf) > cap or len(stderr_buf) > cap)
 
-            # Collect any generated image files (plots/graphs from matplotlib, etc.)
+            # Collect any generated raster image files (reject SVG to avoid XSS data URIs; cap count)
             images = []
             try:
                 for img_path in sorted(tmpdir_path.glob('*')):
-                    if not img_path.is_symlink() and img_path.is_file() and img_path.suffix.lower() in ('.png', '.jpg', '.jpeg', '.svg', '.webp'):
+                    if len(images) >= _MAX_IMAGES:
+                        break
+                    ext_lower = img_path.suffix.lower()
+                    if not img_path.is_symlink() and img_path.is_file() and ext_lower in _ALLOWED_IMAGE_EXTS:
                         raw_img = _safe_read_work_file(tmpdir_path, img_path, binary=True, max_bytes=5 * 1024 * 1024)
                         if raw_img:
-                            ext = img_path.suffix.lower().lstrip('.')
-                            mime = 'image/svg+xml' if ext == 'svg' else ('image/jpeg' if ext in ('jpg', 'jpeg') else f'image/{ext}')
+                            ext = ext_lower.lstrip('.')
+                            mime = 'image/jpeg' if ext in ('jpg', 'jpeg') else f'image/{ext}'
                             b64 = base64.b64encode(raw_img).decode('ascii')
                             images.append(f"data:{mime};base64,{b64}")
             except Exception as exc:
@@ -405,9 +441,9 @@ def run(code: str, language: str, stdin: str = '', packages: list | str | None =
                 'stderr':          stderr,
                 'compile_output':  compile_out,
                 'images':          images,
-                'time_ms':         int(meta.get('run_ms', 0)),
-                'compile_ms':      int(meta.get('compile_ms', 0)),
-                'memory_kb':       _peak_kb(meta.get('peak_bytes')),
+                'time_ms':         int(meta_dict.get('run_ms', 0) or 0),
+                'compile_ms':      int(meta_dict.get('compile_ms', 0) or 0),
+                'memory_kb':       _peak_kb(meta_dict.get('peak_bytes')),
                 'truncated':       truncated,
                 'engine':          'docker',
                 'image':           spec['image'],
@@ -470,7 +506,7 @@ def _docker_run(docker_bin: str, run_flags: list[str], image: str, deadline: int
                 container_name: str):
     """
     Launch `docker run ...` and stream stdout+stderr concurrently.
-    Returns (stdout_bytes, stderr_bytes, timed_out, container_id_or_None).
+    Returns (stdout_bytes, stderr_bytes, timed_out, container_id_or_None, returncode).
     container_id is only returned if we killed the process (timeout case),
     so the caller can try to force-remove the container.
     """
@@ -522,7 +558,7 @@ def _docker_run(docker_bin: str, run_flags: list[str], image: str, deadline: int
     t_out.join(timeout=5)
     t_err.join(timeout=5)
 
-    return b''.join(stdout_chunks), b''.join(stderr_chunks), timed_out, container_id
+    return b''.join(stdout_chunks), b''.join(stderr_chunks), timed_out, container_id, proc.returncode
 
 
 def _decode_truncate(raw: bytes, cap: int) -> str:
@@ -549,14 +585,62 @@ def _empty_io() -> dict:
     }
 
 
+def _make_posix_rlimit_preexec(cpu_sec: int, mem_mb: int = 256, nofile: int = 64, fsize_bytes: int = 8 * 1024 * 1024, nproc: int = 32):
+    """Return a POSIX preexec_fn applying conservative CPU, memory, FD, file-size, and process rlimits."""
+    if os.name != 'posix':
+        return None
+    try:
+        import resource
+    except ImportError:
+        return None
+
+    def _apply_limits():
+        mem_bytes = mem_mb * 1024 * 1024
+        for lim_name, val in (
+            ('RLIMIT_CPU', (cpu_sec, cpu_sec)),
+            ('RLIMIT_NOFILE', (nofile, nofile)),
+            ('RLIMIT_FSIZE', (fsize_bytes, fsize_bytes)),
+            ('RLIMIT_NPROC', (nproc, nproc)),
+        ):
+            lim = getattr(resource, lim_name, None)
+            if lim is not None:
+                try:
+                    resource.setrlimit(lim, val)
+                except (ValueError, OSError):
+                    pass
+        mem_lim = getattr(resource, 'RLIMIT_AS', None) or getattr(resource, 'RLIMIT_DATA', None)
+        if mem_lim is not None:
+            try:
+                resource.setrlimit(mem_lim, (mem_bytes, mem_bytes))
+            except (ValueError, OSError):
+                data_lim = getattr(resource, 'RLIMIT_DATA', None)
+                if data_lim is not None:
+                    try:
+                        resource.setrlimit(data_lim, (mem_bytes, mem_bytes))
+                    except (ValueError, OSError):
+                        pass
+
+    return _apply_limits
+
+
 def _run_local_fallback(code: str, spec: dict, stdin: str, run_timeout: int, extra_files: dict | None = None) -> dict:
     """Bounded local subprocess execution used ONLY when NEXLAB_LOCAL_EXEC_FALLBACK=true and Docker is off."""
+    import signal
     import time
     lang = spec['id']
     filename = spec.get('filename') or ('main.py' if lang == 'python' else 'main.js')
-    cap = _get_output_cap()
+    cap = min(_get_output_cap(), 64 * 1024)
+    bounded_timeout = max(1, min(int(run_timeout or 4), 6))
 
     with tempfile.TemporaryDirectory(prefix='nexlab_local_') as tmpdir:
+        safe_env = {
+            'PATH': os.environ.get('PATH', '/usr/local/bin:/usr/bin:/bin'),
+            'HOME': tmpdir,
+            'TMPDIR': tmpdir,
+            'LANG': 'C.UTF-8',
+            'LC_ALL': 'C.UTF-8',
+            'PYTHONIOENCODING': 'utf-8',
+        }
         src_path = Path(tmpdir) / filename
         src_path.write_text(code, encoding='utf-8')
         if extra_files and isinstance(extra_files, dict):
@@ -592,10 +676,15 @@ def _run_local_fallback(code: str, spec: dict, stdin: str, run_timeout: int, ext
             cmd = ['python3', '-I', str(src_path)]
         elif lang in ('javascript', 'node'):
             cmd = ['node', str(src_path)]
-        elif lang == 'bash':
-            cmd = ['bash', str(src_path)]
         else:
-            return internal_error(f"Local fallback only supports Python, JavaScript, and Bash (got {lang}).") | _empty_io()
+            return internal_error(f"Local fallback only supports Python and JavaScript (got {lang}).") | _empty_io()
+
+        preexec = _make_posix_rlimit_preexec(
+            cpu_sec=bounded_timeout + 1,
+            mem_mb=512 if lang in ('javascript', 'node') else 256,
+            nofile=64,
+            fsize_bytes=8 * 1024 * 1024,
+        )
 
         t0 = time.perf_counter()
         timed_out = False
@@ -603,34 +692,57 @@ def _run_local_fallback(code: str, spec: dict, stdin: str, run_timeout: int, ext
         stdout_b = b''
         stderr_b = b''
         try:
-            res = subprocess.run(
+            proc = subprocess.Popen(
                 cmd,
-                input=(stdin or '').encode('utf-8'),
-                capture_output=True,
-                timeout=max(1, min(int(run_timeout or 4), 6)),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 cwd=tmpdir,
+                env=safe_env,
+                start_new_session=(os.name == 'posix'),
+                preexec_fn=preexec,
             )
-            exit_code = res.returncode
-            stdout_b = res.stdout or b''
-            stderr_b = res.stderr or b''
-        except subprocess.TimeoutExpired as exc:
-            timed_out = True
-            exit_code = 124
-            stdout_b = exc.stdout or b''
-            stderr_b = (exc.stderr or b'') + b'\nTime Limit Exceeded'
+            try:
+                out, err = proc.communicate(
+                    input=(stdin or '').encode('utf-8'),
+                    timeout=bounded_timeout,
+                )
+                exit_code = proc.returncode
+                stdout_b = (out or b'')[:cap + 1]
+                stderr_b = (err or b'')[:cap + 1]
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                exit_code = 124
+                if os.name == 'posix':
+                    try:
+                        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                    except (ProcessLookupError, OSError):
+                        pass
+                else:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                try:
+                    out, err = proc.communicate(timeout=2)
+                except Exception:
+                    out, err = b'', b''
+                stdout_b = (out or b'')[:cap + 1]
+                stderr_b = ((err or b'') + b'\nTime Limit Exceeded')[:cap + 1]
         except FileNotFoundError:
             return internal_error(f"Runtime binary for {lang} not found on host.") | _empty_io()
         elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
 
     meta = {
         'phase': 'run',
-        'exit_code': exit_code,
+        'run_exit': exit_code,
+        'compile_exit': 0,
         'timed_out': timed_out,
         'oom_killed': False,
         'time_ms': elapsed_ms,
         'compile_ms': 0,
     }
-    verdict = from_meta(meta)
+    verdict = from_meta(meta, timed_out=timed_out, timeout_phase='run')
     return verdict | {
         'stdout': _decode_truncate(stdout_b, cap),
         'stderr': _decode_truncate(stderr_b, cap),

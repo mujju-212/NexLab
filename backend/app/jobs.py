@@ -123,6 +123,15 @@ def start():
         replace_existing=True
     )
 
+    # Job 9: Subscription & trial expiry sweep (every 6 hours)
+    scheduler.add_job(
+        func=check_expired_subscriptions,
+        trigger='interval',
+        hours=6,
+        id='check_expired_subscriptions',
+        replace_existing=True
+    )
+
     scheduler.start()
 
 
@@ -202,12 +211,27 @@ def _send_session_reminders():
                 institution_id = section.institution_id if section else ss.institution_id
 
                 students = SectionStudent.query.filter_by(section_id=ss.section_id).all()
+                title = f'Lab Session in {label}'
+                when_str = session.scheduled_at.strftime('%Y-%m-%d %H:%M UTC') if session.scheduled_at else ''
+                message = (
+                    f'Your lab session starts in {label} ({when_str}). Complete pre-lab if not done.'
+                    if when_str
+                    else f'Your lab session starts in {label}. Complete pre-lab if not done.'
+                )
                 for enrollment in students:
+                    already_sent = Notification.query.filter_by(
+                        user_id=enrollment.student_id,
+                        type='session_reminder',
+                        title=title,
+                        message=message,
+                    ).first()
+                    if already_sent:
+                        continue
                     notif = Notification(
                         user_id=enrollment.student_id,
                         type='session_reminder',
-                        title=f'Lab Session in {label}',
-                        message=f'Your lab session starts in {label}. Complete pre-lab if not done.'
+                        title=title,
+                        message=message,
                     )
                     db.session.add(notif)
         db.session.commit()
@@ -224,19 +248,29 @@ def _auto_end_expired_sessions():
 
         for session in active_sessions:
             base_start = session.started_at or session.scheduled_at
-            if base_start:
-                end_time = base_start + timedelta(minutes=session.duration_minutes or 60)
-                if now > end_time + timedelta(minutes=5):  # 5 min grace period
-                    from app.services.session_closure import finalize_session_close
-                    finalize_session_close(
-                        session,
-                        ended_at=end_time,
-                        reason='duration_expired',
-                        emit_sockets=True,
-                        record_transition=False,
+            if not base_start:
+                continue
+            end_time = base_start + timedelta(minutes=session.duration_minutes or 60)
+            if now <= end_time + timedelta(minutes=5):  # 5 min grace period
+                continue
+            try:
+                from app.services.session_closure import finalize_session_close
+                finalize_session_close(
+                    session,
+                    ended_at=end_time,
+                    reason='duration_expired',
+                    emit_sockets=True,
+                    record_transition=False,
+                )
+                db.session.commit()
+            except Exception as exc:
+                db.session.rollback()
+                if getattr(scheduler, 'app', None):
+                    scheduler.app.logger.warning(
+                        '[jobs] _auto_end_expired_sessions failed for session %s: %s',
+                        getattr(session, 'id', None),
+                        exc,
                     )
-
-        db.session.commit()
 
 
 def _fire_expired_page_timers():
@@ -305,10 +339,11 @@ def _fire_expired_page_timers():
 
 def _trigger_post_session_jobs(session):
     """Called when a session ends — triggers plagiarism check and ranking update"""
-    # Schedule plagiarism check in 1 hour
+    from datetime import datetime, timedelta, timezone
     scheduler.add_job(
         func=_run_plagiarism_check,
         trigger='date',
+        run_date=datetime.now(timezone.utc) + timedelta(seconds=5),
         args=[session.id, session.experiment_id],
         id=f'plagiarism_{session.id}',
         replace_existing=True
@@ -487,7 +522,22 @@ def _dispatch_scheduled_announcements():
                 .all()
             )
             for ann in due_pa:
+                ann_id = ann.id
                 try:
+                    claim = db.session.execute(
+                        db.update(PlatformAnnouncement)
+                        .where(
+                            PlatformAnnouncement.id == ann_id,
+                            PlatformAnnouncement.status == 'scheduled',
+                        )
+                        .values(status='sending')
+                    )
+                    db.session.commit()
+                    if not claim or claim.rowcount != 1:
+                        continue
+                    ann = db.session.get(PlatformAnnouncement, ann_id)
+                    if not ann:
+                        continue
                     raw_recipients = _resolve_announcement_recipients(
                         ann.audience_type, ann.get_target_filter()
                     ).all()
@@ -519,11 +569,13 @@ def _dispatch_scheduled_announcements():
                     emit_notifications(created_notifs)
                 except Exception as pa_exc:
                     db.session.rollback()
-                    ann.status = 'failed'
-                    ann.last_error = str(pa_exc)[:500]
-                    db.session.commit()
+                    ann_fail = db.session.get(PlatformAnnouncement, ann_id)
+                    if ann_fail:
+                        ann_fail.status = 'failed'
+                        ann_fail.last_error = str(pa_exc)[:500]
+                        db.session.commit()
                     scheduler.app.logger.warning(
-                        '[jobs] scheduled platform announcement %s failed: %s', ann.id, pa_exc
+                        '[jobs] scheduled platform announcement %s failed: %s', ann_id, pa_exc
                     )
         except Exception as exc:
             db.session.rollback()
@@ -538,7 +590,22 @@ def _dispatch_scheduled_announcements():
             return
 
         for row in due:
+            row_id = row.id
             try:
+                claim = db.session.execute(
+                    db.update(ScheduledAnnouncement)
+                    .where(
+                        ScheduledAnnouncement.id == row_id,
+                        ScheduledAnnouncement.status == 'pending',
+                    )
+                    .values(status='sending')
+                )
+                db.session.commit()
+                if not claim or claim.rowcount != 1:
+                    continue
+                row = db.session.get(ScheduledAnnouncement, row_id)
+                if not row:
+                    continue
                 payload, status = _send_targeted_announcement(
                     row.payload(),
                     institution_id=row.institution_id,
@@ -552,13 +619,16 @@ def _dispatch_scheduled_announcements():
                     row.status = 'failed'
                     scheduler.app.logger.warning(
                         '[jobs] scheduled announcement %s failed: %s',
-                        row.id, payload.get('error'))
+                        row_id, payload.get('error'))
+                db.session.commit()
             except Exception as exc:
                 db.session.rollback()
-                row.status = 'failed'
+                row_fail = db.session.get(ScheduledAnnouncement, row_id)
+                if row_fail:
+                    row_fail.status = 'failed'
+                    db.session.commit()
                 scheduler.app.logger.warning(
-                    '[jobs] scheduled announcement %s raised: %s', row.id, exc)
-        db.session.commit()
+                    '[jobs] scheduled announcement %s raised: %s', row_id, exc)
 
 
 def _run_nightly_metric_snapshots():
@@ -600,3 +670,62 @@ def _cleanup_expired_admin_exports():
             from app.extensions import db
             db.session.rollback()
             scheduler.app.logger.warning('[jobs] admin export cleanup failed: %s', exc)
+
+
+def check_expired_subscriptions():
+    """Expire overdue institution trials, mark overdue unpaid invoices, and expire individual subscriptions."""
+    from datetime import datetime
+    from flask import has_app_context
+    from contextlib import nullcontext
+
+    ctx = nullcontext() if has_app_context() else scheduler.app.app_context()
+    with ctx:
+        from app.extensions import db
+        from app.models.institution import Institution
+        from app.models.billing import Invoice
+        from app.models.certificates import UserSubscription
+
+        now = datetime.utcnow()
+        counts = {'expired_trials': 0, 'overdue_invoices': 0, 'expired_user_subs': 0}
+        try:
+            # 1. Expire overdue institution trials
+            overdue_trials = Institution.query.filter(
+                Institution.subscription_status == 'trialing',
+                Institution.trial_ends_at.isnot(None),
+                Institution.trial_ends_at < now,
+            ).all()
+            for inst in overdue_trials:
+                inst.subscription_status = 'expired'
+                counts['expired_trials'] += 1
+
+            # 2. Mark overdue unpaid invoices as 'overdue'
+            overdue_invs = Invoice.query.filter(
+                Invoice.status == 'pending',
+                Invoice.due_date.isnot(None),
+                Invoice.due_date < now,
+            ).all()
+            for inv in overdue_invs:
+                inv.status = 'overdue'
+                counts['overdue_invoices'] += 1
+
+            # 3. Expire/downgrade overdue individual subscriptions
+            expired_subs = UserSubscription.query.filter(
+                UserSubscription.status.in_(['active', 'trialing']),
+                UserSubscription.current_period_end.isnot(None),
+                UserSubscription.current_period_end < now,
+            ).all()
+            for sub in expired_subs:
+                sub.status = 'expired'
+                if (sub.plan_key or '').lower() not in ('basic', 'free', 'individual_free'):
+                    sub.plan_key = 'basic'
+                sub.updated_at = now
+                counts['expired_user_subs'] += 1
+
+            db.session.commit()
+            if any(counts.values()) and getattr(scheduler, 'app', None):
+                scheduler.app.logger.info('[jobs] check_expired_subscriptions: %s', counts)
+        except Exception as exc:
+            db.session.rollback()
+            if getattr(scheduler, 'app', None):
+                scheduler.app.logger.warning('[jobs] check_expired_subscriptions failed: %s', exc)
+        return counts

@@ -2,7 +2,7 @@ import os
 from flask import Blueprint, request, jsonify, current_app, g
 from app.auth.utils import require_auth
 from app.extensions import db, limiter
-from app.exec_engine.availability import execution_is_enabled
+from app.exec_engine.availability import execution_is_enabled, local_fallback_enabled
 from app.models.submission import CodeVersion, CodeAttempt
 from app.ml.code_quality import analyze_code_quality, quality_to_score
 from app.execution.languages import (
@@ -18,10 +18,28 @@ execution_bp = Blueprint('execution', __name__)
 # ── Playground / run guard rails ──────────────────────────────────────────────
 MAX_CODE_CHARS  = 60_000    # ~1.5k lines — generous for a lab exercise
 MAX_STDIN_CHARS = 20_000
+MAX_EXTRA_FILES = 20
+MAX_EXTRA_FILES_BYTES = 1024 * 1024   # 1 MB total
+
+
+def _validate_extra_files(extra_files) -> tuple[bool, tuple | None]:
+    """Validate extra_files dict type, count (<= 20), and total UTF-8 size (<= 1 MB)."""
+    if extra_files is None:
+        return True, None
+    if not isinstance(extra_files, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in extra_files.items()
+    ):
+        return False, (jsonify({'error': 'extra_files must be an object mapping filenames to strings.'}), 400)
+    if len(extra_files) > MAX_EXTRA_FILES:
+        return False, (jsonify({'error': f'Too many files (limit {MAX_EXTRA_FILES}).'}), 400)
+    total_bytes = sum(len(v.encode('utf-8')) for v in extra_files.values())
+    if total_bytes > MAX_EXTRA_FILES_BYTES:
+        return False, (jsonify({'error': f'Total file size exceeds {MAX_EXTRA_FILES_BYTES:,} bytes limit.'}), 413)
+    return True, None
 
 
 # ── Shared Docker execution path ──────────────────────────────────────────────
-def _run_docker(code: str, lang_id: str, stdin: str, user_id, packages=None, extra_files=None):
+def _run_docker(code: str, lang_id: str, stdin: str, user_id, packages=None, extra_files=None, institution_id=None):
     """
     Execute code in the Docker sandbox under admission control.
 
@@ -35,9 +53,34 @@ def _run_docker(code: str, lang_id: str, stdin: str, user_id, packages=None, ext
     """
     from app.exec_engine import runner as _runner
     from app.exec_engine import admission as _adm
+    if institution_id is None:
+        try:
+            institution_id = getattr(g, 'institution_id', None)
+        except RuntimeError:
+            institution_id = None
+    if institution_id is not None:
+        from app.institution.quota import check_compute_quota, QuotaCheckError
+        try:
+            _cq = check_compute_quota(institution_id)
+        except QuotaCheckError as exc:
+            return None, (jsonify({'error': str(exc)}), 503)
+        if not _cq.get('allowed', True):
+            return None, (jsonify({
+                'error': _cq.get('reason') or 'Compute quota exceeded for your institution plan.',
+                'code': 'compute_quota_exceeded',
+                'quota': _cq,
+            }), 429)
+    tenant_limit = current_app.config.get('EXEC_TENANT_CONCURRENCY_LIMIT', 10)
     try:
-        with _adm.get().acquire(user_id):
-            result = _runner.run(code=code, language=lang_id, stdin=stdin, packages=packages, extra_files=extra_files)
+        with _adm.get().acquire(user_id, institution_id=institution_id, tenant_limit=tenant_limit):
+            result = _runner.run(
+                code=code,
+                language=lang_id,
+                stdin=stdin,
+                packages=packages,
+                extra_files=extra_files,
+                institution_id=institution_id,
+            )
     except _adm.AdmissionError as exc:
         resp = jsonify({'error': str(exc)})
         resp.headers['Retry-After'] = str(exc.retry_after)
@@ -103,7 +146,7 @@ def _enforce_live_session_rules(session_id):
 
 
 def _authorize_experiment_execution(user_id, role, institution_id, experiment_id,
-                                    session_id=None, check_live_mode=False):
+                                    session_id=None, check_live_mode=False, is_submit=False):
     """
     Centralized server-side authorization guard for experiment execution, auto-save,
     and test-case grading. Enforces tenant isolation, published/launched state,
@@ -191,6 +234,17 @@ def _authorize_experiment_execution(user_id, role, institution_id, experiment_id
         if not enrolled:
             return None, None, (jsonify({'error': 'You are not enrolled in this experiment.'}), 403)
 
+        if (getattr(exp, 'delivery_mode', None) or '').lower() == 'exam' and not is_submit:
+            from app.models.exam import ExamAttempt
+            wstate = exp.window_state() if hasattr(exp, 'window_state') else 'open'
+            active_attempt = ExamAttempt.query.filter_by(
+                student_id=user_id,
+                experiment_id=exp.id,
+                status='in_progress',
+            ).first()
+            if wstate != 'open' or not active_attempt:
+                return None, None, (jsonify({'error': 'Exam execution requires an open exam window and an active attempt.'}), 403)
+
         if check_live_mode and sess is not None and sess.status == 'active':
             mode = sess.current_mode or 'briefing'
             MODE_BLOCK = {
@@ -227,6 +281,23 @@ def run_code():
     session_id    = data.get('session_id')
     is_submit     = data.get('is_final_submission', False)
 
+    if not isinstance(code_files, dict) or not code_files or not all(isinstance(k, str) and isinstance(v, str) for k, v in code_files.items()):
+        return jsonify({'error': 'Invalid files payload — expected a non-empty object mapping filenames to strings.'}), 400
+    ef_ok, ef_err = _validate_extra_files(code_files)
+    if not ef_ok:
+        return ef_err
+    if not isinstance(language, str):
+        return jsonify({'error': 'language must be a string'}), 400
+    if stdin is None:
+        stdin = ''
+    if not isinstance(stdin, str):
+        return jsonify({'error': 'stdin must be a string'}), 400
+    total_code_len = sum(len(v) for v in code_files.values())
+    if total_code_len > MAX_CODE_CHARS:
+        return jsonify({'error': f'Source is too large (limit {MAX_CODE_CHARS:,} characters).'}), 413
+    if len(stdin) > MAX_STDIN_CHARS:
+        return jsonify({'error': f'Input is too large (limit {MAX_STDIN_CHARS:,} characters).'}), 413
+
     spec = resolve_language(language)
     if not code_files or not spec:
         return jsonify({'error': 'Invalid code or language'}), 400
@@ -239,12 +310,16 @@ def run_code():
     if experiment_id:
         _auth_exp, _, auth_err = _authorize_experiment_execution(
             g.user_id, g.role, g.institution_id, experiment_id,
-            session_id=session_id, check_live_mode=True,
+            session_id=session_id, check_live_mode=True, is_submit=bool(is_submit),
         )
         if auth_err:
             return auth_err
         if is_submit and _auth_exp and (getattr(_auth_exp, 'delivery_mode', None) or '').lower() == 'exam':
             return jsonify({'error': 'Exam experiments cannot be finalized via /run. Use the exam submission endpoint.'}), 403
+        if g.role == 'student' and is_submit and _auth_exp and (getattr(_auth_exp, 'delivery_mode', None) or '').lower() != 'exam':
+            wstate = _auth_exp.window_state() if hasattr(_auth_exp, 'window_state') else 'open'
+            if wstate in ('closed', 'upcoming'):
+                return jsonify({'error': 'Submission window is closed.'}), 403
     elif session_id:
         blocked = _enforce_live_session_rules(session_id)
         if blocked:
@@ -254,7 +329,7 @@ def run_code():
     primary_code = code_files.get('main', next(iter(code_files.values()), ''))
 
     # ── Execute in the Docker sandbox ─────────────────────────────────────
-    result, error = _run_docker(primary_code, spec['id'], stdin, g.user_id, packages=packages, extra_files=code_files)
+    result, error = _run_docker(primary_code, spec['id'], stdin, g.user_id, packages=packages, extra_files=code_files, institution_id=g.institution_id)
     if error:
         return error
 
@@ -272,7 +347,7 @@ def run_code():
             earned_weight = 0.0
             for tc in cases:
                 tc_in = tc.input_data or ''
-                c_res, c_err = _run_docker(primary_code, spec['id'], tc_in, g.user_id, packages=packages)
+                c_res, c_err = _run_docker(primary_code, spec['id'], tc_in, g.user_id, packages=packages, extra_files=code_files, institution_id=g.institution_id)
                 if c_err:
                     db.session.rollback()
                     return c_err
@@ -471,6 +546,7 @@ def run_code():
 
 @execution_bp.route('/save', methods=['POST'])
 @require_auth
+@limiter.limit("30 per minute")
 def auto_save():
     """Auto-save code version every 30 seconds"""
     data = request.get_json(silent=True)
@@ -498,7 +574,7 @@ def auto_save():
 
 
 def grade_against_test_cases(code, language, experiment_id, student_id, session_id=None,
-                             packages=None, persist_attempt=True):
+                             packages=None, persist_attempt=True, institution_id=None):
     """
     Run `code` against the experiment's `test_cases` table rows (the SPARK source
     of truth — D4), writing one `TestCaseResult` row per case, updating the
@@ -517,8 +593,20 @@ def grade_against_test_cases(code, language, experiment_id, student_id, session_
     exp = Experiment.query.get(experiment_id)
     if not exp:
         return None
+    student_inst_id = institution_id
+    if student_inst_id is None:
+        try:
+            student_inst_id = getattr(g, 'institution_id', None) if getattr(g, 'user_id', None) == student_id else None
+        except RuntimeError:
+            student_inst_id = None
+    if student_inst_id is None:
+        from app.models.user import User
+        student_user = User.query.get(student_id)
+        student_inst_id = student_user.institution_id if student_user else None
+    if not student_inst_id:
+        return None
     _, _, auth_err = _authorize_experiment_execution(
-        student_id, 'student', exp.institution_id, experiment_id,
+        student_id, 'student', student_inst_id, experiment_id,
         session_id=session_id, check_live_mode=False,
     )
     if auth_err:
@@ -540,7 +628,7 @@ def grade_against_test_cases(code, language, experiment_id, student_id, session_
     per_case = []
     for tc in cases:
         stdin = tc.input_data or ''
-        result, error = _run_docker(code, spec['id'], stdin, student_id, packages=packages)
+        result, error = _run_docker(code, spec['id'], stdin, student_id, packages=packages, institution_id=student_inst_id)
         if error:
             # queue full / engine down — surface, grade nothing
             return None
@@ -676,12 +764,26 @@ def playground_run():
     terminal picture: stdout, stderr, compiler diagnostics, exit code,
     wall time and peak memory — all from the Docker sandbox.
     """
-    data        = request.get_json(silent=True) or {}
-    code        = data.get('code') or ''
-    stdin       = data.get('stdin') or ''
-    language    = data.get('language') or 'python'
+    data        = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
+    code        = data.get('code', '')
+    stdin       = data.get('stdin', '')
+    language    = data.get('language', 'python')
     packages    = data.get('packages')
     extra_files = data.get('files') or data.get('extra_files')
+
+    if code is None:
+        code = ''
+    if stdin is None:
+        stdin = ''
+    if language is None:
+        language = 'python'
+    if not isinstance(code, str) or not isinstance(stdin, str) or not isinstance(language, str):
+        return jsonify({'error': 'code, stdin, and language must be strings.'}), 400
+    ef_ok, ef_err = _validate_extra_files(extra_files)
+    if not ef_ok:
+        return ef_err
 
     spec = resolve_language(language)
     if not spec:
@@ -698,13 +800,13 @@ def playground_run():
     if not execution_is_enabled():
         return jsonify({'error': 'Code execution engine is not enabled on this server.'}), 503
 
-    result, error = _run_docker(code, spec['id'], stdin, g.user_id, packages=packages, extra_files=extra_files)
+    result, error = _run_docker(code, spec['id'], stdin, g.user_id, packages=packages, extra_files=extra_files, institution_id=g.institution_id)
     if error:
         return error
 
     result['language'] = spec['id']
     result['label']    = f"{spec['label']} {spec['version']}"
-    result['engine']   = 'docker'
+    result.setdefault('engine', 'docker')
     return jsonify(result), 200
 
 
@@ -943,16 +1045,57 @@ if err_msg and not steps:
 print(json.dumps({'steps': steps, 'tail': tail, 'error': err_msg or None}))
 """
     try:
-        res = subprocess.run(
-            ['python3', '-I', '-c', tracer_script],
-            input=_json.dumps({'code': code, 'stdin': stdin, 'max_steps': max_steps}).encode('utf-8'),
-            capture_output=True,
-            timeout=3,
-        )
-        if res.returncode == 0 and res.stdout:
-            data = _json.loads(res.stdout.decode('utf-8', errors='replace'))
-            if isinstance(data.get('steps'), list) and len(data['steps']) > 0:
-                return {'steps': data['steps'], 'tail': data.get('tail', '')}
+        import signal
+        from app.exec_engine.runner import _make_posix_rlimit_preexec
+        with tempfile.TemporaryDirectory(prefix='nexlab_trace_') as tmpdir:
+            safe_env = {
+                'PATH': os.environ.get('PATH', '/usr/local/bin:/usr/bin:/bin'),
+                'HOME': tmpdir,
+                'TMPDIR': tmpdir,
+                'PYTHONIOENCODING': 'utf-8',
+                'LANG': 'C.UTF-8',
+            }
+            preexec = _make_posix_rlimit_preexec(
+                cpu_sec=4,
+                mem_mb=256,
+                nofile=64,
+                fsize_bytes=8 * 1024 * 1024,
+            )
+            proc = subprocess.Popen(
+                ['python3', '-I', '-c', tracer_script],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                cwd=tmpdir,
+                env=safe_env,
+                start_new_session=(os.name == 'posix'),
+                preexec_fn=preexec,
+            )
+            try:
+                out, _err = proc.communicate(
+                    input=_json.dumps({'code': code, 'stdin': stdin, 'max_steps': max_steps}).encode('utf-8'),
+                    timeout=3,
+                )
+            except subprocess.TimeoutExpired:
+                if os.name == 'posix':
+                    try:
+                        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                    except (ProcessLookupError, OSError):
+                        pass
+                else:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                try:
+                    proc.communicate(timeout=2)
+                except Exception:
+                    pass
+                return None
+            if proc.returncode == 0 and out:
+                data = _json.loads(out.decode('utf-8', errors='replace'))
+                if isinstance(data.get('steps'), list) and len(data['steps']) > 0:
+                    return {'steps': data['steps'], 'tail': data.get('tail', '')}
     except Exception:
         pass
     return None
@@ -968,12 +1111,26 @@ def playground_trace():
     Executes in sandbox (when enabled) to capture real compile errors and stdout,
     then generates a synchronized step-through trace state.
     """
-    data        = request.get_json(silent=True) or {}
-    code        = data.get('code') or ''
-    stdin       = data.get('stdin') or ''
-    language    = data.get('language') or 'python'
+    data        = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Invalid JSON payload'}), 400
+    code        = data.get('code', '')
+    stdin       = data.get('stdin', '')
+    language    = data.get('language', 'python')
     packages    = data.get('packages')
     extra_files = data.get('files') or data.get('extra_files')
+
+    if code is None:
+        code = ''
+    if stdin is None:
+        stdin = ''
+    if language is None:
+        language = 'python'
+    if not isinstance(code, str) or not isinstance(stdin, str) or not isinstance(language, str):
+        return jsonify({'error': 'code, stdin, and language must be strings.'}), 400
+    ef_ok, ef_err = _validate_extra_files(extra_files)
+    if not ef_ok:
+        return ef_err
 
     spec = resolve_language(language)
     if not spec:
@@ -986,10 +1143,32 @@ def playground_trace():
         return jsonify({'error': f'Source is too large (limit {MAX_CODE_CHARS:,} characters).'}), 413
     if len(stdin) > MAX_STDIN_CHARS:
         return jsonify({'error': f'Input is too large (limit {MAX_STDIN_CHARS:,} characters).'}), 413
+    from app.ai.gate import enforce_ai_policy_and_quota, AIDisabled as _TraceAIDisabled, AIQuotaExceeded as _TraceAIQuotaExceeded
+    try:
+        enforce_ai_policy_and_quota(
+            feature='code_assist',
+            institution_id=getattr(g, 'institution_id', None),
+            user_id=getattr(g, 'user_id', None),
+            role=getattr(g, 'role', 'student'),
+        )
+    except _TraceAIDisabled as exc:
+        return jsonify({'error': str(exc)}), 403
+    except _TraceAIQuotaExceeded as exc:
+        return jsonify({'error': str(exc)}), 429
 
-    # Deterministic Python local trace ONLY when explicit dev fallback flag is enabled
-    if spec['id'] == 'python' and os.environ.get('NEXLAB_LOCAL_EXEC_FALLBACK', '').lower() in ('1', 'true', 'yes'):
-        local_trace = _run_python_local_trace(code=code, stdin=stdin, max_steps=60)
+    if not execution_is_enabled():
+        return jsonify({'error': 'Code execution engine is not enabled on this server.'}), 503
+
+    # Deterministic Python local trace ONLY when explicit dev/test/local fallback flag is enabled
+    if spec['id'] == 'python' and local_fallback_enabled():
+        from app.exec_engine import admission as _adm
+        try:
+            with _adm.get().acquire(g.user_id, institution_id=g.institution_id):
+                local_trace = _run_python_local_trace(code=code, stdin=stdin, max_steps=60)
+        except _adm.AdmissionError as exc:
+            resp = jsonify({'error': str(exc)})
+            resp.headers['Retry-After'] = str(exc.retry_after)
+            return resp, 429
         if local_trace and local_trace.get('steps'):
             return jsonify(local_trace), 200
 
@@ -998,18 +1177,17 @@ def playground_trace():
     execution_skipped = False
     execution_note = None
 
-    # If Docker runner is available, execute to obtain real stdout or compilation errors
-    if execution_is_enabled():
-        result, error = _run_docker(code, spec['id'], stdin, g.user_id, packages=packages, extra_files=extra_files)
-        if error:
-            return error
-        if result:
-            if result.get('is_compile_error') or result.get('compile_output'):
-                compile_err = result.get('compile_output') or result.get('stderr') or 'Compilation error'
-            actual_stdout = result.get('stdout') or ''
-    else:
-        execution_skipped = True
-        execution_note = 'Server-side execution is disabled; trace was generated without running code in the sandbox.'
+    # Execute in the sandbox to obtain real stdout or compilation errors
+    result, error = _run_docker(
+        code, spec['id'], stdin, g.user_id,
+        packages=packages, extra_files=extra_files, institution_id=g.institution_id,
+    )
+    if error:
+        return error
+    if result:
+        if result.get('is_compile_error') or result.get('compile_output'):
+            compile_err = result.get('compile_output') or result.get('stderr') or 'Compilation error'
+        actual_stdout = result.get('stdout') or ''
 
     from app.ai.gate import AIDisabled, AIQuotaExceeded
     try:

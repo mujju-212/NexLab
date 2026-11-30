@@ -164,8 +164,8 @@ done
 LANGUAGES = [
     # ── Popular ────────────────────────────────────────────────────────────
     {
-        'id': 'python', 'label': 'Python', 'version': '3.14',
-        'engine': 'docker',   # nexlab runner: python:3.14-slim
+        'id': 'python', 'label': 'Python', 'version': '3.12',
+        'engine': 'docker',   # nexlab runner: nexlab/python:3.12
         'editor_mode': 'python', 'filename': 'main.py',
         'line_comment': '#', 'group': 'Popular', 'aliases': ['py', 'python3'],
         'hint': None,

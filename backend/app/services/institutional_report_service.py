@@ -581,7 +581,8 @@ def _detect_numeric_columns(headers: Sequence[str], rows: Sequence[Sequence[Any]
 
 def _render_html_with_weasyprint(html_str: str) -> bytes:
     from weasyprint import HTML
-    pdf_bytes = HTML(string=html_str).write_pdf()
+    from app.services.pdf_service import _safe_url_fetcher
+    pdf_bytes = HTML(string=html_str, url_fetcher=_safe_url_fetcher).write_pdf()
     if not pdf_bytes or not pdf_bytes.startswith(b'%PDF'):
         raise RuntimeError('WeasyPrint did not produce valid PDF bytes.')
     return pdf_bytes
@@ -748,6 +749,7 @@ def render_institutional_pdf(
         font_size, header_font_size = 8.2, 8.3
 
     footer_left = meta['institution_name'] + (f" ({meta['institution_code']})" if meta.get('institution_code') else '')
+    safe_footer_left = re.sub(r'[\x00-\x1f\x7f]', '', str(footer_left)).replace('\\', '\\\\').replace('"', '\\"')
 
     try:
         from jinja2 import Environment, select_autoescape
@@ -766,7 +768,7 @@ def render_institutional_pdf(
             col_is_num=col_is_num,
             font_size=font_size,
             header_font_size=header_font_size,
-            footer_left=footer_left.replace('"', '\\"'),
+            footer_left=safe_footer_left,
             extra_sections=extra_sections or [],
         )
         return _render_html_with_weasyprint(html_str)
@@ -815,11 +817,11 @@ def render_institutional_excel(
     ws_sum.title = 'Summary'
     ws_sum.views.sheetView[0].showGridLines = True
 
-    ws_sum['A1'] = meta['institution_name'] + (f" ({meta['institution_code']})" if meta['institution_code'] else '')
+    ws_sum['A1'] = _sanitize_formula_cell(meta['institution_name'] + (f" ({meta['institution_code']})" if meta['institution_code'] else ''))
     ws_sum['A1'].font = Font(name='Calibri', size=14, bold=True, color='0F172A')
     ws_sum.merge_cells('A1:D1')
 
-    ws_sum['A2'] = title
+    ws_sum['A2'] = _sanitize_formula_cell(title)
     ws_sum['A2'].font = Font(name='Calibri', size=12, bold=True, color='5B21B6')
     ws_sum.merge_cells('A2:D2')
 
@@ -843,8 +845,8 @@ def render_institutional_excel(
     meta_rows.append(('Generated At', meta['generated_at']))
 
     for idx, (label, val) in enumerate(meta_rows):
-        c1 = ws_sum.cell(row=row_cursor, column=1, value=label)
-        c2 = ws_sum.cell(row=row_cursor, column=2, value=val)
+        c1 = ws_sum.cell(row=row_cursor, column=1, value=_sanitize_formula_cell(label))
+        c2 = ws_sum.cell(row=row_cursor, column=2, value=_sanitize_formula_cell(val))
         fill = soft_violet_fill if idx % 2 == 1 else white_fill
         c1.font = Font(name='Calibri', size=10, bold=True, color='334155')
         c2.font = Font(name='Calibri', size=10, color='0F172A')
@@ -862,8 +864,8 @@ def render_institutional_excel(
     row_cursor += 1
 
     for idx, kpi in enumerate(computed_kpis):
-        c1 = ws_sum.cell(row=row_cursor, column=1, value=kpi['label'])
-        c2 = ws_sum.cell(row=row_cursor, column=2, value=parse_numeric_cell(kpi['value']))
+        c1 = ws_sum.cell(row=row_cursor, column=1, value=_sanitize_formula_cell(kpi['label']))
+        c2 = ws_sum.cell(row=row_cursor, column=2, value=_sanitize_formula_cell(parse_numeric_cell(kpi['value'])))
         fill = slate_fill if idx % 2 == 1 else white_fill
         c1.font = Font(name='Calibri', size=10, bold=True, color='334155')
         c2.font = Font(name='Calibri', size=11, bold=True, color='5B21B6')
@@ -885,7 +887,7 @@ def render_institutional_excel(
 
     if norm_headers:
         for ci, h in enumerate(norm_headers, start=1):
-            cell = ws_data.cell(row=1, column=ci, value=h)
+            cell = ws_data.cell(row=1, column=ci, value=_sanitize_formula_cell(h))
             cell.fill = violet_fill
             cell.font = Font(name='Calibri', size=10, bold=True, color='FFFFFF')
             cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
@@ -898,7 +900,7 @@ def render_institutional_excel(
         row_fill = soft_violet_fill if ri % 2 == 1 else white_fill
         padded = list(raw_row) + [''] * max(0, len(norm_headers) - len(raw_row))
         for ci, raw_val in enumerate(padded, start=1):
-            parsed = parse_numeric_cell(raw_val)
+            parsed = _sanitize_formula_cell(parse_numeric_cell(raw_val))
             cell = ws_data.cell(row=ri, column=ci, value=parsed)
             cell.fill = row_fill
             cell.border = thin_border
@@ -932,14 +934,14 @@ def render_institutional_excel(
             sheaders = sec.get('headers') or []
             srows = sec.get('rows') or []
             for ci, h in enumerate(sheaders, start=1):
-                c = ws_extra.cell(row=1, column=ci, value=str(h))
+                c = ws_extra.cell(row=1, column=ci, value=_sanitize_formula_cell(str(h)))
                 c.fill = violet_fill
                 c.font = Font(name='Calibri', size=10, bold=True, color='FFFFFF')
                 c.border = thin_border
             for ri, rr in enumerate(srows, start=2):
                 rf = soft_violet_fill if ri % 2 == 1 else white_fill
                 for ci, rv in enumerate(rr, start=1):
-                    p = parse_numeric_cell(rv)
+                    p = _sanitize_formula_cell(parse_numeric_cell(rv))
                     c = ws_extra.cell(row=ri, column=ci, value=p)
                     c.fill = rf
                     c.border = thin_border
@@ -958,14 +960,27 @@ def render_institutional_excel(
     return buf.getvalue()
 
 
+_FORMULA_INJECTION_RE = re.compile(r'^[=+\-@\t\r]')
+
+
+def _sanitize_formula_cell(val: Any) -> Any:
+    """Prefix strings starting with spreadsheet formula triggers (=,+,-,@,\\t,\\r), even after leading whitespace, with a single quote."""
+    if isinstance(val, str) and (
+        _FORMULA_INJECTION_RE.match(val)
+        or _FORMULA_INJECTION_RE.match(val.lstrip(' \t\r\n'))
+    ):
+        return f"'{val}"
+    return val
+
+
 def render_clean_csv(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> bytes:
     """Render UTF-8 with BOM (utf-8-sig) CSV bytes for seamless Excel opening."""
     buf = io.StringIO()
     writer = csv.writer(buf)
     if headers:
-        writer.writerow([str(h) if h is not None else '' for h in headers])
+        writer.writerow([_sanitize_formula_cell(str(h)) if h is not None else '' for h in headers])
     for row in rows:
-        writer.writerow(['' if c is None else c for c in row])
+        writer.writerow(['' if c is None else _sanitize_formula_cell(c) for c in row])
     return buf.getvalue().encode('utf-8-sig')
 
 

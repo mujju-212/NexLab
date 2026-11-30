@@ -77,9 +77,22 @@ def finalize_session_close(
     Safe to invoke repeatedly from timer auto-end, manual /end, or conductor mode='ended'.
     """
     from app.models.conductor import SessionModeTransition
+    from app.models.session import LabSession
     from app.instructor.routes import _finalize_attendance, _finalize_session_grades
 
-    already_ended = (session.status == 'ended' and session.current_mode == 'ended')
+    locked_session = LabSession.query.filter_by(id=session.id).with_for_update().first()
+    if locked_session is not None:
+        session = locked_session
+
+    if session.status == 'ended':
+        return {
+            'status': 'ended',
+            'already_ended': True,
+            'grades_finalized': True,
+            'ended_at': session.ended_at.isoformat() if session.ended_at else None,
+        }
+
+    already_ended = False
     from_mode = session.current_mode or 'briefing'
 
     if not already_ended:
@@ -103,7 +116,8 @@ def finalize_session_close(
 
     grades_finalized = True
     try:
-        _finalize_session_grades(session.id, session.experiment_id)
+        with db.session.begin_nested():
+            _finalize_session_grades(session.id, session.experiment_id, commit=False)
         db.session.commit()
     except Exception as exc:
         grades_finalized = False

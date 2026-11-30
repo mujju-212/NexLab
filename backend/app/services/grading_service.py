@@ -8,12 +8,35 @@ Aggregates:
   5. Recalculates Grade.final_grade using the Experiment's 5-component rubric.
 """
 
+import math
 from datetime import datetime
 from app.extensions import db
 from app.models.experiment import Experiment, ContentModule, ContentProgress
 from app.models.grading import Grade, HintLog
 from app.models.submission import CodeAttempt
 
+
+
+def _clamp_pct(raw_val):
+    if raw_val is None:
+        return None
+    try:
+        val = float(raw_val)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(val):
+        return None
+    return max(0.0, min(100.0, val))
+
+
+def _safe_weight(raw_w) -> float:
+    if raw_w is None:
+        return 0.0
+    try:
+        w = float(raw_w)
+    except (TypeError, ValueError):
+        return 0.0
+    return w if (math.isfinite(w) and w > 0) else 0.0
 
 def _attempt_weighted_pct(attempt) -> float | None:
     """Return canonical 0-100 weighted test-case percentage for a CodeAttempt."""
@@ -46,8 +69,9 @@ def _attempt_weighted_pct(attempt) -> float | None:
                 return round((earned_w / total_w) * 100.0, 2)
     except Exception:
         pass
-    if attempt.test_cases_total and attempt.test_cases_total > 0:
-        return round((attempt.test_cases_passed / attempt.test_cases_total) * 100.0, 2)
+    if attempt.test_cases_total and attempt.test_cases_total > 0 and attempt.test_cases_passed is not None:
+        pct = _clamp_pct((float(attempt.test_cases_passed) / float(attempt.test_cases_total)) * 100.0)
+        return round(pct, 2) if pct is not None else None
     return None
 
 
@@ -61,6 +85,7 @@ def sync_student_experiment_grade(
     component_scores: dict = None,
     assessed: dict = None,
     force: bool = False,
+    commit: bool = True,
 ) -> Grade:
     """Synchronize, calculate, and persist a student's Grade for an experiment.
 
@@ -123,9 +148,11 @@ def sync_student_experiment_grade(
 
         # Bind code_quality_grade strictly to best_attempt (never cherry-pick max from another attempt)
         if 'code_quality' not in overridden:
-            quality_map = {'A': 100.0, 'B': 80.0, 'C': 60.0, 'D': 40.0, 'E': 20.0, 'F': 0.0}
+            quality_map = {'A': 100.0, 'B': 85.0, 'C': 70.0, 'D': 55.0, 'E': 40.0, 'F': 25.0}
             if best_attempt.quality_grade in quality_map:
                 grade.code_quality_grade = quality_map[best_attempt.quality_grade]
+            else:
+                grade.code_quality_grade = None
 
     # 2. Quiz Grade across all 'quiz' ContentModules for this experiment
     quiz_modules = ContentModule.query.filter_by(
@@ -139,14 +166,19 @@ def sync_student_experiment_grade(
             ContentProgress.module_id.in_(quiz_mod_ids),
             ContentProgress.completed == True,  # noqa: E712
         ).all()
-        q_by_mod = {p.module_id: float(p.score) for p in q_progress if p.score is not None}
+        q_by_mod = {}
+        for p in q_progress:
+            val = _clamp_pct(p.score)
+            if val is not None:
+                q_by_mod[p.module_id] = val
         if q_by_mod and 'quiz' not in overridden:
-            q_weights = [float((m.content_data or {}).get('weight') or 0) for m in quiz_modules]
-            if sum(q_weights) > 0:
+            q_weights = [_safe_weight((m.content_data or {}).get('weight')) for m in quiz_modules]
+            q_weight_total = sum(w for w in q_weights if w > 0)
+            if q_weight_total > 0:
                 weighted_sum = sum(q_by_mod.get(m.id, 0.0) * w for m, w in zip(quiz_modules, q_weights) if w > 0)
-                grade.quiz_grade = round(weighted_sum / sum(w for w in q_weights if w > 0), 2)
+                grade.quiz_grade = round(_clamp_pct(weighted_sum / q_weight_total) or 0.0, 2)
             else:
-                grade.quiz_grade = round(sum(q_by_mod.values()) / len(quiz_modules), 2)
+                grade.quiz_grade = round(_clamp_pct(sum(q_by_mod.values()) / max(1, len(quiz_modules))) or 0.0, 2)
 
     # 3. Viva Grade across all 'viva' ContentModules for this experiment
     viva_modules = ContentModule.query.filter_by(
@@ -161,33 +193,42 @@ def sync_student_experiment_grade(
             ContentProgress.module_id.in_(viva_mod_ids),
             ContentProgress.completed == True,  # noqa: E712
         ).all()
-        v_by_mod = {p.module_id: float(p.score) for p in v_progress if p.score is not None}
+        v_by_mod = {}
+        for p in v_progress:
+            val = _clamp_pct(p.score)
+            if val is not None:
+                v_by_mod[p.module_id] = val
         v_scores = list(v_by_mod.values())
     else:
         v_by_mod = {}
 
     if 'viva' not in overridden:
         if v_scores:
-            v_weights = [float((m.content_data or {}).get('weight') or 0) for m in viva_modules]
-            if sum(v_weights) > 0:
+            v_weights = [_safe_weight((m.content_data or {}).get('weight')) for m in viva_modules]
+            v_weight_total = sum(w for w in v_weights if w > 0)
+            if v_weight_total > 0:
                 weighted_sum = sum(v_by_mod.get(m.id, 0.0) * w for m, w in zip(viva_modules, v_weights) if w > 0)
-                grade.viva_grade = round(weighted_sum / sum(w for w in v_weights if w > 0), 2)
+                grade.viva_grade = round(_clamp_pct(weighted_sum / v_weight_total) or 0.0, 2)
             else:
-                grade.viva_grade = round(sum(v_scores) / len(viva_modules), 2)
+                grade.viva_grade = round(_clamp_pct(sum(v_scores) / max(1, len(viva_modules))) or 0.0, 2)
         else:
-            # Fallback to VivaSession if any live viva was conducted
+            # Fallback to completed VivaSession only if any live viva was finished
             from app.models.grading import VivaSession
             vs = VivaSession.query.filter_by(
                 student_id=student_id,
                 experiment_id=experiment_id,
+                status='completed',
             ).order_by(VivaSession.created_at.desc()).first()
             if vs and vs.total_score is not None:
-                grade.viva_grade = round(float(vs.total_score), 2)
+                v_val = _clamp_pct(vs.total_score)
+                if v_val is not None:
+                    grade.viva_grade = round(v_val, 2)
 
-    # 4. HintLog deduction (capped at 15.0%) — HintLog records 1 row per hint used
-    hint_count = HintLog.query.filter_by(
-        student_id=student_id,
-        experiment_id=experiment_id,
+    # 4. HintLog deduction (capped at 15.0%) — exclude fallback hints when AI was unavailable
+    hint_count = HintLog.query.filter(
+        HintLog.student_id == student_id,
+        HintLog.experiment_id == experiment_id,
+        db.or_(HintLog.is_fallback.is_(False), HintLog.is_fallback.is_(None)),
     ).count()
     hint_schedule = {0: 0.0, 1: 3.0, 2: 7.0, 3: 12.0}
     grade.hint_deduction = min(15.0, float(hint_schedule.get(hint_count, 15.0 if hint_count > 3 else 0.0)))
@@ -258,7 +299,7 @@ def sync_student_experiment_grade(
     if graded_by is not None:
         grade.graded_by = graded_by
 
-    if not grade.graded_at:
+    if not grade.graded_at or manual_grade is not None or manual_feedback is not None or component_scores or graded_by is not None:
         grade.graded_at = datetime.utcnow()
 
     # 6. Recalculate final score with full rubric.
@@ -275,9 +316,15 @@ def sync_student_experiment_grade(
             db.session.expunge(grade)
             return None
         grade.final_grade = None
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
         return grade
 
     grade.calculate_final(rubric, assessed=None)
-    db.session.commit()
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
     return grade
