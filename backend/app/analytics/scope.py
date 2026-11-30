@@ -42,6 +42,15 @@ def resolve_scope_entities(
     ss_ids: Set[str] = set()
     session_ids: Set[str] = set()
 
+    if scope_level != 'platform' and not institution_id:
+        return {
+            'student_ids': [],
+            'experiment_ids': [],
+            'section_ids': [],
+            'section_subject_ids': [],
+            'session_ids': [],
+        }
+
     if scope_level == 'student' and scope_id:
         # A student's analytics scope is their own enrolled sections and the
         # section-subject assignments attached to those sections — never every
@@ -178,8 +187,6 @@ def resolve_scope_entities(
             batch_q = batch_q.filter(Batch.institution_id == institution_id)
         batches = batch_q.all()
         b_ids = [b.id for b in batches]
-        if not b_ids and not institution_id:
-            b_ids = [scope_id]
         if b_ids:
             sec_q = Section.query.filter(Section.batch_id.in_(b_ids))
             if institution_id:
@@ -302,16 +309,22 @@ def grade_scope_filter(query, experiment_ids: Optional[List[str]] = None,
     return query
 
 
-def count_unattributed_grades(student_ids: Optional[List[str]] = None) -> int:
+def count_unattributed_grades(
+    student_ids: Optional[List[str]] = None,
+    institution_id: Optional[str] = None,
+) -> int:
     """How many grade rows exist that cannot be attributed to an experiment."""
     from app.models.grading import Grade
     if not student_ids:
         return 0
-    return Grade.query.filter(
+    q = Grade.query.filter(
         Grade.student_id.in_(student_ids),
         Grade.experiment_id.is_(None),
         Grade.final_grade.isnot(None),
-    ).count()
+    )
+    if institution_id:
+        q = q.join(User, Grade.student_id == User.id).filter(User.institution_id == institution_id)
+    return q.count()
 
 
 def resolve_institution_filters(

@@ -175,6 +175,30 @@ def student_all_ranks(student_id):
     return jsonify({'student_id': student_id, 'ranks': data}), 200
 
 
+@student_analytics_bp.route('/student/<student_id>/completion', methods=['GET'])
+@require_role('student', 'instructor', 'institution_admin', 'platform_admin')
+def student_completion_rollup(student_id):
+    """
+    Returns experiment completion rollup for a student within the requested scope.
+    Students may only view their own completion; instructors/admins are scoped by tenant.
+    """
+    blocked = _enforce_self_scope(student_id)
+    if blocked:
+        return blocked
+
+    scope_level = request.args.get('scope') or request.args.get('scope_level') or 'subject'
+    scope_id = request.args.get('id') or request.args.get('scope_id')
+    eff_inst = g.institution_id if g.role != 'platform_admin' else None
+
+    data = compute_student_completion_rollup(
+        student_id=student_id,
+        scope_level=scope_level,
+        scope_id=scope_id,
+        institution_id=eff_inst,
+    )
+    return jsonify(data), 200
+
+
 @student_analytics_bp.route('/student/<student_id>/forecast', methods=['GET'])
 @require_auth
 def student_forecast(student_id):
@@ -212,6 +236,7 @@ def student_integrity(student_id):
         student_id=student_id,
         session_id=session_id,
         institution_id=g.institution_id,
+        include_counterpart_pii=(g.role != 'student'),
     )
     return jsonify(data), 200
 
@@ -281,11 +306,25 @@ def cohort_leaderboard():
             if scope_id and scope_id != g.institution_id:
                 return jsonify({'error': 'Access denied: rankings are limited to your institution'}), 403
             scope_id = g.institution_id
+        elif g.role == 'instructor':
+            blocked = _validate_analytics_scope(scope_level, scope_id, g.institution_id)
+            if blocked:
+                return blocked
+
+    target_institution_id = g.institution_id
+    if target_institution_id is None:
+        if g.role == 'platform_admin':
+            explicit_iid = (request.args.get('institution_id') or '').strip() or None
+            if scope_level != 'platform' and not explicit_iid:
+                return jsonify({'error': 'institution_id query parameter is required for non-platform scopes.'}), 400
+            target_institution_id = explicit_iid
+        else:
+            return jsonify({'error': 'Academic rankings are unavailable for this account'}), 403
 
     results = compute_rank_for_scope(
         scope_level=scope_level,
         scope_id=scope_id,
-        institution_id=g.institution_id,
+        institution_id=target_institution_id,
     )
 
     student_ids = [r['student_id'] for r in results if r.get('student_id')]
@@ -293,13 +332,15 @@ def cohort_leaderboard():
         uq = User.query.filter(User.id.in_(student_ids))
         if g.role != 'platform_admin':
             from sqlalchemy import literal as _sa_literal
-            uq = uq.filter(User.institution_id == g.institution_id) if g.institution_id else uq.filter(_sa_literal(False))
+            uq = uq.filter(User.institution_id == target_institution_id) if target_institution_id else uq.filter(_sa_literal(False))
         users_map = {u.id: u for u in uq.all()}
     else:
         users_map = {}
 
+    enriched_results = []
     current_user_entry = None
-    for r in results:
+    for orig_r in results:
+        r = dict(orig_r)
         sid = r.get('student_id')
         u = users_map.get(sid)
         display_name = u.full_name if (u and u.full_name) else (u.name if (u and u.name) else 'Student')
@@ -319,12 +360,13 @@ def cohort_leaderboard():
         r['is_current_user'] = is_me
         if is_me:
             current_user_entry = r
+        enriched_results.append(r)
 
     return jsonify({
         'scope_level': scope_level,
         'scope_id': scope_id,
-        'cohort_size': len(results),
-        'leaderboard': results[:limit],
+        'cohort_size': len(enriched_results),
+        'leaderboard': enriched_results[:limit],
         'current_user': current_user_entry,
     }), 200
 
@@ -335,10 +377,20 @@ def experiment_ranks(experiment_id):
     """
     Returns experiment-level ranking ordered by assessment final grade.
     """
+    target_institution_id = g.institution_id
+    if target_institution_id is None:
+        if g.role == 'platform_admin':
+            explicit_iid = (request.args.get('institution_id') or '').strip() or None
+            if not explicit_iid:
+                return jsonify({'error': 'institution_id query parameter is required.'}), 400
+            target_institution_id = explicit_iid
+        else:
+            return jsonify({'error': 'Forbidden: institution scope required'}), 403
+
     if g.role == 'student':
         from app.models.experiment import Experiment
         from app.models.academic import SectionStudent, SectionSubject
-        exp = Experiment.query.filter_by(id=experiment_id, institution_id=g.institution_id).first()
+        exp = Experiment.query.filter_by(id=experiment_id, institution_id=target_institution_id).first()
         if not exp:
             return jsonify({'error': 'Experiment not found'}), 404
         if exp.subject_id:
@@ -348,7 +400,7 @@ def experiment_ranks(experiment_id):
                 .filter(
                     SectionStudent.student_id == g.user_id,
                     SectionSubject.subject_id == exp.subject_id,
-                    SectionSubject.institution_id == g.institution_id,
+                    SectionSubject.institution_id == target_institution_id,
                 )
                 .first()
             )
@@ -357,7 +409,7 @@ def experiment_ranks(experiment_id):
     results = compute_rank_for_scope(
         scope_level='experiment',
         scope_id=experiment_id,
-        institution_id=g.institution_id,
+        institution_id=target_institution_id,
     )
     return jsonify({
         'experiment_id': experiment_id,
@@ -368,6 +420,42 @@ def experiment_ranks(experiment_id):
 
 # ─── Advanced Instructor Analytics ───────────────────────────────────────────
 
+def _validate_analytics_scope(scope_level: str, scope_id, institution_id):
+    """Validate non-institution scope_id belongs to the tenant and instructor's sections."""
+    sl = (scope_level or 'institution').strip().lower()
+    if sl == 'platform':
+        if g.role != 'platform_admin':
+            return jsonify({'error': 'Forbidden: platform scope requires platform_admin'}), 403
+        return None
+    if sl == 'institution':
+        if not institution_id:
+            return jsonify({'error': 'Forbidden: institution scope required'}), 403
+        if scope_id and scope_id != institution_id and g.role != 'platform_admin':
+            return jsonify({'error': 'Forbidden: scope does not belong to your institution'}), 403
+        return None
+    if not scope_id or not str(scope_id).strip():
+        return jsonify({'error': f'scope_id is required for scope_level "{sl}"'}), 400
+    if not institution_id and g.role != 'platform_admin':
+        return jsonify({'error': 'Forbidden: institution scope required'}), 403
+
+    entities = resolve_scope_entities(sl, scope_id, institution_id)
+    if not any(entities.get(k) for k in ('student_ids', 'experiment_ids', 'section_ids', 'section_subject_ids', 'session_ids')):
+        return jsonify({'error': 'Scope not found in this institution'}), 404
+
+    if g.role == 'instructor':
+        from app.models.academic import SectionSubject
+        mine_ss = SectionSubject.query.filter(
+            SectionSubject.institution_id == institution_id,
+            or_(SectionSubject.instructor_id == g.user_id,
+                SectionSubject.co_instructor_id == g.user_id),
+        ).all()
+        mine_section_ids = {ss.section_id for ss in mine_ss if ss.section_id}
+        scoped_section_ids = {sid for sid in (entities.get('section_ids') or []) if sid}
+        if not mine_section_ids or not scoped_section_ids or not (mine_section_ids & scoped_section_ids):
+            return jsonify({'error': 'Forbidden: scope is outside your assigned sections'}), 403
+    return None
+
+
 @student_analytics_bp.route('/struggle', methods=['GET'])
 @student_analytics_bp.route('/struggle-quadrant', methods=['GET'])
 @require_role('instructor', 'institution_admin', 'platform_admin')
@@ -376,13 +464,20 @@ def struggle_quadrant():
     Returns 2D Struggle Quadrant scatter plot (Effort vs Outcome) partitioned
     into Thriving, Struggling, Coasting, and Disengaged groups via median splits.
     """
-    scope_level = request.args.get('scope_level', 'institution')
+    scope_level = (request.args.get('scope_level', 'institution') or 'institution').strip().lower()
     scope_id = request.args.get('scope_id')
+    target_iid = (
+        (request.args.get('institution_id') or '').strip() or g.institution_id
+        if g.role == 'platform_admin' else g.institution_id
+    )
+    blocked = _validate_analytics_scope(scope_level, scope_id, target_iid)
+    if blocked:
+        return blocked
 
     data = compute_struggle_quadrant(
         scope_level=scope_level,
         scope_id=scope_id,
-        institution_id=g.institution_id,
+        institution_id=target_iid,
     )
     return jsonify(data), 200
 
@@ -394,9 +489,17 @@ def experiment_error_clusters(experiment_id):
     """
     Clusters compiler stderrs and runtime failures into recurring error signatures.
     """
+    target_iid = (
+        (request.args.get('institution_id') or '').strip() or g.institution_id
+        if g.role == 'platform_admin' else g.institution_id
+    )
+    if g.role == 'instructor':
+        blocked = _validate_analytics_scope('experiment', experiment_id, target_iid)
+        if blocked:
+            return blocked
     data = cluster_error_patterns(
         experiment_id=experiment_id,
-        institution_id=g.institution_id,
+        institution_id=target_iid,
     )
     if isinstance(data, dict) and 'error' in data:
         return jsonify(data), 404
@@ -439,12 +542,18 @@ def integrity_review_queue():
     except (TypeError, ValueError):
         return jsonify({'error': 'limit must be an integer'}), 400
 
+    target_iid = (
+        None if (g.role == 'platform_admin' and scope_level == 'platform')
+        else ((request.args.get('institution_id') or '').strip() or g.institution_id if g.role == 'platform_admin' else g.institution_id)
+    )
+    blocked = _validate_analytics_scope(scope_level, scope_id, target_iid)
+    if blocked:
+        return blocked
+
     queue = get_integrity_review_queue(
         scope_level=scope_level,
         scope_id=scope_id,
-        institution_id=(
-            None if (g.role == 'platform_admin' and scope_level == 'platform') else g.institution_id
-        ),
+        institution_id=target_iid,
         limit=limit,
     )
     return jsonify({'total': len(queue), 'queue': queue}), 200

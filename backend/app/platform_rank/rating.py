@@ -31,7 +31,7 @@ def compute_student_platform_rating(student_id: str, commit: bool = True) -> Dic
         PracticeSubmission.query
         .filter(
             PracticeSubmission.student_id == student_id,
-            PracticeSubmission.status == 'Accepted',
+            func.lower(PracticeSubmission.status) == 'accepted',
             PracticeSubmission.is_run == False,
         )
         .order_by(PracticeSubmission.submitted_at.asc())
@@ -218,12 +218,22 @@ def compute_student_platform_rating(student_id: str, commit: bool = True) -> Dic
     }
 
 
-def update_all_platform_ranks() -> int:
+def update_all_platform_ranks(commit: bool = True) -> int:
     """
-    Ranks all platform users by rating DESC and updates global_rank and global_percentile.
+    Ranks all platform users by rating DESC (with deterministic tie-breakers
+    problems_solved DESC, student_id ASC) and updates global_rank and
+    global_percentile using competition ranking (tied ratings share the same rank).
     Users with 0 solves or 0 rating remain unranked (global_rank=None, percentile=0.0).
     """
-    ratings = PlatformRating.query.order_by(PlatformRating.rating.desc()).all()
+    ratings = (
+        PlatformRating.query
+        .order_by(
+            PlatformRating.rating.desc(),
+            PlatformRating.problems_solved.desc(),
+            PlatformRating.student_id.asc(),
+        )
+        .all()
+    )
     if not ratings:
         return 0
 
@@ -231,21 +241,29 @@ def update_all_platform_ranks() -> int:
     unranked_users = [r for r in ratings if (r.problems_solved or 0) == 0 or (r.rating or 0.0) <= 0]
     n = len(ranked_users)
 
+    current_rank = 1
+    prev_rating = None
     for i, rec in enumerate(ranked_users):
-        rank = i + 1
-        percentile = round(100.0 * (1.0 - (float(rank - 1) / max(1, n))), 1)
-        rec.global_rank = rank
+        cur_rating = float(rec.rating or 0.0)
+        if prev_rating is not None and cur_rating < prev_rating:
+            current_rank = i + 1
+        prev_rating = cur_rating
+        percentile = round(100.0 * (1.0 - (float(current_rank - 1) / max(1, n))), 1)
+        rec.global_rank = current_rank
         rec.global_percentile = percentile
 
     for rec in unranked_users:
         rec.global_rank = None
         rec.global_percentile = 0.0
 
-    db.session.commit()
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
     return len(ratings)
 
 
-def get_student_platform_standing(student_id: str) -> Dict[str, Any]:
+def get_student_platform_standing(student_id: str, commit: bool = True) -> Dict[str, Any]:
     """
     Retrieves complete Track-2 platform standing for a student including:
       - Current rating, level, level_name, next_level_xp
@@ -254,23 +272,45 @@ def get_student_platform_standing(student_id: str) -> Dict[str, Any]:
       - Streak, badges list
       - Rank movement delta from previous period
     """
-    # Ensure rating is initialized
-    # Always ensure rating is up-to-date so hero standing matches leaderboard table
-    compute_student_platform_rating(student_id, commit=True)
     rating_rec = PlatformRating.query.get(student_id)
+    if commit:
+        # Always ensure rating is up-to-date so hero standing matches leaderboard table
+        compute_student_platform_rating(student_id, commit=True)
+        rating_rec = PlatformRating.query.get(student_id)
+    elif rating_rec is None:
+        # Read-only path: compute in-memory without modifying the DB
+        computed = compute_student_platform_rating(student_id, commit=False)
+        rating_rec = None
+        fallback_rating = computed.get('rating')
+        fallback_solved = int(computed.get('problems_solved') or 0)
+        fallback_easy = int(computed.get('easy_solved') or 0)
+        fallback_med = int(computed.get('medium_solved') or 0)
+        fallback_hard = int(computed.get('hard_solved') or 0)
+        fallback_rank = computed.get('global_rank')
+        fallback_pct = computed.get('global_percentile')
+    else:
+        fallback_rating = None
 
     # Fallback rank calculation if uncomputed
     if rating_rec and ((rating_rec.problems_solved or 0) == 0 or (rating_rec.rating or 0.0) <= 0):
-        rating_rec.global_rank = None
-        rating_rec.global_percentile = 0.0
+        if commit:
+            rating_rec.global_rank = None
+            rating_rec.global_percentile = 0.0
     elif rating_rec and (rating_rec.global_rank is None or rating_rec.global_rank == 0):
         higher = PlatformRating.query.filter(
             PlatformRating.problems_solved > 0,
             PlatformRating.rating > rating_rec.rating
         ).count()
-        total = max(1, PlatformRating.query.filter(PlatformRating.problems_solved > 0).count())
-        rating_rec.global_rank = higher + 1
-        rating_rec.global_percentile = round(100.0 * (1.0 - (float(higher) / float(total))), 1)
+        total = max(1, PlatformRating.query.filter(
+            PlatformRating.problems_solved > 0,
+            PlatformRating.rating > 0,
+        ).count())
+        if commit:
+            rating_rec.global_rank = higher + 1
+            rating_rec.global_percentile = round(100.0 * (1.0 - (float(higher) / float(total))), 1)
+        else:
+            fallback_rank = higher + 1
+            fallback_pct = round(100.0 * (1.0 - (float(higher) / float(total))), 1)
 
     xp = StudentXP.query.filter_by(student_id=student_id).first()
     from app.models.practice import xp_to_level, LEVELS, StudentBadge
@@ -295,30 +335,48 @@ def get_student_platform_standing(student_id: str) -> Dict[str, Any]:
         .order_by(desc(PlatformRatingPeriod.created_at))
         .first()
     )
-    rank_movement = 0
-    if last_period and last_period.rank_pos and rating_rec and rating_rec.global_rank:
-        # positive means moved up in rank (e.g. from 50 to 40 = +10)
-        rank_movement = last_period.rank_pos - rating_rec.global_rank
+    if rating_rec is not None:
+        r_val = float(rating_rec.rating or 0.0)
+        r_solved = int(rating_rec.problems_solved or 0)
+        r_easy = int(rating_rec.easy_solved or 0)
+        r_med = int(rating_rec.medium_solved or 0)
+        r_hard = int(rating_rec.hard_solved or 0)
+        r_rank = rating_rec.global_rank if (rating_rec.global_rank and rating_rec.global_rank > 0) else locals().get('fallback_rank')
+        r_pct = float(rating_rec.global_percentile) if (rating_rec.global_rank and rating_rec.global_rank > 0 and rating_rec.global_percentile is not None) else locals().get('fallback_pct', 0.0)
+    else:
+        r_val = float(locals().get('fallback_rating') or 0.0)
+        r_solved = int(locals().get('fallback_solved') or 0)
+        r_easy = int(locals().get('fallback_easy') or 0)
+        r_med = int(locals().get('fallback_med') or 0)
+        r_hard = int(locals().get('fallback_hard') or 0)
+        r_rank = locals().get('fallback_rank')
+        r_pct = float(locals().get('fallback_pct') or 0.0)
 
-    is_unranked = not rating_rec or (rating_rec.problems_solved or 0) == 0 or (rating_rec.rating or 0.0) <= 0
+    xp_solved = int(getattr(xp, 'problems_solved', 0) or 0) if xp is not None else 0
+    effective_solved = max(r_solved, xp_solved)
+    is_unranked = r_solved == 0 or r_val <= 0
     cohort_size = PlatformRating.query.filter(PlatformRating.problems_solved > 0, PlatformRating.rating > 0).count()
+
+    rank_movement = 0
+    if last_period and last_period.rank_pos and r_rank:
+        rank_movement = last_period.rank_pos - r_rank
 
     return {
         'student_id': student_id,
-        'rating': None if is_unranked else round(float(rating_rec.rating or 0.0), 1),
+        'rating': None if is_unranked else round(r_val, 1),
         'level': level,
         'level_name': level_name,
         'total_xp': total_xp,
         'current_level_xp': current_level_xp,
         'next_level_xp': next_xp,
-        'global_rank': None if is_unranked else rating_rec.global_rank,
+        'global_rank': None if is_unranked else r_rank,
         'cohort_size': cohort_size,
-        'global_percentile': None if (is_unranked or cohort_size < 20) else round(float(rating_rec.global_percentile or 0.0), 1),
+        'global_percentile': None if (is_unranked or cohort_size < 5) else round(float(r_pct or 0.0), 1),
         'rank_movement': None if (is_unranked or not last_period or not last_period.rank_pos) else rank_movement,
-        'problems_solved': 0 if is_unranked else (rating_rec.problems_solved if rating_rec else 0),
-        'easy_solved': 0 if is_unranked else (rating_rec.easy_solved if rating_rec else 0),
-        'medium_solved': 0 if is_unranked else (rating_rec.medium_solved if rating_rec else 0),
-        'hard_solved': 0 if is_unranked else (rating_rec.hard_solved if rating_rec else 0),
+        'problems_solved': effective_solved,
+        'easy_solved': r_easy,
+        'medium_solved': r_med,
+        'hard_solved': r_hard,
         'streak_days': xp.streak_days if xp else None,
         'badges': badges,
     }

@@ -36,7 +36,7 @@ def compute_struggle_quadrant(
     entities = resolve_scope_entities(scope_level, scope_id, institution_id)
     student_ids = entities.get('student_ids', [])
 
-    if not student_ids and institution_id:
+    if not student_ids and institution_id and (scope_level or 'institution').lower() == 'institution' and not scope_id:
         users = User.query.filter_by(institution_id=institution_id, role='student', is_active=True).all()
         student_ids = [u.id for u in users]
 
@@ -337,12 +337,18 @@ def forecast_student_trajectory(
     Projects end-of-term academic trajectory based on historical grade slope,
     mastery velocity, and recent submission pacing.
     """
-    user = User.query.get(student_id)
-    grades = (
-        Grade.query.filter(Grade.student_id == student_id, Grade.final_grade.isnot(None))
-        .order_by(Grade.created_at.asc())
-        .all()
-    )
+    user = User.query.filter_by(id=student_id, institution_id=institution_id).first() if institution_id else User.query.get(student_id)
+    grade_q = Grade.query.filter(Grade.student_id == student_id, Grade.final_grade.isnot(None))
+    if institution_id:
+        grade_q = grade_q.filter(Grade.institution_id == institution_id)
+    if scope_id and (scope_level or '').lower() not in ('', 'institution', 'platform'):
+        entities = resolve_scope_entities(scope_level, scope_id, institution_id)
+        exp_ids = entities.get('experiment_ids', [])
+        if exp_ids:
+            grade_q = grade_q.filter(Grade.experiment_id.in_(exp_ids))
+        else:
+            grade_q = grade_q.filter(db.literal(False))
+    grades = grade_q.order_by(Grade.created_at.asc()).all()
 
     vals = [float(g.final_grade) for g in grades]
     n = len(vals)

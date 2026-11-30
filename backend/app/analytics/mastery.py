@@ -68,15 +68,11 @@ def compute_scoped_mastery(
 
     # If no explicit ExperimentConcept mapping was configured, query student's existing ConceptMastery rows
     q = ConceptMastery.query.filter_by(student_id=student_id)
-    q = q.filter(ConceptMastery.experiment_count > 0)
+    q = q.filter(ConceptMastery.mastery_score.isnot(None))
     if institution_id:
         q = q.filter(ConceptMastery.institution_id == institution_id)
     if target_concepts:
         q = q.filter(ConceptMastery.concept.in_(target_concepts))
-    elif experiment_ids:
-        q = q.filter(db.literal(False))
-    else:
-        q = q.filter(db.literal(False))
 
     mastery_rows = q.all()
 
@@ -142,9 +138,18 @@ def get_concept_prerequisite_graph(
     from app.models.subject import Subject
     prereq_q = ConceptPrereq.query
     if subject_id:
-        prereq_q = prereq_q.filter(
-            (ConceptPrereq.subject_id == subject_id) | (ConceptPrereq.subject_id.is_(None))
-        )
+        if institution_id:
+            valid_subj = Subject.query.filter_by(id=subject_id, institution_id=institution_id).first()
+            if valid_subj:
+                prereq_q = prereq_q.filter(
+                    (ConceptPrereq.subject_id == subject_id) | (ConceptPrereq.subject_id.is_(None))
+                )
+            else:
+                prereq_q = prereq_q.filter(ConceptPrereq.subject_id.is_(None))
+        else:
+            prereq_q = prereq_q.filter(
+                (ConceptPrereq.subject_id == subject_id) | (ConceptPrereq.subject_id.is_(None))
+            )
     elif institution_id:
         tenant_subj_ids = db.session.query(Subject.id).filter_by(institution_id=institution_id)
         prereq_q = prereq_q.filter(
@@ -153,7 +158,7 @@ def get_concept_prerequisite_graph(
     prereqs = prereq_q.all()
 
     # Get student's current mastery
-    cm_q = ConceptMastery.query.filter_by(student_id=student_id).filter(ConceptMastery.experiment_count > 0)
+    cm_q = ConceptMastery.query.filter_by(student_id=student_id).filter(ConceptMastery.mastery_score.isnot(None))
     if institution_id:
         cm_q = cm_q.filter_by(institution_id=institution_id)
     st_mastery = {

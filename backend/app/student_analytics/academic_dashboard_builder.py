@@ -139,6 +139,16 @@ def build_academic_dashboard_payload(
         if exp:
             grades_by_subject[exp.subject_id].append(grade)
 
+    def _normalize_grade_pct(raw_grade, grade_scale) -> Optional[float]:
+        if raw_grade is None:
+            return None
+        val = float(raw_grade)
+        if grade_scale is not None:
+            scale = float(grade_scale)
+            if scale > 0 and scale != 100.0 and val <= scale:
+                val = (val / scale) * 100.0
+        return max(0.0, min(100.0, val))
+
     def _grade_percent(grade: Grade) -> Optional[float]:
         exp = exp_cache.get(grade.experiment_id)
         if not exp or grade.final_grade is None:
@@ -147,7 +157,7 @@ def build_academic_dashboard_payload(
         weight = float(exp.weightage or 0)
         if scale <= 0 or weight <= 0:
             return None
-        return max(0.0, min(100.0, float(grade.final_grade)))
+        return _normalize_grade_pct(grade.final_grade, scale)
 
     def _weighted_average(grades: List[Grade]) -> Optional[float]:
         latest_by_experiment = {}
@@ -240,6 +250,15 @@ def build_academic_dashboard_payload(
     subject_performance_list = []
     seen_codes = set()
 
+    all_assigned_exp_ids_list = list(assigned_exp_ids)
+    submitted_exp_ids = {
+        row[0] for row in db.session.query(CodeAttempt.experiment_id).filter(
+            CodeAttempt.student_id == student_id,
+            CodeAttempt.experiment_id.in_(all_assigned_exp_ids_list),
+            CodeAttempt.is_final_submission.is_(True),
+        ).distinct().all()
+    } if all_assigned_exp_ids_list else set()
+
     for subj in enrolled_subjects:
         base_code = (subj.code or '').strip().upper()
         if not base_code or len(base_code) > 8:
@@ -255,18 +274,13 @@ def build_academic_dashboard_payload(
 
         # Query all experiments for this subject
         subj_exps = [e for e in assigned_experiments if e.subject_id == subj.id]
-        subj_exp_ids = [e.id for e in subj_exps]
+        subj_exp_ids = {e.id for e in subj_exps}
         subj_assigned = len(subj_exps)
 
         # Query grades for this student in this subject
         s_grades = [g for g in all_grades if g.experiment_id in subj_exp_ids]
         avg_g = _weighted_average(s_grades)
-        submitted_rows = db.session.query(CodeAttempt.experiment_id).filter(
-            CodeAttempt.student_id == student_id,
-            CodeAttempt.experiment_id.in_(subj_exp_ids) if subj_exp_ids else db.literal(False),
-            CodeAttempt.is_final_submission.is_(True),
-        ).distinct().all()
-        completed_s = len({row[0] for row in submitted_rows})
+        completed_s = len(subj_exp_ids & submitted_exp_ids)
 
         c_pct = round((completed_s / subj_assigned) * 100) if subj_assigned > 0 else None
         if avg_g is not None and avg_g >= 65:
@@ -345,13 +359,8 @@ def build_academic_dashboard_payload(
                 continue
             weekly_overall_buckets[w_idx].append(val)
             exp = exp_cache.get(g.experiment_id)
-            if exp:
-                # Bucket under the subject's RAW code — the trend series are
-                # keyed by the same raw codes from subject_performance_list, so
-                # a normalized key here ('CS3401' → 'DSA') never matched and
-                # every subject line rendered empty.
-                s_c = (exp.subject.code if getattr(exp, 'subject', None) else None) or 'DSA'
-                subject_weekly_buckets[s_c][w_idx].append(val)
+            if exp and exp.subject_id:
+                subject_weekly_buckets[exp.subject_id][w_idx].append(val)
 
     # P3: weeks with no graded work are gaps (None) — they used to be filled
     # with the student's *current* average, which drew a flat 12-week line
@@ -367,10 +376,11 @@ def build_academic_dashboard_payload(
     trend_subjects = []
     for item in subject_performance_list:
         s_code = item['code']
+        s_id = item['id']
         st = SUBJECT_STYLE_MAP.get(s_code, SUBJECT_STYLE_MAP['DSA'])
         s_data = []
         for i in range(12):
-            bucket = subject_weekly_buckets.get(s_code, {}).get(i)
+            bucket = subject_weekly_buckets.get(s_id, {}).get(i)
             s_data.append(round(sum(bucket) / len(bucket)) if bucket else None)
         trend_subjects.append({
             'code': s_code,
@@ -389,7 +399,7 @@ def build_academic_dashboard_payload(
     concepts_q = ConceptMastery.query.filter_by(student_id=student_id)
     if iid:
         concepts_q = concepts_q.filter_by(institution_id=iid)
-    db_concepts = concepts_q.filter(ConceptMastery.experiment_count > 0).order_by(ConceptMastery.mastery_score.desc()).all()
+    db_concepts = concepts_q.filter(ConceptMastery.mastery_score.isnot(None)).order_by(ConceptMastery.mastery_score.desc()).all()
     concept_mastery_list = []
     for c in db_concepts:
         score = round(float(c.mastery_score or 0))
@@ -474,11 +484,28 @@ def build_academic_dashboard_payload(
             'icon': 'clock',
         })
 
-    # 11. Real Recent Grades from DB
+    # 11. Real Recent Grades from DB (batch-loaded)
+    recent_grade_rows = all_grades[:10]
+    missing_exp_ids = list({
+        g.experiment_id for g in recent_grade_rows
+        if g.experiment_id and g.experiment_id not in exp_cache
+    })
+    if missing_exp_ids:
+        for e in Experiment.query.filter(Experiment.id.in_(missing_exp_ids)).all():
+            exp_cache[e.id] = e
+    recent_subj_ids = list({
+        exp_cache[g.experiment_id].subject_id
+        for g in recent_grade_rows
+        if g.experiment_id and g.experiment_id in exp_cache and exp_cache[g.experiment_id].subject_id
+    })
+    subj_cache = {
+        s.id: s for s in Subject.query.filter(Subject.id.in_(recent_subj_ids)).all()
+    } if recent_subj_ids else {s.id: s for s in enrolled_subjects}
+
     recent_grades_list = []
-    for g in all_grades[:10]:
-        exp = exp_cache.get(g.experiment_id) or (db.session.get(Experiment, g.experiment_id) if g.experiment_id else None)
-        subj = db.session.get(Subject, exp.subject_id) if (exp and exp.subject_id) else None
+    for g in recent_grade_rows:
+        exp = exp_cache.get(g.experiment_id)
+        subj = subj_cache.get(exp.subject_id) if (exp and exp.subject_id) else None
         s_code = _normalize_subject_code(subj.code if subj else 'DSA')
         exp_num = getattr(exp, 'exp_number', None) or 1
         e_title = f"Exp {exp_num}: {exp.title}" if exp else f"Exp {exp_num}"
@@ -486,18 +513,18 @@ def build_academic_dashboard_payload(
         if pct_grade is None:
             continue
         fin = round(pct_grade)
-        auto_g = round(float(g.auto_grade or 0))
-        man_g = round(float(g.manual_grade or 0))
-        viva_g = round(float(g.viva_grade or 0))
+        auto_g = f"{round(float(g.auto_grade))}" if g.auto_grade is not None else None
+        man_g = f"{round(float(g.manual_grade))}" if g.manual_grade is not None else None
+        viva_g = f"{round(float(g.viva_grade))}" if g.viva_grade is not None else None
         stat = "Graded" if (g.is_locked or fin >= 65) else "Needs Review"
 
         recent_grades_list.append({
             'id': g.id,
             'exp_title': e_title,
             'subject': s_code,
-            'auto': f"{auto_g}",
-            'manual': f"{man_g}",
-            'viva': f"{viva_g}",
+            'auto': auto_g,
+            'manual': man_g,
+            'viva': viva_g,
             'final': f"{fin}%",
             'final_num': fin,
             'status': stat,
@@ -560,7 +587,7 @@ def build_academic_dashboard_payload(
             'rank_percentile_text': rank_text,
             'sparkline_rank': sparkline_rank,
         },
-        'unattributed_grades': count_unattributed_grades([student_id]),
+        'unattributed_grades': count_unattributed_grades([student_id], institution_id=iid),
         'performance_trend': trend_series,
         'subject_performance': subject_performance_list,
         'concept_mastery': concept_mastery_list,

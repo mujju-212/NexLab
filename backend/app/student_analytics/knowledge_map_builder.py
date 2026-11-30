@@ -30,8 +30,8 @@ CURRICULUM_TAXONOMY = {
             {'name': 'Arrays', 'sub_aliases': ['array', 'arrays', 'arrays & strings', 'arrays & lists']},
             {'name': 'Linked Lists', 'sub_aliases': ['linked list', 'linked lists']},
             {'name': 'Stacks & Queues', 'sub_aliases': ['stack', 'stacks', 'queues', 'queue', 'stacks & queues']},
-            {'name': 'Trees', 'sub_aliases': ['tree', 'trees', 'binary tree', 'tree algorithms']},
-            {'name': 'Graphs', 'sub_aliases': ['graph', 'graphs', 'trees & graphs']},
+            {'name': 'Trees', 'sub_aliases': ['tree', 'trees', 'binary tree', 'tree algorithms', 'trees & graphs', 'graphs & trees']},
+            {'name': 'Graphs', 'sub_aliases': ['graph', 'graphs', 'trees & graphs', 'graphs & trees']},
         ]
     },
     'Algorithms': {
@@ -120,7 +120,7 @@ def build_knowledge_map_dashboard_payload(
     academic_q = ConceptMastery.query.filter_by(student_id=student_id)
     if iid:
         academic_q = academic_q.filter_by(institution_id=iid)
-    academic_q = academic_q.filter(ConceptMastery.experiment_count > 0)
+    academic_q = academic_q.filter(ConceptMastery.mastery_score.isnot(None))
     if window_start is not None:
         academic_q = academic_q.filter(ConceptMastery.last_updated >= window_start)
     academic_rows = academic_q.all()
@@ -215,6 +215,52 @@ def build_knowledge_map_dashboard_payload(
                 'concepts': nodes,
             })
 
+    # Include any observed canonical topics not present in the static taxonomy
+    additional_nodes = []
+    additional_scores = []
+    all_observed_keys = sorted(set(academic_scores.keys()) | set(practice_scores.keys()))
+    for canonical in all_observed_keys:
+        if canonical in observed_canonicals:
+            continue
+        score, academic, practice = _score_for(canonical)
+        if score is None:
+            continue
+        observed_canonicals.add(canonical)
+        display_name = canonical.replace('_', ' ').strip().title() if canonical.islower() else canonical
+        if score >= 80:
+            status, color, band = 'Strong', '#10b981', 'strong'
+        elif score >= 60:
+            status, color, band = 'Good', '#10b981', 'good'
+        elif score >= 40:
+            status, color, band = 'Moderate', '#f59e0b', 'moderate'
+        else:
+            status, color, band = 'Weak', '#ef4444', 'weak'
+        node = {
+            'id': f"concept-{canonical.lower().replace(' ', '-').replace('&', 'and').replace('/', '-')}",
+            'name': display_name,
+            'domain': 'Additional Topics',
+            'score': score,
+            'status': status,
+            'color': color,
+            'band': band,
+            'academic_score': round(academic, 1) if academic is not None else None,
+            'practice_strength': round(practice, 1) if practice is not None else None,
+            'blended_score': score,
+            'is_evaluated': True,
+        }
+        additional_nodes.append(node)
+        observed_concepts.append(node)
+        additional_scores.append(score)
+
+    if additional_nodes:
+        domain_nodes.append({
+            'id': 'domain-additional',
+            'name': 'Additional Topics',
+            'score': round(sum(additional_scores) / len(additional_scores), 1),
+            'color': '#6366f1',
+            'concepts': additional_nodes,
+        })
+
     if subject and subject.lower() != 'all':
         domain_nodes = [d for d in domain_nodes if d['name'].lower() == subject.lower()]
         observed_concepts = [c for c in observed_concepts if c['domain'].lower() == subject.lower()]
@@ -234,7 +280,8 @@ def build_knowledge_map_dashboard_payload(
         code = ('DSA' if concept['domain'] == 'Data Structures' else
                 'DBMS' if concept['domain'] == 'Databases' else
                 'CN' if concept['domain'] == 'Computer Networks' else
-                'OS' if concept['domain'] == 'Operating Systems' else 'Algorithms')
+                'OS' if concept['domain'] == 'Operating Systems' else
+                'Topic' if concept['domain'] == 'Additional Topics' else 'Algorithms')
         top_strengths.append({
             'rank': idx + 1, 'name': f"{concept['name']} ({code})",
             'concept_name': concept['name'], 'subject_code': code, 'score': concept['score'],
@@ -285,7 +332,14 @@ def build_knowledge_map_dashboard_payload(
         if iid and assigned_exp_ids:
             assigned_exp_ids = [row.id for row in Experiment.query.filter(Experiment.id.in_(assigned_exp_ids), Experiment.institution_id == iid, Experiment.is_published.is_(True)).all()]
 
-        exp_links = ExperimentConcept.query.filter(ExperimentConcept.concept.ilike(f"%{matched['name']}%"))
+        aliases_by_name = {spec['name'].lower(): spec.get('sub_aliases', []) for info in CURRICULUM_TAXONOMY.values() for spec in info['concepts']}
+        match_names = {
+            matched['name'].strip().lower(),
+            *(a.strip().lower() for a in aliases_by_name.get(matched['name'].lower(), [])),
+        }
+        exp_links = ExperimentConcept.query.filter(
+            db.func.lower(ExperimentConcept.concept).in_(match_names)
+        )
         if assigned_exp_ids:
             exp_links = exp_links.filter(ExperimentConcept.experiment_id.in_(assigned_exp_ids))
         else:
@@ -308,7 +362,10 @@ def build_knowledge_map_dashboard_payload(
             weight = float(exp.weightage or 0) if exp else 0
             if scale <= 0 or weight <= 0:
                 continue
-            percent = max(0.0, min(100.0, float(grade.final_grade)))
+            raw_g = float(grade.final_grade)
+            if scale != 100.0 and raw_g <= scale:
+                raw_g = (raw_g / scale) * 100.0
+            percent = max(0.0, min(100.0, raw_g))
             weighted_sum += percent * weight
             weight_sum += weight
         avg_grade = round(weighted_sum / weight_sum, 1) if weight_sum else None

@@ -18,6 +18,17 @@ from app.models.session import LabSession, SessionAttendance
 from app.models.academic import SectionSubject, SectionStudent
 from app.models.experiment import Experiment
 from app.models.exam import Exam
+
+def _normalize_grade_pct(raw_grade, grade_scale):
+    if raw_grade is None:
+        return None
+    val = float(raw_grade)
+    if grade_scale is not None:
+        scale = float(grade_scale)
+        if scale > 0 and scale != 100.0 and val <= scale:
+            val = (val / scale) * 100.0
+    return max(0.0, min(100.0, val))
+
 from app.models.proctor_event import ProctorEvent
 
 
@@ -133,7 +144,6 @@ def batch_student_atomic_metrics(
     mastery_rows = ConceptMastery.query.filter(
         ConceptMastery.institution_id == institution_id,
         ConceptMastery.student_id.in_(student_ids),
-        ConceptMastery.experiment_count > 0,
         ConceptMastery.mastery_score.isnot(None),
     ).all()
 
@@ -185,7 +195,7 @@ def batch_student_atomic_metrics(
             if not exp or exp.institution_id != institution_id:
                 continue
             weight = float(exp.weightage) if (exp.weightage and exp.weightage > 0) else 1.0
-            normalized = max(0.0, min(100.0, float(g.final_grade)))
+            normalized = _normalize_grade_pct(g.final_grade, getattr(exp, 'grade_scale', 100))
             grade_map[g.student_id].append({
                 'grade': normalized, 'weight': weight,
                 'timestamp': g.created_at or window_start,
@@ -250,10 +260,15 @@ def batch_student_atomic_metrics(
 
     # ── 5. Code Attempts & Efficiency & Recency ───────────────────────────
     # Recent attempts for recency days
-    recent_attempts = db.session.query(
+    recent_q = db.session.query(
         CodeAttempt.student_id,
         func.max(CodeAttempt.submitted_at).label('last_submit'),
-    ).filter(
+    )
+    if institution_id:
+        recent_q = recent_q.join(Experiment, CodeAttempt.experiment_id == Experiment.id).filter(
+            Experiment.institution_id == institution_id,
+        )
+    recent_attempts = recent_q.filter(
         CodeAttempt.student_id.in_(student_ids),
     ).group_by(CodeAttempt.student_id).all()
 
@@ -269,13 +284,17 @@ def batch_student_atomic_metrics(
         CodeAttempt.submitted_at >= window_start,
         CodeAttempt.submitted_at <= window_end,
     ]
-    if experiment_ids is not None:
-        attempt_filters.append(CodeAttempt.experiment_id.in_(experiment_ids) if experiment_ids else db.literal(False))
-    attempt_rows = db.session.query(
+    attempt_q = db.session.query(
         CodeAttempt.student_id,
         CodeAttempt.experiment_id,
         func.count(CodeAttempt.id).label('attempt_count'),
-    ).filter(*attempt_filters).group_by(CodeAttempt.student_id, CodeAttempt.experiment_id).all()
+    )
+    if experiment_ids is not None:
+        attempt_filters.append(CodeAttempt.experiment_id.in_(experiment_ids) if experiment_ids else db.literal(False))
+    elif institution_id:
+        attempt_q = attempt_q.join(Experiment, CodeAttempt.experiment_id == Experiment.id)
+        attempt_filters.append(Experiment.institution_id == institution_id)
+    attempt_rows = attempt_q.filter(*attempt_filters).group_by(CodeAttempt.student_id, CodeAttempt.experiment_id).all()
 
     eff_map = defaultdict(list)
     for a in attempt_rows:
@@ -306,12 +325,16 @@ def batch_student_atomic_metrics(
         HintLog.created_at >= window_start,
         HintLog.created_at <= window_end,
     ]
-    if experiment_ids is not None:
-        hint_filters.append(HintLog.experiment_id.in_(experiment_ids) if experiment_ids else db.literal(False))
-    hint_rows = db.session.query(
+    hint_q = db.session.query(
         HintLog.student_id,
         func.count(HintLog.id).label('hint_count'),
-    ).filter(*hint_filters).group_by(HintLog.student_id).all()
+    )
+    if experiment_ids is not None:
+        hint_filters.append(HintLog.experiment_id.in_(experiment_ids) if experiment_ids else db.literal(False))
+    elif institution_id:
+        hint_q = hint_q.join(Experiment, HintLog.experiment_id == Experiment.id)
+        hint_filters.append(Experiment.institution_id == institution_id)
+    hint_rows = hint_q.filter(*hint_filters).group_by(HintLog.student_id).all()
 
     hint_map = {r.student_id: r.hint_count for r in hint_rows}
 

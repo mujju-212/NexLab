@@ -21,16 +21,22 @@ _CANONICAL_TOPIC_ALIASES = {
     'hash table': 'Hash Maps & Sets',
     'hash tables': 'Hash Maps & Sets',
     'hash maps & sets': 'Hash Maps & Sets',
-    'sql': 'Databases & SQL',
-    'database': 'Databases & SQL',
-    'databases': 'Databases & SQL',
-    'databases & sql': 'Databases & SQL',
+    'sql': 'SQL Basics',
+    'sql basics': 'SQL Basics',
+    'sql queries': 'SQL Basics',
+    'database': 'SQL Basics',
+    'databases': 'SQL Basics',
+    'databases & sql': 'SQL Basics',
     'dp': 'Dynamic Programming',
     'dynamic programming': 'Dynamic Programming',
-    'graph': 'Graphs & Trees',
-    'graphs': 'Graphs & Trees',
-    'tree': 'Graphs & Trees',
-    'trees': 'Graphs & Trees',
+    'graph': 'Trees & Graphs',
+    'graphs': 'Trees & Graphs',
+    'tree': 'Trees & Graphs',
+    'trees': 'Trees & Graphs',
+    'binary tree': 'Trees & Graphs',
+    'binary trees': 'Trees & Graphs',
+    'trees & graphs': 'Trees & Graphs',
+    'graphs & trees': 'Trees & Graphs',
     'stack': 'Stacks & Queues',
     'stacks': 'Stacks & Queues',
     'queue': 'Stacks & Queues',
@@ -176,10 +182,15 @@ def get_practice_topic_mastery(student_id: str, window_start: Optional[datetime]
         pass_ratio = round(100.0 * data['total_passed_cases'] / data['total_test_cases'], 1) if data['total_test_cases'] > 0 else None
         # Combine only measurements that exist; do not treat missing test-case
         # results as zero or infer an unrecorded solve score.
-        measured = [v for v in (pass_ratio, solve_strength) if v is not None]
-        if not measured:
-            continue
-        strength = round(sum(measured) / len(measured), 1)
+        if total_solved == 0:
+            if pass_ratio is None:
+                continue
+            strength = min(25.0, round(pass_ratio * 0.25, 1))
+        else:
+            measured = [v for v in (pass_ratio, solve_strength) if v is not None]
+            if not measured:
+                continue
+            strength = round(sum(measured) / len(measured), 1)
 
         if strength >= 80:
             band = 'Mastered'

@@ -32,6 +32,18 @@ ATT_CREDIT_MAP = {
 }
 
 
+def _normalize_grade_pct(raw_grade, grade_scale) -> Optional[float]:
+    """Normalize raw grade to a 0-100 percentage."""
+    if raw_grade is None:
+        return None
+    val = float(raw_grade)
+    if grade_scale is not None:
+        scale = float(grade_scale)
+        if scale > 0 and scale != 100.0 and val <= scale:
+            val = (val / scale) * 100.0
+    return max(0.0, min(100.0, val))
+
+
 def compute_student_completion_rollup(
     student_id: str,
     scope_level: str = 'subject',
@@ -50,11 +62,15 @@ def compute_student_completion_rollup(
         enrolled_secs = SectionStudent.query.filter_by(student_id=student_id).all()
         sec_ids = [es.section_id for es in enrolled_secs]
         if sec_ids:
-            sss = SectionSubject.query.filter(SectionSubject.section_id.in_(sec_ids)).all()
-            sub_ids = [s.subject_id for s in sss]
+            ss_q = SectionSubject.query.filter(SectionSubject.section_id.in_(sec_ids))
+            if institution_id:
+                ss_q = ss_q.filter(SectionSubject.institution_id == institution_id)
+            sub_ids = [s.subject_id for s in ss_q.all()]
             if sub_ids:
-                exps = Experiment.query.filter(Experiment.subject_id.in_(sub_ids)).all()
-                scope_exp_ids = [e.id for e in exps]
+                exp_q = Experiment.query.filter(Experiment.subject_id.in_(sub_ids))
+                if institution_id:
+                    exp_q = exp_q.filter(Experiment.institution_id == institution_id)
+                scope_exp_ids = [e.id for e in exp_q.all()]
 
 
     all_experiments = Experiment.query.filter(
@@ -323,7 +339,7 @@ def get_student_360_overview(
         grade_list.append({
             'experiment_id': g.experiment_id,
             'experiment_title': exp_name,
-            'final_grade': max(0.0, min(100.0, float(g.final_grade))),
+            'final_grade': _normalize_grade_pct(g.final_grade, exp.grade_scale),
             'auto_grade': float(g.auto_grade) if g.auto_grade is not None else None,
             'manual_grade': float(g.manual_grade) if g.manual_grade is not None else None,
             'weightage': exp_weight,

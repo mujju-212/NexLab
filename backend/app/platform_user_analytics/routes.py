@@ -18,7 +18,15 @@ Endpoints:
   PATCH /showcase           -> Toggle Showcase Public Visibility & Generate Slug
 """
 import re
-from datetime import datetime
+from datetime import datetime, timezone
+
+
+def _to_utc_iso(dt):
+    if not dt:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None).isoformat() + 'Z'
+    return dt.isoformat() + 'Z'
 from flask import Blueprint, request, jsonify, g
 
 from app.auth.utils import require_auth
@@ -257,6 +265,19 @@ def get_leaderboard():
         limit = int(limit)
     except (ValueError, TypeError):
         limit = 50
+    limit = max(1, min(limit, 100))
+
+    if scope == 'institution':
+        inst_id = getattr(g, 'institution_id', None)
+        is_platform_admin = (getattr(g, 'role', None) == 'platform_admin')
+        if not is_platform_admin:
+            if not inst_id:
+                return jsonify({'error': 'Institution scope requires an authorized institution account.'}), 403
+            scope_id = inst_id
+        else:
+            scope_id = scope_id or inst_id
+            if not scope_id:
+                return jsonify({'error': 'scope_id is required for institution leaderboard.'}), 400
 
     # Ensure current user has an up-to-date rating computed
     compute_student_platform_rating(g.user_id, commit=True)
@@ -313,11 +334,12 @@ def get_public_showcase(slug):
     if not user:
         return jsonify({'error': 'Profile owner not found.'}), 404
 
-    # Safe display name: First name + initial
+    # Safe display name: First name + alphabetic surname initial (skip trailing numeric suffixes)
     names = (user.full_name or 'Coder').split()
     display_name = names[0]
-    if len(names) > 1:
-        display_name += f" {names[-1][0]}."
+    alpha_tail = next((n for n in reversed(names[1:]) if n and n[0].isalpha()), None)
+    if alpha_tail:
+        display_name += f" {alpha_tail[0]}."
 
     # Standing
     standing = get_student_platform_standing(xp.student_id)
@@ -329,15 +351,17 @@ def get_public_showcase(slug):
         for b in badges
     ]
 
-    # Active certificates
+    # Active / valid / issued certificates
     from app.models.certificates import IssuedCertificate
-    certs = IssuedCertificate.query.filter_by(user_id=xp.student_id, status='active') \
-        .order_by(IssuedCertificate.issued_at.desc()).all()
+    certs = IssuedCertificate.query.filter(
+        IssuedCertificate.user_id == xp.student_id,
+        IssuedCertificate.status.in_(('active', 'valid', 'issued')),
+    ).order_by(IssuedCertificate.issued_at.desc()).all()
     cert_details = [
         {
             'certificate_code': c.certificate_code,
             'course_title': c.course_title,
-            'issued_at': c.issued_at.isoformat() + 'Z' if c.issued_at else None,
+            'issued_at': _to_utc_iso(c.issued_at),
             'verify_url': f'/verify/{c.certificate_code}',
         }
         for c in certs
@@ -361,15 +385,6 @@ def get_public_showcase(slug):
     )
     problems = {p.id: p for p in Problem.query.filter(Problem.id.in_([s.problem_id for s in recent_subs])).all()} if recent_subs else {}
 
-    recent_solves = [
-        {
-            'title': problems[s.problem_id].title if s.problem_id in problems else 'Problem',
-            'difficulty': problems[s.problem_id].difficulty if s.problem_id in problems else 'Easy',
-            'solved_at': s.submitted_at.isoformat() + 'Z' if s.submitted_at else None,
-        }
-        for s in recent_subs
-    ]
-
     # Activity heatmap (last 112 days / 16 weeks) + course summary for recruiter portfolio
     from app.models.practice import LEVELS as _LEVELS
     cur_lvl_xp = 0
@@ -381,7 +396,7 @@ def get_public_showcase(slug):
             break
 
     activity_112 = get_platform_user_activity(xp.student_id, days=112)
-    course_summary = get_user_course_analytics(xp.student_id)
+    course_summary = get_user_course_analytics(xp.student_id, read_only=True)
     recent_solves_rich = [
         {
             'title': problems[s.problem_id].title if s.problem_id in problems else 'Problem',
@@ -390,7 +405,7 @@ def get_public_showcase(slug):
             'topic': problems[s.problem_id].nexlab_topic if s.problem_id in problems else None,
             'time_ms': s.time_ms,
             'language': s.language,
-            'solved_at': s.submitted_at.isoformat() + 'Z' if s.submitted_at else None,
+            'solved_at': _to_utc_iso(s.submitted_at),
         }
         for s in recent_subs
     ]
@@ -449,7 +464,9 @@ def toggle_showcase():
     Opt in or out of public profile showcase.
     Body: {"profile_public": bool}
     """
-    data = request.get_json() or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
     make_public = bool(data.get('profile_public', False))
 
     xp = _ensure_user_xp(g.user_id)
@@ -517,7 +534,7 @@ def get_user_submissions():
             'time_ms': s.time_ms,
             'memory_kb': s.memory_kb,
             'xp_earned': s.xp_earned,
-            'submitted_at': s.submitted_at.isoformat() + 'Z' if s.submitted_at else None,
+            'submitted_at': _to_utc_iso(s.submitted_at),
         })
 
     return jsonify({'submissions': result, 'total': len(result)}), 200

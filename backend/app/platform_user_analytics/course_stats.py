@@ -11,10 +11,11 @@ from app.extensions import db
 from app.models.platform_content import PlatformCourse, PlatformExercise, PlatformProgress
 
 
-def get_user_course_analytics(user_id: str) -> Dict[str, Any]:
+def get_user_course_analytics(user_id: str, read_only: bool = False) -> Dict[str, Any]:
     """
     Computes comprehensive course progress rollups and certificate eligibility
     for a free / self-signup user across all published courses.
+    When read_only=True, never inserts or commits IssuedCertificate rows.
     """
     # 1. Fetch all published courses ordered by order_index
     courses = PlatformCourse.query.filter_by(is_published=True).order_by(PlatformCourse.order_index.asc()).all()
@@ -68,32 +69,46 @@ def get_user_course_analytics(user_id: str) -> Dict[str, Any]:
             completed_dt = max(solved_times) if solved_times else datetime.utcnow()
             completed_at = completed_dt.isoformat()
             from app.models.user import User as _User
-            from app.services.certificate_renderer import ensure_issued_certificate
             _u = _User.query.get(user_id)
             _recipient = (_u.full_name if _u and _u.full_name else 'Learner')
-            try:
-                cert_row, tpl = ensure_issued_certificate(
+            tpl = None
+            if read_only:
+                from app.models.certificates import IssuedCertificate
+                cert_row = IssuedCertificate.query.filter_by(
                     user_id=user_id,
-                    recipient_name=_recipient,
                     course_slug=course.slug,
-                    course_title=clean_title,
                     track_type='course',
-                    institution_id=_u.institution_id if _u else None,
-                    issued_at=completed_dt,
-                    commit=True,
-                )
-                cert_id = cert_row.certificate_code
-                issuer_name = tpl.issuer_name if tpl and tpl.issuer_name else 'NexLab Academy'
-                signatory_name = tpl.signatory_name if tpl and tpl.signatory_name else 'NexLab Academic Team'
-                signatory_title = tpl.signatory_title if tpl and tpl.signatory_title else 'Director of Curriculum'
-                accent_color = tpl.accent_color if tpl and tpl.accent_color else '#312e81'
-            except Exception:
-                db.session.rollback()
-                cert_id = None
+                ).first()
+                cert_id = cert_row.certificate_code if cert_row else None
                 issuer_name = 'NexLab Academy'
                 signatory_name = 'NexLab Academic Team'
                 signatory_title = 'Director of Curriculum'
                 accent_color = '#312e81'
+            else:
+                from app.services.certificate_renderer import ensure_issued_certificate
+                try:
+                    cert_row, tpl = ensure_issued_certificate(
+                        user_id=user_id,
+                        recipient_name=_recipient,
+                        course_slug=course.slug,
+                        course_title=clean_title,
+                        track_type='course',
+                        institution_id=_u.institution_id if _u else None,
+                        issued_at=completed_dt,
+                        commit=True,
+                    )
+                    cert_id = cert_row.certificate_code
+                    issuer_name = tpl.issuer_name if tpl and tpl.issuer_name else 'NexLab Academy'
+                    signatory_name = tpl.signatory_name if tpl and tpl.signatory_name else 'NexLab Academic Team'
+                    signatory_title = tpl.signatory_title if tpl and tpl.signatory_title else 'Director of Curriculum'
+                    accent_color = tpl.accent_color if tpl and tpl.accent_color else '#312e81'
+                except Exception:
+                    db.session.rollback()
+                    cert_id = None
+                    issuer_name = 'NexLab Academy'
+                    signatory_name = 'NexLab Academic Team'
+                    signatory_title = 'Director of Curriculum'
+                    accent_color = '#312e81'
             if cert_id:
                 certificates.append({
                     'certificate_id': cert_id,
@@ -105,7 +120,7 @@ def get_user_course_analytics(user_id: str) -> Dict[str, Any]:
                     'signatory_name': signatory_name,
                     'signatory_title': signatory_title,
                     'accent_color': accent_color,
-                'layout_style': getattr(tpl, 'layout_style', None) or 'executive_parchment',
+                    'layout_style': getattr(tpl, 'layout_style', None) or 'executive_parchment',
                     'exercise_count': exercise_count,
                     'difficulty': course.difficulty,
                     'completed_at': completed_at,
@@ -147,21 +162,33 @@ def get_user_course_analytics(user_id: str) -> Dict[str, Any]:
             .all()
         )
         from app.models.user import User as _User
-        from app.services.certificate_renderer import ensure_issued_certificate
         _u = _User.query.get(user_id)
         _recipient = (_u.full_name if _u and _u.full_name else 'Learner')
         for prog, plan in completed_plans:
-            cert_row, tpl = ensure_issued_certificate(
-                user_id=user_id,
-                recipient_name=_recipient,
-                course_slug=plan.slug,
-                course_title=plan.title,
-                track_type='study_plan',
-                institution_id=_u.institution_id if _u else None,
-                issued_at=prog.completed_at or datetime.utcnow(),
-                commit=True,
-            )
-            plan_cert_id = cert_row.certificate_code
+            tpl = None
+            if read_only:
+                from app.models.certificates import IssuedCertificate
+                cert_row = IssuedCertificate.query.filter_by(
+                    user_id=user_id,
+                    course_slug=plan.slug,
+                    track_type='study_plan',
+                ).first()
+                if not cert_row:
+                    continue
+                plan_cert_id = cert_row.certificate_code
+            else:
+                from app.services.certificate_renderer import ensure_issued_certificate
+                cert_row, tpl = ensure_issued_certificate(
+                    user_id=user_id,
+                    recipient_name=_recipient,
+                    course_slug=plan.slug,
+                    course_title=plan.title,
+                    track_type='study_plan',
+                    institution_id=_u.institution_id if _u else None,
+                    issued_at=prog.completed_at or datetime.utcnow(),
+                    commit=True,
+                )
+                plan_cert_id = cert_row.certificate_code
             certificates.append({
                 'certificate_id': plan_cert_id,
                 'course_id': plan.id,

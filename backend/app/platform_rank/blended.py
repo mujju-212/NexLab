@@ -22,8 +22,18 @@ TOPIC_SYNONYMS = {
     'pointers & memory': 'Pointers & Memory',
     'trees': 'Trees & Graphs',
     'graphs': 'Trees & Graphs',
+    'tree': 'Trees & Graphs',
+    'graph': 'Trees & Graphs',
+    'binary tree': 'Trees & Graphs',
     'binary trees': 'Trees & Graphs',
     'trees & graphs': 'Trees & Graphs',
+    'graphs & trees': 'Trees & Graphs',
+    'sql': 'SQL Basics',
+    'sql basics': 'SQL Basics',
+    'sql queries': 'SQL Basics',
+    'database': 'SQL Basics',
+    'databases': 'SQL Basics',
+    'databases & sql': 'SQL Basics',
     'dynamic programming': 'Dynamic Programming',
     'dp': 'Dynamic Programming',
     'recursion': 'Recursion & Backtracking',
@@ -78,7 +88,7 @@ def compute_blended_knowledge_map(
     q = ConceptMastery.query.filter_by(student_id=student_id)
     if institution_id:
         q = q.filter_by(institution_id=institution_id)
-    q = q.filter(ConceptMastery.experiment_count > 0)
+    q = q.filter(ConceptMastery.mastery_score.isnot(None))
     academic_rows = q.all()
 
     academic_map: Dict[str, List[float]] = {}
@@ -112,7 +122,12 @@ def compute_blended_knowledge_map(
         # Blend measured sources only. If only one source exists, it supplies
         # the entire observed score; an absent source is not replaced by 0 or 70.
         if acad is not None and prac is not None:
-            blended = round((acad * weight_academic) + (prac * weight_practice), 1)
+            w_sum = weight_academic + weight_practice
+            if w_sum > 0:
+                w_a, w_p = weight_academic / w_sum, weight_practice / w_sum
+            else:
+                w_a, w_p = 0.6, 0.4
+            blended = round((acad * w_a) + (prac * w_p), 1)
         elif acad is not None:
             blended = round(float(acad), 1)
         elif prac is not None:

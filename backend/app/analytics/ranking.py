@@ -12,6 +12,7 @@ Extends and standardizes holistic student rankings across 7 scopes:
 Formula (matches ml/ranking.py holistic model):
   rank_score = 0.30 * mastery + 0.20 * engagement + 0.20 * effort + 0.15 * efficiency + 0.15 * consistency
 """
+import logging
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 from sqlalchemy import func
@@ -26,9 +27,36 @@ from app.models.analytics_rank import RankSnapshot
 from app.analytics.scope import resolve_scope_entities
 from app.analytics.metrics import compute_student_atomic_metrics, batch_student_atomic_metrics
 
+logger = logging.getLogger(__name__)
 
 _RANK_CACHE: Dict[tuple, tuple] = {}
 _RANK_CACHE_TTL = 300  # 5 minutes cache
+_RANK_CACHE_MAX_ENTRIES = 500
+
+
+def invalidate_rank_cache(institution_id: Optional[str] = None) -> int:
+    """Invalidate cached rank entries, optionally scoped to a single institution."""
+    if institution_id is None:
+        removed = len(_RANK_CACHE)
+        _RANK_CACHE.clear()
+        return removed
+    target = str(institution_id)
+    keys_to_remove = [k for k in _RANK_CACHE if k[2] == target]
+    for k in keys_to_remove:
+        _RANK_CACHE.pop(k, None)
+    return len(keys_to_remove)
+
+
+def _normalize_grade_pct(raw_grade, grade_scale) -> Optional[float]:
+    """Normalize raw grade to a 0-100 percentage."""
+    if raw_grade is None:
+        return None
+    val = float(raw_grade)
+    if grade_scale is not None:
+        scale = float(grade_scale)
+        if scale > 0 and scale != 100.0 and val <= scale:
+            val = (val / scale) * 100.0
+    return max(0.0, min(100.0, val))
 
 
 RANK_WEIGHTS = {
@@ -135,6 +163,7 @@ def score_students(student_ids, institution_id, all_metrics, users_map):
             'avatar_url': getattr(u, 'profile_pic_url', None) if u else None,
             'mastery_score': None if mastery is None else round(mastery, 1),
             'grade_score': None if grade is None else round(grade, 1),
+            'academic_score': None if academic is None else round(academic, 1),
             'academic_basis': 'mastery' if mastery is not None else ('grade' if grade is not None else None),
             'engagement_score': None if engagement is None else round(engagement, 1),
             'effort_score': None if effort is None else round(effort, 1),
@@ -175,7 +204,7 @@ def rank_positions(candidates, unranked, cohort_size, min_cohort: int = 5):
     return results
 
 
-def compute_section_subject_ranks(section_subject_id: str, institution_id: str, persist: bool = True):
+def compute_section_subject_ranks(section_subject_id: str, institution_id: str, persist: bool = False):
     """
     Canonical ranking for one section-subject cohort.
     Used by the student's own rankings view and by the instructor ranking tab.
@@ -187,6 +216,8 @@ def compute_section_subject_ranks(section_subject_id: str, institution_id: str, 
     ss = db.session.get(SectionSubject, section_subject_id)
     if not ss:
         return []
+    if institution_id and ss.institution_id != institution_id:
+        return []
 
     section_students = SectionStudent.query.filter_by(section_id=ss.section_id).all()
     student_ids = [x.student_id for x in section_students]
@@ -194,8 +225,17 @@ def compute_section_subject_ranks(section_subject_id: str, institution_id: str, 
         return []
 
     exp_ids = [e.id for e in Experiment.query.filter_by(
-        subject_id=ss.subject_id, instructor_id=ss.instructor_id
+        subject_id=ss.subject_id,
+        institution_id=ss.institution_id,
     ).all()]
+
+    if not exp_ids:
+        users_map = {u.id: u for u in User.query.filter(User.id.in_(student_ids)).all()}
+        _, unranked = score_students(student_ids, institution_id, {}, users_map)
+        results = rank_positions([], unranked, len(student_ids))
+        if persist:
+            _persist_student_rankings(results, section_subject_id, institution_id)
+        return results
 
     # Same window as the scope engine ('live' == 90 days) so both surfaces
     # produce the identical score for the identical student.
@@ -207,7 +247,7 @@ def compute_section_subject_ranks(section_subject_id: str, institution_id: str, 
         institution_id=institution_id,
         window_start=window_start,
         window_end=window_end,
-        experiment_ids=exp_ids or None,
+        experiment_ids=exp_ids,
     )
     users_map = {u.id: u for u in User.query.filter(User.id.in_(student_ids)).all()}
     gate_cohort_rank_samples(all_metrics, student_ids)
@@ -251,6 +291,11 @@ def _persist_student_rankings(results, section_subject_id: str, institution_id: 
             row.updated_at = datetime.utcnow()
         db.session.commit()
     except Exception:
+        logger.exception(
+            "Failed to persist student rankings for section_subject_id=%s institution_id=%s",
+            section_subject_id,
+            institution_id,
+        )
         db.session.rollback()
 
 
@@ -270,7 +315,8 @@ def compute_rank_for_scope(
     if cached:
         cached_ts, cached_data = cached
         if (now - cached_ts).total_seconds() < _RANK_CACHE_TTL:
-            return cached_data
+            import copy
+            return copy.deepcopy(cached_data)
 
     entities = resolve_scope_entities(scope_level, scope_id, institution_id)
     student_ids = entities['student_ids']
@@ -337,8 +383,10 @@ def compute_rank_for_scope(
         } if student_ids else {}
 
         for c in results:
+            if c.get('rank_position') is None:
+                continue
             sid = c['student_id']
-            pct = c['percentile']
+            pct = c['percentile'] if c.get('percentile') is not None else 0.0
             snap = existing_snaps.get(sid)
             if not snap:
                 snap = RankSnapshot(
@@ -371,8 +419,18 @@ def compute_rank_for_scope(
                 snap.computed_at = datetime.utcnow()
         db.session.commit()
     except Exception:
+        logger.exception(
+            "Failed to persist rank snapshots for scope_level=%s scope_id=%s institution_id=%s period=%s",
+            scope_level,
+            scope_id,
+            institution_id,
+            period,
+        )
         db.session.rollback()
 
+    if len(_RANK_CACHE) >= _RANK_CACHE_MAX_ENTRIES:
+        oldest_key = min(_RANK_CACHE, key=lambda k: _RANK_CACHE[k][0])
+        _RANK_CACHE.pop(oldest_key, None)
     _RANK_CACHE[cache_key] = (now, results)
     return results
 
@@ -386,7 +444,11 @@ def _compute_experiment_rank(
     """Experiment-level ranking: order students by Grade.final_grade."""
     from app.models.experiment import Experiment
     experiment = db.session.get(Experiment, experiment_id)
-    scale = float(experiment.grade_scale or 0) if experiment else 0.0
+    if not experiment:
+        return []
+    if institution_id and experiment.institution_id != institution_id:
+        return []
+    scale = float(experiment.grade_scale or 0)
     grades = (
         Grade.query.filter(
             Grade.experiment_id == experiment_id,
@@ -397,7 +459,7 @@ def _compute_experiment_rank(
     for grade in grades:
         grade_map.setdefault(
             grade.student_id,
-            max(0.0, min(100.0, float(grade.final_grade))),
+            _normalize_grade_pct(grade.final_grade, scale),
         )
     cohort_size = len(student_ids)
 
@@ -518,23 +580,26 @@ def get_student_all_ranks(student_id: str, institution_id: Optional[str]) -> Dic
                 'rank_score': st_inst['rank_score'],
             }
 
-    # 4. Platform Rank
-    platform_total = User.query.filter_by(role='student', is_active=True).count()
-    student_score = ranks.get('institution', {}).get('rank_score')
-    # Approximate platform rank based on percentile if platform size is large
-    inst_pct = ranks.get('institution', {}).get('percentile')
-    # No percentile (cohort too small) => no approximated platform position.
-    plat_pos = (
-        max(1, int((1.0 - inst_pct / 100.0) * platform_total) + 1)
-        if isinstance(inst_pct, (int, float)) else None
-    )
-    ranks['platform'] = {
-        'scope_id': None,
-        'scope_name': 'Global Platform Leaderboard',
-        'position': plat_pos,
-        'cohort_size': platform_total,
-        'percentile': inst_pct,
-        'rank_score': student_score,
-    }
+    # 4. Platform Rank (read-only real standing, never fabricated from institution percentile)
+    try:
+        from app.platform_rank.rating import get_student_platform_standing
+        plat = get_student_platform_standing(student_id, commit=False)
+        ranks['platform'] = {
+            'scope_id': None,
+            'scope_name': 'Global Platform Leaderboard',
+            'position': plat.get('global_rank'),
+            'cohort_size': plat.get('cohort_size'),
+            'percentile': plat.get('global_percentile'),
+            'rank_score': plat.get('rating'),
+        }
+    except Exception:
+        ranks['platform'] = {
+            'scope_id': None,
+            'scope_name': 'Global Platform Leaderboard',
+            'position': None,
+            'cohort_size': None,
+            'percentile': None,
+            'rank_score': None,
+        }
 
     return ranks

@@ -20,6 +20,7 @@ def compute_integrity_confidence(
     student_id: str,
     session_id: Optional[str] = None,
     institution_id: Optional[str] = None,
+    include_counterpart_pii: bool = True,
 ) -> Dict[str, Any]:
     """
     Computes integrity confidence score (0–100, 100 = completely trustworthy)
@@ -88,29 +89,34 @@ def compute_integrity_confidence(
             max_plagiarism_similarity = sim
         other_id = pf.student_b_id if pf.student_a_id == student_id else pf.student_a_id
         other_user = other_users_map.get(other_id)
-        plag_flags.append({
+        flag_item = {
             'id': pf.id,
             'similarity_pct': sim,
             'status': pf.status,
-            'counterpart_name': other_user.name if other_user else 'Unknown',
             'detected_at': pf.detected_at.isoformat() if pf.detected_at else None,
-        })
+        }
+        if include_counterpart_pii:
+            flag_item['counterpart_name'] = other_user.name if other_user else 'Unknown'
+        plag_flags.append(flag_item)
 
     # 3. Code Progression Anomaly Detection
     # Look for sudden leaps: e.g. 0/X passed on attempt 1, followed immediately by 100% pass on attempt 2 with zero incremental test-case progression
     ca_query = CodeAttempt.query.filter_by(student_id=student_id)
+    if institution_id:
+        ca_query = ca_query.filter_by(institution_id=institution_id)
     if session_id:
         ca_query = ca_query.filter_by(session_id=session_id)
     attempts = ca_query.order_by(CodeAttempt.submitted_at.asc()).all()
 
     anomalies = []
-    prev_passed = None
-    prev_total = None
+    prev_by_exp: dict[str, tuple[int, int]] = {}
     for a in attempts:
         passed = a.test_cases_passed or 0
         total = getattr(a, 'test_cases_total', None) or getattr(a, 'total_test_cases', 0) or 0
-        if prev_passed is not None and prev_total is not None and prev_total > 0:
-            if prev_passed == 0 and passed == total and total >= 5:
+        prev = prev_by_exp.get(a.experiment_id)
+        if prev is not None:
+            prev_passed, prev_total = prev
+            if prev_total > 0 and prev_passed == 0 and passed == total and total >= 5:
                 # Sudden leap from 0 tests to 100% on a complex problem
                 sub_dt = getattr(a, 'submitted_at', getattr(a, 'created_at', None))
                 anomalies.append({
@@ -120,8 +126,7 @@ def compute_integrity_confidence(
                     'experiment_id': a.experiment_id,
                     'created_at': sub_dt.isoformat() if sub_dt else None,
                 })
-        prev_passed = passed
-        prev_total = total
+        prev_by_exp[a.experiment_id] = (passed, total)
 
     # 4. Integrity confidence.
     # Severity-weighted via the shared scorer so this endpoint and the
@@ -131,7 +136,8 @@ def compute_integrity_confidence(
     scored = score_events([
         {'event_type': ev.event_type, 'severity': ev.severity} for ev in events
     ])
-    n_plag = len(plag_flags)
+    active_plag_flags = [pf for pf in plag_flags if pf.get('status') != 'cleared']
+    n_plag = len(active_plag_flags)
     deduction = scored['penalty'] + (15.0 * n_plag)
 
     # No proctor events, no submitted attempts and no flags is *absence of
@@ -143,7 +149,7 @@ def compute_integrity_confidence(
     review_recommended = bool(
         confidence is not None and confidence < 70.0
         or severity_counts['high'] >= 1
-        or len(plag_flags) > 0
+        or len(active_plag_flags) > 0
         or len(anomalies) > 0
     )
 
@@ -185,7 +191,7 @@ def get_integrity_review_queue(
     entities = resolve_scope_entities(scope_level, scope_id, institution_id)
     student_ids = entities.get('student_ids', [])
 
-    if not student_ids and institution_id:
+    if not student_ids and institution_id and (scope_level or 'institution').lower() == 'institution' and not scope_id:
         users = User.query.filter_by(institution_id=institution_id, role='student', is_active=True).all()
         student_ids = [u.id for u in users]
 
@@ -321,13 +327,14 @@ def get_integrity_review_queue(
             prev_by_exp[a.experiment_id] = (passed, total)
 
         scored = score_events([{'event_type': ev.event_type, 'severity': ev.severity} for ev in events])
-        deduction = scored['penalty'] + (15.0 * len(plag_flags))
+        active_plag_flags = [pf for pf in plag_flags if pf.get('status') != 'cleared']
+        deduction = scored['penalty'] + (15.0 * len(active_plag_flags))
         has_evidence = bool(events or attempts or plag_flags)
         confidence = max(0.0, round(100.0 - deduction, 1)) if has_evidence else None
         review_recommended = bool(
             (confidence is not None and confidence < 70.0)
             or severity_counts['high'] >= 1
-            or len(plag_flags) > 0
+            or len(active_plag_flags) > 0
             or len(anomalies) > 0
         )
         if confidence is None:

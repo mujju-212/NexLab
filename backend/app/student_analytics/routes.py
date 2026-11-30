@@ -43,19 +43,62 @@ def _enforce_self_scope(target_student_id: str):
     """Guards that student/platform_user only view their own data, and staff only view same-tenant students."""
     if g.role == 'platform_admin':
         return None
-    if g.role in ('student', 'platform_user') and g.user_id != target_student_id:
-        return jsonify({'error': 'Access denied: you may only view your own analytics'}), 403
-    if g.role in ('instructor', 'institution_admin') and g.user_id != target_student_id:
+    if g.role in ('student', 'platform_user'):
+        if g.user_id != target_student_id:
+            return jsonify({'error': 'Access denied: you may only view your own analytics'}), 403
+        return None
+    if g.role in ('instructor', 'institution_admin'):
+        if g.user_id == target_student_id:
+            return None
         if not g.institution_id:
             return jsonify({'error': 'Access denied: institution context required'}), 403
         target = User.query.get(target_student_id)
         if not target or target.institution_id != g.institution_id:
             return jsonify({'error': 'Access denied: student not in your institution'}), 403
-    return None
+        if g.role == 'instructor':
+            from sqlalchemy import or_
+            enrolled = (
+                SectionStudent.query
+                .join(SectionSubject, SectionSubject.section_id == SectionStudent.section_id)
+                .filter(
+                    SectionStudent.student_id == target_student_id,
+                    or_(
+                        SectionSubject.instructor_id == g.user_id,
+                        SectionSubject.co_instructor_id == g.user_id,
+                    ),
+                    SectionSubject.institution_id == g.institution_id,
+                )
+                .first()
+            )
+            if not enrolled:
+                return jsonify({'error': 'Access denied: student is not enrolled in any of your sections'}), 403
+        return None
+    return jsonify({'error': 'Forbidden'}), 403
+
+
+def _resolve_target_institution_id(student_id: str):
+    """For platform_admin, resolve the target student's institution instead of g.institution_id."""
+    if g.role == 'platform_admin':
+        target = db.session.get(User, student_id)
+        return target.institution_id if target else g.institution_id
+    return g.institution_id
+
+
+def _normalize_grade_pct(raw_grade, grade_scale):
+    """Normalize raw grade to a 0-100 percentage."""
+    if raw_grade is None:
+        return None
+    val = float(raw_grade)
+    if grade_scale is not None:
+        scale = float(grade_scale)
+        if scale > 0 and scale != 100.0 and val <= scale:
+            val = (val / scale) * 100.0
+    return max(0.0, min(100.0, val))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
 from app.student_analytics.overview_builder import (
+    _assigned_experiment_ids,
     build_growth_student_profile,
     build_learning_trend_12_weeks,
     build_recent_activity,
@@ -86,18 +129,35 @@ def student_analytics_overview():
         return blocked
 
     period = request.args.get('period', '30d')
+    target_iid = _resolve_target_institution_id(student_id)
+    from app.analytics.freshness import cached as _fresh_cached
+
+    def _build_overview_payload():
+        return _compute_student_overview_payload(student_id, target_iid, period)
+
+    payload = _fresh_cached(
+        f'student_overview:{student_id}:{period}',
+        _build_overview_payload,
+        ttl=45,
+        institution_id=target_iid,
+    )
+    return jsonify(payload), 200
+
+
+def _compute_student_overview_payload(student_id: str, target_iid, period: str):
+    assigned_ids = _assigned_experiment_ids(student_id, institution_id=target_iid)
 
     # 1. Academic 360 overview
-    academic_360 = get_student_360_overview(student_id=student_id, institution_id=g.institution_id)
+    academic_360 = get_student_360_overview(student_id=student_id, institution_id=target_iid)
 
-    # 2. Platform Standing (Track 2)
-    platform_standing = get_student_platform_standing(student_id)
+    # 2. Platform Standing (Track 2) — read-only
+    platform_standing = get_student_platform_standing(student_id, commit=False)
 
     # 3. Content Unlocks
     unlocks = check_content_unlocks(student_id)
 
     # 4. Blended Knowledge Map
-    blended_map = compute_blended_knowledge_map(student_id, institution_id=g.institution_id)
+    blended_map = compute_blended_knowledge_map(student_id, institution_id=target_iid)
 
     # 5. Highlights & Next Steps
     strong_topics = blended_map.get('strong_topics', [])
@@ -122,12 +182,12 @@ def student_analytics_overview():
     }
 
     # 6. Enriched Visual & Telemetry Modules for Growth Dashboard
-    student_profile = build_growth_student_profile(student_id, g.institution_id)
+    student_profile = build_growth_student_profile(student_id, target_iid)
 
     # Historical charts contain only recorded weekly grades and rating snapshots.
-    learning_trend = build_learning_trend_12_weeks(student_id, period=period)
+    learning_trend = build_learning_trend_12_weeks(student_id, period=period, assigned_ids=assigned_ids)
 
-    recent_activity = build_recent_activity(student_id, period=period)
+    recent_activity = build_recent_activity(student_id, period=period, assigned_ids=assigned_ids)
     upcoming_goals = build_upcoming_goals(
         completion=academic_360.get('completion', {}),
         unlocks=unlocks,
@@ -143,7 +203,7 @@ def student_analytics_overview():
         knowledge_map=blended_map.get('knowledge_map', []),
     )
 
-    return jsonify({
+    return {
         'student_id': student_id,
         'academic': {
             'completion': academic_360.get('completion', {}),
@@ -168,7 +228,7 @@ def student_analytics_overview():
         'recent_activity': recent_activity,
         'upcoming_goals': upcoming_goals,
         'achievements': achievements,
-    }), 200
+    }
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -188,26 +248,30 @@ def student_subjects_analytics():
         return blocked
 
     # Find enrolled sections
+    target_iid = _resolve_target_institution_id(student_id)
     enrollments = SectionStudent.query.filter_by(student_id=student_id).all()
     sec_ids = [e.section_id for e in enrollments]
 
-    sec_subjects = (
-        SectionSubject.query
-        .filter(SectionSubject.section_id.in_(sec_ids))
-        .all()
-    ) if sec_ids else []
+    ss_q = SectionSubject.query.filter(SectionSubject.section_id.in_(sec_ids)) if sec_ids else None
+    if ss_q is not None and target_iid:
+        ss_q = ss_q.filter(SectionSubject.institution_id == target_iid)
+    sec_subjects = ss_q.all() if ss_q is not None else []
 
     subject_ids = list({ss.subject_id for ss in sec_subjects if ss.subject_id})
+    subj_q = Subject.query.filter(Subject.id.in_(subject_ids)) if subject_ids else None
+    if subj_q is not None and target_iid:
+        subj_q = subj_q.filter(Subject.institution_id == target_iid)
     subjects_map = {
-        subj.id: subj for subj in Subject.query.filter(Subject.id.in_(subject_ids)).all()
-    } if subject_ids else {}
+        subj.id: subj for subj in subj_q.all()
+    } if subj_q is not None else {}
 
-    all_exps = (
+    exp_q = (
         Experiment.query
         .filter(Experiment.subject_id.in_(subject_ids), Experiment.is_published == True)
-        .order_by(Experiment.exp_number.asc())
-        .all()
-    ) if subject_ids else []
+    ) if subject_ids else None
+    if exp_q is not None and target_iid:
+        exp_q = exp_q.filter(Experiment.institution_id == target_iid)
+    all_exps = exp_q.order_by(Experiment.exp_number.asc()).all() if exp_q is not None else []
     exps_by_subject = {}
     all_exp_ids = []
     for e in all_exps:
@@ -232,7 +296,11 @@ def student_subjects_analytics():
         }
 
     subjects_summary = []
+    seen_subject_ids = set()
     for ss in sec_subjects:
+        if not ss.subject_id or ss.subject_id in seen_subject_ids:
+            continue
+        seen_subject_ids.add(ss.subject_id)
         subject = subjects_map.get(ss.subject_id)
         if not subject:
             continue
@@ -258,7 +326,7 @@ def student_subjects_analytics():
             w = float(e.weightage or 0.0)
             scale = float(e.grade_scale or 0.0)
             normalized_grade = (
-                max(0.0, min(100.0, float(raw_final_grade)))
+                _normalize_grade_pct(raw_final_grade, scale)
                 if raw_final_grade is not None and scale > 0 else None
             )
             if normalized_grade is not None and w > 0:
@@ -303,6 +371,7 @@ def student_scoped_mastery():
     if blocked:
         return blocked
 
+    target_iid = _resolve_target_institution_id(student_id)
     subject_id = request.args.get('subject_id')
     scope_level = 'subject' if subject_id else 'institution'
     scope_id = subject_id if subject_id else None
@@ -311,11 +380,23 @@ def student_scoped_mastery():
         student_id=student_id,
         scope_level=scope_level,
         scope_id=scope_id,
-        institution_id=g.institution_id,
+        institution_id=target_iid,
     )
 
-    # Prerequisite intelligence if subject is chosen
-    prereq_graph = get_concept_prerequisite_graph(student_id=student_id, subject_id=subject_id)
+    # Prerequisite intelligence scoped to tenant
+    prereq_graph = get_concept_prerequisite_graph(
+        student_id=student_id,
+        subject_id=subject_id,
+        institution_id=target_iid,
+    )
+    prerequisite_blocks = [
+        {
+            'concept': n['concept'],
+            'blocked_by': [mp['prerequisite'] for mp in (n.get('missing_prereqs') or [])],
+        }
+        for n in (prereq_graph.get('nodes') or [])
+        if n.get('is_blocked')
+    ]
 
     return jsonify({
         'student_id': student_id,
@@ -323,7 +404,8 @@ def student_scoped_mastery():
         'scope_average': mastery_data.get('scope_avg', 0.0),
         'concepts': mastery_data.get('concepts', []),
         'weak_concepts': mastery_data.get('weak_concepts', []),
-        'prerequisite_blocks': prereq_graph.get('blocked_concepts', []),
+        'blocked_concepts': prereq_graph.get('blocked_concepts', []),
+        'prerequisite_blocks': prerequisite_blocks,
     }), 200
 
 
@@ -340,11 +422,12 @@ def student_unified_ranks():
     if blocked:
         return blocked
 
+    target_iid = _resolve_target_institution_id(student_id)
     # Academic multi-scope ranks
-    academic_ranks = get_student_all_ranks(student_id=student_id, institution_id=g.institution_id)
+    academic_ranks = get_student_all_ranks(student_id=student_id, institution_id=target_iid)
 
-    # Platform standing (Track 2)
-    platform_standing = get_student_platform_standing(student_id)
+    # Platform standing (Track 2) — read-only
+    platform_standing = get_student_platform_standing(student_id, commit=False)
 
     return jsonify({
         'student_id': student_id,
@@ -372,11 +455,12 @@ def student_gentle_standing():
     if blocked:
         return blocked
 
+    target_iid = _resolve_target_institution_id(student_id)
     now = datetime.utcnow()
     start_dt = now.replace(month=1, day=1) if now.month > 6 else now.replace(year=now.year - 1, month=7, day=1)
     atomic = compute_student_atomic_metrics(
         student_id=student_id,
-        institution_id=g.institution_id,
+        institution_id=target_iid,
         window_start=start_dt,
         window_end=now,
     )
@@ -421,12 +505,13 @@ def student_attendance_analytics():
     if blocked:
         return blocked
 
+    target_iid = _resolve_target_institution_id(student_id)
     subject_id = request.args.get('subject_id')
     rollup = compute_student_attendance_rollup(
         student_id=student_id,
         scope_level='subject' if subject_id else 'student',
         scope_id=subject_id,
-        institution_id=g.institution_id,
+        institution_id=target_iid,
     )
     return jsonify(rollup), 200
 
@@ -442,7 +527,11 @@ def student_integrity_transparency():
     if blocked:
         return blocked
 
-    confidence_data = compute_integrity_confidence(student_id=student_id)
+    confidence_data = compute_integrity_confidence(
+        student_id=student_id,
+        institution_id=g.institution_id,
+        include_counterpart_pii=(g.role != 'student'),
+    )
     return jsonify(confidence_data), 200
 
 
@@ -457,22 +546,38 @@ def student_trends_analytics():
     if blocked:
         return blocked
 
-    # Aggregate grades over time
+    # Aggregate grades over time (batch-load Experiments and Exams to avoid N+1)
+    from app.models.exam import Exam
     grades = (
         Grade.query
         .filter(Grade.student_id == student_id, Grade.final_grade.isnot(None))
         .order_by(Grade.created_at.asc())
         .all()
     )
+    exp_ids = list({gr.experiment_id for gr in grades if gr.experiment_id})
+    exp_map = {
+        e.id: e for e in Experiment.query.filter(Experiment.id.in_(exp_ids)).all()
+    } if exp_ids else {}
+    exam_ids = list({gr.exam_id for gr in grades if getattr(gr, 'exam_id', None)})
+    exam_map = {
+        ex.id: ex for ex in Exam.query.filter(Exam.id.in_(exam_ids)).all()
+    } if exam_ids else {}
 
     trend_points = []
-    for idx, gr in enumerate(grades):
-        exp = Experiment.query.get(gr.experiment_id) if gr.experiment_id else None
+    for gr in grades:
+        if getattr(gr, 'exam_id', None):
+            ex = exam_map.get(gr.exam_id)
+            if not ex or not getattr(ex, 'results_released', False):
+                continue
+        exp = exp_map.get(gr.experiment_id) if gr.experiment_id else None
+        scale = float(exp.grade_scale) if (exp and exp.grade_scale) else None
+        norm_final = _normalize_grade_pct(gr.final_grade, scale)
+        idx = len(trend_points)
         trend_points.append({
             'index': idx + 1,
             'experiment_id': gr.experiment_id,
-            'experiment_title': exp.title if exp else f'Exp {idx+1}',
-            'final_grade': float(gr.final_grade),
+            'experiment_title': exp.title if exp else (exam_map[gr.exam_id].title if getattr(gr, 'exam_id', None) and gr.exam_id in exam_map else f'Exp {idx+1}'),
+            'final_grade': norm_final,
             'auto_grade': float(gr.auto_grade) if gr.auto_grade is not None else None,
             'created_at': gr.created_at.isoformat() if gr.created_at else None,
         })
@@ -514,7 +619,7 @@ def student_platform_standing():
     if blocked:
         return blocked
 
-    standing = get_student_platform_standing(student_id)
+    standing = get_student_platform_standing(student_id, commit=False)
     return jsonify(standing), 200
 
 
@@ -559,7 +664,8 @@ def student_knowledge_map():
     if blocked:
         return blocked
 
-    kmap = compute_blended_knowledge_map(student_id=student_id, institution_id=g.institution_id)
+    target_iid = _resolve_target_institution_id(student_id)
+    kmap = compute_blended_knowledge_map(student_id=student_id, institution_id=target_iid)
     return jsonify(kmap), 200
 
 
@@ -585,6 +691,7 @@ def student_knowledge_map_dashboard():
     topic = request.args.get('topic', 'all')
     period = request.args.get('period', '30d')
 
+    target_iid = _resolve_target_institution_id(student_id)
     from app.student_analytics.knowledge_map_builder import build_knowledge_map_dashboard_payload
     payload = build_knowledge_map_dashboard_payload(
         student_id=student_id,
@@ -592,7 +699,7 @@ def student_knowledge_map_dashboard():
         subject=subject,
         topic=topic,
         period=period,
-        institution_id=g.institution_id,
+        institution_id=target_iid,
     )
     return jsonify(payload), 200
 
@@ -621,6 +728,7 @@ def student_academic_dashboard():
     experiment_id = request.args.get('experiment_id')
     period = request.args.get('period', '30d')
 
+    target_iid = _resolve_target_institution_id(student_id)
     from app.student_analytics.academic_dashboard_builder import build_academic_dashboard_payload
     payload = build_academic_dashboard_payload(
         student_id=student_id,
@@ -628,7 +736,7 @@ def student_academic_dashboard():
         semester=semester,
         experiment_id=experiment_id,
         period=period,
-        institution_id=g.institution_id,
+        institution_id=target_iid,
     )
     return jsonify(payload), 200
 
@@ -657,6 +765,7 @@ def student_platform_dashboard():
     topic = request.args.get('topic', 'all')
     period = request.args.get('period', '30d')
 
+    target_iid = _resolve_target_institution_id(student_id)
     from app.student_analytics.platform_dashboard_builder import build_platform_dashboard_payload
     payload = build_platform_dashboard_payload(
         student_id=student_id,
@@ -664,7 +773,7 @@ def student_platform_dashboard():
         difficulty=difficulty,
         topic=topic,
         period=period,
-        institution_id=g.institution_id,
+        institution_id=target_iid,
     )
     return jsonify(payload), 200
 
@@ -681,14 +790,16 @@ def platform_public_stats():
 
     Tenancy-safe: only aggregate counts, no names or per-tenant detail.
     """
+    from app.db_rls import rls_bypass_context
     from app.models.user import User
     from app.models.institution import Institution
     from app.models.experiment import Experiment
 
     try:
-        active_students = User.query.filter_by(role='student', is_active=True).count()
-        institutions = Institution.query.count()
-        experiments = Experiment.query.filter_by(is_published=True).count()
+        with rls_bypass_context():
+            active_students = User.query.filter_by(role='student', is_active=True).count()
+            institutions = Institution.query.count()
+            experiments = Experiment.query.filter_by(is_published=True).count()
     except Exception:
         # Never fabricate a number if the probe fails.
         return jsonify({

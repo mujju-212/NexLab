@@ -11,7 +11,6 @@ from app.extensions import db
 from app.models.user import User
 from app.models.academic import Section, SectionStudent, Department
 from app.models.practice import Problem, PracticeSubmission, StudentXP, StudentBadge, PlatformRating, PlatformRatingPeriod
-from app.models.grading import HintLog
 from app.platform_rank.rating import compute_student_platform_rating, get_student_platform_standing
 from app.platform_rank.leaderboard import get_platform_leaderboard
 from app.platform_rank.practice_mastery import get_practice_topic_mastery
@@ -33,8 +32,8 @@ def build_platform_dashboard_payload(
     student = db.session.get(User, student_id)
     iid = institution_id or (student.institution_id if student else None)
 
-    # 1. Fetch Platform Standing (Rating, Level, Streak, Solves)
-    standing = get_student_platform_standing(student_id)
+    # 1. Fetch Platform Standing (Rating, Level, Streak, Solves) — read-only
+    standing = get_student_platform_standing(student_id, commit=False)
     rating_val = round(float(standing['rating']), 1) if standing.get('rating') is not None else None
     rating_delta = standing.get('rank_movement')
     global_rank = standing.get('global_rank')
@@ -175,30 +174,30 @@ def build_platform_dashboard_payload(
     if is_topic_filtered:
         matching_subs = [s for s in matching_subs if prob_map.get(s.problem_id) and target_topic in (prob_map[s.problem_id].nexlab_topic or '').lower()]
 
-    accepted_problem_ids = {s.problem_id for s in matching_subs if s.status == 'Accepted'}
+    accepted_problem_ids = {s.problem_id for s in matching_subs if (s.status or '').lower() == 'accepted'}
     accepted_problems = [prob_map[pid] for pid in accepted_problem_ids if pid in prob_map]
     display_solves = len(accepted_problem_ids)
     easy_solves = sum(1 for p in accepted_problems if (p.difficulty or '').lower() == 'easy')
     med_solves = sum(1 for p in accepted_problems if (p.difficulty or '').lower() == 'medium')
     hard_solves = sum(1 for p in accepted_problems if (p.difficulty or '').lower() == 'hard')
+    if window_start is None and not is_diff_filtered and not is_topic_filtered and not is_problem_type_filtered and display_solves == 0 and total_solves > 0:
+        display_solves = total_solves
+        easy_solves = lifetime_easy_solves
+        med_solves = lifetime_medium_solves
+        hard_solves = int(standing.get('hard_solved') or 0)
 
     total_matching_attempts = len(matching_subs)
-    accepted_matching = sum(1 for s in matching_subs if s.status == 'Accepted')
+    accepted_matching = sum(1 for s in matching_subs if (s.status or '').lower() == 'accepted')
     disp_acc = round(100.0 * accepted_matching / total_matching_attempts, 1) if total_matching_attempts > 0 else None
 
     times = [s.time_ms for s in matching_subs if s.time_ms and s.time_ms > 0]
     avg_ms = round(sum(times) / len(times)) if times else None
     disp_time = f"{round(avg_ms / 60000, 1)} min" if avg_ms is not None and avg_ms >= 60000 else f"{avg_ms} ms" if avg_ms is not None and avg_ms > 0 else None
 
-    hints_query = HintLog.query.filter_by(student_id=student_id)
-    if window_start is not None:
-        hints_query = hints_query.filter(HintLog.created_at >= window_start)
-    hints_count = hints_query.count()
-
     # Dynamic mini sparklines / bars from real weekly activity
     weekly_solves_map: Dict[int, int] = defaultdict(int)
     for s in matching_subs:
-        if s.status == 'Accepted' and s.submitted_at:
+        if (s.status or '').lower() == 'accepted' and s.submitted_at:
             w_idx = max(0, min(6, (now - s.submitted_at).days // 7))
             weekly_solves_map[6 - w_idx] += 1
     disp_bars = [weekly_solves_map[i] for i in range(7)]
@@ -225,26 +224,39 @@ def build_platform_dashboard_payload(
             'sparkline': [],
         },
         'hints_used': {
-            'value': hints_count,
+            'value': None,
+            'subtitle': 'Practice hint tracking is separate from institutional lab hints',
             'delta': None,
             'bars': [],
         },
     }
 
-    # 5. Practice Activity Trend (12 Weeks Combo)
+    # 5. Practice Activity Trend (12 Weeks Combo) — always use a dedicated 12-week window
     weeks = [f"W{i+1}" for i in range(12)]
     twelve_weeks_ago = now - timedelta(weeks=12)
-    weekly_problems = [0] * 12
+    trend_subs = (
+        PracticeSubmission.query
+        .filter(
+            PracticeSubmission.student_id == student_id,
+            PracticeSubmission.is_run.is_(False),
+            PracticeSubmission.submitted_at >= twelve_weeks_ago,
+        )
+        .order_by(PracticeSubmission.submitted_at.asc())
+        .all()
+    )
+    weekly_problem_sets = [set() for _ in range(12)]
     weekly_xp = [0] * 12
 
-    for s in db_subs:
-        if s.submitted_at and s.submitted_at >= twelve_weeks_ago:
+    for s in trend_subs:
+        if s.submitted_at:
             w_diff = (now - s.submitted_at).days // 7
             idx_12 = 11 - min(11, max(0, w_diff))
-            if s.status == 'Accepted':
-                weekly_problems[idx_12] += 1
+            if (s.status or '').lower() == 'accepted':
+                if s.problem_id:
+                    weekly_problem_sets[idx_12].add(s.problem_id)
                 weekly_xp[idx_12] += int(s.xp_earned or 0)
 
+    weekly_problems = [len(ps) for ps in weekly_problem_sets]
     max_prob = max(10, max(weekly_problems) + 5)
     max_x = max(100, max(weekly_xp) + 50)
 
@@ -275,16 +287,31 @@ def build_platform_dashboard_payload(
         real_topics = [row for row in real_topics if row['topic'].strip().lower() == target_topic]
     sorted_topics = sorted(real_topics, key=lambda x: x.get('strength', 0.0), reverse=True)
 
-    topic_strongest = []
-    for t in sorted_topics[:5]:
-        topic_strongest.append({
+    topic_all = [
+        {
+            'topic': t['topic'],
+            'pct': int(round(t.get('strength', 0.0))),
+            'color': '#06b6d4' if t.get('strength', 0) >= 80 else '#10b981' if t.get('strength', 0) >= 60 else '#f59e0b' if t.get('strength', 0) >= 40 else '#ef4444',
+        }
+        for t in sorted_topics
+    ]
+
+    topic_strongest = [
+        {
             'topic': t['topic'],
             'pct': int(round(t.get('strength', 0.0))),
             'color': '#06b6d4' if t.get('strength', 0) >= 80 else '#10b981' if t.get('strength', 0) >= 60 else '#f59e0b',
-        })
+        }
+        for t in sorted_topics[:5]
+    ]
+    strongest_names = {item['topic'] for item in topic_strongest}
 
     topic_needs_focus = []
-    for t in reversed(sorted_topics[-5:]):
+    for t in reversed(sorted_topics):
+        if len(topic_needs_focus) >= 5:
+            break
+        if t['topic'] in strongest_names and len(sorted_topics) > len(topic_strongest):
+            continue
         topic_needs_focus.append({
             'topic': t['topic'],
             'pct': int(round(t.get('strength', 0.0))),
@@ -297,7 +324,7 @@ def build_platform_dashboard_payload(
         prob = prob_map.get(s.problem_id)
         p_title = prob.title if prob else None
         p_diff = prob.difficulty if prob else None
-        is_acc = s.status == 'Accepted'
+        is_acc = (s.status or '').lower() == 'accepted'
         t_ms = f"{s.time_ms} ms" if (s.time_ms and s.time_ms > 0) else '—'
         xp_g = f"+{s.xp_earned}" if s.xp_earned is not None else None
         dt_str = s.submitted_at.strftime('%b %d, %Y') if s.submitted_at else None
@@ -409,6 +436,7 @@ def build_platform_dashboard_payload(
         'topic_performance': {
             'strongest': topic_strongest,
             'needs_focus': topic_needs_focus,
+            'all_topics': topic_all,
         },
         'recent_submissions': recent_submissions_list,
         'next_unlocks': next_unlocks,

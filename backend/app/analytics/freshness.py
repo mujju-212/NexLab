@@ -33,6 +33,7 @@ _lock = threading.RLock()
 # Process-local fallback store
 _versions: Dict[str, int] = {}
 _entries: Dict[str, Tuple[int, float, Any]] = {}
+_MAX_ENTRIES = 5000
 
 DEFAULT_TTL = 60.0  # seconds
 
@@ -151,7 +152,8 @@ def cached(
         if hit is not None:
             hit_version, computed_at, payload = hit
             if hit_version == v and (time.monotonic() - computed_at) < ttl:
-                return payload
+                import copy
+                return copy.deepcopy(payload)
 
     payload = producer()
 
@@ -164,6 +166,9 @@ def cached(
             _drop_redis()
 
     with _lock:
+        if ck not in _entries:
+            while len(_entries) >= _MAX_ENTRIES:
+                del _entries[next(iter(_entries))]
         _entries[ck] = (v, time.monotonic(), payload)
     return payload
 
@@ -209,11 +214,14 @@ _WATCHED_TABLES = {
 }
 
 
+_PENDING_DIRTY_KEY = '_analytics_dirty_institutions'
+
+
 def install_hooks() -> None:
     """
-    Attach a flush hook to the SQLAlchemy session so *every* write path — API
-    route, background job, CLI script — invalidates analytics without having to
-    remember to call ``bump()``.
+    Attach session lifecycle hooks to SQLAlchemy so *every* write path — API
+    route, background job, CLI script — invalidates analytics on commit without
+    having to remember to call ``bump()``.
     """
     global _installed
     if _installed:
@@ -224,7 +232,7 @@ def install_hooks() -> None:
 
     @event.listens_for(Session, 'after_flush')
     def _after_flush(session, flush_context):  # noqa: ARG001
-        touched = set()
+        pending = session.info.setdefault(_PENDING_DIRTY_KEY, set())
         req_inst_id = None
         try:
             from flask import g, has_request_context
@@ -236,9 +244,18 @@ def install_hooks() -> None:
             table = getattr(getattr(obj, '__table__', None), 'name', None)
             if table in _WATCHED_TABLES:
                 inst_id = getattr(obj, 'institution_id', None)
-                touched.add(inst_id if inst_id is not None else req_inst_id)
-        for inst_id in touched:
-            bump(inst_id)
+                pending.add(inst_id if inst_id is not None else req_inst_id)
+
+    @event.listens_for(Session, 'after_commit')
+    def _after_commit(session):
+        pending = session.info.pop(_PENDING_DIRTY_KEY, None)
+        if pending:
+            for inst_id in pending:
+                bump(inst_id)
+
+    @event.listens_for(Session, 'after_rollback')
+    def _after_rollback(session):
+        session.info.pop(_PENDING_DIRTY_KEY, None)
 
     _installed = True
 
@@ -246,19 +263,16 @@ def install_hooks() -> None:
 # ── HTTP response cache for analytics endpoints ──────────────────────────────
 def init_http_cache(app, ttl: float = 45.0) -> None:
     """
-    Cache GET /api/.../analytics... responses keyed by (auth subject, version,
-    full path + query) in Redis when reachable, or in-process memory otherwise.
-    Entries carry the freshness version they were produced under, so any write
-    to a watched table makes them misses immediately.
+    Cache GET /api/.../analytics... responses keyed by (verified institution_id,
+    sub, role, version, canonical path + sorted query) in Redis when reachable,
+    or in-process memory otherwise. Entries carry the freshness version they were
+    produced under, so any write to a watched table makes them misses immediately.
     """
-    from flask import Response, request
+    from urllib.parse import urlencode
+    from flask import Response, g, request
 
     _store: Dict[str, Tuple[int, float, Any]] = {}
     _store_lock = threading.RLock()
-
-    def _subject_key() -> str:
-        auth = request.headers.get('Authorization', '') or request.cookies.get('access_token', '')
-        return hashlib.sha1(auth.encode('utf-8')).hexdigest()[:16] if auth else 'anon'
 
     def _eligible() -> bool:
         return (
@@ -267,32 +281,48 @@ def init_http_cache(app, ttl: float = 45.0) -> None:
             and not app.config.get('TESTING')
         )
 
-    def _request_institution_id() -> Optional[str]:
-        from flask import g
-        iid = getattr(g, 'institution_id', None)
-        if iid:
-            return iid
-        auth = request.headers.get('Authorization', '')
-        token = auth[7:].strip() if auth.lower().startswith('bearer ') else (request.cookies.get('access_token', '') or '').strip()
-        if token:
-            try:
-                import base64
-                parts = token.split('.')
-                if len(parts) == 3:
-                    pad = '=' * (-len(parts[1]) % 4)
-                    claims = _json.loads(base64.urlsafe_b64decode(parts[1] + pad).decode('utf-8'))
-                    return claims.get('institution_id') or claims.get('iid')
-            except Exception:
-                pass
-        return None
+    def _canonical_cache_key(inst_id: Optional[str], sub: str, role: str) -> str:
+        qs = urlencode(sorted(request.args.items(multi=True)))
+        path_with_qs = f'{request.path}?{qs}' if qs else request.path
+        return f'{inst_id or "_global"}|{sub}|{role}|{path_with_qs}'
+
+    def _verify_claims() -> Optional[Dict[str, Any]]:
+        try:
+            from flask_jwt_extended import verify_jwt_in_request, get_jwt
+            from app.auth.utils import _is_force_logged_out
+
+            verify_jwt_in_request(optional=False)
+            claims = get_jwt() or {}
+            if not claims or not claims.get('sub'):
+                return None
+            if claims.get('must_change_password') or claims.get('imp'):
+                return None
+            if _is_force_logged_out(claims):
+                return None
+            db_role = getattr(g, '_db_role', None)
+            if db_role is None or claims.get('role') != db_role:
+                return None
+            return claims
+        except Exception:
+            return None
 
     @app.before_request
     def _analytics_cache_hit():
         if not _eligible():
             return None
-        inst_id = _request_institution_id()
-        key = f'{inst_id or "_global"}|{_subject_key()}|{request.full_path}'
+        claims = _verify_claims()
+        if claims is None:
+            g._analytics_cache_key = None
+            g._analytics_cache_version = None
+            return None
+
+        inst_id = claims.get('institution_id') or None
+        sub = str(claims.get('sub'))
+        role = str(getattr(g, '_db_role', None) or '')
+        key = _canonical_cache_key(inst_id, sub, role)
         v = version(inst_id)
+        g._analytics_cache_key = key
+        g._analytics_cache_version = v
 
         r = _get_redis()
         if r is not None:
@@ -322,9 +352,10 @@ def init_http_cache(app, ttl: float = 45.0) -> None:
             return response
         if response.headers.get('X-Analytics-Cache', '').startswith('hit-'):
             return response
-        inst_id = _request_institution_id()
-        key = f'{inst_id or "_global"}|{_subject_key()}|{request.full_path}'
-        v = version(inst_id)
+        key = getattr(g, '_analytics_cache_key', None)
+        v = getattr(g, '_analytics_cache_version', None)
+        if key is None or v is None:
+            return response
         try:
             payload = response.get_data(as_text=True)
         except Exception:

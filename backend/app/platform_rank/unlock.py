@@ -19,10 +19,10 @@ def check_content_unlocks(student_id: str) -> Dict[str, Any]:
     xp = StudentXP.query.filter_by(student_id=student_id).first()
     rating_rec = PlatformRating.query.get(student_id)
 
-    easy_solved = rating_rec.easy_solved if rating_rec else (xp.easy_solved if xp else 0)
-    medium_solved = rating_rec.medium_solved if rating_rec else (xp.medium_solved if xp else 0)
-    rating = float(rating_rec.rating) if rating_rec and (rating_rec.problems_solved or 0) > 0 else None
-    total_xp = xp.total_xp if xp else 0
+    easy_solved = int((rating_rec.easy_solved if rating_rec else (xp.easy_solved if xp else 0)) or 0)
+    medium_solved = int((rating_rec.medium_solved if rating_rec else (xp.medium_solved if xp else 0)) or 0)
+    rating = float(rating_rec.rating) if rating_rec and (rating_rec.problems_solved or 0) > 0 and rating_rec.rating is not None else None
+    total_xp = int((xp.total_xp if xp else 0) or 0)
     level, _ = xp_to_level(total_xp) if xp else (None, None)
 
     # Rating is available only when an actual solve has produced a rating.

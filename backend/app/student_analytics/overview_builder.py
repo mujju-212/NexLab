@@ -44,15 +44,28 @@ def _format_time_ago(dt: Optional[datetime]) -> str:
     return f'{weeks} weeks ago'
 
 
-def _assigned_experiment_ids(student_id: str) -> List[str]:
+def _assigned_experiment_ids(student_id: str, institution_id: Optional[str] = None) -> List[str]:
     """Resolve experiment IDs only from this student's section-subject enrolments."""
+    iid = institution_id
+    if not iid:
+        student = db.session.get(User, student_id)
+        iid = student.institution_id if student else None
     section_ids = [row.section_id for row in SectionStudent.query.filter_by(student_id=student_id).all()]
     if not section_ids:
         return []
-    subject_ids = {row.subject_id for row in SectionSubject.query.filter(SectionSubject.section_id.in_(section_ids)).all()}
+    ss_q = SectionSubject.query.filter(SectionSubject.section_id.in_(section_ids))
+    if iid:
+        ss_q = ss_q.filter(SectionSubject.institution_id == iid)
+    subject_ids = {row.subject_id for row in ss_q.all()}
     if not subject_ids:
         return []
-    return [row.id for row in Experiment.query.filter(Experiment.subject_id.in_(subject_ids), Experiment.is_published.is_(True)).all()]
+    exp_q = Experiment.query.filter(
+        Experiment.subject_id.in_(subject_ids),
+        Experiment.is_published.is_(True),
+    )
+    if iid:
+        exp_q = exp_q.filter(Experiment.institution_id == iid)
+    return [row.id for row in exp_q.all()]
 
 
 def build_growth_student_profile(student_id: str, institution_id: Optional[str]) -> Dict[str, Any]:
@@ -86,14 +99,28 @@ def build_growth_student_profile(student_id: str, institution_id: Optional[str])
         'avatar_url': avatar_url,
     }
 
+def _normalize_grade_pct(raw_grade, grade_scale) -> Optional[float]:
+    """Normalize raw grade to a 0-100 percentage."""
+    if raw_grade is None:
+        return None
+    val = float(raw_grade)
+    if grade_scale is not None:
+        scale = float(grade_scale)
+        if scale > 0 and scale != 100.0 and val <= scale:
+            val = (val / scale) * 100.0
+    return max(0.0, min(100.0, val))
+
+
 def build_learning_trend_12_weeks(
     student_id: str,
     period: str = '30d',
+    assigned_ids: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
     """Return only actual weekly grade and rating-snapshot observations."""
     now = datetime.utcnow()
     twelve_weeks_ago = now - timedelta(weeks=12)
-    assigned_ids = _assigned_experiment_ids(student_id)
+    if assigned_ids is None:
+        assigned_ids = _assigned_experiment_ids(student_id)
     if assigned_ids:
         grade_q = Grade.query.filter(
             Grade.student_id == student_id, Grade.experiment_id.in_(assigned_ids),
@@ -113,7 +140,9 @@ def build_learning_trend_12_weeks(
         exp = exp_map_weekly.get(grade.experiment_id) if grade.experiment_id else None
         if not exp or not exp.grade_scale or not exp.weightage or exp.grade_scale <= 0 or exp.weightage <= 0:
             continue
-        pct = max(0.0, min(100.0, float(grade.final_grade)))
+        pct = _normalize_grade_pct(grade.final_grade, exp.grade_scale)
+        if pct is None:
+            continue
         idx = 11 - min(11, max(0, (now - grade.created_at).days // 7))
         weekly_grades[idx].append((pct, float(exp.weightage)))
 
@@ -142,7 +171,11 @@ def build_learning_trend_12_weeks(
         })
     return points
 
-def build_recent_activity(student_id: str, period: str = '30d') -> List[Dict[str, Any]]:
+def build_recent_activity(
+    student_id: str,
+    period: str = '30d',
+    assigned_ids: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
     """
     Compiles chronological recent activity combining real Academic Submissions/Grades
     and real Practice problem attempts from the database filtered by the selected period.
@@ -160,7 +193,8 @@ def build_recent_activity(student_id: str, period: str = '30d') -> List[Dict[str
         cutoff = now - timedelta(days=120)
 
     # 1. Fetch real recent Grades
-    assigned_ids = _assigned_experiment_ids(student_id)
+    if assigned_ids is None:
+        assigned_ids = _assigned_experiment_ids(student_id)
     grades_q = Grade.query.filter(Grade.student_id == student_id, Grade.final_grade.isnot(None), Grade.experiment_id.in_(assigned_ids) if assigned_ids else db.literal(False))
     if cutoff:
         grades_q = grades_q.filter(Grade.created_at >= cutoff)
@@ -172,9 +206,13 @@ def build_recent_activity(student_id: str, period: str = '30d') -> List[Dict[str
         practice_subs_q = practice_subs_q.filter(PracticeSubmission.submitted_at >= cutoff)
     practice_subs = practice_subs_q.order_by(PracticeSubmission.submitted_at.desc()).limit(10).all()
 
-    # 3. Fetch real pending CodeAttempt submissions
+    # 3. Fetch real pending CodeAttempt submissions scoped to assigned experiments
     graded_experiment_ids = {g.experiment_id for g in grades if g.experiment_id}
-    pending_q = CodeAttempt.query.filter(CodeAttempt.student_id == student_id, CodeAttempt.is_final_submission.is_(True))
+    pending_q = CodeAttempt.query.filter(
+        CodeAttempt.student_id == student_id,
+        CodeAttempt.is_final_submission.is_(True),
+        CodeAttempt.experiment_id.in_(assigned_ids) if assigned_ids else db.literal(False),
+    )
     if cutoff is not None:
         pending_q = pending_q.filter(CodeAttempt.submitted_at >= cutoff)
     pending_attempts = (
@@ -208,6 +246,7 @@ def build_recent_activity(student_id: str, period: str = '30d') -> List[Dict[str
             continue
         subj_name = subj.name if subj else None
         exp_title = exp.title
+        pct_val = _normalize_grade_pct(g.final_grade, exp.grade_scale)
         items.append({
             'id': f"grade-{g.id}",
             'title': exp_title,
@@ -215,7 +254,7 @@ def build_recent_activity(student_id: str, period: str = '30d') -> List[Dict[str
             'type': 'experiment',
             'status': 'Graded',
             'status_color': 'green',
-            'score_display': f"{int(round(max(0.0, min(100.0, float(g.final_grade)))))}%",
+            'score_display': f"{int(round(pct_val))}%" if pct_val is not None else '—',
             'time_ago': _format_time_ago(g.created_at),
             'timestamp': g.created_at.timestamp() if g.created_at else 0,
         })
@@ -223,7 +262,7 @@ def build_recent_activity(student_id: str, period: str = '30d') -> List[Dict[str
     for p in practice_subs:
         prob = prob_map.get(p.problem_id) if p.problem_id else None
         prob_title = prob.title if prob else None
-        is_acc = p.status == 'Accepted'
+        is_acc = (p.status or '').lower() == 'accepted'
         xp_gain = p.xp_earned
         items.append({
             'id': f"practice-{p.id}",
@@ -322,14 +361,18 @@ def build_concept_breakdowns(knowledge_map: List[Dict[str, Any]]) -> Dict[str, L
     if not knowledge_map:
         return {'strongest': [], 'focus_next': []}
 
-    sorted_by_blended = sorted(knowledge_map, key=lambda x: x.get('blended_score', 0), reverse=True)
+    sorted_by_blended = sorted(
+        knowledge_map,
+        key=lambda x: x.get('blended_score') if x.get('blended_score') is not None else -1,
+        reverse=True,
+    )
 
     strongest = []
     for item in sorted_by_blended:
         if item.get('blended_score') is None or not item.get('topic'):
             continue
         score = int(round(float(item['blended_score'])))
-        if score >= 60 and len(strongest) < 5:
+        if score >= 70 and len(strongest) < 5:
             strongest.append({
                 'name': item.get('topic'),
                 'score': score,
@@ -341,7 +384,7 @@ def build_concept_breakdowns(knowledge_map: List[Dict[str, Any]]) -> Dict[str, L
         if item.get('blended_score') is None or not item.get('topic'):
             continue
         score = int(round(float(item['blended_score'])))
-        if score < 75 and len(focus_next) < 5:
+        if score < 60 and len(focus_next) < 5:
             focus_next.append({
                 'name': item.get('topic'),
                 'score': score,
@@ -361,9 +404,11 @@ def build_summary_kpis(
     """Builds the 4 primary KPI summary cards shown in Row 2."""
     mastered_count = sum(1 for k in knowledge_map if k.get('blended_score') is not None and k['blended_score'] >= 80)
     # Real observations of "overall progress" over time, in chronological order.
-    progress_series = sorted(
-        [float(p['pct']) for p in (progress_points or []) if p.get('pct') is not None]
+    ordered_points = sorted(
+        [p for p in (progress_points or []) if p.get('pct') is not None],
+        key=lambda p: p.get('timestamp') or p.get('created_at') or p.get('date') or '',
     )
+    progress_series = [float(p['pct']) for p in ordered_points]
     total_concepts = len(knowledge_map)
 
     assigned = int(completion.get('assigned', 0) or 0)
