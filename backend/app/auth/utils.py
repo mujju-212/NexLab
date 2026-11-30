@@ -18,7 +18,8 @@ def _password_change_block(claims: dict):
     403 response when the user's credentials are admin-issued temp passwords
     they have not replaced yet. Returns None when the request may proceed.
     """
-    if not claims.get('must_change_password'):
+    db_mcp = getattr(g, '_db_must_change_password', None)
+    if not (db_mcp if db_mcp is not None else claims.get('must_change_password')):
         return None
     path = (request.path or '').rstrip('/')
     if path in _PASSWORD_GATE_EXEMPT:
@@ -29,16 +30,25 @@ def _password_change_block(claims: dict):
     }), 403
 
 
+import threading as _threading
 import time as _time
-_FORCE_LOGOUT_CACHE: dict = {}  # user_id -> (expires_monotonic, force_logout_at)
+
+_FORCE_LOGOUT_CACHE_LOCK = _threading.Lock()
+_FORCE_LOGOUT_CACHE: dict = {}  # Retained as empty compat symbol; no cross-request TTL caching.
 
 
 def invalidate_force_logout_cache(user_id: str = None) -> None:
-    """Invalidate cached force_logout_at for a specific user (or all users)."""
-    if user_id:
-        _FORCE_LOGOUT_CACHE.pop(user_id, None)
-    else:
-        _FORCE_LOGOUT_CACHE.clear()
+    """Clear per-request auth memoization (no-op for cross-worker cache, which is disabled)."""
+    try:
+        memo = getattr(g, '_auth_revoked_memo', None)
+        if memo is not None:
+            if user_id:
+                for k in [k for k in memo if k[0] == user_id]:
+                    memo.pop(k, None)
+            else:
+                memo.clear()
+    except RuntimeError:
+        pass
 
 
 invalidate_auth_cache = invalidate_force_logout_cache
@@ -54,32 +64,49 @@ def _force_logout_response():
 def _is_force_logged_out(claims: dict) -> bool:
     """Reject revoked, inactive, suspended, deleted, or tenant-blocked sessions.
 
-    Per-user revocation metadata is cached briefly. Institution state is checked
-    on every request so a platform-admin tenant suspension takes effect across
-    all workers immediately instead of waiting for a process-local cache TTL.
+    Queries user and institution state directly on every request (memoized only
+    within the current Flask request ``g``) so revocation, role changes, and
+    tenant suspensions take effect immediately across all workers.
     """
     iat = claims.get('iat')
     uid = claims.get('sub')
     if not iat or not uid:
+        g._db_role = None
         return True
+
+    memo_key = (uid, iat, claims.get('iat_f'), bool(claims.get('imp')), claims.get('institution_id'))
+    memo = getattr(g, '_auth_revoked_memo', None)
+    if memo is not None and memo_key in memo:
+        revoked, db_role, db_inst_id, db_mcp = memo[memo_key]
+        g._db_role = db_role
+        g._db_institution_id = db_inst_id
+        g._db_must_change_password = db_mcp
+        return revoked
 
     from app.extensions import db
     from app.models.user import User
-    row = db.session.query(
+    queried = db.session.query(
         User.id, User.force_logout_at, User.status, User.suspended_until,
-        User.is_active, User.institution_id, User.role,
+        User.is_active, User.institution_id, User.role, User.must_change_password,
     ).filter_by(id=uid).first()
+    row = tuple(queried) if queried else None
     if not row:
+        g._db_role = None
         return True
     force_dt = row[1]
     suspended = (row[2] == 'suspended') and (
         row[3] is None or row[3] > datetime.utcnow())
     user_active = bool(row[4])
     institution_id = row[5]
-    g._db_role = row[6]
-    user_exists = True
+    db_role = row[6]
+    db_mcp = bool(row[7]) if len(row) > 7 else bool(claims.get('must_change_password'))
+    g._db_role = db_role
+    g._db_institution_id = institution_id
+    g._db_must_change_password = db_mcp
+    if db_role != 'platform_admin' and 'institution_id' in claims and claims.get('institution_id') != institution_id:
+        return True
 
-    if not user_exists or not user_active or suspended:
+    if not user_active or suspended:
         return True
 
     imp = claims.get('imp')
@@ -102,13 +129,77 @@ def _is_force_logged_out(claims: dict) -> bool:
             return True
 
     if force_dt is None:
-        return False
-    # 'iat_f' preserves sub-second precision; older tokens only have integer iat.
-    iat_f = claims.get('iat_f')
-    if iat_f is not None:
-        return force_dt > datetime.utcfromtimestamp(float(iat_f))
-    from datetime import timedelta as _td
-    return force_dt > datetime.utcfromtimestamp(float(iat)) + _td(seconds=1)
+        res = False
+    else:
+        # 'iat_f' preserves sub-second precision; older tokens only have integer iat.
+        iat_f = claims.get('iat_f')
+        if iat_f is not None:
+            res = force_dt > datetime.utcfromtimestamp(float(iat_f))
+        else:
+            from datetime import timedelta as _td
+            res = force_dt > datetime.utcfromtimestamp(float(iat)) + _td(seconds=1)
+    if memo is None:
+        g._auth_revoked_memo = {memo_key: (res, db_role, institution_id, db_mcp)}
+    else:
+        memo[memo_key] = (res, db_role, institution_id, db_mcp)
+    return res
+
+
+def validate_manual_token_user(token: str):
+    """Decode and validate a manually supplied JWT access token.
+
+    Returns ``(user, None)`` on success, or
+    ``(None, (jsonify({'error': msg}), status_code))`` on failure:
+      - 401 for invalid, expired, or revoked tokens
+      - 403 for suspended/inactive users, forced password change, or inactive institution
+    """
+    from flask_jwt_extended import decode_token
+    from app.extensions import db
+    from app.models.user import User
+
+    if not token or not isinstance(token, str):
+        return None, (jsonify({'error': 'Invalid authorization token'}), 401)
+    try:
+        decoded = decode_token(token)
+    except Exception:
+        return None, (jsonify({'error': 'Invalid or expired authorization token'}), 401)
+
+    uid = decoded.get('sub')
+    iat = decoded.get('iat')
+    if not uid or not iat:
+        return None, (jsonify({'error': 'Invalid authorization token'}), 401)
+
+    user = db.session.get(User, uid)
+    if not user or not user.is_active:
+        return None, (jsonify({'error': 'Account not found or inactive'}), 403)
+
+    if user.status == 'suspended' and (
+        user.suspended_until is None or user.suspended_until > datetime.utcnow()
+    ):
+        return None, (jsonify({'error': 'Account suspended'}), 403)
+
+    if user.must_change_password:
+        return None, (jsonify({
+            'error': 'You must change your password before continuing.',
+            'code': 'PASSWORD_CHANGE_REQUIRED',
+        }), 403)
+
+    if user.institution_id:
+        from app.models.institution import Institution
+        inst_active = db.session.query(Institution.is_active).filter_by(
+            id=user.institution_id
+        ).scalar()
+        if inst_active is not True:
+            return None, (jsonify({'error': 'Institution is suspended or inactive'}), 403)
+
+    if _is_force_logged_out(decoded):
+        return None, _force_logout_response()
+
+    imp_block = _impersonation_write_block(decoded)
+    if imp_block is not None:
+        return None, imp_block
+
+    return user, None
 
 
 def _impersonation_write_block(claims):
@@ -152,7 +243,7 @@ def require_auth(f):
         if blocked:
             return blocked
         g.user_id        = claims['sub']
-        g.institution_id = claims.get('institution_id')
+        g.institution_id = getattr(g, '_db_institution_id', claims.get('institution_id'))
         g.role           = getattr(g, '_db_role', None) or claims.get('role')
         return f(*args, **kwargs)
     return decorated
@@ -180,7 +271,7 @@ def require_role(*roles):
             if blocked:
                 return blocked
             g.user_id        = claims['sub']
-            g.institution_id = claims.get('institution_id')
+            g.institution_id = getattr(g, '_db_institution_id', claims.get('institution_id'))
             g.role           = db_role
             return f(*args, **kwargs)
         return decorated
@@ -200,13 +291,14 @@ def require_institution(f):
         blocked = _password_change_block(claims)
         if blocked:
             return blocked
-        if not claims.get('institution_id'):
+        eff_inst_id = getattr(g, '_db_institution_id', claims.get('institution_id'))
+        if not eff_inst_id:
             return jsonify({'error': 'Institution context required'}), 403
         blocked = _impersonation_write_block(claims)
         if blocked:
             return blocked
         g.user_id        = claims['sub']
-        g.institution_id = claims['institution_id']
+        g.institution_id = eff_inst_id
         g.role           = getattr(g, '_db_role', None) or claims.get('role')
         return f(*args, **kwargs)
     return decorated

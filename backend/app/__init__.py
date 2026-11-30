@@ -2,7 +2,7 @@ import os
 import time
 import uuid
 import warnings
-from flask import Flask, request, g
+from flask import Flask, request, g, jsonify
 from dotenv import load_dotenv
 
 # Suppress eventlet deprecation noise
@@ -29,7 +29,7 @@ def create_app(config_name=None):
         from app.db_rls import register_rls_hooks
         register_rls_hooks(app, db)
     except Exception:
-        pass
+        app.logger.exception('Failed to register PostgreSQL RLS hooks')
 
     # Analytics caches are invalidated by the writes themselves (see
     # app/analytics/freshness.py) so no read can serve a pre-write number.
@@ -38,7 +38,7 @@ def create_app(config_name=None):
         install_hooks()
         init_http_cache(app)
     except Exception:  # never block boot on the cache layer
-        pass
+        app.logger.exception('Failed to initialize analytics freshness hooks/cache')
 
     # ── High-Performance SQLite Connection Optimization ──────────────────
     with app.app_context():
@@ -74,6 +74,10 @@ def create_app(config_name=None):
             x_host=proxy_hops,
             x_prefix=proxy_hops,
         )
+    elif config_name == 'production':
+        app.logger.warning(
+            'TRUST_PROXY_COUNT is 0 in production; client IP, rate limiting, and HTTPS scheme detection may be incorrect behind a reverse proxy.'
+        )
 
     migrate.init_app(app, db)
     jwt.init_app(app)
@@ -92,7 +96,7 @@ def create_app(config_name=None):
     cors.init_app(app, resources={
         r"/api/*": {
             "origins": allowed_origins,
-            "allow_headers": ["Content-Type", "Authorization", "X-Requested-With", "Accept", "X-Request-ID"],
+            "allow_headers": ["Content-Type", "Authorization", "X-Requested-With", "Accept", "X-Request-ID", "X-CSRF-TOKEN"],
             "expose_headers": ["X-Request-ID"],
             "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
             "supports_credentials": True,
@@ -125,7 +129,7 @@ def create_app(config_name=None):
             response.headers['Access-Control-Allow-Origin'] = origin
             response.headers['Access-Control-Allow-Credentials'] = 'true'
             response.vary.add('Origin')
-            response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, X-Requested-With, Accept, X-Request-ID'
+            response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, X-Requested-With, Accept, X-Request-ID, X-CSRF-TOKEN'
             response.headers['Access-Control-Expose-Headers'] = 'X-Request-ID'
             response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, OPTIONS, PATCH'
         return response
@@ -194,18 +198,19 @@ def create_app(config_name=None):
         from flask_jwt_extended import verify_jwt_in_request, get_jwt
         from app.auth.utils import _is_force_logged_out
         from app.services.storage import UPLOAD_ROOT
-        if not key or '\x00' in key:
-            abort(400)
-        resolved = (UPLOAD_ROOT / key).resolve()
+        if not key or '\x00' in key or '..' in key or '\\' in key:
+            abort(404)
+        root = UPLOAD_ROOT.resolve()
+        resolved = (root / key).resolve()
         try:
-            inside = os.path.commonpath((str(UPLOAD_ROOT), str(resolved))) == str(UPLOAD_ROOT)
+            rel = resolved.relative_to(root)
         except ValueError:
-            inside = False
-        if not inside:
+            abort(404)
+        if resolved == root:
             abort(404)
 
-        norm_key = key.replace('\\', '/').lstrip('/')
-        parts = [seg for seg in norm_key.split('/') if seg]
+        norm_key = rel.as_posix()
+        parts = list(rel.parts)
         ext = resolved.suffix.lower().lstrip('.')
         image_exts = {'png', 'jpg', 'jpeg', 'gif', 'webp'}
 
@@ -213,7 +218,7 @@ def create_app(config_name=None):
         is_public_image = (
             ext in image_exts and (
                 (len(parts) >= 2 and parts[0] in {'logos', 'avatars', 'icons'})
-                or (len(parts) >= 4 and parts[0] == 'institutions' and parts[2] == 'subjects')
+                or (len(parts) == 4 and parts[0] == 'institutions' and parts[2] == 'subjects')
             )
         )
 
@@ -226,9 +231,14 @@ def create_app(config_name=None):
                 abort(401)
             if _is_force_logged_out(claims):
                 abort(401)
-            role = claims.get('role')
+            if getattr(g, '_db_must_change_password', False):
+                return jsonify({
+                    'error': 'You must change your password before continuing.',
+                    'code': 'PASSWORD_CHANGE_REQUIRED',
+                }), 403
+            role = getattr(g, '_db_role', None) or claims.get('role')
             uid = claims.get('sub')
-            inst_id = claims.get('institution_id')
+            inst_id = getattr(g, '_db_institution_id', None)
             if role != 'platform_admin':
                 if parts and parts[0] == 'institutions' and len(parts) >= 2:
                     if inst_id != parts[1]:
@@ -237,17 +247,21 @@ def create_app(config_name=None):
                     # Allow certificate owner or same-institution staff
                     allowed_cert = False
                     try:
-                        from app.models.certificate import Certificate
-                        cert_url = f'/api/uploads/{norm_key}'
-                        cert = Certificate.query.filter(
-                            Certificate.pdf_url == cert_url
+                        import re as _re
+                        from app.models.certificates import IssuedCertificate
+                        stem = resolved.stem
+                        m = _re.search(r'(NEX-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})', stem)
+                        cert_code = m.group(1) if m else stem.rsplit('_', 1)[-1]
+                        cert = IssuedCertificate.query.filter_by(
+                            certificate_code=cert_code
                         ).first()
                         if cert and (
                             cert.user_id == uid
-                            or (role in ('institution_admin', 'instructor') and cert.institution_id == inst_id)
+                            or (role in ('institution_admin', 'instructor') and bool(inst_id) and cert.institution_id == inst_id)
                         ):
                             allowed_cert = True
                     except Exception:
+                        app.logger.exception('[uploads] certificate auth check failed for key=%s', norm_key)
                         allowed_cert = False
                     if not allowed_cert:
                         abort(403)
@@ -257,9 +271,14 @@ def create_app(config_name=None):
 
         if not resolved.is_file():
             abort(404)
-        as_attach = ext not in image_exts
+        active_content_exts = {'.html', '.htm', '.svg'}
+        is_active_content = ext in active_content_exts or f'.{ext}' in active_content_exts
+        as_attach = (ext not in image_exts) or is_active_content
         resp = send_from_directory(str(resolved.parent), resolved.name, as_attachment=as_attach)
         resp.headers['X-Content-Type-Options'] = 'nosniff'
+        if as_attach or is_active_content:
+            resp.headers['Content-Security-Policy'] = 'sandbox'
+            resp.headers['Content-Disposition'] = 'attachment'
         return resp
     limiter.init_app(app)
 
@@ -289,6 +308,7 @@ def create_app(config_name=None):
     from app.student.exams import student_exam_bp
     from app.execution.routes import execution_bp
     from app.ai.routes import ai_bp
+    from app.ai.worldclass_routes import ai_worldclass_bp
     from app.ml.routes import ml_bp
     from app.platform_user.routes import platform_user_bp
     from app.practice.routes import practice_bp
@@ -341,6 +361,7 @@ def create_app(config_name=None):
     app.register_blueprint(student_exam_bp,    url_prefix='/api/student')
     app.register_blueprint(execution_bp,       url_prefix='/api/execution')
     app.register_blueprint(ai_bp,              url_prefix='/api/ai')
+    app.register_blueprint(ai_worldclass_bp)
     app.register_blueprint(ml_bp,              url_prefix='/api/ml')
     app.register_blueprint(platform_user_bp,            url_prefix='/api/platform-user')
     app.register_blueprint(platform_user_analytics_bp,  url_prefix='/api/platform-user/analytics')
@@ -400,6 +421,12 @@ def create_app(config_name=None):
         except Exception:
             pass
         try:
+            from app.models.admin_copilot import AIUserMemory, AIAsyncJob
+            AIUserMemory.__table__.create(bind=db.engine, checkfirst=True)
+            AIAsyncJob.__table__.create(bind=db.engine, checkfirst=True)
+        except Exception:
+            pass
+        try:
             from sqlalchemy import text as _sa_text
             _SCHEMA_AND_INDEX_DDL = [
                 # AI Harness Phase 1 & 2 schema upgrades (safe idempotent column additions)
@@ -408,6 +435,13 @@ def create_app(config_name=None):
                 "ALTER TABLE admin_chat_sessions ADD COLUMN page_context JSON",
                 "ALTER TABLE admin_chat_messages ADD COLUMN generated_doc JSON",
                 "ALTER TABLE admin_chat_messages ADD COLUMN socratic_filtered BOOLEAN DEFAULT FALSE",
+                # AI Harness v4 schema upgrades (safe idempotent column additions)
+                "ALTER TABLE admin_chat_messages ADD COLUMN feedback_rating VARCHAR(16)",
+                "ALTER TABLE admin_chat_messages ADD COLUMN feedback_note TEXT",
+                "ALTER TABLE admin_chat_messages ADD COLUMN feedback_at TIMESTAMP",
+                "ALTER TABLE ai_policy ADD COLUMN disabled_tools_json TEXT",
+                "ALTER TABLE ai_policy ADD COLUMN monthly_budget_usd DOUBLE PRECISION",
+                "ALTER TABLE ai_policy ADD COLUMN auto_downgrade_at_pct INTEGER DEFAULT 80",
                 "ALTER TABLE institution_documents ADD COLUMN scope_type VARCHAR(30) DEFAULT 'institution'",
                 "ALTER TABLE institution_documents ADD COLUMN scope_id VARCHAR(36)",
                 "ALTER TABLE institution_documents ADD COLUMN doc_type VARCHAR(20) DEFAULT 'pdf'",
@@ -457,6 +491,13 @@ def create_app(config_name=None):
                 "ALTER TABLE experiments ADD COLUMN prerequisites TEXT",
                 "ALTER TABLE experiments ADD COLUMN learning_outcomes TEXT",
                 "ALTER TABLE invoices ADD COLUMN issued_by_user_id VARCHAR(36)",
+                    "ALTER TABLE invoices ADD COLUMN paid_at TIMESTAMP",
+                    "ALTER TABLE practice_submissions ADD COLUMN stderr TEXT",
+                    "ALTER TABLE practice_submissions ADD COLUMN compile_output TEXT",
+                    "ALTER TABLE ai_document_chunks ADD COLUMN page_number INTEGER",
+                    "ALTER TABLE ai_document_chunks ADD COLUMN section_title VARCHAR(200)",
+                    "ALTER TABLE ai_document_chunks ADD COLUMN embedding_model VARCHAR(64)",
+                    "ALTER TABLE ai_document_chunks ADD COLUMN is_fallback BOOLEAN DEFAULT FALSE",
                 "ALTER TABLE institutions ADD COLUMN operational_settings TEXT",
                 "ALTER TABLE support_tickets ADD COLUMN assigned_to_user_id VARCHAR(36)",
                 "ALTER TABLE support_tickets ADD COLUMN resolution_note TEXT",
@@ -519,7 +560,14 @@ def create_app(config_name=None):
     "ALTER TABLE grades ADD COLUMN overridden_components JSON",
     "ALTER TABLE content_progress ADD COLUMN quiz_started_at TIMESTAMP",
             ]
+            _is_sqlite = db.engine.dialect.name == 'sqlite'
             for _ddl in _SCHEMA_AND_INDEX_DDL:
+                if _is_sqlite:
+                    _ddl_upper = _ddl.upper()
+                    if 'ADD COLUMN IF NOT EXISTS' in _ddl_upper or (
+                        'ALTER COLUMN' in _ddl_upper and 'DROP NOT NULL' in _ddl_upper
+                    ):
+                        continue
                 try:
                     with db.engine.begin() as _conn:
                         _conn.execute(_sa_text(_ddl))
@@ -544,16 +592,16 @@ def create_app(config_name=None):
 
     @app.route('/health')
     def health():
-        from sqlalchemy import text as _sqla_text, inspect as _sqla_inspect
+        import sqlalchemy as _sqla
+        _REQUIRED_TABLES = (
+            'institutions', 'users', 'sections', 'section_students',
+            'exams', 'exam_attempts', 'ai_policy', 'ai_usage_log', 'audit_logs',
+        )
         _t0 = time.perf_counter_ns()
         try:
-            db.session.execute(_sqla_text('SELECT 1'))
-            required_tables = {
-                'institutions', 'users', 'sections', 'section_students',
-                'exams', 'exam_attempts', 'ai_policy', 'ai_usage_log', 'audit_logs',
-            }
-            existing_tables = set(_sqla_inspect(db.engine).get_table_names())
-            missing_tables = sorted(required_tables - existing_tables)
+            db.session.execute(_sqla.text('SELECT 1'))
+            existing_tables = set(_sqla.inspect(db.engine).get_table_names())
+            missing_tables = [t for t in _REQUIRED_TABLES if t not in existing_tables]
             db_latency_ms = round((time.perf_counter_ns() - _t0) / 1_000_000, 2)
             if missing_tables:
                 return {
@@ -586,6 +634,46 @@ def create_app(config_name=None):
                 'request_id': getattr(g, 'request_id', None),
             }, 503
 
+    @app.route('/ready')
+    def ready():
+        from sqlalchemy import text as _sqla_text
+        _t0 = time.perf_counter_ns()
+        db_status = 'ok'
+        redis_status = 'not_configured'
+        ok = True
+        try:
+            db.session.execute(_sqla_text('SELECT 1'))
+        except Exception as exc:
+            ok = False
+            db_status = 'error'
+            try:
+                db.session.rollback()
+            except Exception:
+                pass
+            app.logger.warning('[ready] DB connectivity check failed: %s', exc)
+
+        redis_url = app.config.get('REDIS_URL') or os.environ.get('REDIS_URL')
+        if redis_url:
+            try:
+                import redis as _redis
+                _client = _redis.from_url(redis_url, socket_connect_timeout=2, socket_timeout=2)
+                _client.ping()
+                redis_status = 'ok'
+            except Exception as exc:
+                ok = False
+                redis_status = 'error'
+                app.logger.warning('[ready] Redis ping failed: %s', exc)
+
+        latency_ms = round((time.perf_counter_ns() - _t0) / 1_000_000, 2)
+        return {
+            'status': 'ready' if ok else 'not_ready',
+            'service': 'virtual-lab-api',
+            'database': db_status,
+            'redis': redis_status,
+            'latency_ms': latency_ms,
+            'request_id': getattr(g, 'request_id', None),
+        }, 200 if ok else 503
+
     # ── Serve workspace (platform courses) as static files ────────────────────
     import os as _os
     @app.route('/workspace/')
@@ -605,9 +693,62 @@ def create_app(config_name=None):
     # ── Local lab record PDF serving (dev mode — no Cloudinary) ──────────
     @app.route('/lab_records/<path:filename>')
     def serve_lab_record(filename):
-        from flask import send_from_directory
-        lab_dir = _os.path.join(_os.path.dirname(_os.path.dirname(__file__)), 'lab_records')
-        return send_from_directory(lab_dir, filename, mimetype='application/pdf')
+        from pathlib import Path
+        from flask import send_from_directory, abort
+        from flask_jwt_extended import verify_jwt_in_request, get_jwt
+        from werkzeug.utils import secure_filename
+        from app.auth.utils import _is_force_logged_out
+
+        if not filename or '\x00' in filename or '..' in filename or '\\' in filename:
+            abort(404)
+        lab_root = Path(_os.path.join(_os.path.dirname(_os.path.dirname(__file__)), 'lab_records')).resolve()
+        resolved = (lab_root / filename).resolve()
+        try:
+            rel = resolved.relative_to(lab_root)
+        except ValueError:
+            abort(404)
+        if resolved == lab_root:
+            abort(404)
+
+        try:
+            verify_jwt_in_request()
+            claims = get_jwt() or {}
+        except Exception:
+            abort(401)
+        if _is_force_logged_out(claims):
+            abort(401)
+        if getattr(g, '_db_must_change_password', False):
+            return jsonify({
+                'error': 'You must change your password before continuing.',
+                'code': 'PASSWORD_CHANGE_REQUIRED',
+            }), 403
+        if not resolved.is_file():
+            abort(404)
+
+        role = getattr(g, '_db_role', None) or claims.get('role')
+        uid = claims.get('sub')
+        inst_id = getattr(g, '_db_institution_id', None)
+        if role != 'platform_admin':
+            inst_prefix = secure_filename(str(inst_id or ''))
+            user_prefix = secure_filename(str(uid or ''))
+            basename = rel.name
+            if not inst_prefix or not basename.startswith(f'{inst_prefix}_'):
+                abort(403)
+            if role == 'student':
+                if not user_prefix or not basename.startswith(f'{inst_prefix}_{user_prefix}_'):
+                    abort(403)
+            elif role not in ('institution_admin', 'instructor'):
+                abort(403)
+
+        suffix = resolved.suffix.lower()
+        is_pdf = (suffix == '.pdf')
+        mime = 'application/pdf' if is_pdf else 'application/octet-stream'
+        resp = send_from_directory(str(lab_root), rel.as_posix(), mimetype=mime, as_attachment=not is_pdf)
+        resp.headers['X-Content-Type-Options'] = 'nosniff'
+        if not is_pdf:
+            resp.headers['Content-Security-Policy'] = 'sandbox'
+            resp.headers['Content-Disposition'] = 'attachment'
+        return resp
 
     # ── JWT error callbacks (return 401 instead of 422 so client intercepts auth errors) ──
     @jwt.expired_token_loader
@@ -666,6 +807,8 @@ def create_app(config_name=None):
                 severity='critical',
                 title=f'HTTP 500 on {request.method} {request.path}',
                 detail=f'{type(e).__name__}: {e}',
+                institution_id=getattr(g, 'institution_id', None),
+                user_id=getattr(g, 'user_id', None),
                 metadata={
                     'request_id': rid,
                     'method': request.method,

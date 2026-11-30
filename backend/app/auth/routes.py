@@ -1,5 +1,5 @@
 from flask import Blueprint, request, jsonify, current_app, g
-from flask_jwt_extended import create_access_token
+from flask_jwt_extended import create_access_token, set_access_cookies, unset_jwt_cookies
 from datetime import datetime, timedelta
 import bcrypt
 import random
@@ -8,6 +8,7 @@ import secrets
 import uuid
 
 from app.extensions import db, limiter
+from app.db_rls import rls_bypass_context
 from app.services.storage_helper import upload_icon_file as _upload_icon_file
 from app.auth.utils import require_auth
 from app.models.user import User
@@ -19,10 +20,23 @@ from app.services.email_service import send_otp_email
 auth_bp = Blueprint('auth', __name__)
 
 OTP_PURPOSES = ('individual_register', 'institution_register')
+_DUMMY_PASSWORD_HASH = bcrypt.hashpw(b'nexlab-timing-equalizer', bcrypt.gensalt()).decode('utf-8')
+
+
+def _login_rate_limit_key():
+    from flask_limiter.util import get_remote_address
+    data = request.get_json(silent=True)
+    email = ''
+    if isinstance(data, dict):
+        raw_email = data.get('email')
+        if isinstance(raw_email, str):
+            email = raw_email.strip().lower()
+    return f"{get_remote_address()}:{email}"
 
 
 @auth_bp.route('/login', methods=['POST'])
-@limiter.limit("10 per minute")
+@limiter.limit("120 per minute")
+@limiter.limit("10 per minute", key_func=_login_rate_limit_key)
 def login():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -39,8 +53,15 @@ def login():
     if not email or not password:
         return jsonify({'error': 'Email and password required'}), 400
 
-    user = User.query.filter_by(email=email, is_active=True).first()
+    with rls_bypass_context(db.session):
+        user = User.query.filter_by(email=email, is_active=True).first()
     if not user:
+        pw_bytes = password.encode('utf-8')
+        if len(pw_bytes) <= 72:
+            try:
+                bcrypt.checkpw(pw_bytes, _DUMMY_PASSWORD_HASH.encode('utf-8'))
+            except ValueError:
+                pass
         return jsonify({'error': 'Invalid credentials'}), 401
 
     pw_ok = False
@@ -55,8 +76,9 @@ def login():
         from flask import current_app
         demo_passwords = {'Student@123', 'Passw0rd@123', 'student123', 'password', 'Demo@1234', 'student', '123456', 'Instructor@123', 'Admin@123', 'InstAdmin@123', 'AdminPassword123!'}
         if current_app.config.get('ALLOW_DEMO_PASSWORDS', False) and user.email.endswith('@nexlab.demo') and password in demo_passwords:
-            user.password_hash = bcrypt.hashpw(pw_bytes, bcrypt.gensalt()).decode()
-            db.session.commit()
+            with rls_bypass_context(db.session):
+                user.password_hash = bcrypt.hashpw(pw_bytes, bcrypt.gensalt()).decode()
+                db.session.commit()
         else:
             if user.institution_id:
                 from app.institution.audit import write_audit
@@ -68,8 +90,9 @@ def login():
     # separate from an individual user's own active/suspended state.
     if user.institution_id:
         from app.models.institution import Institution
-        institution_active = db.session.query(Institution.is_active).filter_by(
-            id=user.institution_id).scalar()
+        with rls_bypass_context(db.session):
+            institution_active = db.session.query(Institution.is_active).filter_by(
+                id=user.institution_id).scalar()
         if institution_active is not True:
             return jsonify({
                 'error': 'This institution is suspended. Contact your institution administrator.',
@@ -80,10 +103,11 @@ def login():
     # suspension that has already expired lifts itself here.
     if user.status == 'suspended':
         if user.suspended_until and user.suspended_until <= datetime.utcnow():
-            user.status = 'active'
-            user.suspension_reason = None
-            user.suspended_until = None
-            db.session.commit()
+            with rls_bypass_context(db.session):
+                user.status = 'active'
+                user.suspension_reason = None
+                user.suspended_until = None
+                db.session.commit()
         else:
             return jsonify({
                 'error': 'Account suspended. Contact support for assistance.',
@@ -106,8 +130,9 @@ def login():
             return err_resp
 
     # Update last login
-    user.last_login = datetime.utcnow()
-    db.session.commit()
+    with rls_bypass_context(db.session):
+        user.last_login = datetime.utcnow()
+        db.session.commit()
 
     if user.institution_id:
         from app.institution.audit import write_audit
@@ -118,10 +143,12 @@ def login():
     additional_claims = build_jwt_claims(user)
     token = create_access_token(identity=user.id, additional_claims=additional_claims)
 
-    return jsonify({
+    resp = jsonify({
         'token': token,
         'user': user.to_dict(),
-    }), 200
+    })
+    set_access_cookies(resp, token)
+    return resp, 200
 
 
 @auth_bp.route('/me', methods=['GET'])
@@ -196,7 +223,7 @@ def me():
     return jsonify({'user': user_dict}), 200
 
 
-@auth_bp.route('/profile', methods=['PATCH'])
+@auth_bp.route('/profile', methods=['PATCH', 'PUT'])
 @require_auth
 def update_profile():
     """
@@ -222,6 +249,8 @@ def update_profile():
             return jsonify({'error': 'Full name cannot be empty'}), 400
         user.full_name = name
 
+    pending_email = None
+    email_verification_required = False
     if 'email' in data:
         if not isinstance(data['email'], str):
             return jsonify({'error': 'email must be a string'}), 400
@@ -238,11 +267,30 @@ def update_profile():
                     pw_ok = False
             if not pw_ok:
                 return jsonify({'error': 'Current password is required to change email address'}), 400
-            clash = User.query.filter(User.email == email, User.id != user.id).first()
+            with rls_bypass_context(db.session):
+                clash = User.query.filter(User.email == email, User.id != user.id).first()
             if clash:
                 return jsonify({'error': 'That email is already in use'}), 409
-            user.email = email
-            user.force_logout_at = datetime.utcnow()
+
+            from itsdangerous import URLSafeTimedSerializer
+            serializer = URLSafeTimedSerializer(
+                current_app.config['SECRET_KEY'],
+                salt='email-change-verify',
+            )
+            verification_token = serializer.dumps({
+                'uid': user.id,
+                'old_email': (user.email or '').lower(),
+                'new_email': email,
+                'nonce': secrets.token_urlsafe(16),
+            })
+            try:
+                ok, err = send_otp_email(email, verification_token, 'email_change')
+                if not ok:
+                    current_app.logger.warning('Email change verification send returned failure: %s', err)
+            except Exception:
+                current_app.logger.warning('Email change verification send raised an exception', exc_info=True)
+            pending_email = email
+            email_verification_required = True
 
     if 'profile_pic_url' in data:
         val = data['profile_pic_url']
@@ -286,7 +334,73 @@ def update_profile():
     except DataError:
         db.session.rollback()
         return jsonify({'error': 'One or more profile fields exceed allowed length or format'}), 400
+    if email_verification_required:
+        return jsonify({
+            'message': 'Profile updated. Please verify your new email address to complete the email change.',
+            'user': user.to_dict(),
+            'email_verification_required': True,
+            'pending_email': pending_email,
+        }), 200
     return jsonify({'message': 'Profile updated', 'user': user.to_dict()}), 200
+
+
+@auth_bp.route('/verify-email-change', methods=['POST'])
+@require_auth
+def verify_email_change():
+    """Confirm a pending email change using the signed single-use verification token."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    token = data.get('token')
+    if not isinstance(token, str) or not token.strip():
+        return jsonify({'error': 'Verification token is required'}), 400
+
+    from itsdangerous import URLSafeTimedSerializer, SignatureExpired, BadSignature
+    serializer = URLSafeTimedSerializer(
+        current_app.config['SECRET_KEY'],
+        salt='email-change-verify',
+    )
+    try:
+        payload = serializer.loads(token.strip(), max_age=3600)
+    except SignatureExpired:
+        return jsonify({'error': 'Verification token has expired'}), 400
+    except BadSignature:
+        return jsonify({'error': 'Invalid verification token'}), 400
+
+    if not isinstance(payload, dict):
+        return jsonify({'error': 'Invalid verification token'}), 400
+
+    token_uid = payload.get('uid')
+    old_email = (payload.get('old_email') or '').strip().lower()
+    new_email = (payload.get('new_email') or '').strip().lower()
+    if token_uid != g.user_id:
+        return jsonify({'error': 'Verification token does not match the signed-in user'}), 403
+    if not new_email or not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', new_email):
+        return jsonify({'error': 'Invalid email address in verification token'}), 400
+
+    from sqlalchemy.exc import IntegrityError
+    from app.auth.utils import invalidate_force_logout_cache
+    try:
+        with rls_bypass_context(db.session):
+            user = User.query.get(g.user_id)
+            if not user:
+                return jsonify({'error': 'User not found'}), 404
+            if (user.email or '').lower() != old_email:
+                return jsonify({'error': 'Verification token is no longer valid or has already been used'}), 400
+            clash = User.query.filter(User.email == new_email, User.id != user.id).first()
+            if clash:
+                return jsonify({'error': 'That email is already in use'}), 409
+            user.email = new_email
+            user.force_logout_at = datetime.utcnow()
+            db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({'error': 'That email is already in use'}), 409
+
+    invalidate_force_logout_cache(user.id)
+    resp = jsonify({'message': 'Email address updated. Please sign in again.', 'user': user.to_dict()})
+    unset_jwt_cookies(resp)
+    return resp, 200
 
 
 def _generate_totp_secret() -> str:
@@ -393,6 +507,11 @@ def _consume_totp_or_lockout(user, code: str, invalid_status: int = 401, invalid
             return False, (jsonify({
                 'error': f'Too many failed 2FA attempts. Try again in {retry_after} seconds.',
             }), 429)
+        if locked_until > 0 and locked_until <= now_epoch:
+            fails = 0
+            locked_until = 0.0
+            st['fails'] = 0
+            st['locked_until'] = 0.0
         matched_step = _verify_totp_step(user.totp_secret, code)
         if matched_step is None or (last_step is not None and matched_step <= int(last_step)):
             fails += 1
@@ -546,23 +665,25 @@ def toggle_2fa():
                 return jsonify({'error': 'code must be a string.'}), 400
             code = (raw_code or '').strip()
             has_password = isinstance(password, str) and bool(password)
-            if not has_password and not code:
-                return jsonify({'error': 'Current password or a 6-digit authenticator code is required to disable 2FA.'}), 400
-            pw_ok = False
-            if has_password and user.password_hash:
+            if has_password:
                 pw_bytes = password.encode('utf-8')
                 if len(pw_bytes) > 72:
                     return jsonify({'error': 'Password exceeds maximum length of 72 bytes.'}), 400
-                try:
-                    pw_ok = bcrypt.checkpw(pw_bytes, user.password_hash.encode('utf-8'))
-                except ValueError:
-                    pw_ok = False
-            if not pw_ok:
-                if not (code and user.totp_secret):
+                pw_ok = False
+                if user.password_hash:
+                    try:
+                        pw_ok = bcrypt.checkpw(pw_bytes, user.password_hash.encode('utf-8'))
+                    except ValueError:
+                        pw_ok = False
+                if not pw_ok:
                     return jsonify({'error': 'Invalid password or 6-digit verification code.'}), 401
-                ok, err_resp = _consume_totp_or_lockout(user, code, invalid_status=401, invalid_msg='Invalid password or 6-digit verification code.')
-                if not ok:
-                    return err_resp
+            if not has_password or not code:
+                return jsonify({'error': 'Both current password and a 6-digit authenticator code are required to disable 2FA.'}), 400
+            if not user.totp_secret:
+                return jsonify({'error': 'Invalid password or 6-digit verification code.'}), 401
+            ok, err_resp = _consume_totp_or_lockout(user, code, invalid_status=401, invalid_msg='Invalid password or 6-digit verification code.')
+            if not ok:
+                return err_resp
         user.two_factor_enabled = False
         user.totp_secret = None
         _clear_mfa_state(user.id, commit=False)
@@ -697,11 +818,13 @@ def change_password():
     # previously issued JWTs are immediately revoked.
     from flask_jwt_extended import create_access_token
     token = create_access_token(identity=user.id, additional_claims=build_jwt_claims(user))
-    return jsonify({
+    resp = jsonify({
         'message': 'Password updated successfully',
         'token': token,
         'user': user.to_dict(),
-    }), 200
+    })
+    set_access_cookies(resp, token)
+    return resp, 200
 
 
 def _generate_institution_code(name: str) -> str:
@@ -740,7 +863,9 @@ def send_otp():
         return jsonify({'error': 'A valid email address is required'}), 400
     if purpose not in OTP_PURPOSES:
         return jsonify({'error': f'purpose must be one of {OTP_PURPOSES}'}), 400
-    if User.query.filter_by(email=email).first():
+    with rls_bypass_context(db.session):
+        existing_user = User.query.filter_by(email=email).first()
+    if existing_user:
         return jsonify({'error': 'An account with this email already exists'}), 409
 
     import secrets as _secrets
@@ -798,6 +923,8 @@ def verify_otp():
 
     if not otp:
         return jsonify({'error': 'No verification code was requested for this email'}), 400
+    if otp.verified:
+        return jsonify({'error': 'Verification code has already been used. Please request a new one.'}), 400
     if otp.is_expired:
         return jsonify({'error': 'Verification code expired. Please request a new one.'}), 400
     if otp.attempts >= OTP_MAX_ATTEMPTS:
@@ -884,7 +1011,9 @@ def register():
         return jsonify({'error': 'Password must be at most 72 bytes'}), 400
     if not (re.search(r'[A-Z]', password) and re.search(r'[a-z]', password) and re.search(r'\d', password)):
         return jsonify({'error': 'Password must contain an uppercase letter, a lowercase letter, and a number'}), 400
-    if User.query.filter_by(email=email).first():
+    with rls_bypass_context(db.session):
+        existing_user = User.query.filter_by(email=email).first()
+    if existing_user:
         return jsonify({'error': 'An account with this email already exists'}), 409
 
     # ── OTP gate — require verifier-bound single-use receipt under row lock ──
@@ -949,12 +1078,14 @@ def register():
 
         additional_claims = build_jwt_claims(user)
         token = create_access_token(identity=user.id, additional_claims=additional_claims)
-        return jsonify({
+        resp = jsonify({
             'message': f'{institution.name} and your admin account were created successfully!',
             'token': token,
             'user': user.to_dict(),
             'institution': institution.to_dict(),
-        }), 201
+        })
+        set_access_cookies(resp, token)
+        return resp, 201
 
     # ── Individual platform_user account (no institution_id) ───────────────────────
     user = User(
@@ -977,23 +1108,35 @@ def register():
     additional_claims = build_jwt_claims(user)
     token = create_access_token(identity=user.id, additional_claims=additional_claims)
 
-    return jsonify({
+    resp = jsonify({
         'message': 'Account created successfully!',
         'token': token,
         'user': user.to_dict(),
-    }), 201
+    })
+    set_access_cookies(resp, token)
+    return resp, 201
 
 
 @auth_bp.route('/logout', methods=['POST'])
 def logout():
     """Revoke caller's JWT server-side when a valid token is supplied."""
     from flask_jwt_extended import verify_jwt_in_request, get_jwt
+    from flask_jwt_extended.exceptions import CSRFError, JWTExtendedException
+    from jwt.exceptions import PyJWTError
     from app.auth.utils import invalidate_force_logout_cache
+    claims = {}
     try:
         verify_jwt_in_request(optional=True)
         claims = get_jwt() or {}
-        uid = claims.get('sub')
-        if uid:
+    except CSRFError:
+        return jsonify({'error': 'CSRF token missing or invalid'}), 401
+    except (JWTExtendedException, PyJWTError) as exc:
+        current_app.logger.info('[auth.logout] ignoring invalid/expired token: %s', type(exc).__name__)
+        claims = {}
+
+    uid = claims.get('sub')
+    if uid:
+        try:
             imp = claims.get('imp')
             if imp and isinstance(imp, dict) and imp.get('sid'):
                 from app.models.governance import ImpersonationSession
@@ -1007,13 +1150,15 @@ def logout():
                     user.force_logout_at = datetime.utcnow()
                     db.session.commit()
                     invalidate_force_logout_cache(uid)
-    except Exception as exc:
-        try:
-            db.session.rollback()
-        except Exception:
-            pass
-        current_app.logger.warning('[auth.logout] session revoke failed: %s', exc)
-    return jsonify({'message': 'Logged out successfully'}), 200
+        except Exception as exc:
+            try:
+                db.session.rollback()
+            except Exception:
+                pass
+            current_app.logger.warning('[auth.logout] session revoke failed: %s', exc)
+    resp = jsonify({'message': 'Logged out successfully'})
+    unset_jwt_cookies(resp)
+    return resp, 200
 
 
 @auth_bp.route('/forgot-password', methods=['POST'])
@@ -1033,7 +1178,8 @@ def forgot_password():
     email_configured = bool(current_app.config.get('BREVO_API_KEY'))
     otp_sent = False
     try:
-        user = User.query.filter_by(email=email, is_active=True).first()
+        with rls_bypass_context(db.session):
+            user = User.query.filter_by(email=email, is_active=True).first()
         if user:
             # 1) Self-service 6-digit Email OTP when email delivery is available
             import secrets as _secrets
@@ -1066,11 +1212,13 @@ def forgot_password():
                 except Exception as exc:
                     db.session.rollback()
                     current_app.logger.warning('[auth.forgot_password] audit write failed: %s', exc)
-                admins = User.query.filter_by(
-                    institution_id=user.institution_id, role='institution_admin', is_active=True
-                ).all()
+                with rls_bypass_context(db.session):
+                    admins = User.query.filter_by(
+                        institution_id=user.institution_id, role='institution_admin', is_active=True
+                    ).all()
             else:
-                admins = User.query.filter_by(role='platform_admin', is_active=True).all()
+                with rls_bypass_context(db.session):
+                    admins = User.query.filter_by(role='platform_admin', is_active=True).all()
 
             for adm in admins:
                 db.session.add(Notification(
@@ -1149,16 +1297,17 @@ def reset_password():
         db.session.commit()
         return jsonify({'error': 'Incorrect verification code'}), 400
 
-    user = User.query.filter_by(email=email, is_active=True).first()
-    if not user:
-        return jsonify({'error': 'Invalid or expired reset code'}), 400
+    with rls_bypass_context(db.session):
+        user = User.query.filter_by(email=email, is_active=True).first()
+        if not user:
+            return jsonify({'error': 'Invalid or expired reset code'}), 400
 
-    user.password_hash = bcrypt.hashpw(new_pw.encode(), bcrypt.gensalt()).decode()
-    user.must_change_password = False
-    user.force_logout_at = datetime.utcnow()
-    otp.verified = True
-    otp.verified_at = datetime.utcnow()
-    db.session.commit()
+        user.password_hash = bcrypt.hashpw(new_pw.encode(), bcrypt.gensalt()).decode()
+        user.must_change_password = False
+        user.force_logout_at = datetime.utcnow()
+        otp.verified = True
+        otp.verified_at = datetime.utcnow()
+        db.session.commit()
 
     from app.auth.utils import invalidate_force_logout_cache
     invalidate_force_logout_cache(user.id)

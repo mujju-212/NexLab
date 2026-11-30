@@ -12,6 +12,7 @@ from flask_cors import CORS
 from flask_socketio import SocketIO
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
+import app.rate_limit_storage  # noqa: F401 — registers sqlite:// shared limiter storage
 
 db = SQLAlchemy()
 migrate = Migrate()
@@ -29,6 +30,19 @@ def _rate_limit_key() -> str:
     uid = getattr(g, 'user_id', None)
     if uid:
         return f'user:{uid}'
+    try:
+        from flask import request
+        auth_header = request.headers.get('Authorization', '')
+        if auth_header.startswith('Bearer '):
+            token = auth_header[7:].strip()
+            if token:
+                from flask_jwt_extended import decode_token
+                decoded = decode_token(token, allow_expired=False)
+                sub = decoded.get('sub')
+                if sub:
+                    return f'user:{sub}'
+    except Exception:
+        pass
     return get_remote_address()
 
 

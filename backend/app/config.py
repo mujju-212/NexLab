@@ -44,9 +44,15 @@ class Config:
     _DEFAULT_JWT_SECRET = 'dev-only-jwt-secret-key-rotate-in-production-32b'
     JWT_SECRET_KEY = os.environ.get('JWT_SECRET_KEY', _DEFAULT_JWT_SECRET)
     JWT_ACCESS_TOKEN_EXPIRES = timedelta(seconds=int(os.environ.get('JWT_ACCESS_TOKEN_EXPIRES', 86400)))
-    JWT_TOKEN_LOCATION = ['headers']
+    JWT_TOKEN_LOCATION = ['headers', 'cookies']
     JWT_HEADER_NAME = 'Authorization'
     JWT_HEADER_TYPE = 'Bearer'
+    JWT_ACCESS_COOKIE_NAME = 'nexlab_access'
+    JWT_COOKIE_SECURE = os.environ.get('FLASK_ENV', '').lower() == 'production'
+    JWT_COOKIE_SAMESITE = 'Lax'
+    JWT_COOKIE_CSRF_PROTECT = True
+    JWT_ACCESS_CSRF_COOKIE_NAME = 'csrf_access_token'
+    JWT_ACCESS_CSRF_HEADER_NAME = 'X-CSRF-TOKEN'
 
     # ── CORS ──────────────────────────────────────────────────────────────
     FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:3000')
@@ -134,14 +140,15 @@ class ProductionConfig(Config):
     DEBUG = False
     ALLOW_DEMO_PASSWORDS = False
     SESSION_COOKIE_SECURE = True
+    JWT_COOKIE_SECURE = True
     _prod_cors = os.environ.get('CORS_ORIGINS', '')
     CORS_ORIGINS = [o.strip() for o in _prod_cors.split(',') if o.strip()]
     SQLALCHEMY_ENGINE_OPTIONS = {
-        'pool_size': 20,
-        'max_overflow': 30,
-        'pool_recycle': 300,
+        'pool_size': int(os.environ.get('DB_POOL_SIZE', 5)),
+        'max_overflow': int(os.environ.get('DB_MAX_OVERFLOW', 5)),
+        'pool_timeout': 30,
+        'pool_recycle': 1800,
         'pool_pre_ping': True,
-        'pool_timeout': 20,
     }
 
     @classmethod
@@ -174,6 +181,13 @@ class ProductionConfig(Config):
         default_dev_db = 'postgresql://postgres:vlabpass@localhost:5433/virtuallab'
         if not db_url or db_url.startswith('sqlite') or db_url == default_dev_db:
             raise RuntimeError('ProductionConfig requires a non-default PostgreSQL DATABASE_URL.')
+        rl_uri = (os.environ.get('RATELIMIT_STORAGE_URI', 'memory://') or 'memory://').strip().lower()
+        if rl_uri.startswith('memory://'):
+            import logging
+            logging.getLogger(__name__).warning(
+                'ProductionConfig: RATELIMIT_STORAGE_URI is memory:// — rate limits will NOT be shared across Gunicorn workers. '
+                'Configure redis:// (recommended) or sqlite:////path/to/ratelimits.db for multi-worker enforcement.'
+            )
 
 
 class TestingConfig(Config):
