@@ -295,8 +295,11 @@ def test_instructor_full_lifecycle_and_socket_isolation(env):
         }, headers=h_inst_cse)
         assert r.status_code == 200
         assert r.get_json()['announcement']['status'] == 'sent'
+        emitted_events = [call.args[0] for call in mock_emit.call_args_list]
         emitted_rooms = [call.kwargs.get('room') for call in mock_emit.call_args_list]
-        assert emitted_rooms == [f"user_{env['stu_a'].id}"]
+        assert len(mock_emit.call_args_list) == 2
+        assert set(emitted_rooms) == {f"user_{env['stu_a'].id}"}
+        assert emitted_events == ['new_announcement', 'new_notification']
 
     # Visible to stu_a, NOT to stu_b
     assert [a['title'] for a in c.get('/api/student/announcements', headers=h_stu_a).get_json()['announcements']] == ['Lab 4 Published']

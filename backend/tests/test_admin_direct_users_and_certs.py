@@ -290,8 +290,15 @@ def test_certificates_issue_verify_revoke_reissue(app, client, tokens):
     assert ver_rev.get_json()["valid"] is False
     assert ver_rev.get_json()["status"] == "revoked"
 
-    # Reissue generates new code and reactivates
-    reissue = client.post(f"/api/admin/certificates/{cert_id}/reissue", headers=hdr)
+    # Reissue requires a non-empty reason
+    reissue_empty = client.post(f"/api/admin/certificates/{cert_id}/reissue", headers=hdr, json={})
+    assert reissue_empty.status_code == 400
+    # Reissue with reason generates new code and reactivates
+    reissue = client.post(
+        f"/api/admin/certificates/{cert_id}/reissue",
+        headers=hdr,
+        json={"reason": "Student appeal approved"},
+    )
     assert reissue.status_code == 200
     new_cert = reissue.get_json()["certificate"]
     assert new_cert["status"] == "active"

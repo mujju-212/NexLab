@@ -26,11 +26,24 @@ from app.sockets import events as sock_events
 
 
 @pytest.fixture(scope="module")
-def app_ctx():
-    app = create_app()
-    app.config["TESTING"] = True
-    with app.app_context():
-        yield app
+def app_ctx(tmp_path_factory):
+    import os as _os
+    from app.config import TestingConfig
+    db_url = _os.environ.get("TEST_DATABASE_URL") or _os.environ.get("DATABASE_URL") or ""
+    use_tmp_sqlite = (not db_url) or db_url.startswith("sqlite")
+    orig_uri = TestingConfig.SQLALCHEMY_DATABASE_URI
+    if use_tmp_sqlite:
+        db_file = tmp_path_factory.mktemp("p6_db") / "test_p6.db"
+        TestingConfig.SQLALCHEMY_DATABASE_URI = f"sqlite:///{db_file}"
+    try:
+        app = create_app("testing")
+        app.config["TESTING"] = True
+        with app.app_context():
+            db.create_all()
+            yield app
+            db.session.remove()
+    finally:
+        TestingConfig.SQLALCHEMY_DATABASE_URI = orig_uri
 
 
 @pytest.fixture(scope="module")
@@ -568,6 +581,14 @@ def test_p6_ai_context_gate_and_student_404s(app_ctx, p6_env):
     db.session.rollback()
     # Uncommitted dept was rolled back cleanly (proves _log_usage did NOT commit db.session)
     assert Department.query.filter_by(institution_id=p6_env["inst_a_id"], code="P6UC").first() is None
+    if db.engine.dialect.name == "sqlite":
+        # SQLite permits only one concurrent writer across separate connections.
+        # Verify the independent-session write persists cleanly once db.session is idle.
+        _log_usage(
+            p6_env["inst_a_id"], p6_env["admin_a_id"], "institution_admin", "test_p6",
+            "llama-3.1-8b-instant", "groq", {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10},
+            0.0, 12, True, None,
+        )
     # Usage row WAS persisted on its independent session
     assert AIUsageLog.query.filter_by(user_id=p6_env["admin_a_id"], feature="test_p6").first() is not None
 

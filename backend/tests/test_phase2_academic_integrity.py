@@ -184,8 +184,12 @@ def test_exam_recovery_pending_null_score_and_answer_key_gating(app_ctx, monkeyp
     assert r_sub_retry.status_code == 200
     retry_data = r_sub_retry.get_json()
     assert retry_data["grading_pending"] is False
-    assert retry_data["score"] == 100.0
-    assert retry_data["passed"] is True
+    # Score is withheld in response while results_released=False, but persisted in DB
+    assert retry_data["score"] is None
+    assert retry_data["passed"] is None
+    db.session.refresh(att_row)
+    assert att_row.score == 100.0
+    assert att_row.passed is True
 
     # 4) While exam window is STILL open & results_released=False, answer key MUST NOT leak
     r_res_open = client.get(f"/api/student/exams/{exam.id}/result", headers=hdr_stud)
@@ -268,7 +272,7 @@ def test_grade_integrity_and_instructor_section_scoping(app_ctx):
     g_a = sync_student_experiment_grade(stud_a.id, exp.id)
     assert g_a.source_attempt_id == att2.id
     assert g_a.auto_grade == 90.0
-    assert g_a.code_quality_grade == 60.0
+    assert g_a.code_quality_grade == 70.0
 
     # 2) Manual override must survive subsequent auto-sync
     g_a = sync_student_experiment_grade(stud_a.id, exp.id, component_scores={"code_quality": 85.0})

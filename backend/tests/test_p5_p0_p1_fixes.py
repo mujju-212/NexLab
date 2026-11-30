@@ -42,7 +42,9 @@ def app_ctx():
     app = create_app()
     app.config["TESTING"] = True
     with app.app_context():
+        db.create_all()
         yield app
+        db.session.remove()
 
 
 @pytest.fixture(scope="module")

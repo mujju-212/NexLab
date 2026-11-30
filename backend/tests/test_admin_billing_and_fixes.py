@@ -284,7 +284,7 @@ def test_instructor_and_subject_quota_enforcement_with_custom_override(ctx):
     assert s3.status_code == 201
 
 
-def test_global_billing_plans_summary_invoices_trials_gateways(ctx):
+def test_global_billing_plans_summary_invoices_trials_gateways(ctx, monkeypatch):
     _make_user("sa@nexlab.test", "platform_admin")
     sa_h = _auth_header(ctx, "sa@nexlab.test")
     client = ctx.test_client()
@@ -408,7 +408,15 @@ def test_global_billing_plans_summary_invoices_trials_gateways(ctx):
     gw_out = gw_patch.get_json()["gateway"]
     assert gw_out["is_enabled"] is True
     assert "..." in gw_out["public_key_hint"]
-    assert gw_out["has_secret_configured"] is True
+    assert gw_out["has_secret_configured"] is False
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_1234567890")
+    gw_patch2 = client.patch(
+        "/api/admin/billing/gateways",
+        json={"provider": "stripe", "is_enabled": True, "mode": "test"},
+        headers=sa_h,
+    )
+    assert gw_patch2.status_code == 200
+    assert gw_patch2.get_json()["gateway"]["has_secret_configured"] is True
 
     # PlanChangeRequest approve with custom invoice_amount, billing_cycle, invoice_status, due_date
     pcr = PlanChangeRequest(

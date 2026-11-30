@@ -105,7 +105,9 @@ def app_ctx():
     app.config["RATELIMIT_ENABLED"] = False
     limiter.enabled = False
     with app.app_context():
+        db.create_all()
         yield app
+        db.session.remove()
 
 
 @pytest.fixture(scope="module")
@@ -288,30 +290,37 @@ def test_totp_2fa_full_lifecycle(app_ctx, tenant_env):
     )
     assert dis_bad_pw.status_code == 401
 
-    # 7c. Disable 2FA with next-window valid TOTP code -> 200
+    # 7c. Disable 2FA with TOTP-only (missing password) -> 400
     t_dis = t_next + 30
     with _patch("time.time", return_value=t_dis):
-        dis_totp = client.post(
+        dis_totp_only = client.post(
             "/api/auth/2fa/toggle",
             json={"enabled": False, "code": _compute_totp(secret, ts=t_dis)},
             headers=headers,
         )
-    assert dis_totp.status_code == 200
-    assert dis_totp.get_json()["two_factor_enabled"] is False
+    assert dis_totp_only.status_code == 400
 
-    # 7d. Re-enable and disable using current password -> 200
-    setup2 = client.post("/api/auth/2fa/setup", headers=headers)
-    assert setup2.status_code == 200
-    sec2 = setup2.get_json()["secret"]
-    ver2 = client.post("/api/auth/2fa/verify-setup", json={"code": _compute_totp(sec2)}, headers=headers)
-    assert ver2.status_code == 200
-    dis_pw = client.post(
+    # 7d. Disable 2FA with password-only (missing TOTP) -> 400
+    dis_pw_only = client.post(
         "/api/auth/2fa/toggle",
         json={"enabled": False, "password": tenant_env["password"]},
         headers=headers,
     )
-    assert dis_pw.status_code == 200
-    assert dis_pw.get_json()["two_factor_enabled"] is False
+    assert dis_pw_only.status_code == 400
+
+    # 7e. Disable 2FA with both current password and next-window valid TOTP -> 200
+    with _patch("time.time", return_value=t_dis):
+        dis_both = client.post(
+            "/api/auth/2fa/toggle",
+            json={
+                "enabled": False,
+                "password": tenant_env["password"],
+                "code": _compute_totp(secret, ts=t_dis),
+            },
+            headers=headers,
+        )
+    assert dis_both.status_code == 200
+    assert dis_both.get_json()["two_factor_enabled"] is False
 
 
 def test_forgot_password_enumeration_safe_and_admin_notified(app_ctx, tenant_env):

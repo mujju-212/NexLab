@@ -9,7 +9,7 @@ from app.config import Config
 from app.extensions import db
 from app.models.institution import Institution
 from app.models.user import User
-from app.models.academic import Department
+from app.models.academic import Department, AcademicYear, Batch, Section, SectionStudent, SectionSubject
 from app.models.subject import Subject
 from app.models.experiment import Experiment, ContentPage, ContentModule, QuizQuestion
 
@@ -58,6 +58,25 @@ def env():
             full_name='Prof B', role='instructor', password_hash='x', is_active=True, status='active'
         )
         db.session.add_all([inst_user_a, student_a, other_inst_user])
+        db.session.flush()
+
+        year_a = AcademicYear(id=str(uuid.uuid4()), institution_id=inst_a.id, year_label='2025-26', is_active=True)
+        db.session.add(year_a)
+        db.session.flush()
+        batch_a = Batch(id=str(uuid.uuid4()), institution_id=inst_a.id, year_id=year_a.id, department_id=dept_a.id, name='2025')
+        db.session.add(batch_a)
+        db.session.flush()
+        sec_a = Section(id=str(uuid.uuid4()), institution_id=inst_a.id, batch_id=batch_a.id, name='A')
+        db.session.add(sec_a)
+        db.session.flush()
+        db.session.add(SectionSubject(
+            id=str(uuid.uuid4()), institution_id=inst_a.id, section_id=sec_a.id,
+            subject_id=subj_a.id, instructor_id=inst_user_a.id,
+        ))
+        db.session.add(SectionStudent(
+            section_id=sec_a.id,
+            student_id=student_a.id,
+        ))
         db.session.flush()
 
         exp = Experiment(
@@ -134,8 +153,16 @@ def test_media_upload_and_tenant_scoped_serving(env):
     cross = client.get(media_url, headers=env['other_headers'])
     assert cross.status_code == 403
 
-    # Same-tenant student via access_token cookie succeeds (browser <img> behavior)
+    # Same-tenant student gets 404 while experiment is unpublished (draft)
     client.set_cookie('access_token', env['stu_token'])
+    cookie_draft = client.get(media_url)
+    assert cookie_draft.status_code == 404
+
+    # Once published with the uploaded filename referenced, student cookie access succeeds
+    exp = db.session.get(Experiment, exp_id)
+    exp.is_published = True
+    exp.published_content = {'media': [media_url.rsplit('/', 1)[-1]]}
+    db.session.commit()
     cookie_ok = client.get(media_url)
     assert cookie_ok.status_code == 200
     assert cookie_ok.data == png_bytes

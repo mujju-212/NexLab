@@ -41,7 +41,9 @@ def app_ctx():
     app.config["RATELIMIT_ENABLED"] = False
     limiter.enabled = False
     with app.app_context():
+        db.create_all()
         yield app
+        db.session.remove()
 
 
 @pytest.fixture(scope="module")
@@ -109,6 +111,8 @@ def test_platform_audit_logs_malformed_query_params(app_ctx, super_admin_headers
 
 
 def test_postgresql_phase3_composite_indexes_present(app_ctx):
+    if db.engine.dialect.name != 'postgresql':
+        pytest.skip("PostgreSQL-only pg_indexes verification")
     rows = db.session.execute(
         text("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")
     ).fetchall()

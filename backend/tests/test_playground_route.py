@@ -12,12 +12,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from app import create_app
 
-app = create_app()
+app = None
 
-# We want DOCKER_RUNNER_ENABLED=true so the new path is exercised
-assert app.config.get('DOCKER_RUNNER_ENABLED'), (
-    "DOCKER_RUNNER_ENABLED is False — check .env has DOCKER_RUNNER_ENABLED=true"
-)
+
+def _get_app():
+    global app
+    if app is None:
+        app = create_app()
+    return app
 
 SMOKE_CASES = [
     ('python',     'print("Hello, World!")',                        'Hello, World!'),
@@ -32,20 +34,24 @@ SMOKE_CASES = [
 ]
 
 def run():
+    _app = _get_app()
+    assert _app.config.get('DOCKER_RUNNER_ENABLED'), (
+        "DOCKER_RUNNER_ENABLED is False — check .env has DOCKER_RUNNER_ENABLED=true"
+    )
     passed = 0
     failed = 0
 
     for lang, code, expected in SMOKE_CASES:
         print(f"\n[ROUTE-SWAP] {lang.upper()}")
         t0 = time.time()
-        with app.app_context():
+        with _app.app_context():
             # Simulate what playground_run() does internally
             from app.execution.languages import resolve as resolve_language, resolve_engine
             from app.exec_engine import runner
 
             spec = resolve_language(lang)
-            docker_enabled = app.config.get('DOCKER_RUNNER_ENABLED', False)
-            overrides      = app.config.get('EXEC_ENGINE_OVERRIDES', '')
+            docker_enabled = _app.config.get('DOCKER_RUNNER_ENABLED', False)
+            overrides      = _app.config.get('EXEC_ENGINE_OVERRIDES', '')
             engine         = resolve_engine(spec['id'], docker_enabled, overrides)
 
             result = runner.run(code=code, language=lang, stdin='')

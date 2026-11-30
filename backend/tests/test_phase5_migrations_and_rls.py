@@ -29,7 +29,7 @@ def test_single_alembic_head():
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
     assert len(heads) == 1, f'Expected exactly 1 Alembic head, got {heads}'
-    assert heads[0] == 'a3b4c5d6e7f8'
+    assert heads[0] == 'e5f6a7b8c9d3'
 
 
 def test_fresh_sqlite_upgrade_head_succeeds():

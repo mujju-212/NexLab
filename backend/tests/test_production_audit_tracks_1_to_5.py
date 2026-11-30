@@ -348,8 +348,10 @@ def test_t2_exam_immutability_snapshot_and_archive(app, client):
 
     r_sub = client.post(f"/api/student/exams/{exam.id}/attempt/{att_id}/submit", headers=sh, json={"answers": {q1.id: "1"}})
     assert r_sub.status_code == 200
-    assert r_sub.get_json()["score"] == pytest.approx(100.0)
     assert r_sub.get_json()["receipt"] is True
+    # Score is withheld in response until results_released=True, verified in DB from snapshot
+    assert r_sub.get_json()["score"] is None
+    assert ExamAttempt.query.get(att_id).score == pytest.approx(100.0)
 
     # Attempted exam blocks hard delete and unpublish, allows archive
     assert client.delete(f"/api/instructor/exams/{exam.id}", headers=ih).status_code == 409
@@ -399,7 +401,7 @@ def test_t2_expired_save_honesty_and_receipt_first_submit(app, client, monkeypat
     assert sub_body["grading_pending"] is True
     db.session.refresh(att)
     assert att.submitted_at is not None
-    assert att.status == "submitted"
+    assert att.status == "grading_pending"
 
 
 def test_t2_unified_session_closure_and_short_lab_attendance(app, client):
@@ -663,19 +665,20 @@ def test_t4_quota_raise_unblocks_user_and_approved_provider_guard(app, client, m
     db.session.refresh(uq)
     assert uq.status == "active"
 
-    # Approved provider guard: disallowing openrouter/gemini/deepseek must never invoke them
-    from app.ai import groq_client
-    called_fb = {"n": 0}
-    def fail_fb(*a, **kw):
-        called_fb["n"] += 1
-        return "bad", "bad"
-    monkeypatch.setattr(groq_client, "deepseek_chat", lambda *a, **kw: (fail_fb()[0], "ds", False, {}))
-    monkeypatch.setattr(groq_client, "_openrouter_fallback", fail_fb)
-    monkeypatch.setattr(groq_client, "_gemini_fallback", fail_fb)
+    # Approved provider guard: disallowing openrouter/gemini/deepseek must never include or invoke them
+    from app.ai.providers import registry
+    registry.invalidate_provider_cache()
+    monkeypatch.setattr(registry, "_load_db_platform_specs", lambda: [])
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-ds-test")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    monkeypatch.setenv("GEMINI_API_KEY", "sk-gem-test")
     app.config["GROQ_API_KEY"] = ""
-    text, model, is_fb, usage = groq_client.groq_chat([{"role": "user", "content": "hi"}], allowed_providers={"groq"})
-    assert text is None and is_fb is True
-    assert called_fb["n"] == 0
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    chain = registry.resolve_provider_chain(allowed_providers={"groq"})
+    assert chain == []
+    res = registry.complete_with_failover([{"role": "user", "content": "hi"}], allowed_providers={"groq"})
+    assert res is None
 
     # Fail-closed on policy fetch error
     from app.ai.gate import guarded_ai_call, AIDisabled

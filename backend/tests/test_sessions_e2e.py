@@ -257,7 +257,22 @@ def test_admin_schedule_conflict_live_terminate_history_and_cross_portal(ctx):
     r_del = c.delete(f"/api/instructor/sessions/{s2_id}", headers=ctx["h_instr1"])
     assert r_del.status_code == 200
 
-    # 7. Admin starts an immediate live session -> GET /sessions/live MUST NOT crash with AttributeError!
+    # 7a. Proctored immediate start fails closed with 503 when LiveKit is unconfigured
+    r_live_fail = c.post(
+        "/api/institution/sessions",
+        headers=ctx["h_admin"],
+        json={
+            "title": "Live OS Lab Proctored",
+            "section_id": ctx["sec_b"].id,
+            "subject_id": ctx["subj2"].id,
+            "duration_minutes": 60,
+            "start_immediately": True,
+            "focus_ml_enabled": True,
+        },
+    )
+    assert r_live_fail.status_code == 503
+
+    # 7b. Admin starts a non-proctored immediate live session -> GET /sessions/live MUST NOT crash with AttributeError!
     r_live_create = c.post(
         "/api/institution/sessions",
         headers=ctx["h_admin"],
@@ -267,6 +282,8 @@ def test_admin_schedule_conflict_live_terminate_history_and_cross_portal(ctx):
             "subject_id": ctx["subj2"].id,
             "duration_minutes": 60,
             "start_immediately": True,
+            "focus_ml_enabled": False,
+            "lockdown_enabled": False,
         },
     )
     assert r_live_create.status_code == 201

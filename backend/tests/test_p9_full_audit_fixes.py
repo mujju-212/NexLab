@@ -28,7 +28,9 @@ def app():
     application = create_app("development")
     application.config["TESTING"] = True
     with application.app_context():
+        db.create_all()
         yield application
+        db.session.remove()
 
 
 def _tok(app, user):

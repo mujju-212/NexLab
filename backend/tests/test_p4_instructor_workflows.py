@@ -84,7 +84,9 @@ def app_ctx():
     app.config["RATELIMIT_ENABLED"] = False
     limiter.enabled = False
     with app.app_context():
+        db.create_all()
         yield app
+        db.session.remove()
 
 
 @pytest.fixture(scope="module")

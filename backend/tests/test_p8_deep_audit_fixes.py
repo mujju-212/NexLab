@@ -22,7 +22,9 @@ def app_ctx():
     app = create_app()
     app.config["TESTING"] = True
     with app.app_context():
+        db.create_all()
         yield app
+        db.session.remove()
 
 
 @pytest.fixture(scope="module")
@@ -134,14 +136,20 @@ def p8_env(app_ctx):
         "hdr": hdr,
     }
 
-    # Cleanup in strict FK order
+    # Cleanup in strict FK order (portable across PostgreSQL and SQLite)
     db.session.rollback()
-    from sqlalchemy import text
+    from sqlalchemy import bindparam, text
     u_ids = [padmin.id, admin_a.id, instr_a1.id, instr_a2.id, stu_a.id, instr_b.id, stu_b.id]
     i_ids = [inst_a.id, inst_b.id]
-    db.session.execute(text("DELETE FROM audit_logs WHERE actor_id = ANY(:ids)"), {"ids": u_ids})
+    db.session.execute(
+        text("DELETE FROM audit_logs WHERE actor_id IN :ids").bindparams(bindparam("ids", expanding=True)),
+        {"ids": u_ids},
+    )
     db.session.execute(text("DELETE FROM inline_comments WHERE grade_id = :gid"), {"gid": grade_a.id})
-    db.session.execute(text("DELETE FROM grades WHERE experiment_id = :eid OR student_id = ANY(:ids)"), {"eid": exp_a.id, "ids": u_ids})
+    db.session.execute(
+        text("DELETE FROM grades WHERE experiment_id = :eid OR student_id IN :ids").bindparams(bindparam("ids", expanding=True)),
+        {"eid": exp_a.id, "ids": u_ids},
+    )
     db.session.execute(text("DELETE FROM lab_sessions WHERE id = :sid"), {"sid": sess_a.id})
     db.session.execute(text("DELETE FROM experiments WHERE id = :eid"), {"eid": exp_a.id})
     db.session.execute(text("DELETE FROM section_students WHERE section_id = :sid"), {"sid": sec_a.id})
@@ -151,8 +159,14 @@ def p8_env(app_ctx):
     db.session.execute(text("DELETE FROM batches WHERE id = :bid"), {"bid": batch_a.id})
     db.session.execute(text("DELETE FROM departments WHERE id = :did"), {"did": dept_a.id})
     db.session.execute(text("DELETE FROM academic_years WHERE id = :yid"), {"yid": year_a.id})
-    db.session.execute(text("DELETE FROM users WHERE id = ANY(:ids)"), {"ids": u_ids})
-    db.session.execute(text("DELETE FROM institutions WHERE id = ANY(:ids)"), {"ids": i_ids})
+    db.session.execute(
+        text("DELETE FROM users WHERE id IN :ids").bindparams(bindparam("ids", expanding=True)),
+        {"ids": u_ids},
+    )
+    db.session.execute(
+        text("DELETE FROM institutions WHERE id IN :ids").bindparams(bindparam("ids", expanding=True)),
+        {"ids": i_ids},
+    )
     db.session.commit()
 
 

@@ -35,6 +35,7 @@ def analytics_env(tmp_path):
     app = create_app('testing')
     app.config["RATELIMIT_ENABLED"] = False
     with app.app_context():
+        db.drop_all()
         db.create_all()
         inst = Institution(
             id=str(uuid.uuid4()),
