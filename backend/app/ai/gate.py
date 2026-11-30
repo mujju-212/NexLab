@@ -36,9 +36,10 @@ log = logging.getLogger(__name__)
 
 class AIDisabled(Exception):
     """Policy check failed: AI is disabled for this institution / role / feature."""
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, code: str | None = None):
         super().__init__(reason)
         self.reason = reason
+        self.code = code
 
 
 class AIQuotaExceeded(Exception):
@@ -116,8 +117,8 @@ def _user_tokens_today(user_id: str) -> int:
             db.session.rollback()
         except Exception:
             pass
-        log.warning('[ai.gate] _user_tokens_today failed: %s', exc)
-        return 0
+        log.error('[ai.gate] _user_tokens_today failed (fail-closed): %s', exc)
+        raise AIDisabled('Unable to verify user token usage; blocking call safely.')
 
 
 def _tokens_used_today(institution_id: str) -> int:
@@ -147,8 +148,8 @@ def _tokens_used_today(institution_id: str) -> int:
             db.session.rollback()
         except Exception:
             pass
-        log.warning('[ai.gate] _tokens_used_today failed: %s', exc)
-        return 0
+        log.error('[ai.gate] _tokens_used_today failed (fail-closed): %s', exc)
+        raise AIDisabled('Unable to verify institution daily token usage; blocking call safely.')
 
 
 def _tokens_used_this_month(institution_id: str) -> int:
@@ -178,8 +179,8 @@ def _tokens_used_this_month(institution_id: str) -> int:
             db.session.rollback()
         except Exception:
             pass
-        log.warning('[ai.gate] _tokens_used_this_month failed: %s', exc)
-        return 0
+        log.error('[ai.gate] _tokens_used_this_month failed (fail-closed): %s', exc)
+        raise AIDisabled('Unable to verify institution monthly token usage; blocking call safely.')
 
 
 def _student_tokens_today(institution_id: str, user_id: str) -> int:
@@ -210,8 +211,12 @@ def _student_tokens_today(institution_id: str, user_id: str) -> int:
             db.session.rollback()
         except Exception:
             pass
-        log.warning('[ai.gate] _student_tokens_today failed: %s', exc)
-        return 0
+        log.error('[ai.gate] _student_tokens_today failed (fail-closed): %s', exc)
+        raise AIDisabled('Unable to verify student daily token usage; blocking call safely.')
+
+
+_BUDGET_ALERT_LAST_EVAL: dict[str, float] = {}
+_BUDGET_ALERT_THROTTLE_SECONDS = 60.0
 
 
 def _log_usage(institution_id, user_id, role, feature, model, provider,
@@ -225,10 +230,7 @@ def _log_usage(institution_id, user_id, role, feature, model, provider,
         completion_tokens = (usage_dict or {}).get('completion_tokens', 0)
         total_tokens      = (usage_dict or {}).get('total_tokens', 0)
 
-        if success and total_tokens > 0:
-            for k in token_scope_keys(institution_id=institution_id, user_id=user_id).values():
-                bump_cached_token_count(k, total_tokens)
-
+        estimated_cost = cost or _estimate_cost(model or '', total_tokens)
         log_row = AIUsageLog(
             institution_id     = institution_id,
             user_id            = user_id,
@@ -239,7 +241,7 @@ def _log_usage(institution_id, user_id, role, feature, model, provider,
             prompt_tokens      = prompt_tokens,
             completion_tokens  = completion_tokens,
             total_tokens       = total_tokens,
-            estimated_cost_usd = cost or _estimate_cost(model or '', total_tokens),
+            estimated_cost_usd = estimated_cost,
             latency_ms         = latency_ms,
             success            = success,
             section_subject_id = section_subject_id,
@@ -274,8 +276,70 @@ def _log_usage(institution_id, user_id, role, feature, model, provider,
                         else:
                             uq.status = 'active'
             log_session.commit()
+
+        if success and total_tokens > 0:
+            for k in token_scope_keys(institution_id=institution_id, user_id=user_id).values():
+                bump_cached_token_count(k, total_tokens)
+
+        if success and institution_id and (estimated_cost or 0) > 0:
+            now_mono = time.monotonic()
+            last_ts = _BUDGET_ALERT_LAST_EVAL.get(institution_id, 0.0)
+            if (now_mono - last_ts) >= _BUDGET_ALERT_THROTTLE_SECONDS:
+                _BUDGET_ALERT_LAST_EVAL[institution_id] = now_mono
+                try:
+                    from app.ai.budget_alerts_service import evaluate_budget_and_burn_rate
+                    evaluate_budget_and_burn_rate(institution_id, trigger_user_id=user_id)
+                except Exception as alert_exc:
+                    log.warning('[ai.gate] budget alert evaluation failed (non-fatal): %s', alert_exc)
     except Exception as exc:
         log.warning('[ai.gate] usage log write failed (non-fatal): %s', exc)
+
+
+def _active_exam_attempt_for_user(user_id: str | None) -> bool:
+    """Return True if the student currently has an unexpired in_progress ExamAttempt."""
+    if not user_id:
+        return False
+    try:
+        from datetime import datetime, timedelta
+        from app.models.exam import Exam, ExamAttempt
+
+        now = datetime.utcnow()
+        attempts = (
+            ExamAttempt.query
+            .filter_by(student_id=user_id, status='in_progress')
+            .all()
+        )
+        for attempt in attempts:
+            exam = Exam.query.get(attempt.exam_id) if getattr(attempt, 'exam_id', None) else None
+            grace_seconds = 15
+            if exam is not None:
+                if getattr(exam, 'grace_seconds', None) is not None:
+                    grace_seconds = max(0, int(exam.grace_seconds))
+                if getattr(exam, 'status', None) == 'archived':
+                    continue
+                if getattr(exam, 'closes_at', None) and now > exam.closes_at + timedelta(seconds=grace_seconds):
+                    continue
+            deadline = getattr(attempt, 'deadline_at', None)
+            if deadline is not None:
+                if now <= deadline + timedelta(seconds=grace_seconds):
+                    return True
+                continue
+            # Fallback if attempt has no explicit deadline_at
+            if exam is not None and getattr(exam, 'duration_minutes', None) and getattr(attempt, 'started_at', None):
+                computed = attempt.started_at + timedelta(minutes=exam.duration_minutes, seconds=grace_seconds)
+                if now <= computed:
+                    return True
+                continue
+            return True
+    except Exception as exc:
+        from app.extensions import db
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        log.error('[ai.gate] active exam check failed (fail-closed): %s', exc)
+        return True
+    return False
 
 
 def enforce_ai_policy_and_quota(
@@ -288,13 +352,32 @@ def enforce_ai_policy_and_quota(
     """Run all platform, institution, feature, and quota checks. Raises AIDisabled or AIQuotaExceeded."""
     user_role = role
 
-    # 1. Platform global switch
+    # 0. Active exam guard — block all AI assistance during an active exam attempt
+    if user_role == 'student' and _active_exam_attempt_for_user(user_id):
+        raise AIDisabled(
+            'AI assistance is disabled during an active exam.',
+            code='EXAM_IN_PROGRESS',
+        )
+
+    # 1. Platform global switch & per-tenant kill switch
     try:
         from app.models.institution import PlatformConfig
         if PlatformConfig.get('ai_enabled', 'true').lower() == 'false':
-            raise AIDisabled('AI features are disabled platform-wide by the administrator.')
+            g_reason = (PlatformConfig.get('ai_global_disabled_reason', '') or '').strip()
+            msg = g_reason or 'AI features are disabled platform-wide by the administrator.'
+            raise AIDisabled(msg, code='AI_KILL_SWITCH_GLOBAL')
         if feature == 'hint' and PlatformConfig.get('ai_hints_enabled', 'true').lower() == 'false':
-            raise AIDisabled('AI hints are disabled platform-wide by the administrator.')
+            raise AIDisabled('AI hints are disabled platform-wide by the administrator.', code='AI_HINTS_DISABLED')
+        if institution_id:
+            import json as _json
+            raw_overrides = PlatformConfig.get('ai_tenant_kill_switches', '{}') or '{}'
+            overrides = _json.loads(raw_overrides)
+            if isinstance(overrides, dict):
+                t_cfg = overrides.get(str(institution_id))
+                if isinstance(t_cfg, dict) and t_cfg.get('disabled'):
+                    t_reason = (t_cfg.get('reason') or '').strip()
+                    msg = t_reason or 'AI features are temporarily disabled for your institution by the platform administrator.'
+                    raise AIDisabled(msg, code='AI_KILL_SWITCH_TENANT')
     except AIDisabled:
         raise
     except Exception as exc:
@@ -342,12 +425,15 @@ def enforce_ai_policy_and_quota(
             if feat_cfg is not None:
                 if not feat_cfg.enabled:
                     raise AIDisabled(f'The {feat_cfg.name or feature} AI feature is currently disabled for your institution.')
+                raw_roles = (feat_cfg.available_roles or '').strip()
                 allowed_roles = [r.strip().lower() for r in (feat_cfg.get_roles() or [])]
+                if raw_roles and not allowed_roles and user_role not in ('platform_admin', 'admin'):
+                    raise AIDisabled(f'The {feat_cfg.name or feature} AI feature role policy could not be verified.')
                 if allowed_roles:
                     role_aliases = {
                         'student': {'student'},
                         'instructor': {'instructor', 'ta'},
-                        'institution_admin': {'institution admin', 'institution_admin', 'admin'},
+                        'institution_admin': {'institution admin', 'institution_admin'},
                         'platform_admin': {'platform_admin', 'admin', 'institution admin'},
                     }
                     caller_aliases = role_aliases.get(user_role, {user_role})
@@ -360,6 +446,7 @@ def enforce_ai_policy_and_quota(
                         AIUsageLog.institution_id == institution_id,
                         AIUsageLog.feature == feature,
                         AIUsageLog.created_at >= one_hour_ago,
+                        AIUsageLog.success == True,
                     ).count()
                     if recent_calls >= feat_cfg.rate_limit_per_hour:
                         raise AIQuotaExceeded(
@@ -376,30 +463,47 @@ def enforce_ai_policy_and_quota(
     # 3. Quota check
     if institution_id:
         used_today = _tokens_used_today(institution_id)
-        inst_quota = None
-        inst_plan_monthly = None
-        if policy and policy.daily_token_quota:
+        plan_daily_ceiling = None
+        plan_monthly_ceiling = None
+        try:
+            from app.models.institution import Institution
+            from app.institution.quota import get_plan_spec
+            inst_obj = Institution.query.get(institution_id)
+            if inst_obj:
+                spec = get_plan_spec(inst_obj.plan)
+                custom_limits = inst_obj.get_custom_limits() if hasattr(inst_obj, 'get_custom_limits') else {}
+                if custom_limits.get('ai_tokens_monthly') is not None:
+                    plan_monthly_ceiling = int(custom_limits['ai_tokens_monthly'])
+                else:
+                    plan_monthly_ceiling = spec.get('ai_tokens_monthly')
+                if custom_limits.get('ai_daily_calls') is not None:
+                    plan_daily_ceiling = int(custom_limits['ai_daily_calls']) * 2_000
+                elif inst_obj.groq_limit_override is not None:
+                    plan_daily_ceiling = int(inst_obj.groq_limit_override) * 2_000
+                elif spec.get('groq_daily_default'):
+                    plan_daily_ceiling = int(spec['groq_daily_default']) * 2_000
+        except Exception as exc:
+            log.warning('[ai.gate] plan lookup failed for institution=%s (using conservative cap): %s', institution_id, exc)
+            # Conservative lowest cap on plan lookup failure
+            plan_daily_ceiling = 20_000
+            plan_monthly_ceiling = 300_000
+
+        if policy and policy.daily_token_quota is not None:
             inst_quota = policy.daily_token_quota
+            if plan_daily_ceiling is not None and plan_daily_ceiling > 0:
+                inst_quota = min(inst_quota, plan_daily_ceiling)
         else:
-            try:
-                from app.models.institution import Institution
-                from app.institution.quota import get_plan_spec
-                inst_obj = Institution.query.get(institution_id)
-                if inst_obj:
-                    spec = get_plan_spec(inst_obj.plan)
-                    inst_plan_monthly = spec.get('ai_tokens_monthly')
-                    if inst_obj.groq_limit_override is not None:
-                        inst_quota = int(inst_obj.groq_limit_override) * 2_000
-                    elif spec.get('groq_daily_default'):
-                        inst_quota = int(spec['groq_daily_default']) * 2_000
-            except Exception:
-                pass
+            inst_quota = plan_daily_ceiling
             if inst_quota is None:
                 inst_quota = _platform_daily_tokens()
 
-        hard_stop = policy.hard_stop if policy else True
+        is_quota_capped = bool(
+            (plan_daily_ceiling is not None and plan_daily_ceiling > 0)
+            or (plan_monthly_ceiling is not None and plan_monthly_ceiling > 0)
+        )
+        hard_stop = True if is_quota_capped else (policy.hard_stop if policy else True)
 
-        if inst_quota and used_today >= inst_quota:
+        if inst_quota is not None and inst_quota >= 0 and used_today >= inst_quota:
             if hard_stop:
                 raise AIQuotaExceeded(
                     reason=f'Daily AI token quota ({inst_quota:,}) reached for this institution.',
@@ -409,8 +513,13 @@ def enforce_ai_policy_and_quota(
             log.warning('[ai.gate] institution %s over daily quota (%d/%d) — warn-only',
                         institution_id, used_today, inst_quota)
 
-        eff_monthly = (policy.monthly_token_quota if (policy and policy.monthly_token_quota) else inst_plan_monthly)
-        if eff_monthly:
+        if policy and policy.monthly_token_quota is not None:
+            eff_monthly = policy.monthly_token_quota
+            if plan_monthly_ceiling is not None and plan_monthly_ceiling > 0:
+                eff_monthly = min(eff_monthly, plan_monthly_ceiling)
+        else:
+            eff_monthly = plan_monthly_ceiling
+        if eff_monthly is not None and eff_monthly >= 0:
             used_month = _tokens_used_this_month(institution_id)
             if used_month >= eff_monthly:
                 if hard_stop:
@@ -422,7 +531,7 @@ def enforce_ai_policy_and_quota(
                 log.warning('[ai.gate] institution %s over monthly quota (%d/%d) — warn-only',
                             institution_id, used_month, eff_monthly)
 
-        if user_role == 'student' and policy and policy.per_student_daily_quota:
+        if user_role == 'student' and policy and policy.per_student_daily_quota is not None and policy.per_student_daily_quota >= 0:
             student_used = _student_tokens_today(institution_id, user_id)
             if student_used >= policy.per_student_daily_quota:
                 if hard_stop:
@@ -459,34 +568,162 @@ def enforce_ai_policy_and_quota(
                 raise AIDisabled(reason='Unable to verify AI quota policy.')
     elif user_id and user_role not in ('platform_admin', 'admin'):
         from app.extensions import db
-        from app.platform_user.routes import _user_has_pro_access, resolve_user_ai_daily_limit
+        from app.platform_user.routes import _user_has_pro_access, resolve_user_ai_limit_info
         from app.models.ai_usage import AIUsageLog
         has_pro = _user_has_pro_access(user_id)
-        daily_call_limit = int(resolve_user_ai_daily_limit(user_id) or (100 if has_pro else 15))
+        resolved_limit, plan_key = resolve_user_ai_limit_info(user_id)
+        if resolved_limit is not None:
+            daily_call_limit = int(resolved_limit)
+        else:
+            daily_call_limit = 300 if (plan_key or '').lower() in ('ultimate', 'individual_ultra') else (100 if has_pro else 15)
         today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
         calls_today = int(
             db.session.query(db.func.count(AIUsageLog.id))
-            .filter(AIUsageLog.user_id == user_id, AIUsageLog.created_at >= today_start)
+            .filter(
+                AIUsageLog.user_id == user_id,
+                AIUsageLog.institution_id.is_(None),
+                AIUsageLog.success.is_(True),
+                AIUsageLog.created_at >= today_start,
+            )
             .scalar()
             or 0
         )
-        if daily_call_limit > 0 and calls_today >= daily_call_limit:
-            tier_name = 'Pro Plan' if has_pro else 'Free Plan'
+        if daily_call_limit >= 0 and (daily_call_limit == 0 or calls_today >= daily_call_limit):
+            pk_low = (plan_key or '').lower()
+            if pk_low in ('ultimate', 'individual_ultra'):
+                tier_name = 'Ultimate Plan'
+            elif has_pro:
+                tier_name = 'Pro Plan'
+            else:
+                tier_name = 'Free Plan'
             raise AIQuotaExceeded(
                 reason=f'Daily AI Coach limit ({daily_call_limit} calls/day on {tier_name}) reached. Resets at midnight UTC.',
                 quota=daily_call_limit,
                 used=calls_today,
             )
         base_token_quota = _platform_user_daily_tokens()
-        individual_quota = (base_token_quota * 4) if has_pro else base_token_quota
+        plan_monthly_tokens = None
+        try:
+            from app.models.plan_catalog import PlanTier
+            pk_low = (plan_key or '').lower()
+            lookup_keys = [plan_key]
+            if pk_low in ('ultimate', 'individual_ultra'):
+                lookup_keys.extend(['ultimate', 'individual_ultra'])
+            elif pk_low in ('pro', 'individual_pro'):
+                lookup_keys.extend(['pro', 'individual_pro'])
+            elif pk_low in ('free', 'basic', 'individual_free'):
+                lookup_keys.extend(['basic', 'individual_free', 'free'])
+            tier = PlanTier.query.filter(PlanTier.scope == 'individual', PlanTier.key.in_(lookup_keys)).first()
+            if tier and getattr(tier, 'ai_tokens_monthly', None) is not None:
+                plan_monthly_tokens = int(tier.ai_tokens_monthly)
+        except Exception:
+            pass
+        if plan_monthly_tokens and plan_monthly_tokens > 0:
+            individual_quota = max(base_token_quota, plan_monthly_tokens // 30)
+        else:
+            individual_quota = (base_token_quota * 4) if has_pro else base_token_quota
         user_used = _user_tokens_today(user_id)
-        if individual_quota and user_used >= individual_quota:
+        if individual_quota is not None and individual_quota >= 0 and user_used >= individual_quota:
             raise AIQuotaExceeded(
                 reason=f'Daily AI token limit ({individual_quota:,}) reached for your account.',
                 quota=individual_quota,
                 used=user_used,
             )
 
+
+
+def get_budget_status(institution_id: str | None) -> dict[str, Any]:
+    """Return month-to-date USD spend, cap, utilization %, and auto-downgrade status."""
+    if not institution_id:
+        return {
+            'spend_usd': 0.0,
+            'monthly_budget_usd': None,
+            'auto_downgrade_at_pct': 80,
+            'utilization_pct': 0.0,
+            'downgraded': False,
+        }
+    try:
+        from app.models.ai_usage import AIPolicy, AIUsageLog
+        from app.extensions import db
+        policy = AIPolicy.query.get(institution_id)
+        budget = float(policy.monthly_budget_usd) if (policy and policy.monthly_budget_usd is not None) else None
+        threshold = int(policy.auto_downgrade_at_pct) if (policy and policy.auto_downgrade_at_pct is not None) else 80
+        month_start = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        spend = (
+            db.session.query(func.coalesce(func.sum(AIUsageLog.estimated_cost_usd), 0.0))
+            .filter(
+                AIUsageLog.institution_id == institution_id,
+                AIUsageLog.created_at >= month_start,
+                AIUsageLog.success == True,
+            )
+            .scalar()
+        )
+        spend_f = round(float(spend or 0.0), 6)
+        if budget is not None and budget <= 0:
+            util_pct = 100.0
+            downgraded = True
+        else:
+            util_pct = round((spend_f / budget) * 100.0, 2) if (budget and budget > 0) else 0.0
+            downgraded = bool(budget and budget > 0 and util_pct >= threshold)
+        return {
+            'spend_usd': spend_f,
+            'monthly_budget_usd': budget,
+            'auto_downgrade_at_pct': threshold,
+            'utilization_pct': util_pct,
+            'downgraded': downgraded,
+        }
+    except Exception as exc:
+        log.error('[ai.gate] get_budget_status failed (fail-closed): %s', exc)
+        return {
+            'spend_usd': 0.0,
+            'monthly_budget_usd': None,
+            'auto_downgrade_at_pct': 80,
+            'utilization_pct': 100.0,
+            'downgraded': True,
+            'error': 'budget_check_failed',
+        }
+
+
+def resolve_effective_pool(pool: str, institution_id: str | None) -> tuple[str, bool]:
+    """Auto-downgrade 'quality'/'reasoning' to 'fast' when monthly USD spend >= threshold."""
+    if not institution_id or pool == 'fast':
+        return pool, False
+    status = get_budget_status(institution_id)
+    if status.get('downgraded'):
+        log.info(
+            '[ai.gate] Budget auto-downgrade active for inst=%s (%.1f%% >= %d%%): %s -> fast',
+            institution_id, status.get('utilization_pct', 0), status.get('auto_downgrade_at_pct', 80), pool,
+        )
+        try:
+            from app.ai.budget_alerts_service import evaluate_budget_and_burn_rate
+            evaluate_budget_and_burn_rate(institution_id, auto_downgraded=True)
+        except Exception as exc:
+            log.warning('[ai.gate] auto-downgrade budget alert failed (non-fatal): %s', exc)
+        return 'fast', True
+    return pool, False
+
+
+def get_disabled_tools_for_role(institution_id: str | None, role: str) -> set[str]:
+    """Return set of tool names disabled for this institution & role."""
+    if not institution_id:
+        return set()
+    try:
+        from app.models.ai_usage import AIPolicy
+        policy = AIPolicy.query.get(institution_id)
+        if not policy:
+            return set()
+        dmap = policy.disabled_tools_map()
+        disabled = set(dmap.get('*', [])) | set(dmap.get(role, []))
+        if '*' in disabled:
+            try:
+                from app.ai.role_tools import get_tools_for_role
+                disabled |= set(get_tools_for_role(role).keys())
+            except Exception:
+                pass
+        return disabled
+    except Exception as exc:
+        log.error('[ai.gate] get_disabled_tools_for_role failed (fail-closed): %s', exc)
+        raise AIDisabled('Unable to verify disabled tools policy; blocking call safely.')
 
 def guarded_ai_complete(
     feature: str,
@@ -511,6 +748,8 @@ def guarded_ai_complete(
     """
     if not skip_policy_check:
         enforce_ai_policy_and_quota(feature, institution_id=institution_id, user_id=user_id, role=role)
+
+    pool, _downgraded = resolve_effective_pool(pool, institution_id)
 
     from app.models.ai_usage import _estimate_cost
 
@@ -581,6 +820,8 @@ def guarded_ai_stream(
     if not skip_policy_check:
         enforce_ai_policy_and_quota(feature, institution_id=institution_id, user_id=user_id, role=role)
 
+    pool, _downgraded = resolve_effective_pool(pool, institution_id)
+
     t0 = time.time()
     spec, model, raw_iter = stream_with_failover(
         messages,
@@ -593,21 +834,43 @@ def guarded_ai_stream(
         reasoning_effort=reasoning_effort,
     )
     if raw_iter is None or spec is None or model is None:
+        latency_ms = int((time.time() - t0) * 1000)
+        _log_usage(
+            institution_id, user_id, role, feature,
+            model='unavailable', provider='none',
+            usage_dict=None, cost=0, latency_ms=latency_ms,
+            success=False, section_subject_id=section_subject_id,
+        )
         return None, None, None
 
     def _logged_stream():
         final_usage: LLMUsage | None = None
         success = False
+        accumulated_chars = 0
         try:
             for chunk in raw_iter:
                 if chunk.type == 'done':
                     final_usage = chunk.usage
                     success = True
+                else:
+                    delta = getattr(chunk, 'delta', None) or getattr(chunk, 'text', None) or ''
+                    if isinstance(delta, str):
+                        accumulated_chars += len(delta)
                 yield chunk
         finally:
             latency_ms = int((time.time() - t0) * 1000)
             from app.models.ai_usage import _estimate_cost
             u_dict = final_usage.to_dict() if final_usage else None
+            if u_dict is None and accumulated_chars > 0:
+                prompt_chars = sum(len(str(m.get('content') or '')) for m in (messages or []) if isinstance(m, dict))
+                est_prompt = max(1, prompt_chars // 4) if prompt_chars else 0
+                est_completion = max(1, accumulated_chars // 4)
+                u_dict = {
+                    'prompt_tokens': est_prompt,
+                    'completion_tokens': est_completion,
+                    'total_tokens': est_prompt + est_completion,
+                }
+                success = True
             cost = _estimate_cost(model, (u_dict or {}).get('total_tokens', 0))
             _log_usage(
                 institution_id, user_id, role, feature,

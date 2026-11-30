@@ -5,9 +5,13 @@ and any custom OpenAI-compatible `/chat/completions` endpoint.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
+import os
+import socket
 import uuid
 from typing import Any, Iterator
+from urllib.parse import urlparse
 
 import httpx
 
@@ -21,6 +25,8 @@ from app.ai.providers.base import (
     ProviderError,
     estimate_usage,
     get_http_client,
+    parse_tool_args,
+    validate_base_url,
 )
 
 DEFAULT_BASE_URLS = {
@@ -33,17 +39,12 @@ DEFAULT_BASE_URLS = {
 
 GROQ_REASONING_MODELS = {'qwen/qwen3.8-27b'}
 
+_validate_base_url = validate_base_url
+
 
 def _parse_tool_args(raw: Any) -> dict[str, Any]:
-    if isinstance(raw, dict):
-        return raw
-    if not isinstance(raw, str) or not raw.strip():
-        return {}
-    try:
-        parsed = json.loads(raw)
-        return parsed if isinstance(parsed, dict) else {'_raw': parsed}
-    except Exception:
-        return {'_raw': raw}
+    args, _, _ = parse_tool_args(raw)
+    return args
 
 
 class OpenAICompatibleProvider(BaseLLMProvider):
@@ -53,23 +54,20 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         base = (self.spec.base_url or DEFAULT_BASE_URLS.get(self.spec.provider_type) or '').strip()
         if not base:
             raise ProviderError(f'Missing base_url for provider {self.spec.name}', status_code=400, retryable=False)
-        base = base.rstrip('/')
+        base = _validate_base_url(base, self.spec.name).rstrip('/')
         if base.endswith('/chat/completions'):
             return base
         return f'{base}/chat/completions'
 
     def _headers(self) -> dict[str, str]:
+        from app.ai.providers.base import merge_extra_headers
         headers = {'Content-Type': 'application/json'}
         if self.spec.api_key:
             headers['Authorization'] = f'Bearer {self.spec.api_key}'
         if self.spec.provider_type == 'openrouter':
             headers.setdefault('HTTP-Referer', 'https://nexlab.app')
             headers.setdefault('X-Title', 'NexLab AI Harness')
-        if self.spec.extra_headers:
-            for k, v in self.spec.extra_headers.items():
-                if k and v is not None:
-                    headers[str(k)] = str(v)
-        return headers
+        return merge_extra_headers(headers, self.spec.extra_headers)
 
     def _build_payload(
         self,
@@ -186,10 +184,13 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 fn = tc.get('function') or {}
                 fn_name = fn.get('name') or ''
                 if fn_name:
+                    args, raw_args, parse_err = parse_tool_args(fn.get('arguments'))
                     parsed_tool_calls.append(LLMToolCall(
                         id=tc.get('id') or f'call_{uuid.uuid4().hex[:12]}',
                         name=fn_name,
-                        arguments=_parse_tool_args(fn.get('arguments')),
+                        arguments=args,
+                        raw_arguments=raw_args,
+                        parse_error=parse_err,
                     ))
 
             if not content and not parsed_tool_calls:
@@ -333,12 +334,15 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         for idx in sorted(tc_buffers.keys()):
             buf = tc_buffers[idx]
             if buf['name']:
+                args, raw_args, parse_err = parse_tool_args(buf['arguments'])
                 yield LLMStreamChunk(
                     type='tool_call',
                     tool_call=LLMToolCall(
                         id=buf['id'] or f'call_{uuid.uuid4().hex[:12]}',
                         name=buf['name'],
-                        arguments=_parse_tool_args(buf['arguments']),
+                        arguments=args,
+                        raw_arguments=raw_args,
+                        parse_error=parse_err,
                     ),
                 )
 

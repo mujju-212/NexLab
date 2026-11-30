@@ -19,14 +19,60 @@ from app.ai.providers.base import (
     ProviderError,
     estimate_usage,
     get_http_client,
+    parse_tool_args,
+    validate_base_url,
 )
 
 DEFAULT_ANTHROPIC_BASE_URL = 'https://api.anthropic.com/v1'
 ANTHROPIC_VERSION = '2023-06-01'
 
 
+def _content_to_anthropic_blocks(content: Any) -> list[dict[str, Any]]:
+    """Convert OpenAI-style text or multimodal content list into Anthropic content blocks."""
+    if content is None:
+        return []
+    if isinstance(content, str):
+        return [{'type': 'text', 'text': content}] if content else []
+    if isinstance(content, list):
+        blocks: list[dict[str, Any]] = []
+        for item in content:
+            if isinstance(item, str):
+                if item:
+                    blocks.append({'type': 'text', 'text': item})
+                continue
+            if not isinstance(item, dict):
+                continue
+            itype = item.get('type')
+            if itype == 'text':
+                txt = item.get('text')
+                if txt is not None and str(txt) != '':
+                    blocks.append({'type': 'text', 'text': str(txt)})
+            elif itype == 'image_url':
+                img_obj = item.get('image_url') or {}
+                url = img_obj.get('url') if isinstance(img_obj, dict) else str(img_obj or '')
+                url = str(url or '')
+                if url.startswith('data:') and ';base64,' in url:
+                    header, b64_data = url.split(';base64,', 1)
+                    media_type = header[5:] or 'image/png'
+                    blocks.append({
+                        'type': 'image',
+                        'source': {'type': 'base64', 'media_type': media_type, 'data': b64_data},
+                    })
+                elif url.startswith(('https://', 'http://')):
+                    blocks.append({
+                        'type': 'image',
+                        'source': {'type': 'url', 'url': url},
+                    })
+            elif itype == 'image' and isinstance(item.get('source'), dict):
+                blocks.append({'type': 'image', 'source': item['source']})
+            elif 'text' in item:
+                blocks.append({'type': 'text', 'text': str(item['text'])})
+        return blocks
+    return [{'type': 'text', 'text': str(content)}]
+
+
 def _convert_messages_to_anthropic(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
-    """Convert OpenAI-format messages (including tool calls/results) into Anthropic format."""
+    """Convert OpenAI-format messages (including multimodal and tool calls/results) into Anthropic format."""
     system_parts: list[str] = []
     out: list[dict[str, Any]] = []
 
@@ -34,15 +80,25 @@ def _convert_messages_to_anthropic(messages: list[dict[str, Any]]) -> tuple[str,
         role = m.get('role')
         content = m.get('content')
         if role == 'system':
-            if content:
+            if isinstance(content, list):
+                text_chunks = [str(p.get('text', '')) for p in content if isinstance(p, dict) and p.get('text')]
+                if text_chunks:
+                    system_parts.append('\n'.join(text_chunks))
+            elif content:
                 system_parts.append(str(content))
             continue
 
         if role == 'tool':
+            if isinstance(content, list):
+                tool_content: Any = _content_to_anthropic_blocks(content)
+            elif isinstance(content, dict):
+                tool_content = json.dumps(content)
+            else:
+                tool_content = str(content or '')
             block = {
                 'type': 'tool_result',
                 'tool_use_id': m.get('tool_call_id') or 'call_unknown',
-                'content': str(content or ''),
+                'content': tool_content,
             }
             if out and out[-1]['role'] == 'user' and isinstance(out[-1]['content'], list):
                 out[-1]['content'].append(block)
@@ -51,21 +107,10 @@ def _convert_messages_to_anthropic(messages: list[dict[str, Any]]) -> tuple[str,
             continue
 
         if role == 'assistant' and m.get('tool_calls'):
-            blocks: list[dict[str, Any]] = []
-            if content:
-                blocks.append({'type': 'text', 'text': str(content)})
+            blocks: list[dict[str, Any]] = _content_to_anthropic_blocks(content)
             for tc in m.get('tool_calls') or []:
                 fn = tc.get('function') or {}
-                raw_args = fn.get('arguments')
-                if isinstance(raw_args, str):
-                    try:
-                        parsed_args = json.loads(raw_args) if raw_args.strip() else {}
-                    except Exception:
-                        parsed_args = {}
-                elif isinstance(raw_args, dict):
-                    parsed_args = raw_args
-                else:
-                    parsed_args = {}
+                parsed_args, _, _ = parse_tool_args(fn.get('arguments'))
                 blocks.append({
                     'type': 'tool_use',
                     'id': tc.get('id') or f'toolu_{uuid.uuid4().hex[:12]}',
@@ -76,13 +121,27 @@ def _convert_messages_to_anthropic(messages: list[dict[str, Any]]) -> tuple[str,
             continue
 
         mapped_role = 'assistant' if role == 'assistant' else 'user'
-        text_val = str(content or '')
-        if not text_val:
-            continue
-        if out and out[-1]['role'] == mapped_role and isinstance(out[-1]['content'], str):
-            out[-1]['content'] = f"{out[-1]['content']}\n\n{text_val}"
+        if isinstance(content, list):
+            c_blocks = _content_to_anthropic_blocks(content)
+            if not c_blocks:
+                continue
+            if out and out[-1]['role'] == mapped_role:
+                if isinstance(out[-1]['content'], list):
+                    out[-1]['content'].extend(c_blocks)
+                else:
+                    out[-1]['content'] = [{'type': 'text', 'text': out[-1]['content']}] + c_blocks
+            else:
+                out.append({'role': mapped_role, 'content': c_blocks})
         else:
-            out.append({'role': mapped_role, 'content': text_val})
+            text_val = str(content or '')
+            if not text_val:
+                continue
+            if out and out[-1]['role'] == mapped_role and isinstance(out[-1]['content'], str):
+                out[-1]['content'] = f"{out[-1]['content']}\n\n{text_val}"
+            elif out and out[-1]['role'] == mapped_role and isinstance(out[-1]['content'], list):
+                out[-1]['content'].append({'type': 'text', 'text': text_val})
+            else:
+                out.append({'role': mapped_role, 'content': text_val})
 
     return '\n\n'.join(system_parts), out
 
@@ -105,22 +164,20 @@ class AnthropicProvider(BaseLLMProvider):
     """Adapter for Anthropic Messages API (`/v1/messages`)."""
 
     def _endpoint(self) -> str:
-        base = (self.spec.base_url or DEFAULT_ANTHROPIC_BASE_URL).strip().rstrip('/')
+        base = (self.spec.base_url or DEFAULT_ANTHROPIC_BASE_URL).strip()
+        base = validate_base_url(base, self.spec.name).rstrip('/')
         if base.endswith('/messages'):
             return base
         return f'{base}/messages'
 
     def _headers(self) -> dict[str, str]:
+        from app.ai.providers.base import merge_extra_headers
         headers = {
             'Content-Type': 'application/json',
             'x-api-key': self.spec.api_key or '',
             'anthropic-version': ANTHROPIC_VERSION,
         }
-        if self.spec.extra_headers:
-            for k, v in self.spec.extra_headers.items():
-                if k and v is not None:
-                    headers[str(k)] = str(v)
-        return headers
+        return merge_extra_headers(headers, self.spec.extra_headers)
 
     def _build_payload(
         self,
@@ -204,10 +261,13 @@ class AnthropicProvider(BaseLLMProvider):
             if btype == 'text' and block.get('text'):
                 text_parts.append(str(block['text']))
             elif btype == 'tool_use' and block.get('name'):
+                args, raw_args, parse_err = parse_tool_args(block.get('input'))
                 tool_calls.append(LLMToolCall(
                     id=block.get('id') or f'toolu_{uuid.uuid4().hex[:12]}',
                     name=str(block['name']),
-                    arguments=block.get('input') if isinstance(block.get('input'), dict) else {},
+                    arguments=args,
+                    raw_arguments=raw_args,
+                    parse_error=parse_err,
                 ))
 
         content = '\n'.join(text_parts).strip()
@@ -313,14 +373,17 @@ class AnthropicProvider(BaseLLMProvider):
 
         for idx in sorted(active_tools.keys()):
             tb = active_tools[idx]
-            try:
-                args = json.loads(tb['json']) if tb['json'].strip() else {}
-            except Exception:
-                args = {}
             if tb['name']:
+                args, raw_args, parse_err = parse_tool_args(tb['json'])
                 yield LLMStreamChunk(
                     type='tool_call',
-                    tool_call=LLMToolCall(id=tb['id'], name=tb['name'], arguments=args if isinstance(args, dict) else {}),
+                    tool_call=LLMToolCall(
+                        id=tb['id'],
+                        name=tb['name'],
+                        arguments=args,
+                        raw_arguments=raw_args,
+                        parse_error=parse_err,
+                    ),
                 )
 
         usage = (

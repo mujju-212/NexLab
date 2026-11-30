@@ -185,7 +185,7 @@ def _load_env_fallback_specs(allowed_providers=None) -> list[ProviderConfigSpec]
             name='DeepSeek (env)',
             provider_type='deepseek',
             api_key=ds_key,
-            base_url=_cfg_or_env('DEEPSEEK_BASE_URL', 'https://api.hcnsec.cn/v1'),
+            base_url=_cfg_or_env('DEEPSEEK_BASE_URL', 'https://api.deepseek.com/v1'),
             fast_model=_cfg_or_env('DEEPSEEK_MODEL_FAST', 'DeepSeek-V4-Flash'),
             quality_model=_cfg_or_env('DEEPSEEK_MODEL_QUALITY', 'DeepSeek-V4-Pro'),
             priority=920,
@@ -259,14 +259,18 @@ def resolve_provider_chain(allowed_providers=None) -> list[ProviderConfigSpec]:
 
 
 def _classify_failure(exc: ProviderError) -> tuple[int, bool]:
-    """Return (cooldown_seconds, open_immediately)."""
+    """Return (cooldown_seconds, open_immediately). cooldown_seconds == 0 means do NOT trip global circuit."""
     sc = exc.status_code
+    if sc == 400:
+        # Never trip a global provider circuit on client-side bad-request errors.
+        return 0, False
     if sc == 429:
         return COOLDOWN_RATE_LIMIT, True
     if sc in (401, 403):
-        return COOLDOWN_BAD_MODEL, True
-    if sc in (400, 404):
-        return COOLDOWN_BAD_MODEL, True
+        # Do not trip shared platform circuit breakers on auth/permission errors.
+        return 0, False
+    if sc == 404:
+        return COOLDOWN_BAD_MODEL, False
     return COOLDOWN_SERVER_ERR, False
 
 
@@ -282,6 +286,7 @@ def complete_with_failover(
     reasoning_effort: str | None = None,
     allowed_providers=None,
     require_tools: bool = False,
+    total_timeout: float = 45.0,
 ) -> LLMResponse | None:
     """
     Execute a chat completion across the resolved provider chain with
@@ -293,7 +298,12 @@ def complete_with_failover(
         log.warning('[ai.registry] No configured LLM providers found in DB or environment')
         return None
 
+    deadline = time.monotonic() + float(total_timeout)
     for spec in chain:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            log.warning('[ai.registry] Total failover deadline (%.1fs) exceeded — aborting chain', total_timeout)
+            break
         if require_tools and not spec.supports_tools:
             continue
         model = spec.model_for_pool(pool)
@@ -313,13 +323,14 @@ def complete_with_failover(
                 tool_choice=tool_choice if (tools and spec.supports_tools) else None,
                 json_mode=json_mode,
                 reasoning_effort=reasoning_effort,
-                timeout_seconds=spec.timeout_seconds,
+                timeout_seconds=min(spec.timeout_seconds, remaining),
             )
             record_success(spec.id, model)
             return res
         except ProviderError as exc:
             cd, immediate = _classify_failure(exc)
-            record_failure(spec.id, model, cooldown_seconds=cd, immediate=immediate, reason=str(exc))
+            if cd > 0:
+                record_failure(spec.id, model, cooldown_seconds=cd, immediate=immediate, reason=str(exc))
             log.warning('[ai.registry] Provider %s (%s) failed: %s — failing over', spec.name, model, exc)
         except Exception as exc:
             record_failure(spec.id, model, cooldown_seconds=COOLDOWN_SERVER_ERR, immediate=False, reason=str(exc))
@@ -339,6 +350,8 @@ def stream_with_failover(
     json_mode: bool = False,
     reasoning_effort: str | None = None,
     allowed_providers=None,
+    require_tools: bool = False,
+    total_timeout: float = 45.0,
 ) -> tuple[ProviderConfigSpec | None, str | None, Iterator[LLMStreamChunk] | None]:
     """
     Select the first healthy provider and return (spec, model, chunk_iterator).
@@ -346,7 +359,14 @@ def stream_with_failover(
     to the next healthy provider.
     """
     chain = resolve_provider_chain(allowed_providers=allowed_providers)
+    deadline = time.monotonic() + float(total_timeout)
     for spec in chain:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            log.warning('[ai.registry] Total stream failover deadline (%.1fs) exceeded — aborting chain', total_timeout)
+            break
+        if require_tools and not spec.supports_tools:
+            continue
         model = spec.model_for_pool(pool)
         if not model or is_circuit_open(spec.id, model):
             continue
@@ -361,7 +381,7 @@ def stream_with_failover(
                 tool_choice=tool_choice if (tools and spec.supports_tools) else None,
                 json_mode=json_mode,
                 reasoning_effort=reasoning_effort,
-                timeout_seconds=spec.timeout_seconds,
+                timeout_seconds=min(spec.timeout_seconds, remaining),
             )
             first_chunk = next(raw_iter)
 
@@ -373,7 +393,11 @@ def stream_with_failover(
                     record_success(s_id, m_id)
                 except ProviderError as exc:
                     cd, imm = _classify_failure(exc)
-                    record_failure(s_id, m_id, cooldown_seconds=cd, immediate=imm, reason=str(exc))
+                    if cd > 0:
+                        record_failure(s_id, m_id, cooldown_seconds=cd, immediate=imm, reason=str(exc))
+                    raise
+                except Exception as exc:
+                    record_failure(s_id, m_id, cooldown_seconds=COOLDOWN_SERVER_ERR, immediate=False, reason=str(exc))
                     raise
 
             return spec, model, _chained()
@@ -381,7 +405,8 @@ def stream_with_failover(
             continue
         except ProviderError as exc:
             cd, imm = _classify_failure(exc)
-            record_failure(spec.id, model, cooldown_seconds=cd, immediate=imm, reason=str(exc))
+            if cd > 0:
+                record_failure(spec.id, model, cooldown_seconds=cd, immediate=imm, reason=str(exc))
             log.warning('[ai.registry] Stream provider %s (%s) failed pre-chunk: %s — failing over', spec.name, model, exc)
         except Exception as exc:
             record_failure(spec.id, model, cooldown_seconds=COOLDOWN_SERVER_ERR, immediate=False, reason=str(exc))
