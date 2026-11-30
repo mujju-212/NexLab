@@ -10,10 +10,14 @@ contextvar / Flask ``g`` so tests and middleware can inspect it.
 """
 from __future__ import annotations
 
+import logging
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Dict, Optional
 
 from sqlalchemy import event, text
+
+logger = logging.getLogger(__name__)
 
 _rls_context_var: ContextVar[Dict[str, Any]] = ContextVar(
     'nexlab_rls_context',
@@ -35,12 +39,8 @@ def _apply_rls_to_connection(conn, institution_id: str, bypass: bool) -> None:
         return
     bypass_val = 'on' if bypass else 'off'
     conn.execute(
-        text("SELECT set_config('app.institution_id', :inst_id, true)"),
-        {'inst_id': institution_id or ''},
-    )
-    conn.execute(
-        text("SELECT set_config('app.rls_bypass', :bypass_val, true)"),
-        {'bypass_val': bypass_val},
+        text("SELECT set_config('app.institution_id', :inst_id, true), set_config('app.rls_bypass', :bypass_val, true)"),
+        {'inst_id': institution_id or '', 'bypass_val': bypass_val},
     )
 
 
@@ -68,20 +68,30 @@ def set_rls_tenant_context(
         pass
 
     if session is not None:
+        is_pg = False
         try:
             conn = session.connection()
+            is_pg = conn is not None and conn.dialect.name == 'postgresql'
             _apply_rls_to_connection(conn, normalized_inst, normalized_bypass)
-        except Exception:
-            pass
+        except Exception as exc:
+            if is_pg:
+                logger.error('Failed to apply PostgreSQL RLS context on session: %s', exc)
+                raise
+            logger.debug('Skipping RLS context application on non-PostgreSQL session: %s', exc)
     else:
+        is_pg = False
         try:
             from flask import has_app_context
             if has_app_context():
                 from app.extensions import db
-                if db.engine.dialect.name == 'postgresql' and db.session.in_transaction():
+                is_pg = db.engine.dialect.name == 'postgresql'
+                if is_pg and db.session().in_transaction():
                     _apply_rls_to_connection(db.session.connection(), normalized_inst, normalized_bypass)
-        except Exception:
-            pass
+        except Exception as exc:
+            if is_pg:
+                logger.error('Failed to apply PostgreSQL RLS context on db.session: %s', exc)
+                raise
+            logger.debug('Skipping RLS context application outside active PostgreSQL transaction: %s', exc)
 
     return dict(ctx)
 
@@ -98,9 +108,47 @@ def reset_rls_tenant_context() -> None:
         pass
 
 
+@contextmanager
+def rls_bypass_context(session=None):
+    """Temporarily set ``app.rls_bypass = 'on'`` for narrow pre-auth lookups.
+
+    Always restores the previous context (or closed default if none) in
+    ``finally`` so bypass never leaks beyond the ``with`` block.
+    """
+    prev = get_active_rls_context()
+    set_rls_tenant_context(
+        prev.get('institution_id') or '',
+        bypass=True,
+        session=session,
+    )
+    try:
+        yield
+    finally:
+        try:
+            set_rls_tenant_context(
+                prev.get('institution_id') or '',
+                bypass=bool(prev.get('bypass', False)),
+                session=session,
+            )
+        except Exception as exc:
+            logger.debug('Skipping RLS context restore after error: %s', exc)
+            prev_ctx = {
+                'institution_id': str(prev.get('institution_id') or '').strip(),
+                'bypass': bool(prev.get('bypass', False)),
+            }
+            _rls_context_var.set(prev_ctx)
+            try:
+                from flask import g, has_app_context
+                if has_app_context():
+                    g.rls_context = dict(prev_ctx)
+            except Exception:
+                pass
+
+
 def _resolve_request_rls_context():
     """Extract (institution_id, bypass) from an authenticated JWT if present."""
     try:
+        from flask import current_app, g
         from flask_jwt_extended import verify_jwt_in_request, get_jwt
         verify_jwt_in_request(optional=True)
         claims = get_jwt() or {}
@@ -108,9 +156,31 @@ def _resolve_request_rls_context():
             return '', False
         role = claims.get('role')
         inst_id = claims.get('institution_id') or ''
-        bypass = role == 'platform_admin'
-        return inst_id, bypass
-    except Exception:
+
+        from app.extensions import db as app_db
+        sqla_ext = current_app.extensions.get('sqlalchemy') if current_app else None
+        if sqla_ext is app_db:
+            from app.auth.utils import _is_force_logged_out
+            with rls_bypass_context():
+                if _is_force_logged_out(claims):
+                    return '', False
+            db_role = getattr(g, '_db_role', None)
+            db_inst_id = getattr(g, '_db_institution_id', None)
+            eff_inst_id = (db_inst_id if db_inst_id is not None else inst_id) or ''
+            bypass = (role == 'platform_admin' and db_role == 'platform_admin')
+            return eff_inst_id, bypass
+
+        db_role = getattr(g, '_db_role', None)
+        if db_role is not None:
+            return inst_id, (role == 'platform_admin' and db_role == 'platform_admin')
+        return inst_id, (role == 'platform_admin')
+    except Exception as exc:
+        from flask_jwt_extended.exceptions import JWTExtendedException
+        from jwt.exceptions import PyJWTError
+        if isinstance(exc, (JWTExtendedException, PyJWTError)):
+            logger.debug('[rls] unauthenticated or invalid JWT context: %s', exc)
+        else:
+            logger.exception('[rls] failed to resolve request RLS context')
         return '', False
 
 

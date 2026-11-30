@@ -198,12 +198,13 @@ def upgrade():
         batch_op.create_index(batch_op.f('ix_practice_student_xp_profile_slug'), ['profile_slug'], unique=False)
 
     # --- platform_exercises: align column types with the current models ---
-    with op.batch_alter_table('platform_exercises', schema=None) as batch_op:
-        batch_op.alter_column('tags', existing_type=postgresql.JSONB(astext_type=sa.Text()),
-                              type_=sa.JSON(), postgresql_using='tags::text::json',
-                              existing_nullable=True)
-        batch_op.alter_column('acceptance_rate', existing_type=sa.REAL(), type_=sa.Float(),
-                              existing_nullable=True)
+    if 'platform_exercises' in sa.inspect(op.get_bind()).get_table_names():
+        with op.batch_alter_table('platform_exercises', schema=None) as batch_op:
+            batch_op.alter_column('tags', existing_type=postgresql.JSONB(astext_type=sa.Text()),
+                                  type_=sa.JSON(), postgresql_using='tags::text::json',
+                                  existing_nullable=True)
+            batch_op.alter_column('acceptance_rate', existing_type=sa.REAL(), type_=sa.Float(),
+                                  existing_nullable=True)
 
     # --- proctor_events: FKs must not cascade ---
     with op.batch_alter_table('proctor_events', schema=None) as batch_op:
