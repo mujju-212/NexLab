@@ -3,8 +3,11 @@ AI Governance, Quotas, Feature Controls, and Security & Compliance models.
 """
 import uuid
 import json
+import logging
 from datetime import datetime
 from app.extensions import db
+
+log = logging.getLogger(__name__)
 
 
 class AIUserQuota(db.Model):
@@ -28,13 +31,17 @@ class AIUserQuota(db.Model):
     )
 
     def to_dict(self):
-        used = self.current_month_tokens or 0
-        allocated = self.monthly_token_quota or 1
-        pct = min(100, round((used / allocated) * 100, 1)) if allocated > 0 else 0
-        remaining = max(0, allocated - used)
-        
+        used = self.current_month_tokens if self.current_month_tokens is not None else 0
+        allocated = self.monthly_token_quota if self.monthly_token_quota is not None else 0
+        if allocated <= 0:
+            pct = 100.0
+            remaining = 0
+        else:
+            pct = min(100, round((used / allocated) * 100, 1))
+            remaining = max(0, allocated - used)
+
         status = self.status
-        if pct >= 100:
+        if allocated <= 0 or pct >= 100:
             status = 'blocked'
         elif pct >= 90:
             status = 'warning'
@@ -70,7 +77,7 @@ class AIFeatureConfig(db.Model):
     available_roles     = db.Column(db.Text, default='["Student", "Instructor", "TA"]')  # JSON list
     default_model       = db.Column(db.String(80), default='GPT-4o (Institution)')
     rate_limit_per_hour = db.Column(db.Integer, default=100)
-    cost_per_1k         = db.Column(db.Float, default=0.002)
+    cost_per_1k         = db.Column(db.Numeric(12, 6, asdecimal=False), default=0.002000)
     supported_content   = db.Column(db.String(100), default='Text, Code, Images')
     enabled_since       = db.Column(db.String(30), default='12 Aug 2026')
     created_at          = db.Column(db.DateTime, default=datetime.utcnow)
@@ -81,10 +88,17 @@ class AIFeatureConfig(db.Model):
     )
 
     def get_roles(self):
+        if not self.available_roles:
+            return []
         try:
-            return json.loads(self.available_roles) if self.available_roles else []
-        except Exception:
-            return ['Student', 'Instructor', 'TA']
+            parsed = json.loads(self.available_roles)
+            if not isinstance(parsed, list):
+                log.warning('[ai.governance] AIFeatureConfig(%s).available_roles is not a list; failing closed.', self.id)
+                return []
+            return parsed
+        except Exception as exc:
+            log.warning('[ai.governance] AIFeatureConfig(%s).available_roles parse failed (fail-closed): %s', self.id, exc)
+            return []
 
     def to_dict(self):
         return {
@@ -172,8 +186,8 @@ class ComplianceSetting(db.Model):
         if self.frameworks_json:
             try:
                 return json.loads(self.frameworks_json)
-            except Exception:
-                pass
+            except Exception as exc:
+                log.warning('[ai.governance] ComplianceSetting(%s).frameworks_json parse failed: %s', self.id, exc)
         return [
             {'id': 'ferpa', 'name': 'FERPA', 'title': 'Family Educational Rights and Privacy Act', 'status': 'Pending Review'},
             {'id': 'gdpr', 'name': 'GDPR', 'title': 'General Data Protection Regulation', 'status': 'Pending Review'},
@@ -185,8 +199,8 @@ class ComplianceSetting(db.Model):
         if self.retention_json:
             try:
                 return json.loads(self.retention_json)
-            except Exception:
-                pass
+            except Exception as exc:
+                log.warning('[ai.governance] ComplianceSetting(%s).retention_json parse failed: %s', self.id, exc)
         return {
             'chat_conversations': '12 months',
             'generated_content': '12 months',

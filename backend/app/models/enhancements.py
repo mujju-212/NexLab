@@ -44,7 +44,7 @@ class TeacherNote(db.Model):
     id             = db.Column(db.String(36), primary_key=True,
                                default=lambda: str(uuid.uuid4()))
     institution_id = db.Column(db.String(36), db.ForeignKey('institutions.id'),
-                               nullable=False)
+                               nullable=False, index=True)
     student_id     = db.Column(db.String(36), db.ForeignKey('users.id'),
                                nullable=False)
     created_by     = db.Column(db.String(36), db.ForeignKey('users.id'),

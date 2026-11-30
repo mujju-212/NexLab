@@ -256,7 +256,7 @@ class ExamAttempt(db.Model):
 
     created_at    = db.Column(db.DateTime, default=datetime.utcnow)
 
-    def to_dict(self, include_answers=False):
+    def to_dict(self, include_answers=False, include_score=True):
         d = {
             'id': self.id,
             'exam_id': self.exam_id,
@@ -265,15 +265,21 @@ class ExamAttempt(db.Model):
             'started_at': _iso_z(self.started_at),
             'expires_at': _iso_z(self.expires_at),
             'submitted_at': _iso_z(self.submitted_at),
-            'score': self.score,
-            'total_points': self.total_points,
-            'max_points': self.max_points,
-            'passed': bool(self.passed) if self.passed is not None else None,
+            'score': self.score if include_score else None,
+            'total_points': self.total_points if include_score else None,
+            'max_points': self.max_points if include_score else None,
+            'passed': (bool(self.passed) if self.passed is not None else None) if include_score else None,
             'status': self.status,
-            'grading_status': getattr(self, 'grading_status', None) or ('graded' if self.score is not None else 'pending'),
-            'grading_pending': (self.status in ('submitted', 'expired', 'grading_pending') and (self.score is None or getattr(self, 'grading_status', None) in ('pending', 'failed'))),
+            'grading_status': (
+                (getattr(self, 'grading_status', None) or ('graded' if self.score is not None else 'pending'))
+                if include_score else 'pending'
+            ),
+            'grading_pending': (
+                (self.status in ('submitted', 'expired', 'grading_pending') and (self.score is None or getattr(self, 'grading_status', None) in ('pending', 'failed')))
+                if include_score else False
+            ),
             'created_at': _iso_z(self.created_at),
         }
-        if include_answers:
+        if include_answers and include_score:
             d['answers'] = self.answers or {}
         return d

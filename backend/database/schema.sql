@@ -1,3 +1,6 @@
+-- DEPRECATED: Legacy pg_dump snapshot (0 RLS policies).
+-- Use Alembic migrations (`flask db upgrade` -> head e5f6a7b8c9d3) as the authoritative schema.
+
 -- =============================================================================
 -- NexLab Virtual Lab Platform — Complete PostgreSQL Database Schema
 -- Database: virtuallab (PostgreSQL 15+)

@@ -52,7 +52,21 @@ class AIProviderConfig(db.Model):
     created_at            = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at            = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+    _REDACTED_HEADER_NAMES = frozenset({
+        'authorization',
+        'x-api-key',
+        'api-key',
+        'proxy-authorization',
+        'x-goog-api-key',
+        'cookie',
+    })
+
     def to_dict(self, circuit_state: dict = None):
+        raw_headers = self.extra_headers if isinstance(self.extra_headers, dict) else {}
+        safe_headers = {
+            k: ('[REDACTED]' if str(k).strip().lower() in self._REDACTED_HEADER_NAMES else v)
+            for k, v in raw_headers.items()
+        }
         return {
             'id': self.id,
             'name': self.name,
@@ -65,7 +79,7 @@ class AIProviderConfig(db.Model):
             'fast_model': self.fast_model,
             'quality_model': self.quality_model,
             'code_model': self.code_model or self.quality_model,
-            'extra_headers': self.extra_headers or {},
+            'extra_headers': safe_headers,
             'priority': self.priority,
             'timeout_seconds': self.timeout_seconds,
             'supports_tools': bool(self.supports_tools),

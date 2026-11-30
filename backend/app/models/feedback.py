@@ -12,7 +12,7 @@ class SessionFeedback(db.Model):
     )
     id                      = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     session_id              = db.Column(db.String(36), db.ForeignKey('lab_sessions.id'), nullable=False)
-    institution_id          = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=False)
+    institution_id          = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=False, index=True)
     # Intentionally NO student_id — truly anonymous
 
     experiment_clarity      = db.Column(db.Integer)   # 1–5
@@ -38,6 +38,19 @@ class SessionFeedbackReceipt(db.Model):
         db.String(36), db.ForeignKey('users.id', ondelete='CASCADE'), primary_key=True
     )
     submitted_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, server_default=db.func.now())
+
+
+class SessionFeedbackUpvote(db.Model):
+    """Persistent per-user upvote deduplication for instructor session feedback."""
+    __tablename__ = 'session_feedback_upvotes'
+    __table_args__ = (
+        db.UniqueConstraint('feedback_id', 'user_id', name='uq_session_feedback_upvote_user'),
+    )
+
+    id          = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    feedback_id = db.Column(db.String(36), db.ForeignKey('session_feedback.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id     = db.Column(db.String(36), db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    created_at  = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
 
 class PlagiarismFlag(db.Model):

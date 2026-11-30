@@ -33,11 +33,15 @@ class DocumentChunk(db.Model):
     scope_type     = db.Column(db.String(30), default='institution', index=True)
     scope_id       = db.Column(db.String(36), nullable=True, index=True)
     chunk_index    = db.Column(db.Integer, default=0)
-    chunk_id       = db.Column(db.String(255), nullable=False, index=True)
+    chunk_id       = db.Column(db.String(255), nullable=False, default=lambda: str(uuid.uuid4()), index=True)
     text           = db.Column(db.Text, nullable=False)
     page           = db.Column(db.Integer, nullable=True)
-    embedding      = db.Column(Vector(EMBEDDING_DIM) if _HAS_PGVECTOR else db.JSON, nullable=True)
-    created_at     = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    page_number    = db.Column(db.Integer, nullable=True)
+    section_title  = db.Column(db.String(200), nullable=True)
+    embedding       = db.Column(Vector(EMBEDDING_DIM) if _HAS_PGVECTOR else db.JSON, nullable=True)
+    embedding_model = db.Column(db.String(64), nullable=True)
+    is_fallback     = db.Column(db.Boolean, default=False, nullable=False)
+    created_at      = db.Column(db.DateTime, default=datetime.utcnow, index=True)
 
     # Always-safe composite index; pgvector ivfflat appended only when available.
     __table_args__ = (
@@ -51,6 +55,7 @@ class DocumentChunk(db.Model):
         )
 
     def to_dict(self, include_vector: bool = False):
+        resolved_page = self.page_number if self.page_number is not None else self.page
         out = {
             'id': self.id,
             'document_id': self.document_id,
@@ -61,6 +66,10 @@ class DocumentChunk(db.Model):
             'chunk_id': self.chunk_id,
             'text': self.text,
             'page': self.page,
+            'page_number': resolved_page,
+            'section_title': self.section_title,
+            'embedding_model': self.embedding_model,
+            'is_fallback': bool(self.is_fallback),
             'created_at': self.created_at.isoformat() if self.created_at else None,
         }
         if include_vector and self.embedding is not None:

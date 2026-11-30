@@ -169,7 +169,7 @@ class UserPlanRequest(db.Model):
     status         = db.Column(db.String(20), nullable=False, default='pending', index=True)  # pending | approved | rejected
     notes          = db.Column(db.Text, nullable=True)
     admin_note     = db.Column(db.Text, nullable=True)
-    amount_inr     = db.Column(db.Float, nullable=True)
+    amount_inr     = db.Column(db.Numeric(12, 2, asdecimal=False), nullable=True)
     reviewed_by    = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=True)
     reviewed_at    = db.Column(db.DateTime, nullable=True)
     created_at     = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
@@ -186,7 +186,7 @@ class UserPlanRequest(db.Model):
             'status':         self.status,
             'notes':          self.notes,
             'admin_note':     self.admin_note,
-            'amount_inr':     self.amount_inr,
+            'amount_inr':     float(self.amount_inr) if self.amount_inr is not None else None,
             'reviewed_by':    self.reviewed_by,
             'reviewer_name':  reviewer_name,
             'reviewed_at':    _iso(self.reviewed_at),

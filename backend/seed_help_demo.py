@@ -3,14 +3,36 @@ Seed Help & FAQ Demo Data
 Creates tables for FAQ articles and support tickets in dev.db,
 and populates rich questions and answers matching the executive UI mockup.
 """
+import os
 import sqlite3
 from datetime import datetime
 import json
 import uuid
 
 
+def _resolve_db_path():
+    db_url = os.environ.get('DATABASE_URL', '').strip()
+    if db_url.startswith('sqlite:///'):
+        raw_path = db_url[len('sqlite:///'):]
+        if raw_path and raw_path != ':memory:':
+            if os.path.isabs(raw_path):
+                return raw_path
+            return os.path.abspath(raw_path)
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dev.db')
+
+
+def _table_exists(cursor, table_name):
+    cursor.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
+        (table_name,),
+    )
+    return cursor.fetchone() is not None
+
+
 def seed_help():
-    conn = sqlite3.connect('dev.db')
+    db_path = _resolve_db_path()
+    os.makedirs(os.path.dirname(db_path) or '.', exist_ok=True)
+    conn = sqlite3.connect(db_path)
     c = conn.cursor()
 
     # 1. Create faq_articles table
@@ -47,13 +69,21 @@ def seed_help():
     )
     ''')
 
-    # 3. Find demo institution and admin user
-    c.execute("SELECT id FROM institutions LIMIT 1")
-    inst_row = c.fetchone()
+    # 3. Find demo institution and admin user (safely handle missing tables)
+    inst_row = None
+    if _table_exists(c, 'institutions'):
+        c.execute("SELECT id FROM institutions LIMIT 1")
+        inst_row = c.fetchone()
+    else:
+        print(f"[INFO] Table 'institutions' not found in {db_path}; using default institution ID.")
     inst_id = inst_row[0] if inst_row else 'inst-test-001'
 
-    c.execute("SELECT id FROM users WHERE role='institution_admin' LIMIT 1")
-    user_row = c.fetchone()
+    user_row = None
+    if _table_exists(c, 'users'):
+        c.execute("SELECT id FROM users WHERE role='institution_admin' LIMIT 1")
+        user_row = c.fetchone()
+    else:
+        print(f"[INFO] Table 'users' not found in {db_path}; using default admin user ID.")
     user_id = user_row[0] if user_row else 'user-admin-001'
 
     # 4. Populate FAQ articles
@@ -192,9 +222,9 @@ def seed_help():
         for t_num, subj, cat, prio, stat, msg in demo_tickets:
             t_id = str(uuid.uuid4())
             c.execute('''
-            INSERT INTO support_tickets (id, ticket_number, institution_id, user_id, subject, category, priority, message, status, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ''', (t_id, t_num, inst_id, user_id, subj, cat, prio, msg, stat, datetime.utcnow(), datetime.utcnow()))
+            INSERT INTO support_tickets (id, ticket_number, institution_id, user_id, requester_role, subject, category, priority, message, status, sla_breached, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (t_id, t_num, inst_id, user_id, 'institution_admin', subj, cat, prio, msg, stat, 0, datetime.utcnow(), datetime.utcnow()))
         print("[OK] Seeded demo support tickets.")
     else:
         print("[INFO] Support tickets already present.")

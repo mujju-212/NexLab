@@ -22,8 +22,8 @@ class PlanTier(db.Model):
     scope             = db.Column(db.String(20), nullable=False, default='institution', index=True)  # institution | individual
     name              = db.Column(db.String(100), nullable=False)
     description       = db.Column(db.Text, nullable=True)
-    price_monthly     = db.Column(db.Float, nullable=True)   # None = custom pricing
-    price_yearly      = db.Column(db.Float, nullable=True)   # Monthly-equivalent or annual rate
+    price_monthly     = db.Column(db.Numeric(12, 2, asdecimal=False), nullable=True)   # None = custom pricing
+    price_yearly      = db.Column(db.Numeric(12, 2, asdecimal=False), nullable=True)   # Annual total (e.g. 10x monthly for 2 months free)
     currency          = db.Column(db.String(10), nullable=False, default='INR')
     price_label       = db.Column(db.String(50), nullable=True)  # e.g. '₹499/mo', 'Custom'
     students_limit    = db.Column(db.Integer, nullable=True)
@@ -134,7 +134,7 @@ DEFAULT_PLAN_TIERS = [
         'name': 'Starter',
         'description': 'For growing departments with expanded seats and AI quotas.',
         'price_monthly': 1999.0,
-        'price_yearly': 1599.0,
+        'price_yearly': 19990.0,
         'currency': 'INR',
         'price_label': '₹1,999/mo',
         'students_limit': 250,
@@ -168,7 +168,7 @@ DEFAULT_PLAN_TIERS = [
         'name': 'NexLab Pro',
         'description': 'For growing institutions that need more capacity and priority support.',
         'price_monthly': 4999.0,
-        'price_yearly': 3999.0,
+        'price_yearly': 49990.0,
         'currency': 'INR',
         'price_label': '₹4,999/mo',
         'students_limit': 500,
@@ -275,7 +275,7 @@ DEFAULT_PLAN_TIERS = [
         'name': 'Pro',
         'description': 'Expanded AI Coding Coach quota, full guided study plans, and all 4 executive certificate variants.',
         'price_monthly': 499.0,
-        'price_yearly': 399.0,
+        'price_yearly': 4990.0,
         'currency': 'INR',
         'price_label': '₹499/mo',
         'students_limit': None,
@@ -310,7 +310,7 @@ DEFAULT_PLAN_TIERS = [
         'name': 'Ultimate',
         'description': 'Maximum AI mentorship capacity, high-compute sandboxes, and priority interview preparation.',
         'price_monthly': 999.0,
-        'price_yearly': 799.0,
+        'price_yearly': 9990.0,
         'currency': 'INR',
         'price_label': '₹999/mo',
         'students_limit': None,

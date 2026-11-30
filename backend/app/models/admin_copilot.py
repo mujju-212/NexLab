@@ -16,6 +16,9 @@ from datetime import datetime, timedelta
 from app.extensions import db
 
 
+_UNSET = object()
+
+
 class AdminChatSession(db.Model):
     """
     Threaded conversation session between any authenticated user (all 5 roles)
@@ -41,18 +44,35 @@ class AdminChatSession(db.Model):
     messages       = db.relationship('AdminChatMessage', backref='session', lazy='dynamic',
                                      cascade='all, delete-orphan', order_by='AdminChatMessage.created_at.asc()')
 
-    def to_dict(self, include_last_message: bool = True):
+    def to_dict(
+        self,
+        include_last_message: bool = True,
+        message_count: int | None = None,
+        last_message: object = _UNSET,
+    ):
         last_msg = None
-        msg_count = self.messages.count()
-        if include_last_message and msg_count > 0:
-            last = self.messages.order_by(AdminChatMessage.created_at.desc()).first()
-            if last:
-                last_msg = {
-                    'id': last.id,
-                    'role': last.role,
-                    'content': (last.content or '')[:120],
-                    'created_at': last.created_at.isoformat() if last.created_at else None,
-                }
+        msg_count = self.messages.count() if message_count is None else int(message_count)
+
+        if include_last_message:
+            if last_message is not _UNSET:
+                if isinstance(last_message, dict):
+                    last_msg = last_message
+                elif last_message is not None:
+                    last_msg = {
+                        'id': last_message.id,
+                        'role': last_message.role,
+                        'content': (last_message.content or '')[:120],
+                        'created_at': last_message.created_at.isoformat() if last_message.created_at else None,
+                    }
+            elif msg_count > 0:
+                last = self.messages.order_by(AdminChatMessage.created_at.desc()).first()
+                if last:
+                    last_msg = {
+                        'id': last.id,
+                        'role': last.role,
+                        'content': (last.content or '')[:120],
+                        'created_at': last.created_at.isoformat() if last.created_at else None,
+                    }
 
         return {
             'id': self.id,
@@ -90,6 +110,9 @@ class AdminChatMessage(db.Model):
     generated_doc     = db.Column(db.JSON, nullable=True)         # optional {id, title, format, download_url}
     socratic_filtered = db.Column(db.Boolean, default=False)      # True if deterministic Socratic filter stripped solution code
     total_tokens      = db.Column(db.Integer, default=0)
+    feedback_rating   = db.Column(db.String(16), nullable=True)   # 'up' | 'down' | None
+    feedback_note     = db.Column(db.Text, nullable=True)
+    feedback_at       = db.Column(db.DateTime, nullable=True)
     created_at        = db.Column(db.DateTime, default=datetime.utcnow, index=True)
 
     def to_dict(self):
@@ -105,6 +128,9 @@ class AdminChatMessage(db.Model):
             'generated_doc': self.generated_doc,
             'socratic_filtered': bool(self.socratic_filtered),
             'total_tokens': self.total_tokens,
+            'feedback_rating': self.feedback_rating,
+            'feedback_note': self.feedback_note,
+            'feedback_at': self.feedback_at.isoformat() if self.feedback_at else None,
             'created_at': self.created_at.isoformat() if self.created_at else None,
         }
 
@@ -191,3 +217,82 @@ class AIGeneratedDocument(db.Model):
 # Clean aliases matching NEXLAB_AI_HARNESS_OVERVIEW.md terminology
 AIConversation = AdminChatSession
 AIMessage = AdminChatMessage
+
+
+class AIUserMemory(db.Model):
+    """
+    Structured long-term user memory persisted across AI Harness conversations.
+    Users can view, add, toggle, and delete their own memories in the UI.
+    """
+    __tablename__ = 'ai_user_memories'
+    __table_args__ = (
+        db.Index('ix_ai_user_memories_user_active', 'user_id', 'is_active'),
+    )
+
+    id             = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id        = db.Column(db.String(36), db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    institution_id = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=True, index=True)
+    category       = db.Column(db.String(40), default='preference')  # preference | goal | learning_style | workflow | context
+    content        = db.Column(db.Text, nullable=False)
+    source         = db.Column(db.String(30), default='user')        # user | auto
+    is_active      = db.Column(db.Boolean, default=True, nullable=False)
+    created_at     = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    updated_at     = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'user_id': self.user_id,
+            'institution_id': self.institution_id,
+            'category': self.category or 'preference',
+            'content': self.content,
+            'source': self.source or 'user',
+            'is_active': bool(self.is_active),
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+            'updated_at': self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class AIAsyncJob(db.Model):
+    """
+    Tracks heavy background AI Harness jobs (bulk CSV import, bulk autograde,
+    multi-algorithm experiment suite) with live progress updates via Socket.IO.
+    """
+    __tablename__ = 'ai_async_jobs'
+    __table_args__ = (
+        db.Index('ix_ai_async_jobs_user_created', 'user_id', 'created_at'),
+    )
+
+    id             = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    institution_id = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=True, index=True)
+    user_id        = db.Column(db.String(36), db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    role           = db.Column(db.String(30), default='instructor')
+    job_type       = db.Column(db.String(60), nullable=False)        # bulk_autograde | bulk_csv_import | experiment_suite | report_export
+    title          = db.Column(db.String(255), nullable=False)
+    status         = db.Column(db.String(24), default='queued')      # queued | running | completed | failed
+    progress_pct   = db.Column(db.Integer, default=0)
+    step_message   = db.Column(db.String(255), default='Queued...')
+    input_payload  = db.Column(db.JSON, default=dict)
+    result_payload = db.Column(db.JSON, nullable=True)
+    error_message  = db.Column(db.Text, nullable=True)
+    created_at     = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    updated_at     = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    completed_at   = db.Column(db.DateTime, nullable=True)
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'institution_id': self.institution_id,
+            'user_id': self.user_id,
+            'role': self.role,
+            'job_type': self.job_type,
+            'title': self.title,
+            'status': self.status,
+            'progress_pct': int(self.progress_pct or 0),
+            'step_message': self.step_message or '',
+            'result_payload': self.result_payload,
+            'error_message': self.error_message,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+            'updated_at': self.updated_at.isoformat() if self.updated_at else None,
+            'completed_at': self.completed_at.isoformat() if self.completed_at else None,
+        }

@@ -333,7 +333,7 @@ class InstructorSettings(db.Model):
     __tablename__ = 'instructor_settings'
 
     instructor_id               = db.Column(db.String(36), db.ForeignKey('users.id'), primary_key=True)
-    institution_id              = db.Column(db.String(36), nullable=False)
+    institution_id              = db.Column(db.String(36), nullable=False, index=True)
 
     # Default proctoring toggles (JSON stored as the 6-field dict)
     default_proctor_policy      = db.Column(db.JSON, default=dict)

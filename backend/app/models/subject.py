@@ -46,7 +46,7 @@ class EnvironmentProfile(db.Model):
     """Docker image profiles — predefined or instructor-requested custom"""
     __tablename__ = 'environment_profiles'
     id                  = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    institution_id      = db.Column(db.String(36), db.ForeignKey('institutions.id'))
+    institution_id      = db.Column(db.String(36), db.ForeignKey('institutions.id'), index=True)
     # NULL institution_id = platform-wide default profile
 
     name                = db.Column(db.Text, unique=True, nullable=False)  # 'data-science'

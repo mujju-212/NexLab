@@ -7,7 +7,7 @@ NexLab Practice Library — Database Models
   StudentXP, StudentBadge
 """
 import uuid
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from app.extensions import db
 
 
@@ -151,6 +151,8 @@ class PracticeSubmission(db.Model):
     memory_kb   = db.Column(db.Integer)
     xp_earned   = db.Column(db.Integer, default=0)
     is_run      = db.Column(db.Boolean, default=False)              # True = "Run" only, False = full submit
+    stderr      = db.Column(db.Text, nullable=True)                 # runtime error / traceback output
+    compile_output = db.Column(db.Text, nullable=True)              # compiler diagnostic output
     submitted_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     def to_dict(self, include_code=False):
@@ -168,6 +170,8 @@ class PracticeSubmission(db.Model):
             'memory_kb':    self.memory_kb,
             'xp_earned':    self.xp_earned,
             'is_run':       self.is_run,
+            'stderr':       self.stderr,
+            'compile_output': self.compile_output,
             'submitted_at': self.submitted_at.isoformat() if self.submitted_at else None,
         }
         if include_code:
@@ -329,7 +333,7 @@ class StudentXP(db.Model):
 
     def update_streak(self):
         """Call once per day when student solves any problem."""
-        today = date.today()
+        today = datetime.now(timezone.utc).date()
         if self.streak_last_date == today:
             return  # already counted today
         from datetime import timedelta

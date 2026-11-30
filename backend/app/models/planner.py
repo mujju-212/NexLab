@@ -12,7 +12,7 @@ class RecurringPlan(db.Model):
     __tablename__ = 'recurring_plans'
 
     id                       = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    institution_id           = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=False)
+    institution_id           = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=False, index=True)
     name                     = db.Column(db.Text, nullable=False)        # e.g. "CSE Core Labs"
     description              = db.Column(db.Text)                       # e.g. "Core subjects lab schedule"
     department_id            = db.Column(db.String(36), db.ForeignKey('departments.id'), nullable=True)

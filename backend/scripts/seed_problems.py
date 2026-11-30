@@ -24,7 +24,43 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))   # backend/  (ap
 from app import create_app
 from app.extensions import db
 from app.models.practice import Problem, PracticeTestCase, StudyPlan, StudyPlanSection
-import topic_balance as tb
+try:
+    import topic_balance as tb
+except ImportError:
+    class _FallbackTopicBalance:
+        KNOWN_TOPICS = (
+            'Array', 'String', 'Hash Table', 'Dynamic Programming', 'Math',
+            'Sorting', 'Greedy', 'Depth-First Search', 'Binary Search',
+            'Breadth-First Search', 'Tree', 'Matrix', 'Two Pointers',
+            'Bit Manipulation', 'Stack', 'Heap (Priority Queue)', 'Graph',
+            'Prefix Sum', 'Simulation', 'Sliding Window', 'Backtracking',
+            'Linked List', 'Union Find', 'Queue', 'Trie', 'Recursion',
+        )
+
+        @staticmethod
+        def section_of(topic):
+            return topic or 'General'
+
+        @staticmethod
+        def derive_primary(topics):
+            if not topics:
+                return 'General'
+            if isinstance(topics, str):
+                return topics
+            return str(topics[0]) if topics else 'General'
+
+        @classmethod
+        def balance(cls, items, cap=None):
+            result = {}
+            for item in items or []:
+                slug = item.get('slug') if isinstance(item, dict) else None
+                if not slug:
+                    continue
+                topics = item.get('topics') or item.get('topic_tags') or []
+                result[slug] = cls.derive_primary(topics)
+            return result
+
+    tb = _FallbackTopicBalance()
 
 def _find_problems_file():
     candidates = [

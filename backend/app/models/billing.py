@@ -12,13 +12,14 @@ class Invoice(db.Model):
     user_id            = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=True, index=True)
     billing_scope      = db.Column(db.String(20), nullable=False, default='institution')  # institution | individual
     invoice_number     = db.Column(db.String(50), nullable=False, unique=True, index=True)
-    amount             = db.Column(db.Float, nullable=False, default=4999.0)
+    amount             = db.Column(db.Numeric(12, 2, asdecimal=False), nullable=False, default=4999.00)
     currency           = db.Column(db.String(10), default='₹')
     plan               = db.Column(db.String(50), default='NexLab Pro')
     billing_cycle      = db.Column(db.String(20), default='monthly')  # monthly | yearly | custom
     billing_date       = db.Column(db.DateTime, default=datetime.utcnow)
     due_date           = db.Column(db.DateTime, nullable=True)
-    status             = db.Column(db.String(20), default='paid')  # paid | pending | failed | void
+    status             = db.Column(db.String(20), default='paid')  # paid | pending | overdue | failed | void
+    paid_at            = db.Column(db.DateTime, nullable=True)
     payment_method     = db.Column(db.String(50), default='Bank Transfer')
     payment_provider   = db.Column(db.String(32), nullable=True)  # manual | razorpay | stripe
     provider_reference = db.Column(db.String(128), nullable=True)
@@ -37,7 +38,7 @@ class Invoice(db.Model):
 
         date_str = self.billing_date.strftime('%d %b %Y') if self.billing_date else ''
         due_str = self.due_date.strftime('%d %b %Y') if self.due_date else None
-        amt_val = self.amount if self.amount is not None else 0.0
+        amt_val = float(self.amount) if self.amount is not None else 0.0
         amt_fmt = f"{self.currency}{int(amt_val):,}" if (self.currency and float(amt_val).is_integer()) else (
             f"{self.currency}{amt_val:,.2f}" if self.currency else f"{amt_val}"
         )
@@ -70,6 +71,7 @@ class Invoice(db.Model):
             'due_date':           self.due_date.isoformat() if self.due_date else None,
             'due_date_formatted': due_str,
             'status':             self.status,
+            'paid_at':            self.paid_at.isoformat() if self.paid_at else None,
             'payment_method':     self.payment_method,
             'payment_provider':   self.payment_provider,
             'provider_reference': self.provider_reference,
@@ -145,3 +147,17 @@ class PlanChangeRequest(db.Model):
             'decided_at':       self.decided_at.isoformat() if self.decided_at else None,
             'created_at':       self.created_at.isoformat() if self.created_at else None,
         }
+
+
+class WebhookEvent(db.Model):
+    """Idempotency ledger for processed payment gateway webhooks."""
+    __tablename__ = 'webhook_events'
+    __table_args__ = (
+        db.UniqueConstraint('provider', 'event_id', name='uq_webhook_events_provider_event_id'),
+    )
+
+    id           = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    provider     = db.Column(db.String(32), nullable=False)
+    event_id     = db.Column(db.String(128), nullable=False)
+    event_type   = db.Column(db.String(64), nullable=True)
+    processed_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)

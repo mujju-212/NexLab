@@ -32,7 +32,7 @@ class StudentRanking(db.Model):
     id                      = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     student_id              = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=False)
     section_subject_id      = db.Column(db.String(36), db.ForeignKey('section_subjects.id'), nullable=False)
-    institution_id          = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=False)
+    institution_id          = db.Column(db.String(36), db.ForeignKey('institutions.id'), nullable=False, index=True)
 
     # Component scores (0–100 each)
     mastery_score       = db.Column(db.Float, default=0.0)    # 30% weight

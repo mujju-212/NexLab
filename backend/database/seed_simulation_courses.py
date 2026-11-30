@@ -17,7 +17,7 @@ load_dotenv()
 
 from app import create_app
 from app.extensions import db
-from app.models.free import FreeCourse, FreeExercise
+from app.models.platform_content import PlatformCourse, PlatformExercise
 
 app = create_app()
 
@@ -107,9 +107,9 @@ def main():
             print(f'[skip] {slug}: no experiments in inventory')
             continue
 
-        course = FreeCourse.query.filter_by(slug=slug).first()
+        course = PlatformCourse.query.filter_by(slug=slug).first()
         if not course:
-            course = FreeCourse(
+            course = PlatformCourse(
                 slug=slug,
                 title=meta['title'],
                 description=meta['description'],
@@ -128,13 +128,13 @@ def main():
 
         existing_paths = {
             ex.simulation_path for ex in
-            FreeExercise.query.filter_by(course_id=course.id).all()
+            PlatformExercise.query.filter_by(course_id=course.id).all()
         }
 
         for i, entry in enumerate(entries, start=1):
             if entry['path'] in existing_paths:
                 continue
-            ex = FreeExercise(
+            ex = PlatformExercise(
                 course_id=course.id,
                 order_index=entry['order_index'],
                 title=clean_title(entry['title']),
@@ -160,7 +160,7 @@ def main():
 
     db.session.commit()
 
-    total = FreeExercise.query.filter_by(exercise_type='simulation').count()
+    total = PlatformExercise.query.filter_by(exercise_type='simulation').count()
     print(f'\nDone. New courses: {created_courses}, '
           f'new experiments: {created_exercises}, '
           f'total simulation exercises in DB: {total}')

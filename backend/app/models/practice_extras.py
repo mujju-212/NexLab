@@ -257,3 +257,16 @@ class CourseDiscussion(db.Model):
         if replies is not None:
             d['replies'] = replies
         return d
+
+
+class CourseDiscussionUpvote(db.Model):
+    """Persistent per-user upvote deduplication for course discussions."""
+    __tablename__ = 'course_discussion_upvotes'
+    __table_args__ = (
+        db.UniqueConstraint('discussion_id', 'user_id', name='uq_course_discussion_upvote_user'),
+    )
+
+    id            = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    discussion_id = db.Column(db.String(36), db.ForeignKey('course_discussions.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id       = db.Column(db.String(36), db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    created_at    = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
