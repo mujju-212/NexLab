@@ -2,6 +2,7 @@
 Interactive Simulation & Curriculum Generator for Sorting and Search Algorithms.
 Used by both autonomous AI role tools and manual authoring scripts.
 """
+import html as _html
 import json
 
 ALGO_JS_LOGIC = {
@@ -758,7 +759,7 @@ TEMPLATE_HTML = """<!DOCTYPE html>
     statStep.textContent = `0 / ${steps.length}`;
     statusBadge.textContent = 'READY';
     statusBadge.style.color = '#38bdf8';
-    narration.textContent = '__DESCRIPTION__ Click "Play" or "Step" to run.';
+    narration.textContent = __DESCRIPTION_JS__ + ' Click "Play" or "Step" to run.';
     renderBars(currentArray);
     customInput.value = currentArray.join(', ');
   }
@@ -820,7 +821,7 @@ TEMPLATE_HTML = """<!DOCTYPE html>
     if (currentStepIdx >= steps.length) {
       statusBadge.textContent = 'COMPLETED 🎉';
       statusBadge.style.color = '#10b981';
-      narration.textContent = '__ALGO_NAME__ is fully sorted! All elements are in non-decreasing order.';
+      narration.textContent = __ALGO_NAME_JS__ + ' is fully sorted! All elements are in non-decreasing order.';
       pause();
       return false;
     }
@@ -1259,23 +1260,51 @@ def generate_sorting_simulation_html(algo_name: str, algo_key: str, description:
     swaps_label = "Swaps" if algo_key in ("bubble", "selection", "quick") else "Moves / Writes"
     arr_json = default_array if isinstance(default_array, list) and len(default_array) > 0 else [45, 12, 89, 34, 23, 7, 56, 30]
 
+    safe_name_html = _html.escape(str(algo_name or ""), quote=True)
+    safe_desc_html = _html.escape(str(description or ""), quote=True)
+    safe_swaps_html = _html.escape(str(swaps_label or ""), quote=True)
+    safe_name_js = json.dumps(str(algo_name or "")).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    safe_desc_js = json.dumps(str(description or "")).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    safe_arr_json = json.dumps(arr_json).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
     html = TEMPLATE_HTML
-    html = html.replace("__ALGO_NAME__", algo_name)
-    html = html.replace("__DESCRIPTION__", description)
-    html = html.replace("__INITIAL_JSON__", json.dumps(arr_json))
+    html = html.replace("__ALGO_NAME_JS__", safe_name_js)
+    html = html.replace("__DESCRIPTION_JS__", safe_desc_js)
+    html = html.replace("__ALGO_NAME__", safe_name_html)
+    html = html.replace("__DESCRIPTION__", safe_desc_html)
+    html = html.replace("__INITIAL_JSON__", safe_arr_json)
     html = html.replace("__PIVOT_LEGEND__", pivot_legend)
-    html = html.replace("__SWAPS_LABEL__", swaps_label)
+    html = html.replace("__SWAPS_LABEL__", safe_swaps_html)
     html = html.replace("__ALGO_JS_LOGIC__", ALGO_JS_LOGIC.get(algo_key, ""))
     return html
 
 
 def get_sorting_spec(name_or_key: str):
+    import re as _re
     q = (name_or_key or '').lower().strip()
+    if not q:
+        return None
+
+    def _copy_spec(s):
+        res = s.copy()
+        arr = s.get('default_arr') or s.get('default_array') or [45, 12, 89, 34, 23, 7, 56, 30]
+        res['default_arr'] = arr
+        res['default_array'] = arr
+        return res
+
+    # Pass 1: exact match on key or title
     for s in SORTING_ALGORITHMS:
-        if s['key'] in q or q in s['key'] or s['title'].lower() in q or q in s['title'].lower():
-            res = s.copy()
-            arr = s.get('default_arr') or s.get('default_array') or [45, 12, 89, 34, 23, 7, 56, 30]
-            res['default_arr'] = arr
-            res['default_array'] = arr
-            return res
+        key_l = s['key'].lower()
+        title_l = s['title'].lower()
+        if q == key_l or q == title_l:
+            return _copy_spec(s)
+
+    # Pass 2: require meaningful query length (>= 3) or whole-word key match
+    for s in SORTING_ALGORITHMS:
+        key_l = s['key'].lower()
+        title_l = s['title'].lower()
+        if _re.search(rf'\b{_re.escape(key_l)}\b', q):
+            return _copy_spec(s)
+        if len(q) >= 3 and (q in key_l or q in title_l or title_l in q):
+            return _copy_spec(s)
     return None

@@ -7,6 +7,9 @@ Runs on final submission before grading.
 COMPLEXITY_WARN_THRESHOLD = 10   # default — overridden by Flask config if available
 
 
+MAX_CODE_CHARS = 100_000
+
+
 def analyze_code_quality(code: str, language: str) -> dict:
     """
     Analyze code quality for Python code.
@@ -23,8 +26,11 @@ def analyze_code_quality(code: str, language: str) -> dict:
         'complexity_detail': []
     }
 
-    if not code:
+    if not isinstance(code, str) or not code:
         return result
+
+    if len(code) > MAX_CODE_CHARS:
+        code = code[:MAX_CODE_CHARS]
 
     if language == 'python':
         result = _analyze_python(code)
@@ -88,19 +94,57 @@ def _analyze_python(code: str) -> dict:
 
 
 def _analyze_generic(code: str) -> dict:
-    """Basic LOC analysis for non-Python languages"""
+    """Fair language-agnostic structural quality analysis for non-Python languages."""
+    import re
     lines = code.split('\n')
     loc   = len(lines)
-    sloc  = sum(1 for l in lines if l.strip() and not l.strip().startswith(('//', '#', '/*', '*')))
+    non_empty = [l for l in lines if l.strip()]
+    comment_lines = [l for l in non_empty if l.strip().startswith(('//', '#', '/*', '*', '*/'))]
+    code_lines = [l for l in non_empty if not l.strip().startswith(('//', '#', '/*', '*', '*/'))]
+    sloc  = len(code_lines)
+
+    # Approximate cyclomatic complexity from common control-flow constructs
+    branch_pattern = re.compile(r'\b(if|else\s+if|elif|for|while|case|catch|switch)\b|&&|\|\|')
+    branches = sum(len(branch_pattern.findall(l)) for l in code_lines)
+    avg_cc = round(1.0 + (branches / max(1, sloc / 15.0)), 2)
+
+    # Maintainability score (0-100) using line clarity, comment ratio, and complexity
+    avg_line_len = (sum(len(l) for l in code_lines) / len(code_lines)) if code_lines else 0.0
+    len_penalty = max(0.0, (avg_line_len - 80.0) * 0.25)
+    cc_penalty = max(0.0, (avg_cc - 5.0) * 3.0)
+    comment_bonus = min(10.0, (len(comment_lines) / max(1, len(non_empty))) * 40.0)
+    mi = max(0.0, min(100.0, 85.0 + comment_bonus - len_penalty - cc_penalty))
+
+    if mi >= 80:
+        grade = 'A'
+    elif mi >= 65:
+        grade = 'B'
+    elif mi >= 50:
+        grade = 'C'
+    elif mi >= 35:
+        grade = 'D'
+    elif mi >= 20:
+        grade = 'E'
+    else:
+        grade = 'F'
+
+    warn_threshold = COMPLEXITY_WARN_THRESHOLD
+    try:
+        from flask import current_app
+        warn_threshold = current_app.config.get(
+            'COMPLEXITY_WARN_THRESHOLD', COMPLEXITY_WARN_THRESHOLD
+        )
+    except RuntimeError:
+        pass
 
     return {
         'loc': loc,
         'lloc': sloc,
         'sloc': sloc,
-        'cyclomatic_complexity': None,
-        'maintainability_index': None,
-        'quality_grade': 'N/A',
-        'complexity_warning': False,
+        'cyclomatic_complexity': avg_cc,
+        'maintainability_index': round(mi, 2),
+        'quality_grade': grade,
+        'complexity_warning': avg_cc > warn_threshold,
         'complexity_detail': [],
     }
 

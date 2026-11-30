@@ -89,7 +89,14 @@ def _resolve(dotted_module: str, func_name: str):
 # RAG: PDF Chunk Similarity Search
 # ══════════════════════════════════════════════════════════════════════════════
 
-def search_document_chunks(institution_id: str, query: str, doc_id: str = None, top_k: int = 4):
+def search_document_chunks(
+    institution_id: str,
+    query: str,
+    doc_id: str = None,
+    top_k: int = 4,
+    user_id: str | None = None,
+    role: str | None = None,
+):
     """
     Retrieves the most relevant text chunks from uploaded PDF documents
     belonging to this institution using TF-IDF cosine similarity.
@@ -97,8 +104,9 @@ def search_document_chunks(institution_id: str, query: str, doc_id: str = None, 
     if not query or not query.strip():
         return []
 
+    eff_role = role or 'student'
     from app.ai.harness import _filter_visible_documents_query
-    q = _filter_visible_documents_query(InstitutionDocument.query, institution_id, None, 'institution_admin')
+    q = _filter_visible_documents_query(InstitutionDocument.query, institution_id, user_id, eff_role)
     if doc_id:
         q = q.filter_by(id=doc_id)
     docs = q.all()
@@ -115,7 +123,7 @@ def search_document_chunks(institution_id: str, query: str, doc_id: str = None, 
             ).first() is not None
             if has_chunks:
                 vec_results = vector_search_scoped_documents(
-                    institution_id, None, 'institution_admin', query, doc_id=doc_id, top_k=top_k)
+                    institution_id, user_id, eff_role, query, doc_id=doc_id, top_k=top_k)
                 if vec_results:
                     return vec_results
     except Exception as exc:
@@ -249,7 +257,7 @@ def tool_query_sessions(date_str: str = None, status: str = None, instructor_nam
 
     sec_ids = list({sec.id for _, _, sec, _, _ in rows if sec})
     sec_counts = dict(
-        db.session.query(SectionStudent.section_id, func.count(SectionStudent.id))
+        db.session.query(SectionStudent.section_id, func.count(SectionStudent.student_id))
         .filter(SectionStudent.section_id.in_(sec_ids))
         .group_by(SectionStudent.section_id)
         .all()
@@ -520,7 +528,7 @@ def tool_query_academic_structure(department_name: str = None, **_):
 
     all_sec_ids = [_s.id for _s in all_secs]
     st_counts = dict(
-        db.session.query(SectionStudent.section_id, func.count(SectionStudent.id))
+        db.session.query(SectionStudent.section_id, func.count(SectionStudent.student_id))
         .filter(SectionStudent.section_id.in_(all_sec_ids))
         .group_by(SectionStudent.section_id)
         .all()
@@ -632,7 +640,10 @@ def tool_search_uploaded_documents(query: str, doc_id: str = None, limit: int = 
     if not inst_id:
         raise AgentToolError('Missing institution context')
 
-    chunks = search_document_chunks(inst_id, query, doc_id=doc_id, top_k=int(limit or 4))
+    chunks = search_document_chunks(
+        inst_id, query, doc_id=doc_id, top_k=int(limit or 4),
+        user_id=getattr(g, 'user_id', None), role=getattr(g, 'role', None),
+    )
     if not chunks:
         return {'matches': [], 'message': 'No matching content found in uploaded documents.'}
 
@@ -1211,7 +1222,17 @@ def execute_copilot_action(action_payload: dict, institution_id: str, user_id: s
     Executes a confirmed action directly against the database with audit trail.
     """
     import bcrypt
+    import secrets
     from app.institution.audit import write_audit
+
+    caller = User.query.get(user_id) if user_id else None
+    if not caller or not getattr(caller, 'is_active', False):
+        raise AgentToolError('Permission denied: caller account is missing or inactive.')
+    caller_role = getattr(caller, 'role', '')
+    if caller_role not in ('institution_admin', 'platform_admin', 'admin'):
+        raise AgentToolError('Permission denied: administrative role required to execute copilot actions.')
+    if caller_role == 'institution_admin' and institution_id and getattr(caller, 'institution_id', None) != institution_id:
+        raise AgentToolError('Permission denied: institution scope mismatch.')
 
     action = action_payload.get('action') or action_payload.get('tool')
 
@@ -1349,7 +1370,7 @@ def execute_copilot_action(action_payload: dict, institution_id: str, user_id: s
 
         temp_pw = None
         if action_payload.get('reset_password'):
-            temp_pw = uuid.uuid4().hex[:10]
+            temp_pw = secrets.token_urlsafe(12)
             u.password_hash = bcrypt.hashpw(temp_pw.encode(), bcrypt.gensalt()).decode()
             u.must_change_password = True
 
@@ -1653,7 +1674,10 @@ def run_copilot(prompt: str, institution_id: str, user_id: str, role: str,
 
     # If document RAG is requested
     if doc_id or ('pdf' in prompt.lower() or 'document' in prompt.lower() or 'syllabus' in prompt.lower()):
-        doc_chunks = search_document_chunks(institution_id, prompt, doc_id=doc_id, top_k=4)
+        doc_chunks = search_document_chunks(
+            institution_id, prompt, doc_id=doc_id, top_k=4,
+            user_id=user_id, role=getattr(g, 'role', None),
+        )
         if doc_chunks:
             tool_calls.append({'tool': 'search_uploaded_documents', 'args': {'query': prompt, 'doc_id': doc_id}, 'result': doc_chunks})
             sources.extend([{'type': 'document', 'filename': c.get('filename'), 'page': c.get('page'), 'text': c.get('text')} for c in doc_chunks])
@@ -1700,8 +1724,38 @@ def run_copilot(prompt: str, institution_id: str, user_id: str, role: str,
             })
             continue
 
+        # Enforce mode tool allowlist & per-institution disabled_tools
+        try:
+            from app.ai.gate import get_disabled_tools_for_role
+            disabled_tools = get_disabled_tools_for_role(institution_id, role)
+        except Exception:
+            disabled_tools = {tool_name}
+        if tool_name in disabled_tools:
+            planner_history.append({'role': 'assistant', 'content': text})
+            planner_history.append({
+                'role': 'user',
+                'content': f"Tool '{tool_name}' is disabled by institution policy.",
+            })
+            continue
+        if mode == 'chat' and tool_name in CONFIRM_TOOLS:
+            planner_history.append({'role': 'assistant', 'content': text})
+            planner_history.append({
+                'role': 'user',
+                'content': f"Tool '{tool_name}' is not allowed in chat mode.",
+            })
+            continue
+
         fn = entry[0]
-        args = plan.get('args') if isinstance(plan.get('args'), dict) else {}
+        raw_args = plan.get('args') if isinstance(plan.get('args'), dict) else {}
+        from app.ai.tool_schemas import validate_and_coerce_args
+        args, val_err = validate_and_coerce_args(fn, raw_args)
+        if val_err:
+            planner_history.append({'role': 'assistant', 'content': text})
+            planner_history.append({
+                'role': 'user',
+                'content': f"Invalid arguments for '{tool_name}': {val_err}",
+            })
+            continue
 
         try:
             result = fn(**args)

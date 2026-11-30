@@ -18,10 +18,11 @@ from app.extensions import db
 from app.models.knowledge import FocusScore
 from app.ml.focus_model import predict_focus_score, get_alerts
 from app.ml.knowledge_tracing import update_concept_mastery, get_mastery_map, get_weak_concepts
-from app.ml.ranking import compute_holistic_rank
+from app.ml.ranking import compute_holistic_rank, compute_rankings_for_section_subject
 from app.ml.plagiarism import check_session_plagiarism, check_two_codes
 from app.ml.code_quality import analyze_code_quality, quality_to_score
 from datetime import datetime
+import math
 import statistics
 
 ml_bp = Blueprint('ml', __name__)
@@ -96,8 +97,33 @@ def focus_score():
         if _ml_sess.focus_ml_enabled is False:
             return jsonify({'error': 'Focus scoring is disabled for this session'}), 403
 
+    _bounds = {
+        'window_focus_ratio': (0.0, 1.0),
+        'backspace_ratio': (0.0, 1.0),
+        'tab_switches_per_min': (0.0, 1000.0),
+        'idle_seconds': (0.0, 86400.0),
+        'typing_speed_wpm': (0.0, 500.0),
+        'copy_paste_count': (0.0, 1000.0),
+    }
+    clean_signals = {}
+    for k, v in signals.items():
+        if isinstance(v, bool):
+            return jsonify({'error': f'signal {k} must be numeric'}), 400
+        try:
+            fv = float(v)
+        except (ValueError, TypeError):
+            return jsonify({'error': f'signal {k} must be numeric'}), 400
+        if not math.isfinite(fv):
+            return jsonify({'error': f'signal {k} must be a finite number'}), 400
+        lo, hi = _bounds.get(k, (0.0, 100.0))
+        clean_signals[k] = max(lo, min(hi, fv))
+    signals = clean_signals
+
     try:
-        score  = float(predict_focus_score(signals))
+        score = float(predict_focus_score(signals))
+        if not math.isfinite(score):
+            return jsonify({'error': 'Computed focus score is invalid'}), 400
+        score = max(0.0, min(100.0, score))
         alerts = get_alerts(signals, score)
     except (ValueError, TypeError):
         return jsonify({'error': 'signals must contain numeric values'}), 400
@@ -132,10 +158,51 @@ def focus_score():
     return jsonify({'focus_score': score, 'alerts': alerts}), 200
 
 
+MAX_CODE_CHARS = 100_000
+
+
 def _require_tenant_match(entity_institution_id) -> bool:
     if g.role == 'platform_admin':
         return True
     return bool(g.institution_id and entity_institution_id == g.institution_id)
+
+
+def _instructor_assigned_ss_ids() -> set:
+    from app.models.academic import SectionSubject
+    rows = SectionSubject.query.filter(
+        SectionSubject.institution_id == g.institution_id,
+        db.or_(
+            SectionSubject.instructor_id == g.user_id,
+            SectionSubject.co_instructor_id == g.user_id,
+        ),
+    ).all()
+    return {r.id for r in rows}
+
+
+def _instructor_can_access_ss(ss) -> bool:
+    if g.role in ('platform_admin', 'institution_admin'):
+        return True
+    return bool(ss and (ss.instructor_id == g.user_id or ss.co_instructor_id == g.user_id))
+
+
+def _instructor_can_access_student(student_id: str) -> bool:
+    if g.role in ('platform_admin', 'institution_admin'):
+        return True
+    from app.models.academic import SectionSubject, SectionStudent
+    assigned = SectionSubject.query.filter(
+        SectionSubject.institution_id == g.institution_id,
+        db.or_(
+            SectionSubject.instructor_id == g.user_id,
+            SectionSubject.co_instructor_id == g.user_id,
+        ),
+    ).all()
+    sec_ids = [s.section_id for s in assigned if s.section_id]
+    if not sec_ids:
+        return False
+    return SectionStudent.query.filter(
+        SectionStudent.section_id.in_(sec_ids),
+        SectionStudent.student_id == student_id,
+    ).first() is not None
 
 
 @ml_bp.route('/session-focus/<session_id>', methods=['GET'])
@@ -148,6 +215,8 @@ def session_focus(session_id):
     from app.models.session import LabSession
     sess = LabSession.query.get_or_404(session_id)
     if not _require_tenant_match(sess.institution_id):
+        return jsonify({'error': 'Session not found'}), 404
+    if g.role == 'instructor' and sess.section_subject_id not in _instructor_assigned_ss_ids():
         return jsonify({'error': 'Session not found'}), 404
     student_id = request.args.get('student_id')
     query = FocusScore.query.filter_by(session_id=session_id)
@@ -198,6 +267,8 @@ def update_mastery():
         target_user = User.query.get_or_404(target_student_id)
         if not _require_tenant_match(target_user.institution_id):
             return jsonify({'error': 'Student not found'}), 404
+        if g.role == 'instructor' and not _instructor_can_access_student(target_student_id):
+            return jsonify({'error': 'Student not found'}), 404
         eff_inst = target_user.institution_id if (g.role == 'platform_admin' and not g.institution_id) else g.institution_id
     concept_tags = data.get('concept_tags', [])
     result_payload = data.get('result', {})
@@ -206,21 +277,39 @@ def update_mastery():
     if not all(isinstance(t, str) and t.strip() for t in concept_tags):
         return jsonify({'error': 'concept_tags must contain non-empty strings'}), 400
     try:
+        raw_score_pct = result_payload.get('score_pct', 0.0)
+        raw_attempts = result_payload.get('attempt_count', 1)
+        raw_hints = result_payload.get('hints_used', 0)
+        raw_difficulty = result_payload.get('difficulty', 1)
+        if any(isinstance(v, bool) for v in (raw_score_pct, raw_attempts, raw_hints, raw_difficulty)):
+            return jsonify({'error': 'result fields must have valid numeric values'}), 400
+        score_pct = float(raw_score_pct)
+        attempt_count = int(raw_attempts)
+        hints_used = int(raw_hints)
+        difficulty = int(raw_difficulty)
+        if not math.isfinite(score_pct) or score_pct < 0.0 or score_pct > 1.0:
+            return jsonify({'error': 'score_pct must be a finite number between 0.0 and 1.0'}), 400
+        if attempt_count < 1:
+            return jsonify({'error': 'attempt_count must be >= 1'}), 400
+        if hints_used < 0:
+            return jsonify({'error': 'hints_used must be >= 0'}), 400
+        if difficulty < 1 or difficulty > 4:
+            return jsonify({'error': 'difficulty must be between 1 and 4'}), 400
         cleaned_result = {
             'passed': bool(result_payload.get('passed', False)),
-            'score_pct': float(result_payload.get('score_pct', 0.0)),
-            'attempt_count': int(result_payload.get('attempt_count', 1)),
-            'hints_used': int(result_payload.get('hints_used', 0)),
-            'difficulty': int(result_payload.get('difficulty', 1)),
+            'score_pct': score_pct,
+            'attempt_count': attempt_count,
+            'hints_used': hints_used,
+            'difficulty': difficulty,
         }
+        result = update_concept_mastery(
+            student_id=target_student_id,
+            institution_id=eff_inst,
+            concept_tags=concept_tags,
+            result=cleaned_result
+        )
     except (ValueError, TypeError):
         return jsonify({'error': 'result fields must have valid numeric values'}), 400
-    result = update_concept_mastery(
-        student_id=target_student_id,
-        institution_id=eff_inst,
-        concept_tags=concept_tags,
-        result=cleaned_result
-    )
     return jsonify({'updated_concepts': result}), 200
 
 
@@ -229,7 +318,7 @@ def update_mastery():
 def mastery_map(student_id):
     """
     Get concept mastery map for a student.
-    Students can only view their own. Instructors can view any.
+    Students can only view their own. Instructors can view students in their assigned sections.
     """
     if g.role in ('student', 'platform_user') and g.user_id != student_id:
         return jsonify({'error': 'Forbidden'}), 403
@@ -237,6 +326,8 @@ def mastery_map(student_id):
         from app.models.user import User
         student = User.query.get_or_404(student_id)
         if not _require_tenant_match(student.institution_id):
+            return jsonify({'error': 'Student not found'}), 404
+        if g.role == 'instructor' and not _instructor_can_access_student(student_id):
             return jsonify({'error': 'Student not found'}), 404
     mastery = get_mastery_map(student_id)
     weak    = get_weak_concepts(student_id)
@@ -251,6 +342,8 @@ def my_weak_concepts():
         threshold = float(request.args.get('threshold', 50.0))
     except (ValueError, TypeError):
         return jsonify({'error': 'threshold must be a number'}), 400
+    if not math.isfinite(threshold) or threshold < 0.0 or threshold > 100.0:
+        return jsonify({'error': 'threshold must be a finite number between 0 and 100'}), 400
     weak = get_weak_concepts(g.user_id, threshold)
     return jsonify({'weak_concepts': weak}), 200
 
@@ -277,6 +370,8 @@ def compute_rank():
     ss = SectionSubject.query.get_or_404(section_subject_id)
     student = User.query.get_or_404(student_id)
     if not _require_tenant_match(ss.institution_id) or not _require_tenant_match(student.institution_id):
+        return jsonify({'error': 'Resource not found'}), 404
+    if g.role == 'instructor' and not _instructor_can_access_ss(ss):
         return jsonify({'error': 'Resource not found'}), 404
     eff_inst = ss.institution_id if (g.role == 'platform_admin' and not g.institution_id) else g.institution_id
     score = compute_holistic_rank(
@@ -305,20 +400,25 @@ def compute_rank_batch():
     ss = SectionSubject.query.get_or_404(section_subject_id)
     if not _require_tenant_match(ss.institution_id):
         return jsonify({'error': 'Section subject not found'}), 404
+    if g.role == 'instructor' and not _instructor_can_access_ss(ss):
+        return jsonify({'error': 'Section subject not found'}), 404
     eff_inst = ss.institution_id if (g.role == 'platform_admin' and not g.institution_id) else g.institution_id
     enrollments = SectionStudent.query.filter_by(section_id=ss.section_id).all()
 
     results = {}
-    for enrollment in enrollments:
-        try:
-            score = compute_holistic_rank(
-                student_id=enrollment.student_id,
-                section_subject_id=section_subject_id,
-                institution_id=eff_inst
-            )
-            results[enrollment.student_id] = score
-        except Exception as e:
-            results[enrollment.student_id] = f'error: {e}'
+    try:
+        rows = compute_rankings_for_section_subject(section_subject_id, eff_inst)
+        score_map = {
+            r['student_id']: (float(r['rank_score']) if r.get('rank_score') is not None else 0.0)
+            for r in rows
+            if isinstance(r, dict) and r.get('student_id') is not None
+        }
+        for enrollment in enrollments:
+            results[enrollment.student_id] = score_map.get(enrollment.student_id, 0.0)
+    except Exception:
+        for enrollment in enrollments:
+            results[enrollment.student_id] = 'error'
+        return jsonify({'error': 'Failed to compute rankings', 'results': results, 'count': len(results)}), 500
 
     return jsonify({'results': results, 'count': len(results)}), 200
 
@@ -350,6 +450,15 @@ def plagiarism_check():
     exp = Experiment.query.get_or_404(experiment_id)
     if not _require_tenant_match(sess.institution_id) or not _require_tenant_match(exp.institution_id):
         return jsonify({'error': 'Resource not found'}), 404
+    if g.role == 'instructor' and sess.section_subject_id not in _instructor_assigned_ss_ids():
+        return jsonify({'error': 'Resource not found'}), 404
+    if sess.experiment_id and str(sess.experiment_id) != str(exp.id):
+        return jsonify({'error': 'Experiment does not belong to this session'}), 400
+    if sess.section_subject_id and exp.subject_id:
+        from app.models.academic import SectionSubject
+        ss_obj = SectionSubject.query.get(sess.section_subject_id)
+        if ss_obj and str(ss_obj.subject_id) != str(exp.subject_id):
+            return jsonify({'error': 'Experiment does not match session subject'}), 400
     eff_inst = sess.institution_id if (g.role == 'platform_admin' and not g.institution_id) else g.institution_id
     flags = check_session_plagiarism(
         session_id=session_id,
@@ -373,6 +482,8 @@ def compare_code():
     code_b = data.get('code_b', '')
     if not isinstance(code_a, str) or not isinstance(code_b, str) or not code_a or not code_b:
         return jsonify({'error': 'code_a and code_b required'}), 400
+    if len(code_a) > MAX_CODE_CHARS or len(code_b) > MAX_CODE_CHARS:
+        return jsonify({'error': f'code snippets must not exceed {MAX_CODE_CHARS} characters'}), 413
     result = check_two_codes(code_a, code_b)
     return jsonify(result), 200
 
@@ -395,6 +506,8 @@ def code_quality():
 
     if not isinstance(code, str) or not code:
         return jsonify({'error': 'code required'}), 400
+    if len(code) > MAX_CODE_CHARS:
+        return jsonify({'error': f'code must not exceed {MAX_CODE_CHARS} characters'}), 413
     if not isinstance(language, str):
         return jsonify({'error': 'language must be a string'}), 400
 

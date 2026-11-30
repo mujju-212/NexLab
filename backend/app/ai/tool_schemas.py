@@ -11,22 +11,74 @@ from __future__ import annotations
 
 import inspect
 import re
-from typing import Any, Callable, get_type_hints
+import types
+from typing import Any, Callable, Literal, Union, get_args, get_origin, get_type_hints
+
+# Internal server-injected kwargs that MUST NEVER be exposed to or spoofed by the LLM
+INTERNAL_SERVER_KWARGS = frozenset({
+    'self',
+    'cls',
+    'institution_id',
+    'user_id',
+    'actor_id',
+    'actor_user_id',
+    'role',
+})
 
 # Tools that MUST pause for explicit user confirmation before mutating state
 HIGH_IMPACT_CONFIRM_TOOLS = frozenset({
-    'propose_force_logout_users',
-    'reschedule_or_cancel_session',
-    'admin_manage_tenant_lifecycle',
+    # Platform Admin
+    'autonomous_update_tenant_or_platform_config',
+    'platform_admin_safe_tenant_lifecycle',
+    'platform_admin_targeted_announcement',
+    'autonomous_onboard_institution',
+    'autonomous_create_platform_course_or_contest',
+    # Institution Admin
+    'institution_bulk_import_users_confirmed',
+    'institution_rollback_bulk_import',
+    'admin_propose_force_logout_users',
+    'admin_manage_ai_governance',
+    'manage_ai_governance',
+    'admin_unenroll_student_from_section',
+    'unenroll_student_from_section',
+    'autonomous_delete_or_archive',
+    'autonomous_broadcast_announcement',
+    'autonomous_campus_setup',
+    'autonomous_assign_and_enroll',
+    # Instructor
+    'instructor_post_class_announcement',
+    'post_class_announcement',
+    'autonomous_grant_extension_or_intervention',
     'autonomous_bulk_autograde',
-    'end_live_session',
-    'delete_experiment',
-    'delete_academic_entity',
-    'archive_academic_entity',
-    'remove_student_from_section',
-    'delete_announcement',
-    'delete_session',
 })
+
+# Tools that require confirmation only when invoked with specific high-impact actions
+ACTION_LEVEL_CONFIRM_TRIGGERS: dict[str, frozenset[str]] = {
+    'manage_academic_entity_crud': frozenset({'delete', 'archive'}),
+    'admin_manage_academic_entity_crud': frozenset({'delete', 'archive'}),
+    'control_live_session': frozenset({'end', 'end_session', 'cancel', 'terminate'}),
+    'instructor_control_live_session': frozenset({'end', 'end_session', 'cancel', 'terminate'}),
+    'end_session': frozenset({'end', 'end_session', 'cancel', 'terminate'}),
+    'manage_class_roster': frozenset({'remove', 'drop'}),
+    'instructor_manage_class_roster': frozenset({'remove', 'drop'}),
+    'manage_test_cases': frozenset({'delete'}),
+    'instructor_manage_test_cases': frozenset({'delete'}),
+    'autonomous_manage_user_and_governance': frozenset({
+        'deactivate', 'delete', 'bulk_deactivate', 'force_logout',
+        'suspend', 'reset_password', 'change_role', 'update_role',
+    }),
+    'platform_admin_billing_and_subscriptions': frozenset({'approve_upgrade', 'reject_upgrade'}),
+    'platform_admin_manage_docker_envs': frozenset({'approve', 'reject'}),
+    'platform_admin_manage_incidents': frozenset({'resolve', 'create_ticket'}),
+    'platform_admin_manage_support_desk': frozenset({'resolve', 'escalate'}),
+    'platform_admin_manage_courses_and_problems': frozenset({'update_course'}),
+    'institution_manage_docker_env_requests': frozenset({'submit', 'create', 'request'}),
+    'autonomous_schedule_sessions': frozenset({'cancel', 'delete', 'reschedule'}),
+    'autonomous_live_session_conductor': frozenset({'end', 'terminate', 'broadcast'}),
+    'instructor_grade_submission': frozenset({'override', 'reset', 'sync'}),
+    'grade_submission': frozenset({'override', 'reset', 'sync'}),
+    'instructor_review_student_submission': frozenset({'override', 'finalize'}),
+}
 
 DESTRUCTIVE_PREFIXES = (
     'delete_',
@@ -36,6 +88,7 @@ DESTRUCTIVE_PREFIXES = (
     'terminate_',
     'revoke_',
     'purge_',
+    'rollback_',
 )
 
 # Domain classification keywords for smart tool routing (eliminates 18-tool blind truncation)
@@ -49,8 +102,8 @@ DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     'approvals': ('approval', 'approve', 'reject', 'pending', 'request', 'change request', 'review'),
     'environments': ('environment', 'docker', 'runtime', 'package', 'image', 'cpu', 'memory', 'sandbox', 'compiler', 'limit'),
     'billing': ('billing', 'invoice', 'plan', 'subscription', 'quota', 'token', 'usage', 'cost', 'upgrade', 'limit'),
-    'users': ('user', 'student', 'instructor', 'admin', 'account', 'onboard', 'password', 'logout', 'announcement', 'notify', 'policy', 'governance', 'security'),
-    'student_tutor': ('hint', 'explain', 'debug', 'error', 'code', 'bug', 'help', 'practice', 'problem', 'study', 'flashcard', 'collection', 'playground', 'socratic', 'concept'),
+    'users': ('user', 'student', 'instructor', 'admin', 'account', 'onboard', 'password', 'logout', 'announcement', 'notify', 'policy', 'governance', 'security', 'csv', 'xlsx', 'excel', 'spreadsheet', 'import'),
+    'student_tutor': ('hint', 'explain', 'debug', 'error', 'code', 'bug', 'help', 'practice', 'problem', 'study', 'flashcard', 'collection', 'playground', 'socratic', 'concept', 'quiz', 'behavior', 'speed', 'tease'),
 }
 
 ROUTE_TO_DOMAINS: dict[str, tuple[str, ...]] = {
@@ -78,43 +131,104 @@ ROUTE_TO_DOMAINS: dict[str, tuple[str, ...]] = {
 }
 
 
-def classify_tool_risk(tool_name: str, args: dict[str, Any] | None = None) -> str:
-    """Return 'read' | 'write_low' | 'write_high' | 'destructive'."""
-    low = (tool_name or '').lower()
-    if any(low.startswith(p) for p in DESTRUCTIVE_PREFIXES):
-        return 'destructive'
+def requires_confirmation(tool_name: str, args: dict[str, Any] | None = None) -> bool:
+    """Return True if tool_name (with optional args) requires explicit user approval."""
+    low = (tool_name or '').lower().strip()
+    if not low:
+        return False
     if low in HIGH_IMPACT_CONFIRM_TOOLS:
-        # Bulk autograde with publish_immediately=False is safer, True is write_high
-        if low == 'autonomous_bulk_autograde' and isinstance(args, dict) and args.get('publish_immediately') is False:
-            return 'write_low'
-        return 'write_high'
+        return True
+    if any(low.startswith(p) for p in DESTRUCTIVE_PREFIXES):
+        return True
+    triggers = ACTION_LEVEL_CONFIRM_TRIGGERS.get(low)
+    if triggers and isinstance(args, dict):
+        act = str(
+            args.get('action')
+            or args.get('action_kind')
+            or args.get('operation')
+            or args.get('command')
+            or ''
+        ).lower().strip()
+        if act in triggers:
+            return True
+    if low == 'autonomous_manage_user_and_governance' and isinstance(args, dict):
+        act = str(args.get('action') or args.get('operation') or '').lower().strip()
+        role_arg = str(args.get('target_role') or args.get('new_role') or args.get('role') or '').lower().strip()
+        if act == 'create_user' and role_arg in ('institution_admin', 'admin', 'platform_admin'):
+            return True
     if low == 'autonomous_onboard_users' and isinstance(args, dict):
-        # Creating institution_admin accounts is high impact
         users = args.get('users') or []
         role_arg = str(args.get('role') or '').lower()
         if role_arg in ('institution_admin', 'admin', 'platform_admin') or any(
             isinstance(u, dict) and str(u.get('role') or '').lower() in ('institution_admin', 'admin', 'platform_admin')
             for u in (users if isinstance(users, list) else [])
         ):
-            return 'write_high'
+            return True
+    return False
+
+
+def classify_tool_risk(tool_name: str, args: dict[str, Any] | None = None) -> str:
+    """Return 'read' | 'write_low' | 'write_high' | 'destructive'."""
+    low = (tool_name or '').lower()
+    if any(low.startswith(p) for p in DESTRUCTIVE_PREFIXES):
+        return 'destructive'
+    if low == 'autonomous_delete_or_archive':
+        return 'destructive'
+    if requires_confirmation(low, args):
+        return 'write_high'
     if any(low.startswith(p) for p in ('get_', 'list_', 'query_', 'search_', 'analyze_', 'student_get_', 'student_analyze_', 'check_', 'inspect_')):
         return 'read'
     return 'write_low'
 
 
 def requires_tool_confirmation(tool_name: str, args: dict[str, Any] | None = None, role_key: str = '') -> bool:
-    risk = classify_tool_risk(tool_name, args)
-    return risk in ('write_high', 'destructive')
+    return requires_confirmation(tool_name, args)
 
 
 def _py_type_to_json_type(ann: Any) -> dict[str, Any]:
-    if ann is inspect.Parameter.empty or ann is Any:
+    if ann is inspect.Parameter.empty or ann is Any or ann is None or ann is type(None):
         return {'type': 'string'}
-    origin = getattr(ann, '__origin__', None)
-    if origin is list:
-        return {'type': 'array', 'items': {'type': 'string'}}
+
+    origin = get_origin(ann)
+    args = get_args(ann)
+
+    # Literal[...] -> enum
+    if origin is Literal:
+        vals = list(args)
+        if not vals:
+            return {'type': 'string'}
+        if all(isinstance(v, bool) for v in vals):
+            return {'type': 'boolean', 'enum': vals}
+        if all(isinstance(v, int) and not isinstance(v, bool) for v in vals):
+            return {'type': 'integer', 'enum': vals}
+        if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in vals):
+            return {'type': 'number', 'enum': vals}
+        return {'type': 'string', 'enum': vals}
+
+    # Optional[T], Union[T, None], T | None (Python 3.10+ types.UnionType)
+    if origin is Union or isinstance(ann, types.UnionType):
+        non_none = [a for a in args if a is not type(None)]
+        if len(non_none) == 1:
+            return _py_type_to_json_type(non_none[0])
+        if non_none:
+            return _py_type_to_json_type(non_none[0])
+        return {'type': 'string'}
+
+    # list[T] / tuple[T, ...] / set[T]
+    if origin in (list, set, frozenset):
+        item_schema = _py_type_to_json_type(args[0]) if args else {'type': 'string'}
+        return {'type': 'array', 'items': item_schema}
+    if origin is tuple:
+        item_schema = _py_type_to_json_type(args[0]) if args else {'type': 'string'}
+        return {'type': 'array', 'items': item_schema}
+
+    # dict[K, V]
     if origin is dict:
-        return {'type': 'object'}
+        schema: dict[str, Any] = {'type': 'object'}
+        if len(args) == 2 and args[1] is not Any:
+            schema['additionalProperties'] = _py_type_to_json_type(args[1])
+        return schema
+
     if ann is bool:
         return {'type': 'boolean'}
     if ann is int:
@@ -123,17 +237,40 @@ def _py_type_to_json_type(ann: Any) -> dict[str, Any]:
         return {'type': 'number'}
     if ann is str:
         return {'type': 'string'}
-    ann_str = str(ann).lower()
-    if 'bool' in ann_str:
-        return {'type': 'boolean'}
-    if 'int' in ann_str:
-        return {'type': 'integer'}
-    if 'float' in ann_str:
-        return {'type': 'number'}
-    if 'list' in ann_str:
+    if ann is list:
         return {'type': 'array', 'items': {'type': 'string'}}
-    if 'dict' in ann_str:
+    if ann is dict:
         return {'type': 'object'}
+
+    # Stringified annotation fallback (e.g. from `from __future__ import annotations`)
+    ann_str = str(ann).strip()
+    low = ann_str.lower()
+    if low.startswith('literal[') and low.endswith(']'):
+        inner = ann_str[8:-1]
+        parts = [p.strip().strip("'\"") for p in inner.split(',') if p.strip()]
+        if parts:
+            return {'type': 'string', 'enum': parts}
+    if low.startswith(('list[', 'typing.list[')):
+        inner = ann_str[ann_str.index('[') + 1:-1].strip().lower()
+        if inner.startswith('dict'):
+            return {'type': 'array', 'items': {'type': 'object'}}
+        if inner == 'int':
+            return {'type': 'array', 'items': {'type': 'integer'}}
+        if inner == 'float':
+            return {'type': 'array', 'items': {'type': 'number'}}
+        if inner == 'bool':
+            return {'type': 'array', 'items': {'type': 'boolean'}}
+        return {'type': 'array', 'items': {'type': 'string'}}
+    if 'bool' in low:
+        return {'type': 'boolean'}
+    if 'int' in low:
+        return {'type': 'integer'}
+    if 'float' in low:
+        return {'type': 'number'}
+    if 'dict' in low:
+        return {'type': 'object'}
+    if 'list' in low:
+        return {'type': 'array', 'items': {'type': 'string'}}
     return {'type': 'string'}
 
 
@@ -149,7 +286,7 @@ def build_openai_tool_schema(tool_name: str, fn: Callable, description: str) -> 
         except Exception:
             hints = {}
         for pname, param in sig.parameters.items():
-            if pname in ('self', 'cls', 'institution_id', 'user_id', 'role'):
+            if pname in INTERNAL_SERVER_KWARGS:
                 continue
             if param.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
                 continue
@@ -186,12 +323,12 @@ def validate_and_coerce_args(fn: Callable, raw_args: dict[str, Any] | None) -> t
     Validate incoming LLM tool arguments against the Python function signature.
     - Strips unknown kwargs if function does not accept **kwargs (or reports error if required missing)
     - Coerces basic scalar types (e.g. "10" -> 10 for int, "true" -> True for bool)
-    - Strips internal identity kwargs (`institution_id`, `user_id`, `role`) so LLM can NEVER spoof tenant/user!
+    - Strips internal identity kwargs (`institution_id`, `user_id`, `actor_id`, `actor_user_id`, `role`) so LLM can NEVER spoof tenant/user/role!
     Returns (cleaned_args, error_message_or_None).
     """
     args = dict(raw_args) if isinstance(raw_args, dict) else {}
-    # Security: never allow LLM-supplied tenant/user spoofing
-    for forbidden in ('institution_id', 'user_id', 'actor_id'):
+    # Security: never allow LLM-supplied tenant/user/role spoofing
+    for forbidden in INTERNAL_SERVER_KWARGS:
         args.pop(forbidden, None)
 
     try:
@@ -228,7 +365,7 @@ def validate_and_coerce_args(fn: Callable, raw_args: dict[str, Any] | None) -> t
                     elif val.strip().lower() in ('false', '0', 'no'):
                         val = False
             cleaned[pname] = val
-        elif param.default is inspect.Parameter.empty and pname not in ('institution_id', 'user_id', 'role'):
+        elif param.default is inspect.Parameter.empty and pname not in INTERNAL_SERVER_KWARGS:
             missing_required.append(pname)
 
     if has_var_kw:
@@ -303,3 +440,34 @@ def humanize_tool_label(tool_name: str) -> str:
     """Readable step label for the live sidebar tool timeline."""
     clean = re.sub(r'^(autonomous_|instructor_|student_|admin_|tool_)', '', tool_name or '')
     return clean.replace('_', ' ').strip().title() or tool_name
+
+
+def invoke_tool_with_context(
+    fn: Any,
+    args: dict[str, Any] | None,
+    *,
+    user_id: str | None = None,
+    institution_id: str | None = None,
+    role: str | None = None,
+) -> Any:
+    """Safely invoke any role tool with server-verified user_id/institution_id injection."""
+    call_kwargs = dict(args or {})
+    try:
+        sig = inspect.signature(fn)
+        params = sig.parameters
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if 'user_id' in params:
+            call_kwargs['user_id'] = user_id
+        if 'actor_user_id' in params:
+            call_kwargs['actor_user_id'] = user_id
+        if 'actor_id' in params:
+            call_kwargs['actor_id'] = user_id
+        if 'institution_id' in params:
+            call_kwargs['institution_id'] = institution_id
+        if 'role' in params:
+            call_kwargs['role'] = role
+        if not has_var_kw:
+            call_kwargs = {k: v for k, v in call_kwargs.items() if k in params}
+    except (TypeError, ValueError):
+        pass
+    return fn(**call_kwargs)

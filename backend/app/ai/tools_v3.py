@@ -14,9 +14,43 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from datetime import datetime, timedelta
 from typing import Any
+
+
+def _safe_float(value: Any, default: float | None = None, *, label: str = 'value') -> float | None:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"Invalid {label}: boolean not allowed.")
+    try:
+        num = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid {label}: must be a finite number.") from exc
+    if not math.isfinite(num):
+        raise ValueError(f"Invalid {label}: must be finite (NaN/Inf rejected).")
+    return num
+
+
+def _safe_int(value: Any, default: int = 0, *, min_val: int | None = None, max_val: int | None = None) -> int:
+    if value is None or isinstance(value, bool):
+        num = default
+    else:
+        try:
+            f = float(value)
+            if not math.isfinite(f):
+                num = default
+            else:
+                num = int(f)
+        except (TypeError, ValueError):
+            num = default
+    if min_val is not None:
+        num = max(min_val, num)
+    if max_val is not None:
+        num = min(max_val, num)
+    return num
 
 from flask import g
 from sqlalchemy import func, or_
@@ -340,6 +374,196 @@ def _extract_json_block(text: str) -> dict | None:
     return None
 
 
+def _build_deterministic_mcqs(topic_str: str, subject_name: str, lang: str, count: int) -> list[dict]:
+    """Generate distinct, topic-aware MCQ templates when LLM is offline."""
+    templates = [
+        {
+            'prompt': f"In {subject_name} ({topic_str}), what is the primary advantage of validating input constraints and boundary conditions before core processing in {lang}?",
+            'options': [
+                f"It prevents undefined behavior on empty, null, or extreme {topic_str} inputs",
+                "It eliminates the need for any time complexity analysis",
+                "It automatically converts O(n^2) algorithms into O(1)",
+                "It removes all memory allocation requirements",
+            ],
+            'correct_answer': 'A',
+            'explanation': f"Guard clauses and boundary checks ensure {topic_str} logic handles edge cases safely without crashing.",
+            'points': 2.0,
+        },
+        {
+            'prompt': f"When evaluating an algorithm for {topic_str} as input size n grows large, which metric best captures asymptotic runtime scaling?",
+            'options': [
+                "Wall-clock runtime on a single 3-element test case",
+                "Worst-case Big-O growth rate of operations as a function of n",
+                "Number of blank lines in the source file",
+                "Length of variable names used in the implementation",
+            ],
+            'correct_answer': 'B',
+            'explanation': "Big-O notation characterizes how runtime scales with input size independent of hardware quirks.",
+            'points': 2.0,
+        },
+        {
+            'prompt': f"Which testing strategy gives the strongest confidence that a {topic_str} implementation in {lang} is correct?",
+            'options': [
+                "Testing only a single hardcoded happy-path input",
+                "Skipping negative and duplicate values",
+                "Combining nominal cases, boundary values (0, 1, max), and adversarial/duplicate inputs",
+                "Relying solely on successful compilation without running test cases",
+            ],
+            'correct_answer': 'C',
+            'explanation': "Coverage across nominal, boundary, and edge inputs exposes off-by-one and invariant bugs.",
+            'points': 2.0,
+        },
+        {
+            'prompt': f"A student's {topic_str} solution passes small visible tests but fails with a timeout on large hidden tests. What is the most likely root cause?",
+            'options': [
+                "Wrong print formatting on single-line outputs",
+                "Missing docstrings or comments",
+                "Using descriptive function names",
+                "Excessive asymptotic complexity (e.g., nested loops or missing memoization/termination)",
+            ],
+            'correct_answer': 'D',
+            'explanation': "Time Limit Exceeded on large inputs typically stems from suboptimal time complexity or an infinite loop.",
+            'points': 2.0,
+        },
+        {
+            'prompt': f"In {topic_str}, maintaining a clear invariant across loop iterations or recursive calls primarily guarantees:",
+            'options': [
+                "Correctness of the final result upon termination",
+                "Zero memory usage regardless of input size",
+                "That the code requires no base case",
+                "That the compiler skips optimization passes",
+            ],
+            'correct_answer': 'A',
+            'explanation': "Loop/recursion invariants link initialization, maintenance, and termination to prove correctness.",
+            'points': 2.0,
+        },
+        {
+            'prompt': f"Which debugging step is most effective when a {topic_str} program produces incorrect output on a specific input?",
+            'options': [
+                "Randomly changing operators until one test passes",
+                "Tracing intermediate state transitions on the minimal failing input",
+                "Increasing the memory limit blindly",
+                "Deleting the failing test case from the suite",
+            ],
+            'correct_answer': 'B',
+            'explanation': "Tracing state on a minimal counter-example isolates the exact step where actual behavior diverges from the invariant.",
+            'points': 2.0,
+        },
+        {
+            'prompt': f"When refactoring a {lang} solution for {topic_str} to improve maintainability, what should remain unchanged?",
+            'options': [
+                "The exact whitespace inside comments",
+                "The use of global mutable variables",
+                "Its externally observable input/output contract and edge-case behavior",
+                "The total number of lines of code",
+            ],
+            'correct_answer': 'C',
+            'explanation': "Refactoring preserves functional behavior and interface contracts while improving clarity or structure.",
+            'points': 2.0,
+        },
+        {
+            'prompt': f"Why are hidden test cases included alongside visible sample tests in {subject_name} lab assessments on {topic_str}?",
+            'options': [
+                "To penalize students who write comments",
+                "To make compilation slower",
+                "To replace problem specifications",
+                "To verify genuine generalization beyond hardcoded sample outputs",
+            ],
+            'correct_answer': 'D',
+            'explanation': "Hidden tests check edge cases, scale, and ensure solutions implement the actual algorithm rather than hardcoding outputs.",
+            'points': 2.0,
+        },
+    ]
+    out = []
+    for i in range(count):
+        base = dict(templates[i % len(templates)])
+        if i >= len(templates):
+            base['prompt'] = f"[Set {i // len(templates) + 1}] {base['prompt']}"
+        out.append(base)
+    return out
+
+
+def _build_deterministic_coding(topic_str: str, subject_name: str, lang: str, count: int) -> list[dict]:
+    """Generate distinct, runnable coding problems with visible + hidden test cases when LLM is offline."""
+    starter_map = {
+        'python': (
+            f"import sys\n\ndef solve(data):\n    # Implement your {topic_str} solution here\n    return ''\n\n"
+            "if __name__ == '__main__':\n    raw = sys.stdin.read().strip().split()\n    if raw:\n        print(solve(raw))\n"
+        ),
+        'cpp': (
+            f"#include <iostream>\n#include <vector>\nusing namespace std;\n\n"
+            f"int main() {{\n    // Implement your {topic_str} solution here\n    int n;\n    if (!(cin >> n)) return 0;\n    return 0;\n}}\n"
+        ),
+        'c': (
+            f"#include <stdio.h>\n\nint main() {{\n    /* Implement your {topic_str} solution here */\n"
+            "    int n;\n    if (scanf(\"%d\", &n) != 1) return 0;\n    return 0;\n}\n"
+        ),
+        'java': (
+            f"import java.util.*;\n\npublic class Main {{\n    public static void main(String[] args) {{\n"
+            f"        // Implement your {topic_str} solution here\n        Scanner sc = new Scanner(System.in);\n    }}\n}}\n"
+        ),
+    }
+    starter = starter_map.get(lang, starter_map['python'])
+    templates = [
+        {
+            'prompt': (
+                f"[{topic_str} — Core Problem] Given integer N followed by N space-separated integers on stdin, "
+                f"compute and print the total sum of all elements. Handle N=1 and negative values properly ({subject_name})."
+            ),
+            'starter_code': starter,
+            'points': 10.0,
+            'test_cases': [
+                {'input': '5\n1 2 3 4 5', 'expected': '15', 'hidden': False, 'weight': 1},
+                {'input': '1\n42', 'expected': '42', 'hidden': True, 'weight': 2},
+                {'input': '4\n-3 7 -2 8', 'expected': '10', 'hidden': True, 'weight': 2},
+            ],
+        },
+        {
+            'prompt': (
+                f"[{topic_str} — Frequency & Boundary Check] Given integer N followed by N integers on stdin, "
+                f"output the maximum value present in the sequence. Ensure negative-only sequences work accurately."
+            ),
+            'starter_code': starter,
+            'points': 10.0,
+            'test_cases': [
+                {'input': '5\n3 9 1 7 4', 'expected': '9', 'hidden': False, 'weight': 1},
+                {'input': '3\n-10 -4 -25', 'expected': '-4', 'hidden': True, 'weight': 2},
+                {'input': '1\n0', 'expected': '0', 'hidden': True, 'weight': 2},
+            ],
+        },
+        {
+            'prompt': (
+                f"[{topic_str} — Filtering & Counting] Given integer N followed by N integers on stdin, "
+                f"count how many elements are strictly positive (> 0) and print the count."
+            ),
+            'starter_code': starter,
+            'points': 10.0,
+            'test_cases': [
+                {'input': '6\n-2 0 4 5 -1 9', 'expected': '3', 'hidden': False, 'weight': 1},
+                {'input': '3\n-5 -1 0', 'expected': '0', 'hidden': True, 'weight': 2},
+                {'input': '4\n1 2 3 4', 'expected': '4', 'hidden': True, 'weight': 2},
+            ],
+        },
+        {
+            'prompt': (
+                f"[{topic_str} — Sequence Reversal] Given integer N followed by N integers on stdin, "
+                f"print the sequence in reverse order separated by single spaces."
+            ),
+            'starter_code': starter,
+            'points': 10.0,
+            'test_cases': [
+                {'input': '4\n1 2 3 4', 'expected': '4 3 2 1', 'hidden': False, 'weight': 1},
+                {'input': '1\n99', 'expected': '99', 'hidden': True, 'weight': 2},
+                {'input': '5\n10 20 30 40 50', 'expected': '50 40 30 20 10', 'hidden': True, 'weight': 2},
+            ],
+        },
+    ]
+    out = []
+    for i in range(count):
+        out.append(dict(templates[i % len(templates)]))
+    return out
+
+
 def build_complete_exam_v3(
     title: str = None,
     subject_name: str = None,
@@ -351,11 +575,14 @@ def build_complete_exam_v3(
     coding_count: int = 1,
     pass_threshold: int = 40,
     days_open: int = 7,
+    publish_immediately: bool = False,
     **_,
 ) -> dict:
     """
-    Create and publish a timed Exam (`exams` + `exam_questions`) with genuinely generated,
-    topic-specific MCQ and coding questions via the configured LLM provider.
+    Create a timed Exam (`exams` + `exam_questions`) with topic-specific MCQ and coding
+    questions generated via the configured LLM provider (with rich deterministic offline
+    fallback). Saved as a draft (`is_published=False`) by default unless
+    `publish_immediately=True` is explicitly passed.
     """
     uid, role, iid = _require_tenant()
     if role not in ('instructor', 'institution_admin'):
@@ -412,22 +639,38 @@ def build_complete_exam_v3(
         )
         res = guarded_ai_complete(
             'exam_generation',
+            institution_id=iid,
+            user_id=uid,
+            role=role or 'instructor',
             messages=[
                 {'role': 'system', 'content': 'You are a university computer science professor creating rigorous assessments. Output strict JSON only.'},
                 {'role': 'user', 'content': prompt_text},
             ],
-            tier='quality',
+            pool='quality',
             temperature=0.35,
             max_tokens=2200,
         )
-        parsed = _extract_json_block(res.content)
-        if isinstance(parsed, dict):
-            generated_mcqs = [m for m in (parsed.get('mcqs') or []) if isinstance(m, dict) and m.get('prompt') and isinstance(m.get('options'), list) and len(m['options']) >= 2]
-            generated_coding = [c for c in (parsed.get('coding') or []) if isinstance(c, dict) and c.get('prompt')]
-            used_llm = bool(generated_mcqs or generated_coding)
+        if res is not None and getattr(res, 'content', None):
+            parsed = _extract_json_block(res.content)
+            if isinstance(parsed, dict):
+                generated_mcqs = [
+                    m for m in (parsed.get('mcqs') or [])
+                    if isinstance(m, dict) and m.get('prompt')
+                    and isinstance(m.get('options'), list) and len(m['options']) >= 2
+                ]
+                generated_coding = [
+                    c for c in (parsed.get('coding') or [])
+                    if isinstance(c, dict) and c.get('prompt')
+                ]
+                used_llm = bool(generated_mcqs or generated_coding)
     except Exception as exc:
         log.warning('[build_complete_exam_v3] LLM generation fallback: %s', exc)
 
+    # Deterministic offline fallback for any missing questions
+    fallback_mcqs = _build_deterministic_mcqs(topic_str, subj.name, lang, n_mcq) if len(generated_mcqs) < n_mcq else []
+    fallback_coding = _build_deterministic_coding(topic_str, subj.name, lang, n_code) if len(generated_coding) < n_code else []
+
+    should_publish = bool(publish_immediately)
     now = datetime.utcnow()
     exam = Exam(
         institution_id=iid,
@@ -442,7 +685,7 @@ def build_complete_exam_v3(
         max_attempts=1,
         pass_threshold=max(1, min(100, int(pass_threshold or 40))),
         shuffle_questions=True,
-        is_published=True,
+        is_published=should_publish,
         grade_weight=0.2,
     )
     db.session.add(exam)
@@ -452,77 +695,62 @@ def build_complete_exam_v3(
     created_qs = []
 
     for i in range(n_mcq):
-        if i < len(generated_mcqs):
-            item = generated_mcqs[i]
-            ans = str(item.get('correct_answer') or 'A').strip().upper()[:1]
-            if ans not in ('A', 'B', 'C', 'D'):
-                ans = 'A'
-            q = ExamQuestion(
-                exam_id=exam.id,
-                question_type='mcq',
-                display_order=order_idx,
-                points=float(item.get('points') or 2.0),
-                prompt=str(item['prompt']),
-                options=[str(o) for o in item['options'][:4]],
-                correct_answer=ans,
-                explanation=str(item.get('explanation') or ''),
-            )
-        else:
-            q = ExamQuestion(
-                exam_id=exam.id,
-                question_type='mcq',
-                display_order=order_idx,
-                points=2.0,
-                prompt=f"Q{order_idx} ({topic_str}): Which approach best preserves correctness and efficiency for {topic_str} case #{i + 1}?",
-                options=[
-                    f"Applying the canonical {topic_str} invariant with boundary checks",
-                    "Ignoring empty and single-element edge cases",
-                    "Using unbounded recursion without a base case",
-                    "Mutating shared state without synchronization",
-                ],
-                correct_answer='A',
-                explanation=f"Preserving the core {topic_str} invariant ensures both correctness and optimal complexity.",
-            )
+        item = generated_mcqs[i] if i < len(generated_mcqs) else fallback_mcqs[i]
+        ans = str(item.get('correct_answer') or 'A').strip().upper()[:1]
+        if ans not in ('A', 'B', 'C', 'D'):
+            ans = 'A'
+        opts = [str(o) for o in (item.get('options') or [])[:4]]
+        q = ExamQuestion(
+            exam_id=exam.id,
+            question_type='mcq',
+            display_order=order_idx,
+            points=float(item.get('points') or 2.0),
+            prompt=str(item['prompt']),
+            options=opts,
+            correct_answer=ans,
+            explanation=str(item.get('explanation') or ''),
+        )
         db.session.add(q)
         created_qs.append('mcq')
         order_idx += 1
 
     for i in range(n_code):
-        if i < len(generated_coding):
-            item = generated_coding[i]
-            tcs = item.get('test_cases') or []
-            if not isinstance(tcs, list) or not tcs:
-                tcs = [{'input': '3\n1 2 3', 'expected': '6', 'hidden': False, 'weight': 1}]
-            q = ExamQuestion(
-                exam_id=exam.id,
-                question_type='coding',
-                display_order=order_idx,
-                points=float(item.get('points') or 10.0),
-                prompt=str(item['prompt']),
-                language=lang,
-                starter_code=str(item.get('starter_code') or f"# Implement your {topic_str} solution in {lang}\n"),
-                test_cases=tcs,
-            )
-        else:
-            q = ExamQuestion(
-                exam_id=exam.id,
-                question_type='coding',
-                display_order=order_idx,
-                points=10.0,
-                prompt=f"Coding Problem {i + 1} ({topic_str}): Read input from stdin and solve the {topic_str} task, printing the exact expected output.",
-                language=lang,
-                starter_code=f"# Write your {lang} solution for {topic_str}\n",
-                test_cases=[
-                    {'input': '5\n1 2 3 4 5', 'expected': '15', 'hidden': False, 'weight': 1},
-                    {'input': '1\n42', 'expected': '42', 'hidden': True, 'weight': 2},
-                ],
-            )
+        item = generated_coding[i] if i < len(generated_coding) else fallback_coding[i]
+        tcs = item.get('test_cases') or []
+        if not isinstance(tcs, list) or not tcs:
+            tcs = [
+                {'input': '5\n1 2 3 4 5', 'expected': '15', 'hidden': False, 'weight': 1},
+                {'input': '1\n42', 'expected': '42', 'hidden': True, 'weight': 2},
+                {'input': '3\n-1 0 1', 'expected': '0', 'hidden': True, 'weight': 2},
+            ]
+        q = ExamQuestion(
+            exam_id=exam.id,
+            question_type='coding',
+            display_order=order_idx,
+            points=float(item.get('points') or 10.0),
+            prompt=str(item['prompt']),
+            language=lang,
+            starter_code=str(item.get('starter_code') or f"# Implement your {topic_str} solution in {lang}\n"),
+            test_cases=tcs,
+        )
         db.session.add(q)
         created_qs.append('coding')
         order_idx += 1
 
     db.session.commit()
-    _audit('exam.created_by_ai', 'exam', exam.id, {'title': exam.title, 'questions': len(created_qs), 'used_llm': used_llm})
+    _audit(
+        'exam.created_by_ai',
+        'exam',
+        exam.id,
+        {
+            'title': exam.title,
+            'questions': len(created_qs),
+            'used_llm': used_llm,
+            'is_published': should_publish,
+        },
+    )
+    status_label = 'published' if should_publish else 'saved as DRAFT (review before publishing)'
+    gen_note = 'LLM-generated' if used_llm else 'deterministic offline template (review questions before publishing)'
     return {
         'success': True,
         'exam_id': exam.id,
@@ -534,8 +762,12 @@ def build_complete_exam_v3(
         'duration_minutes': exam.duration_minutes,
         'questions_created': len(created_qs),
         'ai_generated_questions': used_llm,
-        'is_published': True,
-        'message': f"Created and published Exam '{exam.title}' ({len(created_qs)} questions, {exam.duration_minutes} mins) under {subj.name}.",
+        'generation_mode': 'llm' if used_llm else 'deterministic_fallback',
+        'is_published': should_publish,
+        'message': (
+            f"Created Exam '{exam.title}' ({len(created_qs)} questions, {exam.duration_minutes} mins) "
+            f"under {subj.name} — {status_label}. Source: {gen_note}."
+        ),
     }
 
 
@@ -959,7 +1191,30 @@ def instructor_post_class_announcement(
         raise ToolSecurityError('Only instructors or institution admins can post class announcements.')
     if not title or not message:
         raise ToolSecurityError('title and message are required.')
-    sec = _resolve_section_scoped(section_name, uid, role, iid) if section_name else None
+    if not section_name or not str(section_name).strip():
+        if role == 'instructor':
+            ss_rows = _instructor_section_subjects(uid, iid)
+            sec_ids = list({ss.section_id for ss in ss_rows if ss.section_id})
+            if not sec_ids:
+                raise ToolSecurityError(
+                    'You have no assigned sections to post an announcement to.'
+                )
+            secs = Section.query.filter(
+                Section.institution_id == iid,
+                Section.id.in_(sec_ids),
+            ).order_by(Section.name.asc()).all()
+            sec_names = ', '.join(s.name for s in secs)
+            raise ToolSecurityError(
+                f"section_name is required for class announcements (institution-wide broadcast blocked). "
+                f"Please specify one of your assigned sections: {sec_names}."
+            )
+        secs = Section.query.filter_by(institution_id=iid).order_by(Section.name.asc()).limit(20).all()
+        sec_names = ', '.join(s.name for s in secs) or 'none'
+        raise ToolSecurityError(
+            f"section_name is required for class announcements (institution-wide broadcast blocked). "
+            f"Please specify a section: {sec_names}."
+        )
+    sec = _resolve_section_scoped(section_name, uid, role, iid)
     ann = Announcement(
         institution_id=iid,
         author_id=uid,
@@ -969,18 +1224,19 @@ def instructor_post_class_announcement(
         priority=(priority or 'normal').lower().strip(),
         category='class',
         target='students',
-        section_id=sec.id if sec else None,
+        section_id=sec.id,
         status='sent',
         sent_at=datetime.utcnow(),
     )
     db.session.add(ann)
     db.session.commit()
-    _audit('announcement.created', 'announcement', ann.id, {'section_id': sec.id if sec else None})
+    _audit('announcement.created', 'announcement', ann.id, {'section_id': sec.id})
     return {
         'success': True,
         'announcement_id': ann.id,
-        'section_name': sec.name if sec else 'All assigned students',
-        'message': f"Posted announcement '{ann.title}'" + (f" to section {sec.name}." if sec else '.'),
+        'section_id': sec.id,
+        'section_name': sec.name,
+        'message': f"Posted announcement '{ann.title}' to section {sec.name}.",
     }
 
 
@@ -1050,8 +1306,10 @@ def instructor_grade_submission(
 
     try:
         from app.services.grading_service import sync_student_experiment_grade
-        clamped_manual = max(0.0, min(100.0, float(manual_grade))) if manual_grade is not None else None
-        clamped_viva = max(0.0, min(100.0, float(viva_grade))) if viva_grade is not None else None
+        mv = _safe_float(manual_grade, label='manual_grade')
+        vv = _safe_float(viva_grade, label='viva_grade')
+        clamped_manual = max(0.0, min(100.0, mv)) if mv is not None else None
+        clamped_viva = max(0.0, min(100.0, vv)) if vv is not None else None
         comp_scores = {'viva': clamped_viva} if clamped_viva is not None else None
         gr = sync_student_experiment_grade(
             student_id=student.id,
@@ -1060,6 +1318,7 @@ def instructor_grade_submission(
             manual_feedback=str(feedback).strip() if feedback is not None else None,
             graded_by=uid,
             component_scores=comp_scores,
+            commit=False,
         ) or gr
         if not gr:
             gr = Grade(student_id=student.id, experiment_id=exp.id)
@@ -1119,16 +1378,27 @@ def instructor_control_live_session(
         raise ToolSecurityError(f"No authorized session found matching '{ref}'.")
 
     act = (action or 'status').lower().strip()
+    if act not in ('status', 'start', 'pause', 'resume', 'end'):
+        return {
+            'success': False,
+            'error': f"Unsupported action '{act}'. Allowed actions: status, start, pause, resume, end.",
+        }
     now = datetime.utcnow()
     if act == 'start':
         sess.status = 'active'
         sess.started_at = sess.started_at or now
+        if not mode:
+            sess.current_mode = 'working'
     elif act == 'pause':
-        sess.status = 'paused'
+        sess.status = 'active'
+        sess.current_mode = 'paused'
     elif act == 'resume':
         sess.status = 'active'
+        if not mode and sess.current_mode == 'paused':
+            sess.current_mode = 'working'
     elif act == 'end':
-        sess.status = 'completed'
+        sess.status = 'ended'
+        sess.current_mode = 'ended'
         sess.ended_at = now
     if mode:
         sess.current_mode = mode.strip()

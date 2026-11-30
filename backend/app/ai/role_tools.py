@@ -26,11 +26,32 @@ import csv
 import io
 import json
 import logging
+import math
 import os
 import re
 import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, date
+
+
+def _safe_float(value, default=0.0):
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return default
+    return num if math.isfinite(num) else default
+
+
+def _safe_int(value, default=0, *, min_val=None, max_val=None):
+    f = _safe_float(value, default=None)
+    num = default if f is None else int(f)
+    if min_val is not None:
+        num = max(min_val, num)
+    if max_val is not None:
+        num = min(max_val, num)
+    return num
 
 from flask import current_app, g
 from sqlalchemy import func, or_, desc
@@ -105,13 +126,20 @@ def save_generated_document(title: str, fmt: str, content_text: str = None,
     os.makedirs(out_dir, exist_ok=True)
     file_path = os.path.join(out_dir, filename)
 
+    def _csv_safe(val):
+        s = '' if val is None else str(val)
+        if s and s[0] in ('=', '+', '-', '@', '\t', '\r'):
+            return "'" + s
+        return val if isinstance(val, (int, float)) else s
+
     if fmt == 'csv' and rows is not None:
         buf = io.StringIO()
         writer = csv.writer(buf)
         if headers:
-            writer.writerow(headers)
+            writer.writerow([_csv_safe(h) for h in headers])
         for r in rows:
-            writer.writerow(r if isinstance(r, (list, tuple)) else [r])
+            vals = r if isinstance(r, (list, tuple)) else [r]
+            writer.writerow([_csv_safe(v) for v in vals])
         raw_bytes = buf.getvalue().encode('utf-8')
         with open(file_path, 'wb') as f:
             f.write(raw_bytes)
@@ -123,9 +151,10 @@ def save_generated_document(title: str, fmt: str, content_text: str = None,
             ws = wb.active
             ws.title = (title or 'Report')[:31]
             if headers:
-                ws.append(headers)
+                ws.append([_csv_safe(h) for h in headers])
             for r in rows:
-                ws.append(list(r) if isinstance(r, (list, tuple)) else [str(r)])
+                vals = list(r) if isinstance(r, (list, tuple)) else [str(r)]
+                ws.append([_csv_safe(v) for v in vals])
             wb.save(file_path)
         except Exception as exc:
             log.warning("[harness.doc] openpyxl fallback to csv: %s", exc)
@@ -135,9 +164,10 @@ def save_generated_document(title: str, fmt: str, content_text: str = None,
             buf = io.StringIO()
             writer = csv.writer(buf)
             if headers:
-                writer.writerow(headers)
+                writer.writerow([_csv_safe(h) for h in headers])
             for r in (rows or []):
-                writer.writerow(r if isinstance(r, (list, tuple)) else [r])
+                vals = r if isinstance(r, (list, tuple)) else [r]
+                writer.writerow([_csv_safe(v) for v in vals])
             with open(file_path, 'wb') as f:
                 f.write(buf.getvalue().encode('utf-8'))
             content_text = buf.getvalue()
@@ -224,73 +254,6 @@ def student_analyze_my_code(experiment_id: str = None, code: str = None,
     return student_analyze_my_code_v3(
         experiment_id=experiment_id, code=code, language=language, error=error, **kwargs
     )
-    uid = g.user_id
-    ctx = getattr(g, 'harness_page_context', None) or {}
-    exp_id = experiment_id or ctx.get('experiment_id')
-    editor_code = code or ctx.get('code') or ''
-    lang = language or ctx.get('language') or 'python'
-    err_text = error or ctx.get('error') or ''
-
-    exp = Experiment.query.get(exp_id) if exp_id else None
-    latest_attempt = None
-    if not editor_code and exp_id:
-        latest_ver = CodeVersion.query.filter_by(
-            student_id=uid, experiment_id=exp_id
-        ).order_by(CodeVersion.version_number.desc()).first()
-        if latest_ver:
-            editor_code = _code_text_from_files(latest_ver.files)
-
-    if exp_id:
-        latest_attempt = CodeAttempt.query.filter_by(
-            student_id=uid, experiment_id=exp_id
-        ).order_by(CodeAttempt.submitted_at.desc()).first()
-    else:
-        latest_attempt = CodeAttempt.query.filter_by(
-            student_id=uid
-        ).order_by(CodeAttempt.submitted_at.desc()).first()
-        if latest_attempt and not exp:
-            exp = Experiment.query.get(latest_attempt.experiment_id)
-
-    if latest_attempt:
-        if not editor_code:
-            editor_code = _code_text_from_files(latest_attempt.files)
-        lang = latest_attempt.language or lang
-
-    visible_tests = []
-    if exp:
-        sample_tcs = TestCase.query.filter_by(experiment_id=exp.id, is_hidden=False).limit(4).all()
-        for tc in sample_tcs:
-            visible_tests.append({
-                'input': (tc.input_data or '')[:200],
-                'expected_output': (tc.expected_output or '')[:200],
-                'description': tc.description or '',
-            })
-
-    attempt_summary = None
-    if latest_attempt:
-        attempt_summary = {
-            'submitted_at': latest_attempt.submitted_at.isoformat() if latest_attempt.submitted_at else None,
-            'passed_count': latest_attempt.test_cases_passed,
-            'total_count': latest_attempt.test_cases_total,
-            'Compile/Runtime Error': _attempt_error_text(latest_attempt) or None,
-            'execution_time_ms': latest_attempt.execution_time_ms,
-        }
-
-    return {
-        'experiment_title': exp.title if exp else 'Current Coding Workspace',
-        'aim': (exp.aim or exp.problem_statement or '')[:500] if exp else '',
-        'concept_tags': (exp.concept_tags or []) if exp else [],
-        'language': lang,
-        'code_line_count': len(editor_code.splitlines()) if editor_code else 0,
-        'student_code_snippet': editor_code[-2000:] if editor_code else '(No code in editor yet)',
-        'live_error_output': err_text[:600] if err_text else None,
-        'latest_submission_result': attempt_summary,
-        'visible_sample_test_cases': visible_tests,
-        'socratic_instruction': (
-            'Analyze the logic flaw, edge case, or syntax error in student_code_snippet. '
-            'Ask a guiding question or point to the specific line range. NEVER write the corrected code.'
-        ),
-    }
 
 
 def student_explain_error(error_message: str = None, language: str = 'python', **_):
@@ -324,48 +287,6 @@ def student_get_socratic_hint(experiment_id: str = None, level: int = None, **kw
     """Retrieve a progressive 3-level Socratic hint (tenant-scoped + persists HintLog via tools_v3)."""
     from app.ai.tools_v3 import student_get_socratic_hint_v3
     return student_get_socratic_hint_v3(experiment_id=experiment_id, level=level, **kwargs)
-    uid = g.user_id
-    ctx = getattr(g, 'harness_page_context', None) or {}
-    exp_id = experiment_id or ctx.get('experiment_id')
-
-    if not exp_id:
-        last_att = CodeAttempt.query.filter_by(student_id=uid).order_by(CodeAttempt.submitted_at.desc()).first()
-        if last_att:
-            exp_id = last_att.experiment_id
-
-    exp = Experiment.query.get(exp_id) if exp_id else None
-    prior_hints = HintLog.query.filter_by(student_id=uid, experiment_id=exp_id).count() if exp_id else 0
-    failed_attempts = CodeAttempt.query.filter(
-        CodeAttempt.student_id == uid,
-        CodeAttempt.experiment_id == exp_id,
-        or_(CodeAttempt.test_cases_passed < CodeAttempt.test_cases_total, CodeAttempt.test_cases_total == 0)
-    ).count() if exp_id else 0
-
-    if level in (1, 2, 3):
-        target_level = int(level)
-    else:
-        if prior_hints == 0 and failed_attempts < 2:
-            target_level = 1
-        elif prior_hints == 1 or failed_attempts < 4:
-            target_level = 2
-        else:
-            target_level = 3
-
-    level_descriptions = {
-        1: 'Level 1 (Conceptual Nudge): Name the underlying data structure, invariant, or algorithm family and ask a guiding question.',
-        2: 'Level 2 (Structural Pointer): Identify the specific step, loop boundary, or condition in the student’s approach that needs rethinking.',
-        3: 'Level 3 (Concrete Diagnostic): Describe a small, concrete counter-example input that breaks their current logic and trace why.',
-    }
-
-    return {
-        'experiment_id': exp_id,
-        'experiment_title': exp.title if exp else 'Current Lab Exercise',
-        'hint_level': target_level,
-        'level_guidance': level_descriptions[target_level],
-        'prior_hints_used': prior_hints,
-        'failed_attempts_count': failed_attempts,
-        'socratic_rule': 'STRICT: Provide only the Socratic hint at this level. Zero code blocks allowed.',
-    }
 
 
 def student_get_my_grades(subject_name: str = None, limit: int = 20, **_):
@@ -395,7 +316,7 @@ def student_get_my_grades(subject_name: str = None, limit: int = 20, **_):
             'viva_grade': round(float(gr.viva_grade), 1) if gr.viva_grade is not None else None,
             'hint_deduction': round(float(gr.hint_deduction or 0.0), 1),
             'final_grade': round(fg, 1) if fg is not None else 'Pending',
-            'is_published': bool(gr.is_published),
+            'is_locked': bool(getattr(gr, 'is_locked', False)),
             'graded_at': (gr.graded_at or gr.created_at).strftime('%Y-%m-%d') if (gr.graded_at or gr.created_at) else None,
         })
 
@@ -455,11 +376,11 @@ def student_get_my_spark_and_skills(**_):
     masteries = ConceptMastery.query.filter_by(student_id=uid).order_by(ConceptMastery.mastery_score.asc()).all()
 
     weak_concepts = [
-        {'concept': m.concept, 'mastery_pct': round(float(m.mastery_score or 0), 1), 'attempts': m.attempts_count}
+        {'concept': m.concept, 'mastery_pct': round(float(m.mastery_score or 0), 1), 'attempts': int(getattr(m, 'experiment_count', 0) or 0)}
         for m in masteries if float(m.mastery_score or 0) < 65.0
     ][:6]
     strong_concepts = [
-        {'concept': m.concept, 'mastery_pct': round(float(m.mastery_score or 0), 1), 'attempts': m.attempts_count}
+        {'concept': m.concept, 'mastery_pct': round(float(m.mastery_score or 0), 1), 'attempts': int(getattr(m, 'experiment_count', 0) or 0)}
         for m in reversed(masteries) if float(m.mastery_score or 0) >= 65.0
     ][:6]
 
@@ -838,15 +759,15 @@ def student_generate_study_sheet(topic_or_subject: str = None, include_flashcard
 def platform_get_my_practice_stats(**_):
     """Get the self-learner's complete practice problem statistics, XP, and PlatformCourse progress."""
     uid = g.user_id
+    from app.ai.platform_mentor_tools import platform_get_my_practice_stats as _canonical_practice_stats
+
+    base_stats = _canonical_practice_stats(user_id=uid)
     subs = PracticeSubmission.query.filter_by(student_id=uid, is_run=False).order_by(PracticeSubmission.submitted_at.desc()).all()
-    solved_problem_ids = {s.problem_id for s in subs if s.status == 'Accepted'}
+    solved_problem_ids = {s.problem_id for s in subs if (s.status or '').lower() == 'accepted'}
     solved_problems = Problem.query.filter(Problem.id.in_(list(solved_problem_ids))).all() if solved_problem_ids else []
 
-    by_diff = {'Easy': 0, 'Medium': 0, 'Hard': 0}
     by_topic = defaultdict(lambda: {'solved': 0, 'attempts': 0})
     for p in solved_problems:
-        d = (p.difficulty or 'Easy').capitalize()
-        by_diff[d] = by_diff.get(d, 0) + 1
         by_topic[p.nexlab_topic or 'General']['solved'] += 1
 
     problem_map = {p.id: p for p in Problem.query.filter(Problem.id.in_(list({s.problem_id for s in subs}))).all()} if subs else {}
@@ -857,7 +778,10 @@ def platform_get_my_practice_stats(**_):
 
     platform_prog = PlatformProgress.query.filter_by(user_id=uid).all()
     exercises_solved = sum(1 for fp in platform_prog if fp.status == 'solved')
-    total_xp = sum(int(fp.xp_earned or 0) for fp in platform_prog) + sum(int(s.xp_earned or 0) for s in subs)
+    total_xp = max(
+        int(base_stats.get('total_xp') or 0),
+        sum(int(fp.xp_earned or 0) for fp in platform_prog) + sum(int(s.xp_earned or 0) for s in subs),
+    )
 
     topic_summary = [
         {
@@ -871,9 +795,7 @@ def platform_get_my_practice_stats(**_):
     topic_summary.sort(key=lambda x: x['accuracy_pct'])
 
     return {
-        'total_submissions': len(subs),
-        'unique_problems_solved': len(solved_problem_ids),
-        'solved_by_difficulty': by_diff,
+        **base_stats,
         'course_exercises_solved': exercises_solved,
         'total_xp_earned': total_xp,
         'weakest_topics': topic_summary[:5],
@@ -967,12 +889,17 @@ def platform_generate_study_plan(target_goal: str = 'Data Structures & Algorithm
 # 2. INSTRUCTOR FULL-STACK AUTONOMOUS HARNESS TOOLS (`instructor` & `institution_admin`)
 # ══════════════════════════════════════════════════════════════════════════════
 
-def _instructor_section_subjects():
-    """Return all SectionSubject rows assigned to the current instructor (or all in institution for admin)."""
-    uid = g.user_id
-    iid = g.institution_id
-    if getattr(g, 'role', '') == 'institution_admin':
+def _instructor_section_subjects(user_id=None, institution_id=None, role=None):
+    """Return all SectionSubject rows assigned to the given/current instructor (or all in institution for admin)."""
+    uid = user_id if user_id is not None else getattr(g, 'user_id', None)
+    iid = institution_id if institution_id is not None else getattr(g, 'institution_id', None)
+    eff_role = role if role is not None else getattr(g, 'role', '')
+    if not iid:
+        return []
+    if eff_role == 'institution_admin':
         return SectionSubject.query.filter_by(institution_id=iid).all()
+    if not uid:
+        return []
     return SectionSubject.query.filter(
         SectionSubject.institution_id == iid,
         or_(
@@ -982,8 +909,8 @@ def _instructor_section_subjects():
     ).all()
 
 
-def _instructor_allowed_student_ids() -> set[str]:
-    ss_rows = _instructor_section_subjects()
+def _instructor_allowed_student_ids(user_id=None, institution_id=None, role=None) -> set[str]:
+    ss_rows = _instructor_section_subjects(user_id=user_id, institution_id=institution_id, role=role)
     sec_ids = list({ss.section_id for ss in ss_rows if ss.section_id})
     if not sec_ids:
         return set()
@@ -1865,8 +1792,8 @@ def autonomous_add_experiment_content_or_html(
                 f.write(html_code)
             exp.simulation_entry = 'index.html'
             exp.simulation_files = json.dumps(['index.html'])
-        except Exception:
-            pass
+        except Exception as _exc:
+            log.warning('Non-fatal exception in role_tools: %s', _exc)
     elif m_type == 'markdown':
         c_data = {'md': content_body or f"## {m_title}\n\nKey concepts and walkthrough for {exp.title}."}
     elif m_type == 'code':
@@ -2126,7 +2053,8 @@ def autonomous_bulk_autograde(experiment_title: str = None, publish_immediately:
         ded = float(gr.hint_deduction or 0.0)
         gr.final_grade = max(0.0, round(auto_sc - ded, 1))
         gr.graded_at = datetime.utcnow()
-        gr.is_published = bool(publish_immediately)
+        if hasattr(gr, 'published_at'):
+            gr.published_at = datetime.utcnow() if publish_immediately else None
         graded_count += 1
 
     db.session.commit()
@@ -2182,8 +2110,8 @@ def autonomous_live_session_conductor(
         db.session.commit()
         try:
             socketio.emit('session_mode_changed', {'session_id': sess.id, 'mode': 'working'}, room=f"session_{sess.id}_students")
-        except Exception:
-            pass
+        except Exception as _exc:
+            log.warning('Non-fatal exception in role_tools: %s', _exc)
         return {'success': True, 'session_id': sess.id, 'message': f"Session '{sess.title}' is now LIVE in 'working' mode."}
 
     if cmd == 'end_session':
@@ -2208,8 +2136,8 @@ def autonomous_live_session_conductor(
         db.session.commit()
         try:
             socketio.emit('poll_started', poll.to_dict(), room=f"session_{sess.id}_students")
-        except Exception:
-            pass
+        except Exception as _exc:
+            log.warning('Non-fatal exception in role_tools: %s', _exc)
         return {'success': True, 'poll_id': poll.id, 'message': f"Launched live poll '{poll.question}' to students."}
 
     old_mode = sess.current_mode
@@ -2219,8 +2147,8 @@ def autonomous_live_session_conductor(
     db.session.commit()
     try:
         socketio.emit('session_mode_changed', {'session_id': sess.id, 'mode': new_mode}, room=f"session_{sess.id}_students")
-    except Exception:
-        pass
+    except Exception as _exc:
+        log.warning('Non-fatal exception in role_tools: %s', _exc)
     return {'success': True, 'session_id': sess.id, 'message': f"Switched session '{sess.title}' mode from '{old_mode}' to '{new_mode}'."}
 
 
@@ -2344,7 +2272,7 @@ def instructor_get_my_sections(**_):
     sec_map = {s.id: s for s in Section.query.filter(Section.id.in_(sec_ids)).all()} if sec_ids else {}
     subj_map = {s.id: s for s in Subject.query.filter(Subject.id.in_(subj_ids)).all()} if subj_ids else {}
     stu_counts = dict(
-        db.session.query(SectionStudent.section_id, func.count(SectionStudent.id))
+        db.session.query(SectionStudent.section_id, func.count(SectionStudent.student_id))
         .filter(SectionStudent.section_id.in_(sec_ids))
         .group_by(SectionStudent.section_id)
         .all()
@@ -3606,7 +3534,7 @@ def admin_generate_executive_report(report_type: str = 'executive_summary', fmt:
             avg_sc = round(sum(scores) / len(scores), 1) if scores else 0.0
             pass_rt = round((sum(1 for sc in scores if sc >= 50.0) / len(scores)) * 100.0, 1) if scores else 0.0
             co_lvl = 3 if pass_rt >= 75.0 else (2 if pass_rt >= 60.0 else (1 if scores else 0))
-            rows.append([s.code or 'N/A', s.name, s.semester or 1, len(exps), len(scores), avg_sc, f"{pass_rt}%", co_lvl])
+            rows.append([s.code or 'N/A', s.name, getattr(s, 'semester', None) or 1, len(exps), len(scores), avg_sc, f"{pass_rt}%", co_lvl])
         doc_meta = save_generated_document(
             title=f"{inst_prefix}_NAAC_NBA_Attainment_Matrix",
             fmt=fmt if fmt in ('csv', 'xlsx', 'md') else 'csv',
@@ -4310,12 +4238,12 @@ def platform_admin_user_lookup(q: str = '', role: str = '', status: str = '', **
     } for u in rows]}
 
 
-def platform_admin_user_stats(user_id: str = '', email: str = '', **_):
+def platform_admin_user_stats(target_user_id: str = '', email: str = '', **_):
     """Platform-admin AI tool: User-360 quick stats (solves, XP, submissions)."""
     from app.models.user import User as _U
     from app.models.practice import StudentXP, PracticeSubmission
     from app.models.platform_content import PlatformProgress
-    u = _U.query.get(user_id) if user_id else _U.query.filter_by(email=email).first()
+    u = _U.query.get(target_user_id) if target_user_id else _U.query.filter_by(email=email).first()
     if not u:
         return {'error': 'User not found.'}
     xp = StudentXP.query.filter_by(student_id=u.id).first()
@@ -4338,7 +4266,7 @@ PLATFORM_ADMIN_TOOLS = {
     ),
     'platform_admin_user_stats': (
         platform_admin_user_stats,
-        'platform_admin_user_stats(user_id? or email?) — User-360 quick stats for one account: solves, accepted submissions, XP, level, status.',
+        'platform_admin_user_stats(target_user_id? or email?) — User-360 quick stats for one account: solves, accepted submissions, XP, level, status.',
         'both',
     ),
     'get_platform_overview': (
@@ -4369,8 +4297,93 @@ PLATFORM_ADMIN_TOOLS = {
 }
 
 
+_INSTRUCTOR_OVERRIDE_KEY_ALIASES = {
+    'instructor_get_student_360': 'get_instructor_student_360',
+    'instructor_get_section_analytics': 'get_section_analytics',
+    'instructor_get_common_errors': 'get_common_errors',
+}
+
+
+def _apply_wave2_tool_extensions() -> None:
+    """Lazily wire Wave-2 modular tool suites & instructor bug-fix overrides into role registries."""
+    if getattr(_apply_wave2_tool_extensions, '_done', False):
+        return
+    try:
+        import app.ai.platform_admin_tools as _pa_mod
+        PLATFORM_ADMIN_TOOLS.update(getattr(_pa_mod, 'EXTRA_PLATFORM_ADMIN_TOOLS', {}))
+        _audit_fn = getattr(_pa_mod, 'audit_log_investigation', None)
+        if callable(_audit_fn) and 'audit_log_investigation' not in PLATFORM_ADMIN_TOOLS:
+            PLATFORM_ADMIN_TOOLS['audit_log_investigation'] = (
+                _audit_fn,
+                'audit_log_investigation(actor_email?, action?, entity_type?, days=7, limit=50) — Investigate audit logs for security and operational forensics',
+                'both',
+            )
+    except Exception as _e:
+        log.warning('Could not load EXTRA_PLATFORM_ADMIN_TOOLS: %s', _e)
+
+    try:
+        import app.ai.instructor_copilot_tools as _inst_mod
+        EXTRA_INSTRUCTOR_TOOLS = getattr(_inst_mod, 'EXTRA_INSTRUCTOR_TOOLS', {})
+        FIXED_INSTRUCTOR_OVERRIDES = getattr(_inst_mod, 'FIXED_INSTRUCTOR_OVERRIDES', {})
+        for _k, _fn in FIXED_INSTRUCTOR_OVERRIDES.items():
+            _target_k = _INSTRUCTOR_OVERRIDE_KEY_ALIASES.get(_k, _k)
+            if _target_k in INSTRUCTOR_TOOLS:
+                _old_fn, _desc, _mode = INSTRUCTOR_TOOLS[_target_k]
+                INSTRUCTOR_TOOLS[_target_k] = (_fn, _desc, _mode)
+                if _k != _target_k:
+                    INSTRUCTOR_TOOLS[_k] = (_fn, _desc, _mode)
+            else:
+                log.warning(
+                    'FIXED_INSTRUCTOR_OVERRIDES key %r (mapped to %r) does not match any registered INSTRUCTOR_TOOLS entry; override skipped.',
+                    _k, _target_k,
+                )
+        INSTRUCTOR_TOOLS.update(EXTRA_INSTRUCTOR_TOOLS)
+        _struggling_fn = getattr(_inst_mod, 'instructor_detect_struggling_students', None)
+        if callable(_struggling_fn) and 'instructor_detect_struggling_students' not in INSTRUCTOR_TOOLS:
+            INSTRUCTOR_TOOLS['instructor_detect_struggling_students'] = (
+                _struggling_fn,
+                'instructor_detect_struggling_students(section_name?, experiment_title?, limit=20) — Detect struggling students based on failed attempts, attendance, and grade trends',
+                'both',
+            )
+    except Exception as _e:
+        log.warning('Could not load instructor_copilot_tools: %s', _e)
+
+    try:
+        from app.ai.learner_companion_tools import EXTRA_STUDENT_TOOLS, EXTRA_PLATFORM_USER_TOOLS
+        STUDENT_TOOLS.update(EXTRA_STUDENT_TOOLS)
+        PLATFORM_USER_TOOLS.update(EXTRA_PLATFORM_USER_TOOLS)
+    except Exception as _e:
+        log.warning('Could not load learner_companion_tools: %s', _e)
+
+    try:
+        from app.ai.platform_mentor_tools import platform_get_my_practice_stats, platform_get_socratic_hint
+        if 'platform_get_my_practice_stats' not in STUDENT_TOOLS:
+            STUDENT_TOOLS['platform_get_my_practice_stats'] = (
+                platform_get_my_practice_stats,
+                'platform_get_my_practice_stats() — Get XP, streak, level, and solved problems by difficulty.',
+                'both',
+            )
+        if 'platform_get_my_practice_stats' not in PLATFORM_USER_TOOLS:
+            PLATFORM_USER_TOOLS['platform_get_my_practice_stats'] = (
+                platform_get_my_practice_stats,
+                'platform_get_my_practice_stats() — Get XP, streak, level, and solved problems by difficulty.',
+                'both',
+            )
+        if 'platform_get_socratic_hint' not in PLATFORM_USER_TOOLS:
+            PLATFORM_USER_TOOLS['platform_get_socratic_hint'] = (
+                platform_get_socratic_hint,
+                'platform_get_socratic_hint(problem_slug?, code?, error_message?, hint_level=1) — Get a progressive 3-level Socratic hint without spoiling the full solution.',
+                'both',
+            )
+    except Exception as _e:
+        log.warning('Could not load platform_mentor_tools extras: %s', _e)
+
+    _apply_wave2_tool_extensions._done = True
+
+
 def get_tools_for_role(role: str) -> dict:
     """Return the complete tool map for a given user role."""
+    _apply_wave2_tool_extensions()
     r = (role or 'student').lower().strip()
     # The JWT uses `platform_admin`; the Harness UI/config and tool registry use `admin`.
     if r == 'platform_admin':
@@ -4474,14 +4487,43 @@ def get_tools_for_role(role: str) -> dict:
             'both',
         ),
     })
+    try:
+        import app.ai.institution_admin_tools as _ia_mod
+        merged.update(getattr(_ia_mod, 'EXTRA_INSTITUTION_ADMIN_TOOLS', {}))
+        _rollback_fn = getattr(_ia_mod, 'institution_rollback_bulk_import', None)
+        if callable(_rollback_fn) and 'institution_rollback_bulk_import' not in merged:
+            merged['institution_rollback_bulk_import'] = (
+                _rollback_fn,
+                'institution_rollback_bulk_import(batch_id?) — Roll back a recent bulk import batch in this institution',
+                'both',
+            )
+    except Exception as _e:
+        log.warning('Could not load EXTRA_INSTITUTION_ADMIN_TOOLS: %s', _e)
+
+    # institution_admin strictly uses tenant-scoped audit_log_investigation from EXTRA_INSTITUTION_ADMIN_TOOLS
+
     return merged
 
 
 # Only truly destructive operations require a confirmation card!
+CONFIRM_ACTION_NAMES_BY_ROLE = {
+    'instructor': frozenset({'reschedule_or_cancel_session'}),
+    'institution_admin': frozenset({'propose_force_logout_users', 'reschedule_or_cancel_session'}),
+    'admin': frozenset({'propose_force_logout_users', 'reschedule_or_cancel_session'}),
+}
+
 CONFIRM_ACTION_NAMES = {
     'propose_force_logout_users',
     'reschedule_or_cancel_session',
 }
+
+
+def get_confirm_action_names_for_role(role: str) -> set[str]:
+    """Return confirmation-only action names authorized for the specified role."""
+    r = (role or '').lower().strip()
+    if r == 'platform_admin':
+        r = 'admin'
+    return set(CONFIRM_ACTION_NAMES_BY_ROLE.get(r, frozenset()))
 
 
 def execute_role_action(action_payload: dict, institution_id: str, user_id: str, role: str) -> dict:
@@ -4491,9 +4533,33 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
     """
     from app.institution.audit import write_audit
 
+    role = (role or '').lower().strip()
+    if role == 'platform_admin':
+        role = 'admin'
+
     action = (action_payload or {}).get('action')
     if not action:
         raise AgentToolError('Missing action type in payload')
+
+    # Direct dispatch for registered Wave-2 / v3 confirmed tools (strictly role-scoped)
+    role_tool_map = get_tools_for_role(role)
+    if action in role_tool_map:
+        tool_fn = role_tool_map[action][0]
+        raw_args = action_payload.get('args') if isinstance(action_payload.get('args'), dict) else {}
+        call_kwargs = dict(raw_args)
+        for _k in ('cleaned_rows', 'default_role', 'institution_name', 'reason', 'title', 'body', 'target_audience', 'priority', 'request_id', 'env_id', 'note', 'decision_note'):
+            if _k in action_payload and _k not in call_kwargs:
+                call_kwargs[_k] = action_payload[_k]
+        from app.ai.tool_schemas import invoke_tool_with_context
+        res = invoke_tool_with_context(tool_fn, call_kwargs, user_id=user_id, institution_id=institution_id, role=role)
+        try:
+            write_audit(user_id, institution_id, f'ai_confirmed_{action}', 'ai_harness', None, f'Executed confirmed AI tool {action}')
+        except Exception as _exc:
+            log.warning('Non-fatal exception in role_tools: %s', _exc)
+        if isinstance(res, dict):
+            res.setdefault('success', not bool(res.get('error')))
+            return res
+        return {'success': True, 'result': res}
 
     def _check_exp_access(eid):
         exp_obj = Experiment.query.filter_by(id=eid, institution_id=institution_id).first()
@@ -4734,8 +4800,8 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
             db.session.commit()
             try:
                 socketio.emit('session_mode_changed', {'session_id': sess.id, 'mode': 'working'}, room=f"session_{sess.id}_students")
-            except Exception:
-                pass
+            except Exception as _exc:
+                log.warning('Non-fatal exception in role_tools: %s', _exc)
             return {'success': True, 'message': f"Session '{sess.title}' is now LIVE in 'working' mode."}
         elif cmd == 'end_session':
             old_mode = sess.current_mode
@@ -4758,8 +4824,8 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
             db.session.commit()
             try:
                 socketio.emit('poll_started', poll.to_dict(), room=f"session_{sess.id}_students")
-            except Exception:
-                pass
+            except Exception as _exc:
+                log.warning('Non-fatal exception in role_tools: %s', _exc)
             return {'success': True, 'message': f"Launched live poll '{poll.question}' to students."}
         else:
             old_mode = sess.current_mode
@@ -4769,8 +4835,8 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
             db.session.commit()
             try:
                 socketio.emit('session_mode_changed', {'session_id': sess.id, 'mode': new_mode}, room=f"session_{sess.id}_students")
-            except Exception:
-                pass
+            except Exception as _e:
+                log.warning('Failed to emit session_mode_changed for session %s: %s', sess.id, _e)
             return {'success': True, 'message': f"Switched session '{sess.title}' mode from '{old_mode}' to '{new_mode}'."}
 
     if action == 'instructor_bulk_autograde':
@@ -4778,7 +4844,7 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
             raise AgentToolError('Unauthorized')
         exp_id = action_payload.get('experiment_id')
         _check_exp_access(exp_id)
-        publish = bool(action_payload.get('publish_immediately', False))
+        publish_requested = bool(action_payload.get('publish_immediately', False))
         attempts = CodeAttempt.query.join(User, User.id == CodeAttempt.student_id).filter(
             CodeAttempt.experiment_id == exp_id,
             User.institution_id == institution_id,
@@ -4799,14 +4865,18 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
             ded = float(gr.hint_deduction or 0.0)
             gr.final_grade = max(0.0, round(auto_sc - ded, 1))
             gr.graded_at = datetime.utcnow()
-            if publish and hasattr(gr, 'is_published'):
-                gr.is_published = True
             graded_count += 1
         db.session.commit()
+        publish_note = (
+            ' (Note: Grade records do not have a separate publish/unpublish flag; grades are saved with graded_at set.)'
+            if publish_requested
+            else ''
+        )
         return {
             'success': True,
             'graded_count': graded_count,
-            'message': f"Auto-graded {graded_count} student submissions for '{action_payload.get('experiment_title')}' (Published: {publish}).",
+            'publish_flag_supported': False,
+            'message': f"Auto-graded {graded_count} student submissions for '{action_payload.get('experiment_title')}'.{publish_note}",
         }
 
     if action == 'instructor_grant_extension':
@@ -4817,7 +4887,7 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
         if not User.query.filter_by(id=_stu_id, institution_id=institution_id).first():
             raise AgentToolError('Student not found in your institution.')
         if role == 'instructor':
-            _allowed_sids = _instructor_allowed_student_ids()
+            _allowed_sids = _instructor_allowed_student_ids(user_id=user_id, institution_id=institution_id, role=role)
             if _stu_id not in _allowed_sids:
                 raise AgentToolError('Student is not enrolled in your assigned sections.')
         ext = Extension(
@@ -4843,7 +4913,7 @@ def execute_role_action(action_payload: dict, institution_id: str, user_id: str,
         if not User.query.filter_by(id=_stu_id, institution_id=institution_id).first():
             raise AgentToolError('Student not found in your institution.')
         if role == 'instructor':
-            _allowed_sids = _instructor_allowed_student_ids()
+            _allowed_sids = _instructor_allowed_student_ids(user_id=user_id, institution_id=institution_id, role=role)
             if _stu_id not in _allowed_sids:
                 raise AgentToolError('Student is not enrolled in your assigned sections.')
         iv = Intervention(

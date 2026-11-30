@@ -32,6 +32,35 @@ def _get_memory(user_id):
     return mem
 
 
+def _classify_error_label(status: str = '', stderr: str = '', compile_output: str = '') -> str:
+    """Normalize a submission status or stderr/compile output into a canonical error category."""
+    s = (status or '').strip().lower()
+    blob = f"{stderr or ''} {compile_output or ''}".lower()
+    if s in ('syntax error', 'syntax_error') or 'syntaxerror' in blob or 'indentationerror' in blob:
+        return 'SyntaxError'
+    if s in ('ce', 'compile_error', 'compilation error') or 'compile' in s or 'error:' in blob and (
+        'expected' in blob or 'undeclared' in blob or 'cannot find symbol' in blob
+    ):
+        return 'CompilationError'
+    if s in ('tle', 'timeout', 'time limit exceeded') or 'time limit' in blob or 'timed out' in blob:
+        return 'TimeLimitExceeded'
+    if s in ('re', 'runtime_error', 'runtime error') or any(
+        tok in blob for tok in (
+            'traceback', 'exception', 'indexerror', 'keyerror', 'typeerror', 'valueerror',
+            'zerodivisionerror', 'attributeerror', 'nameerror', 'nullpointer', 'segfault',
+            'segmentation fault', 'outofbounds', 'stack overflow', 'recursionerror',
+        )
+    ):
+        return 'RuntimeError'
+    if s in ('wronganswer', 'wrong answer', 'wrong_answer', 'wa', 'fail', 'failed'):
+        return 'WrongAnswer'
+    if s in ('accepted', 'ac', 'success', 'passed'):
+        return 'Accepted'
+    if blob.strip():
+        return 'RuntimeError'
+    return 'WrongAnswer'
+
+
 def _learner_snapshot(user) -> str:
     from app.models.practice import StudentXP, PracticeSubmission, Problem
     from app.platform_user_analytics.activity import (
@@ -41,16 +70,31 @@ def _learner_snapshot(user) -> str:
     xp = StudentXP.query.filter_by(student_id=user.id).first()
     acc = get_platform_user_accuracy_and_bests(user.id)
     dm = acc.get('difficulty_mix') or {}
-    topics = get_practice_topic_mastery(user.id)
-    solved_topics = [t for t in topics if (t.get('total_solved') or 0) > 0]
-    strongest = sorted(solved_topics, key=lambda t: -(t.get('strength') or 0))[:3]
-    weakest = sorted([t for t in topics if (t.get('strength') or 0) < 60],
-                     key=lambda t: (t.get('strength') or 0))[:3]
+    topics = get_practice_topic_mastery(user.id) or []
 
-    # recent mistakes (last 3 wrong submissions, newest first)
+    def _topic_attempts(t: dict) -> int:
+        for k in ('attempts', 'total_attempts', 'attempted', 'submissions'):
+            v = t.get(k)
+            if v is not None:
+                return int(v or 0)
+        return int(t.get('total_solved') or 0)
+
+    attempted_topics = [t for t in topics if _topic_attempts(t) > 0 or (t.get('total_solved') or 0) > 0]
+    unexplored_topics = [t for t in topics if _topic_attempts(t) == 0 and (t.get('total_solved') or 0) == 0]
+
+    strongest = sorted(
+        [t for t in attempted_topics if (t.get('strength') or 0) >= 65],
+        key=lambda t: -(t.get('strength') or 0),
+    )[:3]
+    weak_topics = sorted(
+        [t for t in attempted_topics if (t.get('strength') or 0) < 65],
+        key=lambda t: (t.get('strength') or 0),
+    )[:3]
+
+    # recent mistakes + behavior metrics (last 60 non-run practice submissions)
     wrongs = (PracticeSubmission.query
               .filter_by(student_id=user.id, is_run=False)
-              .order_by(PracticeSubmission.submitted_at.desc()).limit(30).all())
+              .order_by(PracticeSubmission.submitted_at.desc()).limit(60).all())
     wrong_problem_ids = list({
         s.problem_id for s in wrongs
         if s.status not in ('Accepted',) and s.problem_id
@@ -60,15 +104,36 @@ def _learner_snapshot(user) -> str:
         if wrong_problem_ids else {}
     )
     mistakes, seen = [], set()
+    error_counts: dict[str, int] = {}
+    attempts_by_problem: dict[str, int] = {}
+    solved_problem_ids: set[str] = set()
+    now_dt = datetime.utcnow()
+    recent_7d = 0
+    prior_7d = 0
     for s in wrongs:
+        if s.problem_id:
+            attempts_by_problem[s.problem_id] = attempts_by_problem.get(s.problem_id, 0) + 1
+            if s.status == 'Accepted':
+                solved_problem_ids.add(s.problem_id)
+        if s.submitted_at:
+            age_days = (now_dt - s.submitted_at).total_seconds() / 86400.0
+            if age_days <= 7:
+                recent_7d += 1
+            elif age_days <= 14:
+                prior_7d += 1
+        if s.status not in ('Accepted',):
+            cat = _classify_error_label(
+                s.status,
+                getattr(s, 'stderr', '') or '',
+                getattr(s, 'compile_output', '') or '',
+            )
+            error_counts[cat] = error_counts.get(cat, 0) + 1
         if s.status in ('Accepted',) or s.problem_id in seen:
             continue
         seen.add(s.problem_id)
         p = problems_by_id.get(s.problem_id)
-        if p:
+        if p and len(mistakes) < 3:
             mistakes.append(f"{p.title} ({p.difficulty}, {p.nexlab_topic})")
-        if len(mistakes) == 3:
-            break
 
     lines = [f"LEARNER PROFILE — {user.full_name}:"]
     if xp:
@@ -81,24 +146,63 @@ def _learner_snapshot(user) -> str:
     if strongest:
         lines.append("- Strongest topics: " + ", ".join(
             f"{t['topic']} ({t['strength']:.0f})" for t in strongest))
-    if weakest:
-        lines.append("- Needs practice: " + ", ".join(
-            f"{t['topic']} ({t['strength']:.0f})" for t in weakest))
+    if weak_topics:
+        lines.append("- Weak topics (attempted, needs practice): " + ", ".join(
+            f"{t['topic']} ({t['strength']:.0f})" for t in weak_topics))
+    if unexplored_topics:
+        lines.append("- Unexplored topics (0 attempts): " + ", ".join(
+            str(t['topic']) for t in unexplored_topics[:4]))
     if mistakes:
         lines.append("- Recent mistakes to revisit: " + "; ".join(mistakes))
-    # Enrich with institutional lab context (recent CodeAttempts, Grades, active LabSession)
+
+    # Enrich with institutional lab context (SPARK, recent CodeAttempts, Grades, section-scoped LabSession)
     try:
         from app.models.submission import CodeAttempt
         from app.models.experiment import Experiment
         from app.models.grading import Grade
-        from app.models.session import LabSession, SessionAttendance
+        from app.models.session import LabSession
+        from app.models.academic import SectionStudent, SectionSubject
+        from app.models.knowledge import StudentRanking, ConceptMastery
 
-        recent_att = (
-            CodeAttempt.query.filter_by(student_id=user.id)
-            .order_by(CodeAttempt.submitted_at.desc())
+        ranking = (
+            StudentRanking.query.filter_by(student_id=user.id)
+            .order_by(StudentRanking.updated_at.desc())
             .first()
         )
-        if recent_att:
+        if ranking:
+            lines.append(
+                f"- SPARK profile: overall {round(float(ranking.rank_score or 0), 1)}, "
+                f"mastery {round(float(ranking.mastery_score or 0), 1)}, "
+                f"engagement {round(float(ranking.engagement_score or 0), 1)}, "
+                f"effort {round(float(ranking.effort_score or 0), 1)}, "
+                f"efficiency {round(float(ranking.efficiency_score or 0), 1)}, "
+                f"consistency {round(float(ranking.consistency_score or 0), 1)}"
+                + (f" (rank #{ranking.rank_position})" if ranking.rank_position else "")
+            )
+
+        masteries = (
+            ConceptMastery.query.filter_by(student_id=user.id)
+            .order_by(ConceptMastery.mastery_score.asc())
+            .all()
+        )
+        if masteries:
+            weak_m = [m for m in masteries if (getattr(m, 'experiment_count', 0) or 0) > 0 and float(m.mastery_score or 0) < 65.0][:3]
+            strong_m = [m for m in reversed(masteries) if (getattr(m, 'experiment_count', 0) or 0) > 0 and float(m.mastery_score or 0) >= 65.0][:3]
+            if weak_m:
+                lines.append("- Lab weak concepts (<65%): " + ", ".join(
+                    f"{m.concept} ({round(float(m.mastery_score or 0), 1)}%)" for m in weak_m))
+            if strong_m:
+                lines.append("- Lab strong concepts (>=65%): " + ", ".join(
+                    f"{m.concept} ({round(float(m.mastery_score or 0), 1)}%)" for m in strong_m))
+
+        recent_atts = (
+            CodeAttempt.query.filter_by(student_id=user.id)
+            .order_by(CodeAttempt.submitted_at.desc())
+            .limit(20)
+            .all()
+        )
+        if recent_atts:
+            recent_att = recent_atts[0]
             exp = db.session.get(Experiment, recent_att.experiment_id)
             exp_name = exp.title if exp else recent_att.experiment_id
             err_snip = ((recent_att.stderr or recent_att.compile_output or '').strip().splitlines() or [''])[-1][:140]
@@ -107,6 +211,18 @@ def _learner_snapshot(user) -> str:
                 f"{recent_att.test_cases_passed or 0}/{recent_att.test_cases_total or 0} tests passed"
                 + (f", last error: {err_snip}" if err_snip else "") + ")"
             )
+            for a in recent_atts:
+                if (a.compile_status or '').lower() not in ('success', 'accepted', ''):
+                    cat = _classify_error_label(a.compile_status, a.stderr, a.compile_output)
+                    error_counts[cat] = error_counts.get(cat, 0) + 1
+                elif (a.test_cases_total or 0) > 0 and (a.test_cases_passed or 0) < (a.test_cases_total or 0):
+                    error_counts['WrongAnswer'] = error_counts.get('WrongAnswer', 0) + 1
+                if a.submitted_at:
+                    age_days = (now_dt - a.submitted_at).total_seconds() / 86400.0
+                    if age_days <= 7:
+                        recent_7d += 1
+                    elif age_days <= 14:
+                        prior_7d += 1
 
         recent_grades = (
             Grade.query.filter(Grade.student_id == user.id, Grade.final_grade.isnot(None))
@@ -118,16 +234,44 @@ def _learner_snapshot(user) -> str:
             avg_g = round(sum(float(g_row.final_grade or 0) for g_row in recent_grades) / len(recent_grades), 1)
             lines.append(f"- Recent lab grades average: {avg_g}% across last {len(recent_grades)} graded lab(s)")
 
-        if getattr(user, 'institution_id', None):
+        # Scope active LabSession strictly to the student's enrolled section(s)
+        sec_ids = [r.section_id for r in SectionStudent.query.filter_by(student_id=user.id).all()]
+        ss_ids = (
+            [ss.id for ss in SectionSubject.query.filter(SectionSubject.section_id.in_(sec_ids)).all()]
+            if sec_ids else []
+        )
+        if ss_ids:
             active_sess = (
-                LabSession.query.filter_by(institution_id=user.institution_id, status='active')
+                LabSession.query.filter(
+                    LabSession.section_subject_id.in_(ss_ids),
+                    LabSession.status == 'active',
+                )
                 .order_by(LabSession.started_at.desc())
                 .first()
             )
             if active_sess:
-                lines.append(f"- Active lab session: {active_sess.title} (mode={active_sess.current_mode or 'coding'})")
+                lines.append(f"- Active lab session (your section): {active_sess.title} (mode={active_sess.current_mode or 'coding'})")
     except Exception:
         pass
+
+    # Concise behavior_snapshot summarizing habits, dominant error, and momentum
+    behavior_parts = []
+    if solved_problem_ids:
+        avg_att = round(sum(attempts_by_problem.get(pid, 1) for pid in solved_problem_ids) / len(solved_problem_ids), 2)
+        behavior_parts.append(f"avg {avg_att} attempts/solved")
+    if error_counts:
+        dom_err, dom_cnt = max(error_counts.items(), key=lambda kv: kv[1])
+        behavior_parts.append(f"dominant error: {dom_err} ({dom_cnt})")
+    if recent_7d or prior_7d:
+        if recent_7d > prior_7d:
+            trend = f"accelerating ({recent_7d} vs {prior_7d} prior 7d)"
+        elif recent_7d < prior_7d:
+            trend = f"cooling ({recent_7d} vs {prior_7d} prior 7d)"
+        else:
+            trend = f"steady ({recent_7d} last 7d)"
+        behavior_parts.append(f"velocity: {trend}")
+    if behavior_parts:
+        lines.append("- Behavior snapshot: " + " · ".join(behavior_parts))
 
     return "\n".join(lines)
 
@@ -235,11 +379,12 @@ def build_role_context(user) -> str:
             block = mem.snapshot or ''
             durable = []
             if mem.goal:
-                durable.append(f"- Stated goal: {mem.goal}")
+                durable.append(f"- Stated goal: {mem.goal.strip()[:500]}")
             if mem.preferred_language:
-                durable.append(f"- Preferred language: {mem.preferred_language}")
+                durable.append(f"- Preferred language: {mem.preferred_language.strip()[:30]}")
             if mem.tutor_notes:
-                durable.append(f"- Tutor notes (memory): {mem.tutor_notes[:300]}")
+                notes_text = mem.tutor_notes.strip()[:2000]
+                durable.append(f"- Tutor notes (memory): {notes_text}")
             if durable:
                 block += "\n" + "\n".join(durable)
             return block

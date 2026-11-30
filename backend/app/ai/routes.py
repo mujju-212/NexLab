@@ -72,6 +72,11 @@ def get_hint():
     experiment = Experiment.query.filter_by(id=experiment_id, institution_id=g.institution_id).first()
     if not experiment:
         return jsonify({'error': 'Experiment not found'}), 404
+    if getattr(experiment, 'delivery_mode', None) == 'exam':
+        return jsonify({
+            'error': 'AI assistance is disabled during an active exam.',
+            'code': 'EXAM_IN_PROGRESS',
+        }), 403
     exp_title  = experiment.title
 
     level_instructions = {
@@ -110,7 +115,10 @@ STRICT RULES:
             temperature=0.3,
         )
     except AIDisabled as e:
-        return jsonify({'error': str(e.reason)}), 403
+        body = {'error': str(e.reason)}
+        if getattr(e, 'code', None):
+            body['code'] = e.code
+        return jsonify(body), 403
     except AIQuotaExceeded as e:
         return jsonify({'error': e.reason, 'quota': e.quota, 'used': e.used}), 429
 
@@ -167,9 +175,12 @@ def help_chat():
             return jsonify({'error': 'Each message must be an object with role and content.'}), 400
         _m_role = _m.get('role')
         _m_content = _m.get('content')
-        if _m_role not in ('user', 'assistant') or not isinstance(_m_content, str):
-            return jsonify({'error': "Each message must have role 'user' or 'assistant' and string content."}), 400
-        sanitized_messages.append({'role': _m_role, 'content': _m_content[:4000]})
+        if _m_role != 'user' or not isinstance(_m_content, str):
+            # Ignore/strip assistant or system turns supplied by the client to prevent prompt injection
+            continue
+        sanitized_messages.append({'role': 'user', 'content': _m_content[:4000]})
+    if not sanitized_messages:
+        return jsonify({'error': "At least one message with role 'user' and string content is required."}), 400
     language      = data.get('language', 'python')
     if not isinstance(language, str) or not language.strip():
         return jsonify({'error': 'language must be a non-empty string.'}), 400
@@ -186,6 +197,11 @@ def help_chat():
         Experiment.query.filter_by(id=experiment_id, institution_id=g.institution_id).first()
         if isinstance(experiment_id, str) and experiment_id else None
     )
+    if experiment and getattr(experiment, 'delivery_mode', None) == 'exam':
+        return jsonify({
+            'error': 'AI assistance is disabled during an active exam.',
+            'code': 'EXAM_IN_PROGRESS',
+        }), 403
     exp_title  = experiment.title if experiment else 'the experiment'
     concepts   = ', '.join(experiment.concept_tags or []) if experiment else 'programming'
 
@@ -209,7 +225,10 @@ Be encouraging. Use simple language. Ask guiding questions."""
             temperature=0.5,
         )
     except AIDisabled as e:
-        return jsonify({'error': str(e.reason)}), 403
+        body = {'error': str(e.reason)}
+        if getattr(e, 'code', None):
+            body['code'] = e.code
+        return jsonify(body), 403
     except AIQuotaExceeded as e:
         return jsonify({'error': e.reason}), 429
 
@@ -299,7 +318,10 @@ Requirements:
             temperature=0.3,
         )
     except AIDisabled as e:
-        return jsonify({'error': str(e.reason)}), 403
+        body = {'error': str(e.reason)}
+        if getattr(e, 'code', None):
+            body['code'] = e.code
+        return jsonify(body), 403
     except AIQuotaExceeded as e:
         return jsonify({'error': e.reason}), 429
 
@@ -464,7 +486,10 @@ Score guidelines: 9-10=excellent, 7-8=good, 5-6=partial, 3-4=weak, 0-2=incorrect
         )
     except AIDisabled as e:
         # Governance must win: return the error, don't store a fabricated score.
-        return jsonify({'error': str(e.reason)}), 403
+        body = {'error': str(e.reason)}
+        if getattr(e, 'code', None):
+            body['code'] = e.code
+        return jsonify(body), 403
     except AIQuotaExceeded as e:
         return jsonify({'error': e.reason, 'quota': e.quota, 'used': e.used}), 429
 
@@ -472,8 +497,22 @@ Score guidelines: 9-10=excellent, 7-8=good, 5-6=partial, 3-4=weak, 0-2=incorrect
         return jsonify({'error': 'AI evaluation is temporarily unavailable. Please try again.'}), 503
 
     try:
-        json_match = re.search(r'\{.*?\}', response, re.DOTALL)
-        raw_result = json.loads(json_match.group()) if json_match else None
+        decoder = json.JSONDecoder()
+        raw_result = None
+        resp_text = str(response)
+        idx = 0
+        while idx < len(resp_text):
+            brace = resp_text.find('{', idx)
+            if brace == -1:
+                break
+            try:
+                candidate, _end = decoder.raw_decode(resp_text, brace)
+                if isinstance(candidate, dict) and 'score' in candidate:
+                    raw_result = candidate
+                    break
+                idx = _end
+            except json.JSONDecodeError:
+                idx = brace + 1
         if not isinstance(raw_result, dict) or 'score' not in raw_result:
             raise ValueError('Missing score object')
         raw_score = float(raw_result['score'])
@@ -739,7 +778,10 @@ def code_assist():
             temperature=0.3,
         )
     except AIDisabled as e:
-        return jsonify({'error': str(e.reason)}), 403
+        body = {'error': str(e.reason)}
+        if getattr(e, 'code', None):
+            body['code'] = e.code
+        return jsonify(body), 403
     except AIQuotaExceeded as e:
         return jsonify({'error': e.reason}), 429
 
@@ -773,30 +815,7 @@ def _safe_increment_quota(institution_id):
         current_app.logger.warning('[ai] quota increment failed', exc_info=True)
 
 
-# ── Groq helpers ────────────────────────────────────────────────────────────
-
-def _call_groq(system_prompt: str, user_message: str, pool: str, max_tokens: int = 200):
-    """Single-turn Groq call with automatic model rotation on rate limits."""
-    from app.ai.groq_client import groq_single
-    text, model, is_fallback, _ = groq_single(
-        user_message, pool=pool, system_prompt=system_prompt,
-        max_tokens=max_tokens, temperature=0.3
-    )
-    if text is None:
-        return _get_fallback_hint(), None, True
-    return text, model, is_fallback
-
-
-def _call_groq_messages(messages: list, pool: str, max_tokens: int = 400):
-    """Multi-turn Groq call with automatic model rotation on rate limits."""
-    from app.ai.groq_client import groq_chat
-    text, model, is_fallback, _ = groq_chat(
-        messages, pool=pool, max_tokens=max_tokens, temperature=0.5
-    )
-    if text is None:
-        return "I'm temporarily unavailable. Please try again in a moment.", None, True
-    return text, model, is_fallback
-
+# ── Legacy fallback hint helper ─────────────────────────────────────────────
 
 def _get_fallback_hint() -> str:
     """Generic fallback when Groq is unavailable"""
@@ -945,7 +964,10 @@ def explain_topic():
             temperature=0.4,
         )
     except AIDisabled as e:
-        return jsonify({'error': str(e)}), 403
+        body = {'error': str(e)}
+        if getattr(e, 'code', None):
+            body['code'] = e.code
+        return jsonify(body), 403
     except AIQuotaExceeded as e:
         return jsonify({'error': str(e)}), 429
 
@@ -1001,7 +1023,10 @@ def agent_query():
             role=g.role,
         )
     except AgentAIDisabled as e:
-        return jsonify({'error': str(e.reason)}), 403
+        body = {'error': str(e.reason)}
+        if getattr(e, 'code', None):
+            body['code'] = e.code
+        return jsonify(body), 403
     except AgentQuotaExceeded as e:
         return jsonify({'error': e.reason}), 429
 
@@ -1097,11 +1122,31 @@ def agent_apply(run_id):
     import json
     from app.models.ai_usage import AIAgentRun
 
-    run = AIAgentRun.query.filter_by(id=run_id, institution_id=g.institution_id).first()
+    q = AIAgentRun.query.filter_by(id=run_id, institution_id=g.institution_id)
+    try:
+        run = q.with_for_update().first()
+    except Exception:
+        run = q.first()
     if not run:
         return jsonify({'error': 'Run not found'}), 404
     if run.status != 'pending_confirm':
-        return jsonify({'error': 'Run is not pending confirmation'}), 400
+        return jsonify({'error': 'Run is not pending confirmation'}), 409
+
+    # Atomic compare-and-swap transition prevents concurrent clicks (including on SQLite)
+    updated = (
+        AIAgentRun.query
+        .filter_by(id=run_id, institution_id=g.institution_id, status='pending_confirm')
+        .update({'status': 'executing'}, synchronize_session=False)
+    )
+    if updated != 1:
+        db.session.rollback()
+        return jsonify({'error': 'Run is already executing or has already been confirmed.'}), 409
+    db.session.commit()
+
+    # Re-fetch run to read tool_calls safely after lock transition
+    run = AIAgentRun.query.filter_by(id=run_id, institution_id=g.institution_id).first()
+    if not run:
+        return jsonify({'error': 'Run not found'}), 404
 
     # Reconstruct draft from tool_calls
     calls = json.loads(run.tool_calls) if run.tool_calls else []
@@ -1113,6 +1158,8 @@ def agent_apply(run_id):
                 draft = outer.get('draft')
             break
     if not draft:
+        run.status = 'pending_confirm'
+        db.session.commit()
         return jsonify({'error': 'No draft announcement found in this run'}), 400
 
     # Apply via the shared core of POST /institution/announcements/targeted —
@@ -1126,7 +1173,14 @@ def agent_apply(run_id):
         payload, status = _send_targeted_announcement(draft)
     except HTTPException as exc:
         payload, status = {'error': exc.description or 'Invalid announcement target'}, exc.code or 400
+    except Exception:
+        run.status = 'pending_confirm'
+        db.session.commit()
+        current_app.logger.error('[ai.routes] agent_apply failed for %s', run_id, exc_info=True)
+        return jsonify({'error': 'Failed to apply pending action.'}), 500
     if status >= 300:
+        run.status = 'pending_confirm'
+        db.session.commit()
         return jsonify(payload), status
 
     # Mark run as completed
@@ -1288,6 +1342,70 @@ def delete_chat_session(session_id):
     return jsonify({'success': True, 'deleted_id': session_id}), 200
 
 
+_MAX_ATTACHED_TEXT_BYTES = 32 * 1024       # 32 KB
+_MAX_ATTACHED_URL_LEN = 2048
+_MAX_ATTACHED_IMAGES = 4
+_MAX_ATTACHED_IMAGE_BYTES = 5 * 1024 * 1024 # 5 MB per image
+_MAX_PAGE_CONTEXT_BYTES = 16 * 1024         # 16 KB
+
+_PROTECTED_ACTION_KEYS = frozenset({
+    'action', 'run_id', 'requires_confirmation', 'preview_digest',
+    'institution_id', 'user_id', 'actor_id', 'actor_user_id',
+    'role', 'tenant_id', 'organization_id', 'is_admin', 'bypass_approval',
+})
+
+
+def _compute_action_preview_digest(tool_name: str, args: dict | None) -> str:
+    """Deterministic SHA-256 digest of (tool_name, canonical_json_args) for HITL approval verification."""
+    import hashlib
+    import json as _json
+    clean_args = {
+        k: v for k, v in (args.items() if isinstance(args, dict) else [])
+        if k not in _PROTECTED_ACTION_KEYS
+    }
+    canonical = _json.dumps(
+        {'tool': str(tool_name or ''), 'args': clean_args},
+        sort_keys=True,
+        separators=(',', ':'),
+        default=str,
+    )
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+
+def _validate_attached_url(url: str) -> str | None:
+    """Return error message if URL is invalid, too long, non-http(s), or targets private/loopback hosts."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    if len(url) > _MAX_ATTACHED_URL_LEN:
+        return f'attached_url must be {_MAX_ATTACHED_URL_LEN} characters or fewer.'
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return 'attached_url is malformed.'
+    if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+        return 'attached_url must be a valid http or https URL.'
+    host = parsed.hostname.strip().lower()
+    if host in ('localhost', '0.0.0.0', '::1') or host.endswith('.local'):
+        return 'attached_url cannot target local or loopback addresses.'
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            return 'attached_url cannot target private or loopback IP ranges.'
+    except ValueError:
+        try:
+            for info in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP):
+                addr = info[4][0]
+                ip = ipaddress.ip_address(addr)
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                    return 'attached_url resolves to a disallowed private or loopback IP address.'
+        except Exception:
+            # DNS resolution failure during validation does not bypass server-side fetch checks
+            pass
+    return None
+
+
 @ai_bp.route('/chat/message', methods=['POST'])
 @ai_bp.route('/harness/message', methods=['POST'])
 @require_auth
@@ -1307,7 +1425,11 @@ def send_chat_message():
     import json
     from app.models.admin_copilot import AdminChatSession, AdminChatMessage
     from app.ai.harness import run_harness_turn, maybe_compact_session_memory
-    from app.ai.gate import AIDisabled as AgentAIDisabled, AIQuotaExceeded as AgentQuotaExceeded
+    from app.ai.gate import (
+        enforce_ai_policy_and_quota,
+        AIDisabled as AgentAIDisabled,
+        AIQuotaExceeded as AgentQuotaExceeded,
+    )
     from app.models.ai_usage import AIAgentRun
 
     data = request.get_json(silent=True)
@@ -1325,8 +1447,41 @@ def send_chat_message():
     session_id = data.get('session_id')
     page_context = data.get('page_context') if isinstance(data.get('page_context'), dict) else {}
     attached_text = data.get('attached_text') if isinstance(data.get('attached_text'), str) else None
-    attached_url = data.get('attached_url') if isinstance(data.get('attached_url'), str) else None
+    attached_url = data.get('attached_url').strip() if isinstance(data.get('attached_url'), str) and data.get('attached_url').strip() else None
+    raw_images = data.get('attached_images')
+    attached_images = None
     wants_stream = bool(data.get('stream', False)) or ('text/event-stream' in (request.headers.get('Accept') or ''))
+
+    # Strict input bounds validation
+    if attached_text is not None and len(attached_text.encode('utf-8')) > _MAX_ATTACHED_TEXT_BYTES:
+        return jsonify({'error': 'attached_text exceeds maximum size of 32 KB.'}), 400
+    if attached_url is not None:
+        url_err = _validate_attached_url(attached_url)
+        if url_err:
+            return jsonify({'error': url_err}), 400
+    if raw_images is not None:
+        if not isinstance(raw_images, list):
+            return jsonify({'error': 'attached_images must be a list.'}), 400
+        if len(raw_images) > _MAX_ATTACHED_IMAGES:
+            return jsonify({'error': f'Maximum {_MAX_ATTACHED_IMAGES} attached images allowed.'}), 400
+        attached_images = []
+        for im in raw_images:
+            if not isinstance(im, dict):
+                return jsonify({'error': 'Each attached image must be an object.'}), 400
+            img_data = im.get('data') or im.get('base64') or im.get('data_url') or ''
+            if isinstance(img_data, str):
+                # Rough decoded size check (base64 is ~4/3 of binary)
+                payload_part = img_data.split(',', 1)[1] if ',' in img_data else img_data
+                if (len(payload_part) * 3) // 4 > _MAX_ATTACHED_IMAGE_BYTES:
+                    return jsonify({'error': 'Each attached image must be 5 MB or smaller.'}), 400
+            attached_images.append(im)
+    if page_context:
+        try:
+            ctx_bytes = len(json.dumps(page_context, default=str).encode('utf-8'))
+            if ctx_bytes > _MAX_PAGE_CONTEXT_BYTES:
+                return jsonify({'error': 'page_context exceeds maximum size of 16 KB.'}), 400
+        except Exception:
+            return jsonify({'error': 'page_context must be JSON-serializable.'}), 400
 
     # Students and Platform Users are always in Socratic 'chat' mode (cannot execute administrative agent mutations)
     if g.role in ('student', 'platform_user'):
@@ -1337,16 +1492,46 @@ def send_chat_message():
     if len(prompt) > 4000:
         return jsonify({'error': 'prompt must be 4000 characters or fewer'}), 400
 
-    session = None
-    if session_id:
-        session = _scoped_chat_session_query(session_id).first()
-
     from app.models.user import User
     current_user = User.query.get(g.user_id)
     if not current_user:
         return jsonify({'error': 'User account not found or session expired. Please log in again.'}), 401
 
     inst_id = g.institution_id or current_user.institution_id
+
+    # Gate BEFORE persisting AdminChatMessage (fail-closed policy / kill switch / active exam lockdown)
+    ctx_exp_id = page_context.get('experiment_id') if isinstance(page_context, dict) else None
+    if isinstance(ctx_exp_id, str) and ctx_exp_id.strip() and g.role == 'student':
+        exp_q = Experiment.query.filter_by(id=ctx_exp_id.strip())
+        if inst_id:
+            exp_q = exp_q.filter_by(institution_id=inst_id)
+        exp_chk = exp_q.first()
+        if exp_chk and getattr(exp_chk, 'delivery_mode', None) == 'exam':
+            return jsonify({
+                'error': 'AI assistance is disabled during an active exam.',
+                'code': 'EXAM_IN_PROGRESS',
+                'error_code': 'EXAM_IN_PROGRESS',
+            }), 403
+    try:
+        enforce_ai_policy_and_quota(
+            'chat',
+            institution_id=inst_id,
+            user_id=g.user_id,
+            role=g.role,
+        )
+    except AgentAIDisabled as e:
+        err_code = getattr(e, 'code', None)
+        body = {'error': str(e.reason)}
+        if err_code:
+            body['code'] = err_code
+            body['error_code'] = err_code
+        return jsonify(body), 403
+    except AgentQuotaExceeded as e:
+        return jsonify({'error': e.reason, 'quota': e.quota, 'used': e.used}), 429
+
+    session = None
+    if session_id:
+        session = _scoped_chat_session_query(session_id).first()
 
     if not session:
         title = _generate_smart_fallback_title(prompt)
@@ -1412,13 +1597,20 @@ def send_chat_message():
         if not sess:
             return {'error': 'Chat session no longer exists.'}
 
+        pending_action_payload = harness_result.get('pending_action')
+        if isinstance(pending_action_payload, dict):
+            pending_action_payload = dict(pending_action_payload)
+            p_action_name = pending_action_payload.get('action') or ''
+            p_args = pending_action_payload.get('args') if isinstance(pending_action_payload.get('args'), dict) else {}
+            pending_action_payload['preview_digest'] = _compute_action_preview_digest(p_action_name, p_args)
+
         assistant_msg = AdminChatMessage(
             session_id=sess.id,
             role='assistant',
             content=harness_result.get('answer', ''),
             mode=mode,
             tool_calls=harness_result.get('tool_calls', []),
-            pending_action=harness_result.get('pending_action'),
+            pending_action=pending_action_payload,
             sources=harness_result.get('sources', []),
             generated_doc=harness_result.get('generated_doc'),
             socratic_filtered=bool(harness_result.get('socratic_filtered', False)),
@@ -1439,7 +1631,7 @@ def send_chat_message():
                 prompt=prompt,
                 plan_steps=harness_result.get('plan_steps', []),
                 tool_calls=harness_result.get('tool_calls', []),
-                pending_action=harness_result.get('pending_action'),
+                pending_action=pending_action_payload,
                 resume_state=harness_result.get('resume_state'),
                 provider_used=harness_result.get('provider_used'),
                 model_used=harness_result.get('model_used'),
@@ -1451,18 +1643,20 @@ def send_chat_message():
         except Exception:
             pass
 
-        if caller_inst_id:
+        if caller_inst_id or caller_role == 'platform_user':
             try:
-                run_row = AIAgentRun(
-                    institution_id=caller_inst_id,
-                    user_id=caller_user_id,
-                    prompt=prompt,
-                    tool_calls=json.dumps(harness_result.get('tool_calls', []), default=str),
-                    result=harness_result.get('answer', ''),
-                    total_tokens=harness_result.get('total_tokens', 0),
-                    status=harness_result.get('status', 'completed'),
-                )
-                db.session.add(run_row)
+                with db.session.begin_nested():
+                    run_row = AIAgentRun(
+                        institution_id=caller_inst_id,
+                        user_id=caller_user_id,
+                        prompt=prompt,
+                        tool_calls=json.dumps(harness_result.get('tool_calls', []), default=str),
+                        result=harness_result.get('answer', ''),
+                        total_tokens=harness_result.get('total_tokens', 0),
+                        status=harness_result.get('status', 'completed'),
+                    )
+                    db.session.add(run_row)
+                    db.session.flush()
             except Exception:
                 pass
 
@@ -1481,7 +1675,7 @@ def send_chat_message():
             'user_message': user_msg_dict,
             'assistant_message': assistant_msg.to_dict(),
             'plan_steps': harness_result.get('plan_steps', []),
-            'pending_action': harness_result.get('pending_action'),
+            'pending_action': pending_action_payload,
             'generated_doc': harness_result.get('generated_doc'),
             'socratic_filtered': harness_result.get('socratic_filtered', False),
             'sources': harness_result.get('sources', []),
@@ -1526,6 +1720,7 @@ def send_chat_message():
                     run_id=run_uuid,
                     attached_text=attached_text,
                     attached_url=attached_url,
+                    attached_images=attached_images,
                 ):
                     ename = evt.get('event')
                     edata = evt.get('data') or {}
@@ -1537,7 +1732,12 @@ def send_chat_message():
                         yield f"event: {ename}\ndata: {json.dumps(edata, default=str)}\n\n"
             except AgentAIDisabled as e:
                 db.session.rollback()
-                yield f"event: error\ndata: {json.dumps({'error': str(e.reason), 'status': 403})}\n\n"
+                err_code = getattr(e, 'code', None)
+                err_payload = {'error': str(e.reason), 'status': 403}
+                if err_code:
+                    err_payload['code'] = err_code
+                    err_payload['error_code'] = err_code
+                yield f"event: error\ndata: {json.dumps(err_payload)}\n\n"
             except AgentQuotaExceeded as e:
                 db.session.rollback()
                 yield f"event: error\ndata: {json.dumps({'error': str(e.reason), 'status': 429})}\n\n"
@@ -1576,10 +1776,16 @@ def send_chat_message():
             run_id=run_uuid,
             attached_text=attached_text,
             attached_url=attached_url,
+            attached_images=attached_images,
         )
     except AgentAIDisabled as e:
         db.session.rollback()
-        return jsonify({'error': str(e.reason)}), 403
+        err_code = getattr(e, 'code', None)
+        body = {'error': str(e.reason)}
+        if err_code:
+            body['code'] = err_code
+            body['error_code'] = err_code
+        return jsonify(body), 403
     except AgentQuotaExceeded as e:
         db.session.rollback()
         return jsonify({'error': e.reason}), 429
@@ -1597,14 +1803,91 @@ def send_chat_message():
     return jsonify(final_payload), 201
 
 
+def _check_action_policy_allowed(
+    institution_id: str | None,
+    user_id: str | None,
+    role_key: str,
+    action_name: str,
+) -> tuple[dict, int] | None:
+    """
+    Verify global/tenant AI kill switches, institution AIPolicy switches, and
+    role disabled_tools policy before executing any confirmed action.
+    Returns (error_payload, status_code) if blocked, else None.
+    """
+    import json as _json
+    from app.ai.gate import AIDisabled, get_disabled_tools_for_role
+    from app.models.institution import PlatformConfig
+
+    try:
+        if PlatformConfig.get('ai_enabled', 'true').lower() == 'false':
+            reason = (PlatformConfig.get('ai_global_disabled_reason', '') or '').strip()
+            return {
+                'error': reason or 'AI features are disabled platform-wide by the administrator.',
+                'code': 'AI_KILL_SWITCH_GLOBAL',
+            }, 503
+        if institution_id:
+            raw_overrides = PlatformConfig.get('ai_tenant_kill_switches', '{}') or '{}'
+            overrides = _json.loads(raw_overrides)
+            if isinstance(overrides, dict):
+                t_cfg = overrides.get(str(institution_id))
+                if isinstance(t_cfg, dict) and t_cfg.get('disabled'):
+                    reason = (t_cfg.get('reason') or '').strip()
+                    return {
+                        'error': reason or 'AI features are temporarily disabled for your institution by the platform administrator.',
+                        'code': 'AI_KILL_SWITCH_TENANT',
+                    }, 503
+            from app.models.ai_usage import AIPolicy
+            policy = AIPolicy.query.filter_by(institution_id=institution_id).first()
+            if policy is not None:
+                if not policy.ai_enabled_global:
+                    return {
+                        'error': 'AI features are disabled for your institution.',
+                        'code': 'AI_DISABLED_INSTITUTION',
+                    }, 403
+                if role_key == 'instructor' and not policy.ai_enabled_instructors:
+                    return {
+                        'error': 'AI features are currently disabled for instructors at your institution.',
+                        'code': 'AI_DISABLED_ROLE',
+                    }, 403
+                if role_key == 'student' and not policy.ai_enabled_students:
+                    return {
+                        'error': 'AI features are currently disabled for students at your institution.',
+                        'code': 'AI_DISABLED_ROLE',
+                    }, 403
+    except Exception as exc:
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+        current_app.logger.error('[ai.routes] AI kill-switch check failed (fail-closed): %s', exc)
+        return {
+            'error': 'AI platform policy verification failed; blocking action safely.',
+            'code': 'AI_POLICY_CHECK_FAILED',
+        }, 503
+
+    try:
+        disabled_tools = get_disabled_tools_for_role(institution_id, role_key)
+    except AIDisabled as exc:
+        return {'error': str(exc), 'code': 'AI_POLICY_CHECK_FAILED'}, 503
+    if action_name and action_name in disabled_tools:
+        return {
+            'error': f"Action '{action_name}' is disabled by your institution's AI policy.",
+            'code': 'TOOL_DISABLED',
+        }, 403
+    return None
+
+
 @ai_bp.route('/chat/actions/execute', methods=['POST'])
 @ai_bp.route('/harness/actions/execute', methods=['POST'])
 @require_auth
+@limiter.limit("20 per minute")
 def execute_chat_action():
     """
     Executes a confirmed pending_action for authorized roles (institution_admin, instructor, admin).
     """
-    from app.ai.role_tools import execute_role_action, AgentToolError
+    import hmac
+    from app.ai.role_tools import execute_role_action, get_tools_for_role, AgentToolError
+    from app.ai.tool_schemas import validate_and_coerce_args
     from app.models.admin_copilot import AdminChatMessage, AdminChatSession
 
     if g.role in ('student', 'platform_user'):
@@ -1617,22 +1900,92 @@ def execute_chat_action():
     if not isinstance(message_id, str) or not message_id.strip():
         return jsonify({'error': 'message_id referencing a pending action is required'}), 400
 
-    msg = (
+    msg_q = (
         AdminChatMessage.query.join(
             AdminChatSession, AdminChatMessage.session_id == AdminChatSession.id
         )
         .filter(
             AdminChatMessage.id == message_id,
             AdminChatSession.user_id == g.user_id,
-            AdminChatSession.institution_id == g.institution_id,
+            AdminChatSession.institution_id == g.institution_id
+            if getattr(g, 'institution_id', None) is not None
+            else AdminChatSession.institution_id.is_(None),
         )
-        .with_for_update()
-        .first()
     )
+    try:
+        msg = msg_q.with_for_update().first()
+    except Exception:
+        msg = msg_q.first()
     if not msg or not isinstance(msg.pending_action, dict):
         return jsonify({'error': 'Pending action not found or already executed'}), 404
 
     action_payload = dict(msg.pending_action)
+    immutable_action = action_payload.get('action') or ''
+    original_args = action_payload.get('args') if isinstance(action_payload.get('args'), dict) else {}
+    stored_digest = action_payload.get('preview_digest')
+
+    # Make preview_digest mandatory whenever pending_action carries one
+    client_digest = data.get('preview_digest')
+    if stored_digest:
+        if not isinstance(client_digest, str) or not hmac.compare_digest(client_digest.strip(), str(stored_digest)):
+            return jsonify({
+                'error': 'Action preview digest is required and must match the preview before confirming.',
+                'code': 'PREVIEW_DIGEST_MISMATCH',
+            }), 409
+    elif client_digest is not None:
+        computed_digest = _compute_action_preview_digest(immutable_action, original_args)
+        if not isinstance(client_digest, str) or not hmac.compare_digest(client_digest.strip(), str(computed_digest)):
+            return jsonify({
+                'error': 'Action preview digest mismatch. Please refresh and review the action before confirming.',
+                'code': 'PREVIEW_DIGEST_MISMATCH',
+            }), 409
+
+    # v4 Editable Confirmation Card: merge user-edited fields/rows safely while stripping
+    # all protected/scoped keys and allowing only explicitly allowlisted top-level fields.
+    _ALLOWED_TOP_LEVEL_EDIT_KEYS = frozenset({'args', 'title', 'summary', 'preview_rows'})
+    edited_payload = data.get('action_payload')
+    args_edited = False
+    if isinstance(edited_payload, dict):
+        for k, v in edited_payload.items():
+            if k in _PROTECTED_ACTION_KEYS or k not in _ALLOWED_TOP_LEVEL_EDIT_KEYS:
+                continue
+            if k == 'args' and isinstance(v, dict):
+                merged_args = {ak: av for ak, av in original_args.items() if ak not in _PROTECTED_ACTION_KEYS}
+                for ak, av in v.items():
+                    if ak not in _PROTECTED_ACTION_KEYS:
+                        merged_args[ak] = av
+                        args_edited = True
+                action_payload['args'] = merged_args
+            else:
+                action_payload[k] = v
+        if immutable_action:
+            action_payload['action'] = immutable_action
+
+    # Always strip protected keys from args before execution
+    if isinstance(action_payload.get('args'), dict):
+        action_payload['args'] = {
+            ak: av for ak, av in action_payload['args'].items()
+            if ak not in _PROTECTED_ACTION_KEYS
+        }
+
+    role_key = 'admin' if g.role == 'platform_admin' else g.role
+    blocked = _check_action_policy_allowed(
+        g.institution_id, g.user_id, role_key, immutable_action
+    )
+    if blocked:
+        return jsonify(blocked[0]), blocked[1]
+
+    role_tools = get_tools_for_role(role_key)
+    if args_edited and immutable_action in role_tools:
+        fn = role_tools[immutable_action][0]
+        clean_args, val_err = validate_and_coerce_args(fn, action_payload.get('args') or {})
+        if val_err:
+            return jsonify({'error': val_err}), 400
+        action_payload['args'] = {
+            ak: av for ak, av in clean_args.items()
+            if ak not in _PROTECTED_ACTION_KEYS
+        }
+
     msg.pending_action = None
     db.session.flush()
 
@@ -1641,8 +1994,26 @@ def execute_chat_action():
             action_payload=action_payload,
             institution_id=g.institution_id,
             user_id=g.user_id,
-            role='admin' if g.role == 'platform_admin' else g.role,
+            role=role_key,
         )
+        # Sync any matching HarnessRun so approval state stays consistent across reloads
+        run_id_ref = action_payload.get('run_id')
+        if run_id_ref:
+            from app.models.ai_provider import HarnessRun
+            hrun = HarnessRun.query.filter_by(id=run_id_ref, user_id=g.user_id).first()
+            if hrun:
+                hrun.status = 'completed'
+                hrun.pending_action = None
+                hrun.completed_at = datetime.utcnow()
+        try:
+            from app.institution.audit import write_audit
+            write_audit(
+                g.user_id, g.institution_id, 'harness_action_execute',
+                'ai_action', run_id_ref or message_id,
+                f"Executed confirmed action '{action_payload.get('action', 'unknown')}'",
+            )
+        except Exception:
+            pass
         db.session.commit()
 
         return jsonify({
@@ -1659,31 +2030,98 @@ def execute_chat_action():
 
 @ai_bp.route('/harness/runs/<run_id>/resume', methods=['POST'])
 @require_auth
+@limiter.limit("20 per minute")
 def resume_harness_run(run_id):
     """Confirm and execute a paused HarnessRun's pending_action (with optional edited args)."""
+    import hmac
     from app.models.ai_provider import HarnessRun
     from app.models.admin_copilot import AdminChatMessage
     from app.ai.role_tools import execute_role_action, get_tools_for_role, AgentToolError
-    from app.ai.tool_schemas import validate_and_coerce_args
+    from app.ai.tool_schemas import invoke_tool_with_context, validate_and_coerce_args
 
     if g.role in ('student', 'platform_user'):
         return jsonify({'error': 'Students cannot execute administrative write actions.'}), 403
 
-    run = HarnessRun.query.filter_by(id=run_id, user_id=g.user_id).with_for_update().first()
+    inst_id = getattr(g, 'institution_id', None)
+    q = HarnessRun.query.filter_by(id=run_id, user_id=g.user_id)
+    if inst_id is not None:
+        q = q.filter(HarnessRun.institution_id == inst_id)
+    else:
+        q = q.filter(HarnessRun.institution_id.is_(None))
+    try:
+        run = q.with_for_update().first()
+    except Exception:
+        run = q.first()
     if not run:
         return jsonify({'error': 'Harness run not found.'}), 404
     if run.status != 'awaiting_confirmation' or not isinstance(run.pending_action, dict):
         return jsonify({'error': 'Run is not awaiting confirmation.'}), 409
 
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
     action_payload = dict(run.pending_action)
+    action_name = action_payload.get('action') or ''
+    original_args = action_payload.get('args') if isinstance(action_payload.get('args'), dict) else {}
+    stored_digest = action_payload.get('preview_digest')
+
+    # Make preview_digest mandatory when pending_action has a preview_digest
+    client_digest = data.get('preview_digest')
+    if stored_digest:
+        if not isinstance(client_digest, str) or not hmac.compare_digest(client_digest.strip(), str(stored_digest)):
+            return jsonify({
+                'error': 'Action preview digest is required and must match the preview before confirming.',
+                'code': 'PREVIEW_DIGEST_MISMATCH',
+            }), 409
+    elif client_digest is not None:
+        computed_digest = _compute_action_preview_digest(action_name, original_args)
+        if not isinstance(client_digest, str) or not hmac.compare_digest(client_digest.strip(), str(computed_digest)):
+            return jsonify({
+                'error': 'Action preview digest mismatch. Please refresh and review the action before confirming.',
+                'code': 'PREVIEW_DIGEST_MISMATCH',
+            }), 409
+
+    # Merge edited args safely — NEVER allow overwriting protected/scoped keys
+    args_edited = False
     if isinstance(data.get('args'), dict):
-        merged_args = dict(action_payload.get('args') or {})
-        merged_args.update(data['args'])
+        merged_args = {k: v for k, v in original_args.items() if k not in _PROTECTED_ACTION_KEYS}
+        for k, v in data['args'].items():
+            if k in _PROTECTED_ACTION_KEYS:
+                continue
+            merged_args[k] = v
+            args_edited = True
         action_payload['args'] = merged_args
+    else:
+        action_payload['args'] = {
+            k: v for k, v in original_args.items()
+            if k not in _PROTECTED_ACTION_KEYS
+        }
 
     role_key = 'admin' if g.role == 'platform_admin' else g.role
-    action_name = action_payload.get('action') or ''
+    blocked = _check_action_policy_allowed(
+        g.institution_id, g.user_id, role_key, action_name
+    )
+    if blocked:
+        return jsonify(blocked[0]), blocked[1]
+
+    # Atomic CAS transition before executing any side effects to prevent double-execution races
+    cas_q = HarnessRun.query.filter(
+        HarnessRun.id == run.id,
+        HarnessRun.user_id == g.user_id,
+        HarnessRun.status == 'awaiting_confirmation',
+    )
+    if inst_id is not None:
+        cas_q = cas_q.filter(HarnessRun.institution_id == inst_id)
+    else:
+        cas_q = cas_q.filter(HarnessRun.institution_id.is_(None))
+    cas_rows = cas_q.update({'status': 'executing'}, synchronize_session=False)
+    if cas_rows != 1:
+        db.session.rollback()
+        return jsonify({'error': 'Run is already executing or no longer awaiting confirmation.'}), 409
+    db.session.commit()
+
     role_tools = get_tools_for_role(role_key)
 
     try:
@@ -1691,9 +2129,25 @@ def resume_harness_run(run_id):
             fn = role_tools[action_name][0]
             clean_args, val_err = validate_and_coerce_args(fn, action_payload.get('args') or {})
             if val_err:
+                HarnessRun.query.filter_by(id=run.id, status='executing').update({'status': 'awaiting_confirmation'})
+                db.session.commit()
                 return jsonify({'error': val_err}), 400
-            result = fn(**clean_args)
+            # Double-strip protected keys after coercion before invocation
+            safe_args = {k: v for k, v in clean_args.items() if k not in _PROTECTED_ACTION_KEYS}
+            result = invoke_tool_with_context(
+                fn,
+                safe_args,
+                institution_id=g.institution_id,
+                user_id=g.user_id,
+                role=role_key,
+            )
         else:
+            if args_edited:
+                # For non-registered fallback actions, ensure protected keys remain stripped
+                action_payload['args'] = {
+                    k: v for k, v in (action_payload.get('args') or {}).items()
+                    if k not in _PROTECTED_ACTION_KEYS
+                }
             result = execute_role_action(
                 action_payload=action_payload,
                 institution_id=g.institution_id,
@@ -1701,6 +2155,7 @@ def resume_harness_run(run_id):
                 role=role_key,
             )
 
+        run = HarnessRun.query.filter_by(id=run.id).first()
         steps = list(run.plan_steps or [])
         for st in steps:
             if st.get('status') == 'awaiting_confirmation':
@@ -1714,6 +2169,14 @@ def resume_harness_run(run_id):
         summary_text = (result.get('message') if isinstance(result, dict) else None) or f"Confirmed and executed `{action_name}`."
         follow_msg = None
         if run.session_id:
+            # Clear pending_action ONLY on AdminChatMessage rows matching this run_id
+            pending_msgs = AdminChatMessage.query.filter(
+                AdminChatMessage.session_id == run.session_id,
+                AdminChatMessage.pending_action.isnot(None),
+            ).all()
+            for pm in pending_msgs:
+                if isinstance(pm.pending_action, dict) and pm.pending_action.get('run_id') == run.id:
+                    pm.pending_action = None
             follow_msg = AdminChatMessage(
                 session_id=run.session_id,
                 role='assistant',
@@ -1722,6 +2185,17 @@ def resume_harness_run(run_id):
                 tool_calls=[{'tool': action_name, 'args': action_payload.get('args') or {}, 'result': result}],
             )
             db.session.add(follow_msg)
+
+        try:
+            from app.institution.audit import write_audit
+            write_audit(
+                g.user_id, g.institution_id, 'harness_run_resume',
+                'harness_run', run.id,
+                f"Confirmed and executed '{action_name}'",
+            )
+        except Exception:
+            pass
+
         db.session.commit()
         return jsonify({
             'success': True,
@@ -1731,10 +2205,15 @@ def resume_harness_run(run_id):
         }), 200
     except AgentToolError as exc:
         db.session.rollback()
+        HarnessRun.query.filter_by(id=run_id, status='executing').update({'status': 'awaiting_confirmation'})
+        db.session.commit()
         return jsonify({'error': str(exc)}), 400
-    except Exception as exc:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': f'Confirmed action failed: {exc}'}), 500
+        HarnessRun.query.filter_by(id=run_id, status='executing').update({'status': 'failed'})
+        db.session.commit()
+        current_app.logger.error('[ai.routes] resume_harness_run failed for %s', run_id, exc_info=True)
+        return jsonify({'error': 'Confirmed action failed due to an internal error.'}), 500
 
 
 @ai_bp.route('/harness/runs/<run_id>/cancel', methods=['POST'])
@@ -1742,13 +2221,27 @@ def resume_harness_run(run_id):
 def cancel_harness_run(run_id):
     """Cancel an active or awaiting_confirmation HarnessRun."""
     from app.models.ai_provider import HarnessRun
+    from app.models.admin_copilot import AdminChatMessage
 
-    run = HarnessRun.query.filter_by(id=run_id, user_id=g.user_id).first()
+    q = HarnessRun.query.filter_by(id=run_id, user_id=g.user_id)
+    if getattr(g, 'institution_id', None):
+        q = q.filter(HarnessRun.institution_id == g.institution_id)
+    else:
+        q = q.filter(HarnessRun.institution_id.is_(None))
+    run = q.first()
     if not run:
         return jsonify({'error': 'Harness run not found.'}), 404
     run.status = 'cancelled'
     run.pending_action = None
     run.completed_at = datetime.utcnow()
+    if run.session_id:
+        pending_msgs = AdminChatMessage.query.filter(
+            AdminChatMessage.session_id == run.session_id,
+            AdminChatMessage.pending_action.isnot(None),
+        ).all()
+        for pm in pending_msgs:
+            if isinstance(pm.pending_action, dict) and pm.pending_action.get('run_id') in (None, run.id):
+                pm.pending_action = None
     db.session.commit()
     return jsonify({'success': True, 'run': run.to_dict()}), 200
 
@@ -1872,8 +2365,16 @@ def upload_document():
         return jsonify({'error': 'Invalid PDF file signature.'}), 400
     if ext_lower in ('.docx', '.xlsx', '.pptx') and not head.startswith(b'PK\x03\x04'):
         return jsonify({'error': f'Invalid {ext_lower} archive signature.'}), 400
-    if ext_lower in ('.txt', '.md', '.csv', '.json') and b'\x00' in head:
-        return jsonify({'error': 'Binary content detected in text document.'}), 400
+    if ext_lower == '.png' and not head.startswith(b'\x89PNG\r\n\x1a\n'):
+        return jsonify({'error': 'Invalid PNG image signature.'}), 400
+    if ext_lower in ('.jpg', '.jpeg') and not head.startswith(b'\xff\xd8\xff'):
+        return jsonify({'error': 'Invalid JPEG image signature.'}), 400
+    if ext_lower == '.webp' and not (head.startswith(b'RIFF') and head[8:12] == b'WEBP'):
+        return jsonify({'error': 'Invalid WEBP image signature.'}), 400
+    if ext_lower in ('.txt', '.md', '.csv', '.tsv', '.json'):
+        is_utf16_bom = head.startswith((b'\xff\xfe', b'\xfe\xff'))
+        if not is_utf16_bom and b'\x00' in head:
+            return jsonify({'error': 'Binary content detected in text document.'}), 400
 
     upload_dir = os.path.join(current_app.root_path, '..', 'uploads', 'institution_docs')
     os.makedirs(upload_dir, exist_ok=True)
@@ -1926,7 +2427,7 @@ def upload_document():
         from app.models.ai_documents import DocumentChunk
         from app.ai.rag_embeddings import embed_chunks
         chunk_texts = [c.get('text', '') for c in chunks]
-        vectors = embed_chunks(chunk_texts)
+        vectors = embed_chunks(chunk_texts, institution_id=target_inst_id)
         for i, (c, vec) in enumerate(zip(chunks, vectors)):
             row = DocumentChunk(
                 document_id=doc.id,
@@ -2052,3 +2553,587 @@ def get_harness_quota():
     from app.ai.platform_mentor_tools import platform_get_my_ai_quota_and_plan
     info = platform_get_my_ai_quota_and_plan(g.user_id, getattr(g, 'institution_id', None))
     return jsonify(info), 200
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# AI Harness v4 Endpoints: Memory, Proactive Nudges, Async Jobs, Feedback,
+# Platform Admin Trace Inspector, and Granular Tool Policy / Budget Controls
+# ══════════════════════════════════════════════════════════════════════════════
+
+@ai_bp.route('/harness/memories', methods=['GET'])
+@require_auth
+def list_harness_memories():
+    from app.ai.memory_service import list_user_memories
+    include_inactive = request.args.get('include_inactive', 'true').lower() != 'false'
+    items = list_user_memories(
+        g.user_id,
+        include_inactive=include_inactive,
+        institution_id=getattr(g, 'institution_id', None),
+    )
+    return jsonify({'memories': items}), 200
+
+
+@ai_bp.route('/harness/memories', methods=['POST'])
+@require_auth
+@limiter.limit("30 per minute")
+def create_harness_memory():
+    from app.ai.memory_service import create_user_memory
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    try:
+        mem = create_user_memory(
+            user_id=g.user_id,
+            institution_id=getattr(g, 'institution_id', None),
+            content=data.get('content') or '',
+            category=data.get('category') or 'preference',
+            source='user_explicit',
+        )
+        return jsonify({'memory': mem.to_dict()}), 201
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+
+@ai_bp.route('/harness/memories/<memory_id>', methods=['PATCH'])
+@require_auth
+@limiter.limit("30 per minute")
+def update_harness_memory(memory_id):
+    from app.ai.memory_service import update_user_memory
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    try:
+        mem = update_user_memory(
+            memory_id=memory_id,
+            user_id=g.user_id,
+            institution_id=getattr(g, 'institution_id', None),
+            content=data.get('content'),
+            category=data.get('category'),
+            is_active=data.get('is_active') if 'is_active' in data else None,
+        )
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    if not mem:
+        return jsonify({'error': 'Memory not found'}), 404
+    return jsonify({'memory': mem.to_dict()}), 200
+
+
+@ai_bp.route('/harness/memories/<memory_id>', methods=['DELETE'])
+@require_auth
+@limiter.limit("30 per minute")
+def delete_harness_memory(memory_id):
+    from app.ai.memory_service import delete_user_memory
+    ok = delete_user_memory(
+        memory_id=memory_id,
+        user_id=g.user_id,
+        institution_id=getattr(g, 'institution_id', None),
+    )
+    if not ok:
+        return jsonify({'error': 'Memory not found'}), 404
+    return jsonify({'success': True, 'deleted_id': memory_id}), 200
+
+
+@ai_bp.route('/harness/nudges', methods=['GET'])
+@require_auth
+def get_harness_nudges():
+    from app.ai.nudges_service import get_role_nudges
+    nudges = get_role_nudges(
+        user_id=g.user_id,
+        role=g.role,
+        institution_id=getattr(g, 'institution_id', None),
+    )
+    return jsonify({'nudges': nudges}), 200
+
+
+@ai_bp.route('/harness/jobs', methods=['POST'])
+@require_auth
+@limiter.limit("10 per minute")
+def create_harness_async_job():
+    from app.ai.async_jobs import start_async_harness_job
+    if g.role in ('student', 'platform_user'):
+        return jsonify({'error': 'Background administrative jobs require instructor or admin privileges.'}), 403
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    job_type = data.get('job_type') or 'report_export'
+    if not isinstance(job_type, str):
+        return jsonify({'error': 'job_type must be a string.'}), 400
+    raw_title = data.get('title')
+    if raw_title is not None and not isinstance(raw_title, str):
+        return jsonify({'error': 'title must be a string.'}), 400
+    title = (raw_title or '').strip() or job_type.replace('_', ' ').title()
+    input_payload = data.get('input_payload') if isinstance(data.get('input_payload'), dict) else {}
+    try:
+        job = start_async_harness_job(
+            user_id=g.user_id,
+            institution_id=getattr(g, 'institution_id', None),
+            role=g.role,
+            job_type=job_type,
+            title=title,
+            input_payload=input_payload,
+        )
+        return jsonify({'job': job.to_dict()}), 202
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+
+@ai_bp.route('/harness/jobs', methods=['GET'])
+@require_auth
+def list_harness_async_jobs():
+    from app.models.admin_copilot import AIAsyncJob
+    inst_id = getattr(g, 'institution_id', None)
+    q = AIAsyncJob.query.filter_by(user_id=g.user_id)
+    if inst_id is not None:
+        q = q.filter(AIAsyncJob.institution_id == inst_id)
+    else:
+        q = q.filter(AIAsyncJob.institution_id.is_(None))
+    rows = (
+        q.order_by(AIAsyncJob.created_at.desc())
+        .limit(20)
+        .all()
+    )
+    return jsonify({'jobs': [r.to_dict() for r in rows]}), 200
+
+
+@ai_bp.route('/harness/jobs/<job_id>', methods=['GET'])
+@require_auth
+def get_harness_async_job(job_id):
+    from app.models.admin_copilot import AIAsyncJob
+    inst_id = getattr(g, 'institution_id', None)
+    q = AIAsyncJob.query.filter_by(id=job_id, user_id=g.user_id)
+    if inst_id is not None:
+        q = q.filter(AIAsyncJob.institution_id == inst_id)
+    else:
+        q = q.filter(AIAsyncJob.institution_id.is_(None))
+    job = q.first()
+    if not job:
+        return jsonify({'error': 'Background job not found'}), 404
+    return jsonify({'job': job.to_dict()}), 200
+
+
+@ai_bp.route('/harness/messages/<message_id>/feedback', methods=['POST'])
+@require_auth
+@limiter.limit("30 per minute")
+def submit_harness_message_feedback(message_id):
+    from app.models.admin_copilot import AdminChatMessage, AdminChatSession
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    rating = data.get('rating')
+    if rating is not None and rating not in ('up', 'down'):
+        return jsonify({'error': "rating must be 'up', 'down', or null"}), 400
+    note = data.get('note')
+    if note is not None and not isinstance(note, str):
+        return jsonify({'error': 'note must be a string'}), 400
+
+    inst_id = getattr(g, 'institution_id', None)
+    msg = (
+        AdminChatMessage.query
+        .join(AdminChatSession, AdminChatMessage.session_id == AdminChatSession.id)
+        .filter(
+            AdminChatMessage.id == message_id,
+            AdminChatSession.user_id == g.user_id,
+            AdminChatSession.institution_id == inst_id
+            if inst_id is not None
+            else AdminChatSession.institution_id.is_(None),
+        )
+        .first()
+    )
+    if not msg:
+        return jsonify({'error': 'Message not found'}), 404
+    if msg.role != 'assistant':
+        return jsonify({'error': 'Feedback can only be submitted on assistant messages'}), 400
+
+    msg.feedback_rating = rating
+    msg.feedback_note = (note or '').strip()[:500] or None
+    msg.feedback_at = datetime.utcnow() if rating else None
+    db.session.commit()
+    return jsonify({'success': True, 'message': msg.to_dict()}), 200
+
+
+@ai_bp.route('/harness/admin/traces', methods=['GET'])
+@require_auth
+@require_role('platform_admin', 'admin')
+def get_harness_admin_traces():
+    """Platform Admin AI Trace Inspector: paginated, filterable traces with tool call payloads, latency, cost, and feedback."""
+    import json as _json
+    import math
+    from app.models.ai_provider import HarnessRun
+    from app.models.admin_copilot import AdminChatMessage
+    from app.models.user import User
+    from app.models.institution import Institution
+    from app.models.ai_usage import _estimate_cost
+
+    def _safe_serialize_payload(val, max_len: int = 8000):
+        if val is None:
+            return None
+        try:
+            dumped = _json.dumps(val, default=str)
+            if len(dumped) <= max_len:
+                return _json.loads(dumped)
+            return {'_truncated': True, 'preview': dumped[:max_len]}
+        except Exception:
+            return str(val)[:max_len]
+
+    page = max(1, request.args.get('page', 1, type=int) or 1)
+    per_page = min(100, max(1, request.args.get('per_page', 25, type=int) or 25))
+    days = min(90, max(1, request.args.get('days', 30, type=int) or 30))
+    role_filter = (request.args.get('role') or '').strip()
+    status_filter = (request.args.get('status') or '').strip()
+    inst_filter = (request.args.get('institution_id') or '').strip()
+    search_q = (request.args.get('search') or '').strip()
+    since = datetime.utcnow() - timedelta(days=days)
+
+    q = HarnessRun.query.filter(HarnessRun.created_at >= since)
+    if role_filter:
+        q = q.filter(HarnessRun.role == role_filter)
+    if status_filter:
+        q = q.filter(HarnessRun.status == status_filter)
+    if inst_filter:
+        q = q.filter(HarnessRun.institution_id == inst_filter)
+    if search_q:
+        like_pat = f'%{search_q}%'
+        q = q.filter(
+            db.or_(
+                HarnessRun.prompt.ilike(like_pat),
+                HarnessRun.model_used.ilike(like_pat),
+                HarnessRun.provider_used.ilike(like_pat),
+            )
+        )
+
+    total = q.count()
+    pages = max(1, math.ceil(total / per_page)) if total else 0
+    runs = (
+        q.order_by(HarnessRun.created_at.desc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
+        .all()
+    )
+
+    user_ids = {r.user_id for r in runs if r.user_id}
+    inst_ids = {r.institution_id for r in runs if r.institution_id}
+    users_map = {u.id: u for u in User.query.filter(User.id.in_(user_ids)).all()} if user_ids else {}
+    insts_map = {i.id: i for i in Institution.query.filter(Institution.id.in_(inst_ids)).all()} if inst_ids else {}
+
+    tool_stats: dict[str, dict] = {}
+    trace_rows = []
+    for r in runs:
+        tcalls = r.tool_calls if isinstance(r.tool_calls, list) else []
+        serialized_tcalls = []
+        for tc in tcalls:
+            if not isinstance(tc, dict):
+                continue
+            tname = tc.get('tool') or tc.get('name') or 'unknown'
+            dur_ms = int(tc.get('duration_ms') or tc.get('latency_ms') or 0)
+            raw_args = tc.get('args') if 'args' in tc else tc.get('arguments')
+            st = tool_stats.setdefault(tname, {'tool': tname, 'calls': 0, 'errors': 0, 'total_ms': 0})
+            st['calls'] += 1
+            if tc.get('error'):
+                st['errors'] += 1
+            st['total_ms'] += dur_ms
+            serialized_tcalls.append({
+                'tool': tname,
+                'args': _safe_serialize_payload(raw_args),
+                'result': _safe_serialize_payload(tc.get('result')),
+                'duration_ms': dur_ms,
+                'ok': not bool(tc.get('error')),
+                'error': str(tc.get('error'))[:500] if tc.get('error') else None,
+            })
+
+        u = users_map.get(r.user_id)
+        inst = insts_map.get(r.institution_id)
+        est_cost = _estimate_cost(r.model_used or '', r.total_tokens or 0)
+        trace_rows.append({
+            'id': r.id,
+            'session_id': r.session_id,
+            'user_id': r.user_id,
+            'user_name': u.full_name if u else 'Unknown',
+            'user_email': u.email if u else '',
+            'role': r.role,
+            'institution_id': r.institution_id,
+            'institution_name': inst.name if inst else 'Platform / Individual',
+            'prompt': (r.prompt or '')[:500],
+            'status': r.status,
+            'provider_used': r.provider_used or 'deterministic',
+            'model_used': r.model_used or 'offline-fallback',
+            'total_tokens': r.total_tokens or 0,
+            'estimated_cost_usd': est_cost,
+            'latency_ms': r.latency_ms or 0,
+            'tool_count': len(serialized_tcalls),
+            'tool_calls': serialized_tcalls,
+            'created_at': r.created_at.isoformat() if r.created_at else None,
+        })
+
+    per_tool_summary = []
+    for st in sorted(tool_stats.values(), key=lambda x: x['calls'], reverse=True)[:20]:
+        avg_ms = int(round(st['total_ms'] / st['calls'])) if st['calls'] else 0
+        fail_pct = round((st['errors'] / st['calls']) * 100.0, 1) if st['calls'] else 0.0
+        per_tool_summary.append({
+            'tool': st['tool'],
+            'calls': st['calls'],
+            'errors': st['errors'],
+            'failure_rate_pct': fail_pct,
+            'avg_latency_ms': avg_ms,
+        })
+
+    up_count = AdminChatMessage.query.filter(
+        AdminChatMessage.feedback_rating == 'up',
+        AdminChatMessage.created_at >= since,
+    ).count()
+    down_count = AdminChatMessage.query.filter(
+        AdminChatMessage.feedback_rating == 'down',
+        AdminChatMessage.created_at >= since,
+    ).count()
+    total_rated = up_count + down_count
+    satisfaction_pct = round((up_count / total_rated) * 100.0, 1) if total_rated > 0 else None
+
+    return jsonify({
+        'traces': trace_rows,
+        'total': total,
+        'page': page,
+        'per_page': per_page,
+        'pages': pages,
+        'per_tool_metrics': per_tool_summary,
+        'feedback_summary': {
+            'thumbs_up': up_count,
+            'thumbs_down': down_count,
+            'total_rated': total_rated,
+            'satisfaction_pct': satisfaction_pct,
+        },
+    }), 200
+
+
+@ai_bp.route('/harness/admin/kill-switch', methods=['GET', 'PUT'])
+@require_auth
+@require_role('platform_admin', 'admin')
+def manage_admin_kill_switch():
+    """Get or toggle global and per-tenant AI kill switches (persisted in PlatformConfig)."""
+    import json as _json
+    from app.models.institution import PlatformConfig, Institution
+
+    def _load_overrides() -> dict:
+        raw = PlatformConfig.get('ai_tenant_kill_switches', '{}') or '{}'
+        try:
+            parsed = _json.loads(raw)
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+
+    if request.method == 'PUT':
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Request body must be a JSON object.'}), 400
+
+        reason_val = str(data.get('reason') or '').strip()[:500]
+        if 'global_disabled' in data:
+            g_disabled = bool(data.get('global_disabled'))
+            PlatformConfig.set('ai_enabled', 'false' if g_disabled else 'true', updated_by=g.user_id)
+            PlatformConfig.set('ai_global_disabled_reason', reason_val if g_disabled else '', updated_by=g.user_id)
+            PlatformConfig.invalidate_cache('ai_enabled')
+            PlatformConfig.invalidate_cache('ai_global_disabled_reason')
+
+        if 'institution_id' in data and data.get('institution_id'):
+            tid = str(data.get('institution_id')).strip()
+            inst = Institution.query.get(tid)
+            if not inst:
+                return jsonify({'error': 'Institution not found.'}), 404
+            t_disabled = bool(data.get('disabled', False))
+            overrides = _load_overrides()
+            if t_disabled:
+                overrides[tid] = {
+                    'disabled': True,
+                    'reason': reason_val,
+                    'updated_at': datetime.utcnow().isoformat(),
+                    'updated_by': g.user_id,
+                }
+            else:
+                overrides.pop(tid, None)
+            PlatformConfig.set('ai_tenant_kill_switches', _json.dumps(overrides), updated_by=g.user_id)
+            PlatformConfig.invalidate_cache('ai_tenant_kill_switches')
+
+        db.session.commit()
+
+    global_disabled = PlatformConfig.get('ai_enabled', 'true').lower() == 'false'
+    global_reason = (PlatformConfig.get('ai_global_disabled_reason', '') or '').strip()
+    overrides = _load_overrides()
+    inst_ids = list(overrides.keys())
+    inst_map = {i.id: i.name for i in Institution.query.filter(Institution.id.in_(inst_ids)).all()} if inst_ids else {}
+
+    tenant_overrides = []
+    for tid, cfg in overrides.items():
+        if not isinstance(cfg, dict):
+            continue
+        tenant_overrides.append({
+            'institution_id': tid,
+            'institution_name': inst_map.get(tid, 'Unknown Institution'),
+            'disabled': bool(cfg.get('disabled', False)),
+            'reason': cfg.get('reason') or '',
+            'updated_at': cfg.get('updated_at'),
+        })
+
+    return jsonify({
+        'global_disabled': global_disabled,
+        'global_reason': global_reason,
+        'tenant_overrides': tenant_overrides,
+    }), 200
+
+
+@ai_bp.route('/harness/admin/provider-health', methods=['GET'])
+@require_auth
+@require_role('platform_admin', 'admin')
+def get_admin_provider_health():
+    """Return live provider circuit-breaker states from the provider registry."""
+    from app.ai.providers.registry import resolve_provider_chain
+    from app.ai.providers.circuit_breaker import get_circuit_status, _mem_circuits, _lock as _cb_lock
+
+    chain = resolve_provider_chain()
+    seen: dict[str, dict] = {}
+    for spec in chain:
+        key = spec.provider_type
+        c_status = get_circuit_status(spec.id)
+        if key not in seen:
+            # Count consecutive failures from in-memory fallback if available
+            consecutive_failures = 0
+            with _cb_lock:
+                prefix = f'nexlab:ai:cb:{spec.id}:'
+                for mk, entry in _mem_circuits.items():
+                    if mk.startswith(prefix):
+                        consecutive_failures = max(consecutive_failures, int(entry.get('failures', 0)))
+            seen[key] = {
+                'provider': key,
+                'provider_id': spec.id,
+                'configured': True,
+                'state': c_status.get('state', 'closed'),
+                'consecutive_failures': consecutive_failures,
+                'cooldown_remaining_s': c_status.get('cooldown_remaining_s', 0),
+                'in_flight': 0,
+                'last_error': c_status.get('reason'),
+            }
+        else:
+            if c_status.get('state') == 'open':
+                seen[key]['state'] = 'open'
+                seen[key]['cooldown_remaining_s'] = max(
+                    seen[key]['cooldown_remaining_s'],
+                    c_status.get('cooldown_remaining_s', 0),
+                )
+                seen[key]['last_error'] = c_status.get('reason') or seen[key]['last_error']
+
+    return jsonify({'providers': list(seen.values())}), 200
+
+
+@ai_bp.route('/harness/admin/provider-health/<provider>/reset', methods=['POST'])
+@require_auth
+@require_role('platform_admin', 'admin')
+def reset_admin_provider_health(provider):
+    """Reset circuit breaker state for a provider (by provider_type or provider_id)."""
+    from app.ai.providers.circuit_breaker import reset_circuit
+    from app.ai.providers.registry import resolve_provider_chain
+
+    target = (provider or '').strip()
+    if not target:
+        return jsonify({'error': 'provider is required'}), 400
+
+    reset_ids = set()
+    reset_circuit(target)
+    reset_ids.add(target)
+
+    for spec in resolve_provider_chain():
+        if spec.provider_type.lower() == target.lower() or spec.id == target:
+            reset_circuit(spec.id)
+            reset_ids.add(spec.id)
+
+    return jsonify({
+        'success': True,
+        'provider': target,
+        'reset_ids': sorted(reset_ids),
+    }), 200
+
+
+@ai_bp.route('/harness/policy/tools', methods=['GET', 'PUT'])
+@require_auth
+@require_role('platform_admin', 'admin', 'institution_admin')
+def manage_harness_tool_policy():
+    """Get or update granular per-role disabled tools & monthly USD budget auto-downgrade."""
+    import json
+    from app.models.ai_usage import AIPolicy
+    from app.ai.gate import get_budget_status
+    from app.ai.role_tools import get_tools_for_role
+
+    target_inst = (request.args.get('institution_id') or '').strip() if g.role in ('platform_admin', 'admin') else g.institution_id
+    from app.models.institution import Institution
+    if not target_inst and g.role in ('platform_admin', 'admin'):
+        first_inst = Institution.query.first()
+        target_inst = first_inst.id if first_inst else None
+    if not target_inst:
+        return jsonify({'error': 'institution_id is required'}), 400
+    if not Institution.query.get(target_inst):
+        return jsonify({'error': 'Institution not found'}), 404
+
+    policy = AIPolicy.get_or_create(target_inst, updated_by=g.user_id)
+
+    if request.method == 'PUT':
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Request body must be a JSON object.'}), 400
+        if 'disabled_tools' in data:
+            raw_map = data.get('disabled_tools')
+            if not isinstance(raw_map, dict):
+                return jsonify({'error': 'disabled_tools must be an object mapping role -> list of tool names'}), 400
+            clean_map = {}
+            for k, v in raw_map.items():
+                if isinstance(v, list):
+                    clean_map[str(k)] = sorted({str(x).strip() for x in v if str(x).strip()})
+            policy.disabled_tools_json = json.dumps(clean_map)
+        if 'monthly_budget_usd' in data:
+            val = data.get('monthly_budget_usd')
+            if val is None or val == '':
+                policy.monthly_budget_usd = None
+            else:
+                try:
+                    fval = float(val)
+                    if fval < 0:
+                        return jsonify({'error': 'monthly_budget_usd must be >= 0'}), 400
+                    policy.monthly_budget_usd = fval
+                except (TypeError, ValueError):
+                    return jsonify({'error': 'monthly_budget_usd must be a number'}), 400
+        if 'auto_downgrade_at_pct' in data:
+            try:
+                pct = int(data.get('auto_downgrade_at_pct'))
+                if not (10 <= pct <= 100):
+                    return jsonify({'error': 'auto_downgrade_at_pct must be between 10 and 100'}), 400
+                policy.auto_downgrade_at_pct = pct
+            except (TypeError, ValueError):
+                return jsonify({'error': 'auto_downgrade_at_pct must be an integer'}), 400
+        policy.updated_by = g.user_id
+        policy.updated_at = datetime.utcnow()
+        db.session.commit()
+        try:
+            from app.ai.policy_version_service import snapshot_policy_version
+            snapshot_policy_version(
+                institution_id=target_inst,
+                author_user_id=g.user_id,
+                policy_snapshot={
+                    'monthly_budget_usd': policy.monthly_budget_usd,
+                    'auto_downgrade_at_pct': policy.auto_downgrade_at_pct,
+                    'disabled_tools_json': policy.disabled_tools_json,
+                    'ai_enabled_global': policy.ai_enabled_global,
+                    'ai_enabled_students': policy.ai_enabled_students,
+                    'ai_enabled_instructors': policy.ai_enabled_instructors,
+                    'daily_token_quota': policy.daily_token_quota,
+                    'monthly_token_quota': policy.monthly_token_quota,
+                    'hard_stop': policy.hard_stop,
+                },
+                change_summary=str(data.get('change_summary') or 'Updated tool & budget policy'),
+            )
+        except Exception:
+            pass
+
+    available_tools = {
+        r: sorted(list(get_tools_for_role(r).keys()))
+        for r in ('student', 'instructor', 'institution_admin')
+    }
+    return jsonify({
+        'policy': policy.to_dict(),
+        'budget_status': get_budget_status(target_inst),
+        'available_tools': available_tools,
+    }), 200

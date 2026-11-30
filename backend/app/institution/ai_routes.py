@@ -154,11 +154,12 @@ def init_ai_routes(bp: Blueprint):
         comp_row = ComplianceSetting.query.filter_by(institution_id=iid).first()
         ret_rules = comp_row.get_retention() if comp_row else {}
         data_ret_enabled = bool(ret_rules.get('enabled', False)) if isinstance(ret_rules, dict) else False
+        content_safety_enabled = bool(ret_rules.get('content_safety_filter', True)) if isinstance(ret_rules, dict) else True
         governance = {
             'ai_master_switch': policy.ai_enabled_global,
             'allow_students': policy.ai_enabled_students,
             'allow_instructors': policy.ai_enabled_instructors,
-            'content_safety_filter': getattr(policy, 'hard_stop', True),
+            'content_safety_filter': content_safety_enabled,
             'data_retention': data_ret_enabled,
         }
 
@@ -334,7 +335,7 @@ def init_ai_routes(bp: Blueprint):
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return jsonify({'error': 'JSON object body required.'}), 400
-        for _bk in ('ai_master_switch', 'allow_students', 'allow_instructors', 'content_safety_filter'):
+        for _bk in ('ai_master_switch', 'allow_students', 'allow_instructors', 'content_safety_filter', 'data_retention'):
             if _bk in data and not isinstance(data[_bk], bool):
                 return jsonify({'error': f'{_bk} must be a boolean.'}), 400
         policy = AIPolicy.get_or_create(iid, updated_by=g.user_id)
@@ -345,18 +346,19 @@ def init_ai_routes(bp: Blueprint):
             policy.ai_enabled_students = data['allow_students']
         if 'allow_instructors' in data:
             policy.ai_enabled_instructors = data['allow_instructors']
-        if 'content_safety_filter' in data:
-            policy.hard_stop = data['content_safety_filter']
 
         comp_row = ComplianceSetting.query.filter_by(institution_id=iid).first()
-        if 'data_retention' in data:
+        if 'data_retention' in data or 'content_safety_filter' in data:
             if not comp_row:
                 comp_row = ComplianceSetting(institution_id=iid)
                 db.session.add(comp_row)
             ret_rules = comp_row.get_retention() if comp_row else {}
             if not isinstance(ret_rules, dict):
                 ret_rules = {}
-            ret_rules['enabled'] = bool(data['data_retention'])
+            if 'data_retention' in data:
+                ret_rules['enabled'] = bool(data['data_retention'])
+            if 'content_safety_filter' in data:
+                ret_rules['content_safety_filter'] = bool(data['content_safety_filter'])
             comp_row.retention_json = json.dumps(ret_rules)
 
         policy.updated_by = g.user_id
@@ -375,14 +377,17 @@ def init_ai_routes(bp: Blueprint):
         )
         db.session.commit()
 
+        final_ret = (comp_row.get_retention() or {}) if comp_row else {}
+        if not isinstance(final_ret, dict):
+            final_ret = {}
         return jsonify({
             'message': 'AI Governance settings updated successfully.',
             'governance': {
                 'ai_master_switch': policy.ai_enabled_global,
                 'allow_students': policy.ai_enabled_students,
                 'allow_instructors': policy.ai_enabled_instructors,
-                'content_safety_filter': policy.hard_stop,
-                'data_retention': bool((comp_row.get_retention() or {}).get('enabled', False)) if comp_row else False,
+                'content_safety_filter': bool(final_ret.get('content_safety_filter', True)),
+                'data_retention': bool(final_ret.get('enabled', False)),
             }
         }), 200
 
@@ -718,12 +723,13 @@ def init_ai_routes(bp: Blueprint):
                 user_id=user_id,
                 monthly_token_quota=quota_val,
                 current_month_tokens=0,
+                status='blocked' if quota_val == 0 else 'active',
             )
             db.session.add(uq)
         else:
             uq.monthly_token_quota = quota_val
             used = uq.current_month_tokens or 0
-            pct = (used / quota_val * 100.0) if quota_val > 0 else 100.0
+            pct = (used / quota_val * 100.0) if (quota_val is not None and quota_val > 0) else 100.0
             uq.status = 'blocked' if pct >= 100 else ('warning' if pct >= 90 else 'active')
 
         db.session.commit()
@@ -740,16 +746,24 @@ def init_ai_routes(bp: Blueprint):
         )
         db.session.commit()
 
-        return jsonify({'message': f'Quota updated to {quota_val:,} tokens successfully.', 'quota': uq.to_dict()}), 200
+        q_dict = uq.to_dict()
+        if uq.monthly_token_quota is not None and uq.monthly_token_quota == 0:
+            q_dict['remaining_tokens'] = 0
+            q_dict['usage_percent'] = 100
+            q_dict['status'] = 'blocked'
+        return jsonify({'message': f'Quota updated to {quota_val:,} tokens successfully.', 'quota': q_dict}), 200
 
     @bp.route('/ai/users/<user_id>/reset-quota', methods=['POST'])
     @require_role('institution_admin')
     def reset_user_quota(user_id):
         iid = g.institution_id
+        target_user = User.query.filter_by(id=user_id, institution_id=iid).first()
+        if not target_user:
+            return jsonify({'error': 'User not found in this institution.'}), 404
         uq = AIUserQuota.query.filter_by(institution_id=iid, user_id=user_id).first()
         if uq:
             uq.current_month_tokens = 0
-            uq.status = 'active'
+            uq.status = 'blocked' if (uq.monthly_token_quota is not None and uq.monthly_token_quota == 0) else 'active'
             db.session.commit()
 
         write_audit(
@@ -786,21 +800,36 @@ def init_ai_routes(bp: Blueprint):
         if role is not None and role not in ('all', 'student', 'instructor', 'institution_admin'):
             return jsonify({'error': 'Invalid role filter.'}), 400
 
-        users = User.query.filter_by(institution_id=iid)
+        users_q = User.query.filter_by(institution_id=iid)
         if role and role != 'all':
-            users = users.filter_by(role=role)
-        users = users.all()
+            users_q = users_q.filter_by(role=role)
+        users = users_q.with_entities(User.id).all()
+        user_ids = [u.id for u in users]
+
+        existing_map = {
+            row.user_id: row
+            for row in AIUserQuota.query.filter(
+                AIUserQuota.institution_id == iid,
+                AIUserQuota.user_id.in_(user_ids),
+            ).all()
+        } if user_ids else {}
 
         count = 0
-        for u in users:
-            uq = AIUserQuota.query.filter_by(institution_id=iid, user_id=u.id).first()
+        for uid in user_ids:
+            uq = existing_map.get(uid)
             if not uq:
-                uq = AIUserQuota(institution_id=iid, user_id=u.id, monthly_token_quota=quota_val)
+                uq = AIUserQuota(
+                    institution_id=iid,
+                    user_id=uid,
+                    monthly_token_quota=quota_val,
+                    current_month_tokens=0,
+                    status='blocked' if quota_val == 0 else 'active',
+                )
                 db.session.add(uq)
             else:
                 uq.monthly_token_quota = quota_val
                 used = uq.current_month_tokens or 0
-                pct = (used / quota_val * 100.0) if quota_val > 0 else 100.0
+                pct = (used / quota_val * 100.0) if (quota_val is not None and quota_val > 0) else 100.0
                 uq.status = 'blocked' if pct >= 100 else ('warning' if pct >= 90 else 'active')
             count += 1
 
@@ -913,7 +942,11 @@ def init_ai_routes(bp: Blueprint):
         if 'default_model' in data:
             if not isinstance(data['default_model'], str) or not data['default_model'].strip():
                 return jsonify({'error': 'default_model must be a non-empty string.'}), 400
-            feat.default_model = data['default_model'].strip()
+            model_val = data['default_model'].strip()
+            from app.models.ai_usage import PRICE_MAP
+            if model_val not in PRICE_MAP:
+                return jsonify({'error': f'Unsupported model: {model_val}. Allowed models: {", ".join(sorted(PRICE_MAP.keys()))}'}), 400
+            feat.default_model = model_val
         if 'rate_limit_per_hour' in data:
             raw_rl = data['rate_limit_per_hour']
             if isinstance(raw_rl, bool):
@@ -1110,11 +1143,8 @@ def init_ai_routes(bp: Blueprint):
             role_map = {'students': 'student', 'student': 'student', 'instructors': 'instructor', 'instructor': 'instructor', 'admins': 'institution_admin', 'admin': 'institution_admin'}
             if uf_low in role_map:
                 target_role = role_map[uf_low]
-                role_uids = [u.id for u in User.query.filter_by(institution_id=iid, role=target_role).with_entities(User.id).all()]
-                if role_uids:
-                    query = query.filter(or_(func.lower(AIUsageLog.role) == target_role, AIUsageLog.user_id.in_(role_uids)))
-                else:
-                    query = query.filter(func.lower(AIUsageLog.role) == target_role)
+                role_uids_subq = db.session.query(User.id).filter_by(institution_id=iid, role=target_role)
+                query = query.filter(or_(func.lower(AIUsageLog.role) == target_role, AIUsageLog.user_id.in_(role_uids_subq)))
             else:
                 query = query.filter_by(user_id=user_filter)
         if event_type_filter and event_type_filter != 'all':
@@ -1125,17 +1155,16 @@ def init_ai_routes(bp: Blueprint):
                 query = query.filter_by(success=False)
         if q:
             pat = f'%{q}%'
-            matched_uids = [u.id for u in User.query.filter(
+            matched_uids_subq = db.session.query(User.id).filter(
                 User.institution_id == iid,
                 or_(User.full_name.ilike(pat), User.email.ilike(pat))
-            ).with_entities(User.id).all()]
+            )
             search_conds = [
                 AIUsageLog.feature.ilike(pat),
                 AIUsageLog.model.ilike(pat),
                 AIUsageLog.role.ilike(pat),
+                AIUsageLog.user_id.in_(matched_uids_subq),
             ]
-            if matched_uids:
-                search_conds.append(AIUsageLog.user_id.in_(matched_uids))
             query = query.filter(or_(*search_conds))
 
         total_db_logs = query.count()
@@ -1197,7 +1226,7 @@ def init_ai_routes(bp: Blueprint):
             tot = int(r.tot) if r else 0
             succ = int(r.succ or 0) if r else 0
             fail = tot - succ
-            avg_rt = round((float(r.avg_lat or 1200) / 1000), 1) if r else 0.0
+            avg_rt = round((float(r.avg_lat) / 1000), 1) if (r and r.avg_lat is not None) else None
             trend_days.append({
                 'date': d_str,
                 'label': lbl,
@@ -1243,35 +1272,143 @@ def init_ai_routes(bp: Blueprint):
             },
         }), 200
 
-    # ── 8. Export Usage Report ──────────────────────────────────────────────────
+    # ── 8. Export Usage Report (Scoped by export_type & active filters) ─────────
     @bp.route('/ai/export', methods=['GET'])
     @require_role('institution_admin')
     def export_ai_report():
         iid = g.institution_id
-        logs = AIUsageLog.query.filter_by(institution_id=iid).order_by(AIUsageLog.created_at.desc()).limit(500).all()
+        export_type = (request.args.get('export_type') or 'all').strip().lower()
+        if export_type not in ('all', 'summary', 'usage_logs', 'policies', 'audit_logs'):
+            export_type = 'all'
+        days = _int_arg('days', 30, lo=1, hi=365)
+        since = datetime.utcnow() - timedelta(days=days)
+        feature = (request.args.get('feature') or '').strip()
+        status_filter = (request.args.get('status') or '').strip().lower()
+        event_type_filter = (request.args.get('event_type') or '').strip().lower()
+        user_filter = (request.args.get('user_id') or '').strip()
+        role_filter = (request.args.get('role') or '').strip().lower()
+        q = (request.args.get('q') or '').strip().lower()
 
         output = io.StringIO()
         writer = csv.writer(output)
-        writer.writerow(['ID', 'Timestamp', 'User ID', 'Role', 'Feature', 'Model', 'Total Tokens', 'Cost USD', 'Status'])
 
         def _csv_safe(v):
             s = '' if v is None else str(v)
             return ("'" + s) if s[:1] in ('=', '+', '-', '@', '\t', '\r') else s
 
-        for l in logs:
-            writer.writerow([
-                _csv_safe(l.id),
-                l.created_at.isoformat() if l.created_at else '',
-                _csv_safe(l.user_id),
-                _csv_safe(l.role),
-                _csv_safe(l.feature),
-                _csv_safe(l.model),
-                l.total_tokens,
-                float(l.estimated_cost_usd or 0),
-                'Success' if l.success else 'Blocked'
-            ])
+        if export_type == 'summary':
+            writer.writerow(['Date', 'Total Calls', 'Successful', 'Blocked', 'Unique Users', 'Total Tokens', 'Estimated Cost USD'])
+            log_day = func.date(AIUsageLog.created_at).label('log_day')
+            rows = (
+                db.session.query(
+                    log_day,
+                    func.count(AIUsageLog.id).label('calls'),
+                    func.sum(case((AIUsageLog.success == True, 1), else_=0)).label('succ'),
+                    func.count(func.distinct(AIUsageLog.user_id)).label('users'),
+                    func.coalesce(func.sum(AIUsageLog.total_tokens), 0).label('tokens'),
+                    func.coalesce(func.sum(AIUsageLog.estimated_cost_usd), 0.0).label('cost'),
+                )
+                .filter(AIUsageLog.institution_id == iid, AIUsageLog.created_at >= since)
+                .group_by(log_day)
+                .order_by(log_day.desc())
+                .all()
+            )
+            for r in rows:
+                calls = int(r.calls or 0)
+                succ = int(r.succ or 0)
+                writer.writerow([
+                    _csv_safe(str(r.log_day)),
+                    calls,
+                    succ,
+                    calls - succ,
+                    int(r.users or 0),
+                    int(r.tokens or 0),
+                    round(float(r.cost or 0.0), 4),
+                ])
+
+        elif export_type == 'policies':
+            writer.writerow(['User ID', 'Full Name', 'Email', 'Role', 'Monthly Token Quota', 'Current Month Tokens', 'Status'])
+            uq = User.query.filter_by(institution_id=iid)
+            if role_filter and role_filter != 'all':
+                role_map = {'students': 'student', 'student': 'student', 'instructors': 'instructor', 'instructor': 'instructor', 'admins': 'institution_admin', 'admin': 'institution_admin'}
+                mapped = role_map.get(role_filter, role_filter)
+                uq = uq.filter(User.role == mapped)
+            users = uq.limit(1000).all()
+            uids = [u.id for u in users]
+            qmap = {
+                qr.user_id: qr
+                for qr in (AIUserQuota.query.filter(AIUserQuota.institution_id == iid, AIUserQuota.user_id.in_(uids)).all() if uids else [])
+            }
+            policy = AIPolicy.get_or_create(iid)
+            default_lim = policy.per_student_daily_quota * 30 if policy.per_student_daily_quota else 50000
+            for u in users:
+                qr = qmap.get(u.id)
+                limit_val = int(qr.monthly_token_quota) if qr and qr.monthly_token_quota is not None else default_lim
+                used_val = int(qr.current_month_tokens or 0) if qr else 0
+                writer.writerow([
+                    _csv_safe(u.id),
+                    _csv_safe(u.full_name),
+                    _csv_safe(u.email),
+                    _csv_safe(u.role),
+                    limit_val,
+                    used_val,
+                    'Over Quota' if used_val >= max(limit_val, 1) else 'Within Quota',
+                ])
+
+        elif export_type == 'audit_logs':
+            writer.writerow(['Event ID', 'Timestamp', 'Event Type', 'Severity', 'Status', 'User ID', 'Details'])
+            sq = SecurityEvent.query.filter(SecurityEvent.institution_id == iid, SecurityEvent.created_at >= since)
+            events = sq.order_by(SecurityEvent.created_at.desc()).limit(1000).all()
+            for ev in events:
+                writer.writerow([
+                    _csv_safe(ev.id),
+                    ev.created_at.isoformat() if ev.created_at else '',
+                    _csv_safe(getattr(ev, 'event_type', '')),
+                    _csv_safe(getattr(ev, 'severity', '')),
+                    _csv_safe(getattr(ev, 'status', '')),
+                    _csv_safe(getattr(ev, 'user_id', '')),
+                    _csv_safe(getattr(ev, 'details', '') or getattr(ev, 'description', '') or getattr(ev, 'detail', '')),
+                ])
+
+        else:
+            # usage_logs or all
+            query = AIUsageLog.query.filter(AIUsageLog.institution_id == iid, AIUsageLog.created_at >= since)
+            if feature and feature.lower() != 'all':
+                query = query.filter(func.lower(AIUsageLog.feature) == feature.lower())
+            if status_filter and status_filter != 'all':
+                if status_filter == 'success':
+                    query = query.filter_by(success=True)
+                elif status_filter in ('blocked', 'failed'):
+                    query = query.filter_by(success=False)
+            if event_type_filter and event_type_filter != 'all':
+                if event_type_filter in ('ai request', 'request', 'success'):
+                    query = query.filter_by(success=True)
+                elif event_type_filter in ('error', 'blocked', 'failed'):
+                    query = query.filter_by(success=False)
+            if role_filter and role_filter != 'all':
+                role_map = {'students': 'student', 'student': 'student', 'instructors': 'instructor', 'instructor': 'instructor', 'admins': 'institution_admin', 'admin': 'institution_admin'}
+                query = query.filter(func.lower(AIUsageLog.role) == role_map.get(role_filter, role_filter))
+            if user_filter and user_filter.lower() != 'all':
+                query = query.filter_by(user_id=user_filter)
+            if q:
+                pat = f'%{q}%'
+                query = query.filter(or_(AIUsageLog.feature.ilike(pat), AIUsageLog.model.ilike(pat), AIUsageLog.role.ilike(pat)))
+            logs = query.order_by(AIUsageLog.created_at.desc()).limit(1000).all()
+            writer.writerow(['ID', 'Timestamp', 'User ID', 'Role', 'Feature', 'Model', 'Total Tokens', 'Cost USD', 'Status'])
+            for l in logs:
+                writer.writerow([
+                    _csv_safe(l.id),
+                    l.created_at.isoformat() if l.created_at else '',
+                    _csv_safe(l.user_id),
+                    _csv_safe(l.role),
+                    _csv_safe(l.feature),
+                    _csv_safe(l.model),
+                    l.total_tokens,
+                    float(l.estimated_cost_usd or 0),
+                    'Success' if l.success else 'Blocked'
+                ])
 
         response = make_response(output.getvalue())
-        response.headers['Content-Disposition'] = f"attachment; filename=nexlab_ai_report_{datetime.utcnow().strftime('%Y%m%d')}.csv"
+        response.headers['Content-Disposition'] = f"attachment; filename=nexlab_ai_{export_type}_{datetime.utcnow().strftime('%Y%m%d')}.csv"
         response.headers['Content-Type'] = 'text/csv'
         return response
