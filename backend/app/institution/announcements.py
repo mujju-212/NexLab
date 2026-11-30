@@ -20,7 +20,8 @@ from app.services.session_utils import parse_iso_to_utc
 
 announcements_inst_bp = Blueprint('institution_announcements', __name__)
 
-UPLOAD_FOLDER = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'static', 'uploads', 'announcements')
+UPLOAD_FOLDER = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'uploads', 'announcements')
+LEGACY_UPLOAD_FOLDER = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'static', 'uploads', 'announcements')
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 
@@ -51,7 +52,7 @@ ALLOWED_ANN_EXTS = {
 MAX_ANN_BYTES = 15 * 1024 * 1024  # 15 MB
 
 
-def _validate_attachment_url(url):
+def _validate_attachment_url(url, institution_id=None):
     if url is None:
         return None, None
     s = str(url).strip()
@@ -60,6 +61,22 @@ def _validate_attachment_url(url):
     if s.startswith('https://') or s.startswith('http://'):
         return s, None
     if s.startswith('/') and not s.startswith('//'):
+        if institution_id and (
+            s.startswith('/api/institution/announcements/files/')
+            or s.startswith('/static/uploads/announcements/')
+        ):
+            fname = _extract_uploaded_filename(s)
+            if not fname:
+                return None, 'Invalid announcement attachment path.'
+            if not fname.startswith(f"{institution_id}_"):
+                url_new = f"/api/institution/announcements/files/{fname}"
+                url_old = f"/static/uploads/announcements/{fname}"
+                owned = Announcement.query.filter(
+                    Announcement.institution_id == institution_id,
+                    or_(Announcement.attachment_url == url_new, Announcement.attachment_url == url_old),
+                ).first()
+                if not owned:
+                    return None, 'Attachment does not belong to this institution.'
         return s, None
     return None, 'attachment_url must use http://, https://, or a relative / path.'
 
@@ -88,12 +105,13 @@ def _cleanup_attachment_file(attachment_url):
     ).first()
     if still_used:
         return
-    filepath = os.path.join(UPLOAD_FOLDER, fname)
-    try:
-        if os.path.isfile(filepath):
-            os.remove(filepath)
-    except OSError:
-        pass
+    for folder in (UPLOAD_FOLDER, LEGACY_UPLOAD_FOLDER):
+        filepath = os.path.join(folder, fname)
+        try:
+            if os.path.isfile(filepath):
+                os.remove(filepath)
+        except OSError:
+            pass
 
 
 def _emit_announcement_to_users(announcement, recipients, author_label='Institution Admin'):
@@ -244,12 +262,15 @@ def dispatch_due_announcements():
             ann.reach_count = len(recipients)
             ann.updated_at = now
             for u in recipients:
-                db.session.add(Notification(
+                notif_kwargs = dict(
                     user_id=u.id,
                     type='announcement',
                     title=ann.title,
                     message=(ann.message or '')[:200] + ('...' if len(ann.message or '') > 200 else ''),
-                ))
+                )
+                if hasattr(Notification, 'reference_id'):
+                    notif_kwargs['reference_id'] = str(ann.id)
+                db.session.add(Notification(**notif_kwargs))
             db.session.commit()
 
             author_label = 'Your Instructor' if ann.author_role == 'instructor' else 'Institution Admin'
@@ -288,6 +309,28 @@ def get_announcements_stats():
     total_sent = int(agg.total_sent or 0) if agg else 0
     new_this_month = int(agg.new_this_month or 0) if agg else 0
     total_reach = int(agg.total_reach or 0) if agg else 0
+    if total_sent > 0 and total_reach == 0:
+        sent_zero_anns = Announcement.query.filter(
+            Announcement.institution_id == iid,
+            Announcement.status == 'sent',
+            or_(Announcement.reach_count.is_(None), Announcement.reach_count == 0),
+        ).all()
+        fallback_reach = 0
+        for ann in sent_zero_anns:
+            try:
+                recips = _resolve_target_users(
+                    institution_id=ann.institution_id,
+                    target=ann.target,
+                    department_id=ann.department_id,
+                    academic_year=ann.academic_year,
+                    batch_id=ann.batch_id,
+                    section_id=ann.section_id,
+                    section_subject_id=ann.section_subject_id,
+                )
+                fallback_reach += len(recips)
+            except Exception:
+                pass
+        total_reach += fallback_reach
     total_views = int(agg.total_views or 0) if agg else 0
     total_likes = int(agg.total_likes or 0) if agg else 0
     scheduled_count = int(agg.scheduled_count or 0) if agg else 0
@@ -454,7 +497,7 @@ def create_announcement():
         return jsonify({'error': scope_err}), 400
 
     attachment_name = data.get('attachment_name') or None
-    attachment_url, att_err = _validate_attachment_url(data.get('attachment_url'))
+    attachment_url, att_err = _validate_attachment_url(data.get('attachment_url'), institution_id=iid)
     if att_err:
         return jsonify({'error': att_err}), 400
     attachment_size = data.get('attachment_size') or None
@@ -481,7 +524,11 @@ def create_announcement():
         send_at_raw = data.get('send_at')
         if not send_at_raw:
             return jsonify({'error': 'send_at datetime is required for scheduled announcements'}), 400
-        send_at = parse_iso_to_utc(send_at_raw)
+        try:
+            send_at = parse_iso_to_utc(send_at_raw)
+        except ValueError:
+            db.session.rollback()
+            return jsonify({'error': 'Invalid send_at format, use ISO datetime'}), 400
         if not send_at:
             return jsonify({'error': 'Invalid send_at format, use ISO datetime'}), 400
         if send_at <= datetime.utcnow():
@@ -520,12 +567,15 @@ def create_announcement():
 
     if status == 'sent':
         for u in recipients:
-            db.session.add(Notification(
+            notif_kwargs = dict(
                 user_id=u.id,
                 type='announcement',
                 title=title,
                 message=message[:200] + ('...' if len(message) > 200 else ''),
-            ))
+            )
+            if hasattr(Notification, 'reference_id'):
+                notif_kwargs['reference_id'] = str(announcement.id)
+            db.session.add(Notification(**notif_kwargs))
         db.session.commit()
         _emit_announcement_to_users(announcement, recipients, author_label='Institution Admin')
 
@@ -642,7 +692,7 @@ def update_announcement(announcement_id):
         db.session.rollback()
         return jsonify({'error': scope_err}), 400
     if 'attachment_url' in data:
-        clean_url, att_err = _validate_attachment_url(data['attachment_url'])
+        clean_url, att_err = _validate_attachment_url(data['attachment_url'], institution_id=iid)
         if att_err:
             db.session.rollback()
             return jsonify({'error': att_err}), 400
@@ -670,7 +720,11 @@ def update_announcement(announcement_id):
         if not send_at_raw or not isinstance(send_at_raw, str):
             db.session.rollback()
             return jsonify({'error': 'send_at datetime is required for scheduled announcements'}), 400
-        parsed_dt = parse_iso_to_utc(send_at_raw)
+        try:
+            parsed_dt = parse_iso_to_utc(send_at_raw)
+        except ValueError:
+            db.session.rollback()
+            return jsonify({'error': 'Invalid send_at format, use ISO datetime'}), 400
         if not parsed_dt:
             db.session.rollback()
             return jsonify({'error': 'Invalid send_at format, use ISO datetime'}), 400
@@ -682,6 +736,9 @@ def update_announcement(announcement_id):
     recipients_to_emit = None
     if new_status and new_status != ann.status:
         if new_status == 'sent':
+            if not (ann.message or '').strip():
+                db.session.rollback()
+                return jsonify({'error': 'Announcement message cannot be empty when publishing.'}), 400
             ann.status = 'sent'
             ann.sent_at = datetime.utcnow()
             recipients = _resolve_target_users(
@@ -764,12 +821,15 @@ def resend_announcement(announcement_id):
     )
 
     for u in recipients:
-        db.session.add(Notification(
+        notif_kwargs = dict(
             user_id=u.id,
             type='announcement',
             title=f"[Update] {ann.title}",
             message=(ann.message or '')[:200],
-        ))
+        )
+        if hasattr(Notification, 'reference_id'):
+            notif_kwargs['reference_id'] = str(ann.id)
+        db.session.add(Notification(**notif_kwargs))
     ann.reach_count = max(ann.reach_count or 0, len(recipients))
     db.session.commit()
 
@@ -893,25 +953,55 @@ def serve_announcement_file(filename):
     except Exception:
         return jsonify({'error': 'Invalid or expired token'}), 401
 
-    role = decoded.get('role')
-    iid = decoded.get('institution_id')
+    if decoded.get('type', 'access') != 'access':
+        return jsonify({'error': 'Invalid token type'}), 401
+
+    from app.auth.utils import _is_force_logged_out
+    if _is_force_logged_out(decoded):
+        return jsonify({'error': 'Session expired. Please log in again.'}), 401
+
     uid = decoded.get('sub')
-    if role not in ('institution_admin', 'instructor', 'student') or not iid or not uid:
+    if not uid:
+        return jsonify({'error': 'Invalid token'}), 401
+
+    live_user = User.query.get(uid)
+    if not live_user or not live_user.is_active:
+        return jsonify({'error': 'Account inactive or not found'}), 401
+    if getattr(live_user, 'status', None) == 'suspended':
+        sup_until = getattr(live_user, 'suspended_until', None)
+        if sup_until is None or sup_until > datetime.utcnow():
+            return jsonify({'error': 'Account suspended'}), 403
+    if getattr(live_user, 'must_change_password', False):
+        return jsonify({'error': 'Password change required'}), 403
+
+    role = live_user.role
+    iid = live_user.institution_id
+    if role not in ('institution_admin', 'instructor', 'student') or not iid or decoded.get('role') != role:
         return jsonify({'error': 'Forbidden'}), 403
 
-    g.user_id = uid
+    from app.models.institution import Institution
+    inst = Institution.query.get(iid)
+    if not inst or not inst.is_active:
+        return jsonify({'error': 'Institution inactive'}), 403
+
+    g.user_id = live_user.id
     g.role = role
     g.institution_id = iid
 
     if not filename or '/' in filename or '\\' in filename or '..' in filename:
         return jsonify({'error': 'Invalid filename'}), 400
 
+    serve_folder = UPLOAD_FOLDER
     filepath = os.path.join(UPLOAD_FOLDER, filename)
     if not os.path.isfile(filepath):
-        return jsonify({'error': 'Attachment not found'}), 404
+        legacy_path = os.path.join(LEGACY_UPLOAD_FOLDER, filename)
+        if os.path.isfile(legacy_path):
+            serve_folder = LEGACY_UPLOAD_FOLDER
+        else:
+            return jsonify({'error': 'Attachment not found'}), 404
 
     iid = g.institution_id
-    # Check tenant ownership via filename prefix or Announcement record
+    # Check tenant ownership via Announcement record or filename prefix
     url_new = f"/api/institution/announcements/files/{filename}"
     url_old = f"/static/uploads/announcements/{filename}"
     ann = Announcement.query.filter(
@@ -933,7 +1023,7 @@ def serve_announcement_file(filename):
             return jsonify({'error': 'Attachment not found'}), 404
 
     as_attachment = request.args.get('download', '').lower() in ('1', 'true', 'yes')
-    return send_from_directory(UPLOAD_FOLDER, filename, as_attachment=as_attachment)
+    return send_from_directory(serve_folder, filename, as_attachment=as_attachment)
 
 
 @announcements_inst_bp.route('/announcements/targeted', methods=['POST'])

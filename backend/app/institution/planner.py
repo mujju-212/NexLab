@@ -626,17 +626,28 @@ def _generate_sessions_for_plan(plan):
     if not target_weekdays:
         raise ValueError('Choose at least one valid weekday')
 
+    MAX_SPAN_DAYS = 365
+    MAX_GENERATED_SESSIONS = 200
+    if not plan.start_date or not plan.end_date:
+        raise ValueError('Both start_date and end_date are required')
+    if plan.end_date < plan.start_date:
+        raise ValueError('end_date must be on or after start_date')
+    if (plan.end_date - plan.start_date).days > MAX_SPAN_DAYS:
+        raise ValueError(f'Recurring plan span cannot exceed {MAX_SPAN_DAYS} days')
+
     ss_rows = _resolve_plan_section_subjects(plan)
     campus_tz = ZoneInfo('Asia/Kolkata')
     utc_tz = ZoneInfo('UTC')
     cur = plan.start_date
     created_count = 0
     session_num = 1
-    while cur <= plan.end_date:
+    while cur <= plan.end_date and created_count < MAX_GENERATED_SESSIONS:
         if cur.weekday() in target_weekdays:
             local_dt = datetime(cur.year, cur.month, cur.day, hour, minute, tzinfo=campus_tz)
             slot_time = local_dt.astimezone(utc_tz).replace(tzinfo=None)
             for ss in ss_rows:
+                if created_count >= MAX_GENERATED_SESSIONS:
+                    break
                 existing = LabSession.query.filter_by(
                     institution_id=plan.institution_id,
                     section_subject_id=ss.id,

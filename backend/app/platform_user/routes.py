@@ -54,9 +54,10 @@ def get_course(course_id):
     user_id = None
     try:
         from flask_jwt_extended import verify_jwt_in_request, get_jwt
+        from app.auth.utils import _is_force_logged_out
         verify_jwt_in_request(optional=True)
         claims = get_jwt()
-        if claims and claims.get('sub'):
+        if claims and claims.get('sub') and not _is_force_logged_out(claims):
             user_id = claims.get('sub')
     except Exception:
         pass
@@ -188,7 +189,8 @@ def get_course(course_id):
     ).group_by(PlatformProgress.exercise_id).all()) if exercise_ids else {}
 
     has_pro = _user_has_pro_access(user_id)
-    preview_limit = getattr(course, 'free_preview_count', 3) or 3
+    _fpc = getattr(course, 'free_preview_count', None)
+    preview_limit = _fpc if _fpc is not None else 3
 
     formatted_exercises = []
     for e in exercises:
@@ -235,21 +237,36 @@ def resolve_user_ai_limit_info(user_id):
                     return int(sub.custom_ai_daily_calls), plan_key
                 try:
                     from app.models.plan_catalog import PlanTier
+                    pk_low = plan_key.lower()
                     lookup_keys = [plan_key]
-                    if plan_key.lower() == 'pro':
+                    if pk_low == 'pro':
                         lookup_keys.append('individual_pro')
-                    elif plan_key.lower() == 'free':
-                        lookup_keys.append('individual_free')
+                    elif pk_low == 'individual_pro':
+                        lookup_keys.append('pro')
+                    elif pk_low in ('free', 'basic'):
+                        lookup_keys.extend(['individual_free', 'basic', 'free'])
+                    elif pk_low == 'individual_free':
+                        lookup_keys.extend(['basic', 'free'])
+                    elif pk_low in ('individual_ultra', 'ultimate'):
+                        lookup_keys.extend(['ultimate', 'individual_ultra'])
                     tier = None
                     if hasattr(PlanTier, 'key'):
-                        tier = PlanTier.query.filter(PlanTier.key.in_(lookup_keys)).first()
+                        q = PlanTier.query.filter(PlanTier.key.in_(lookup_keys))
+                        if hasattr(PlanTier, 'scope'):
+                            q = q.filter(PlanTier.scope == 'individual')
+                        tier = q.first()
                     elif hasattr(PlanTier, 'plan_key'):
-                        tier = PlanTier.query.filter(PlanTier.plan_key.in_(lookup_keys)).first()
+                        q = PlanTier.query.filter(PlanTier.plan_key.in_(lookup_keys))
+                        if hasattr(PlanTier, 'scope'):
+                            q = q.filter(PlanTier.scope == 'individual')
+                        tier = q.first()
                     if tier and getattr(tier, 'ai_daily_calls', None) is not None and int(tier.ai_daily_calls) >= 0:
                         return int(tier.ai_daily_calls), plan_key
                 except Exception:
                     pass
-                if plan_key.lower() in ('pro', 'individual_pro', 'individual_ultra'):
+                if plan_key.lower() in ('ultimate', 'individual_ultra'):
+                    return 300, plan_key
+                if plan_key.lower() in ('pro', 'individual_pro'):
                     return 100, plan_key
     except Exception:
         pass
@@ -282,9 +299,10 @@ def _user_has_pro_access(user_id):
 def _optional_jwt_user_id():
     try:
         from flask_jwt_extended import verify_jwt_in_request, get_jwt
+        from app.auth.utils import _is_force_logged_out
         verify_jwt_in_request(optional=True)
         claims = get_jwt()
-        if claims and claims.get('sub'):
+        if claims and claims.get('sub') and not _is_force_logged_out(claims):
             return claims.get('sub')
     except Exception:
         pass
@@ -293,7 +311,8 @@ def _optional_jwt_user_id():
 
 def _pro_lock_response(exercise, user_id):
     """Return a 403 JSON response if exercise is locked for user_id, else None."""
-    preview_limit = getattr(exercise.course, 'free_preview_count', 3) or 3
+    _fpc = getattr(exercise.course, 'free_preview_count', None)
+    preview_limit = _fpc if _fpc is not None else 3
     if (exercise.order_index or 0) <= preview_limit:
         return None
     if _user_has_pro_access(user_id):
@@ -316,6 +335,36 @@ def _ensure_learner_exercise(exercise):
         from flask import abort
         abort(404)
     return exercise
+
+
+def _get_or_create_progress(user_id, exercise_id, course_id):
+    """Fetch and row-lock PlatformProgress, handling concurrent first-time inserts via savepoint."""
+    from sqlalchemy.exc import IntegrityError
+    _prog_q = PlatformProgress.query.filter_by(user_id=user_id, exercise_id=exercise_id)
+    try:
+        prog = _prog_q.with_for_update().first()
+    except Exception:
+        prog = _prog_q.first()
+    if prog:
+        return prog
+    try:
+        with db.session.begin_nested():
+            prog = PlatformProgress(
+                user_id=user_id,
+                exercise_id=exercise_id,
+                course_id=course_id,
+            )
+            db.session.add(prog)
+            db.session.flush()
+        return prog
+    except IntegrityError:
+        try:
+            prog = _prog_q.with_for_update().first()
+        except Exception:
+            prog = _prog_q.first()
+        if prog:
+            return prog
+        raise
 
 
 @platform_user_bp.route('/exercises/<exercise_id>', methods=['GET'])
@@ -432,6 +481,71 @@ def run_exercise(exercise_id):
 
 # ── Authenticated: Submit (save progress) ────────────────────────────────────
 
+def _sync_platform_solve_rewards(user_id, exercise):
+    """Award XP, streak, milestone badges, and sync Track-2 global rating/rank on course completion."""
+    from app.models.practice import StudentXP, StudentBadge, BADGE_CATALOG
+    from app.platform_rank.rating import compute_student_platform_rating, update_all_platform_ranks
+    from app.db_rls import rls_bypass_context
+
+    def _award_badge(badge_id):
+        if badge_id not in BADGE_CATALOG:
+            return
+        if not StudentBadge.query.filter_by(student_id=user_id, badge_id=badge_id).first():
+            db.session.add(StudentBadge(student_id=user_id, badge_id=badge_id))
+
+    xp = StudentXP.query.filter_by(student_id=user_id).first()
+    if not xp:
+        xp = StudentXP(student_id=user_id)
+        db.session.add(xp)
+    xp.add_xp(exercise.xp_reward or 0)
+    xp.update_streak()
+
+    # Award first_solve ONLY on actual exercise solve (not plain reading)
+    if (exercise.exercise_type or '').lower() != 'reading':
+        _award_badge('first_solve')
+
+    # Milestone badges matching practice/routes.py
+    if (xp.problems_solved or 0) >= 100:
+        _award_badge('centurion')
+    if (xp.streak_days or 0) >= 7:
+        _award_badge('streak_7')
+    if (xp.streak_days or 0) >= 30:
+        _award_badge('streak_30')
+    if (xp.easy_solved or 0) >= 10:
+        _award_badge('easy_10')
+    if (xp.medium_solved or 0) >= 10:
+        _award_badge('medium_10')
+    if (xp.hard_solved or 0) >= 5:
+        _award_badge('hard_5')
+
+    db.session.flush()
+
+    me = User.query.get(user_id)
+    if me:
+        if me.institution_id:
+            higher = (
+                db.session.query(func.count(StudentXP.id))
+                .join(User, User.id == StudentXP.student_id)
+                .filter(User.institution_id == me.institution_id, StudentXP.total_xp > (xp.total_xp or 0))
+                .scalar()
+                or 0
+            )
+        else:
+            with rls_bypass_context():
+                higher = (
+                    db.session.query(func.count(StudentXP.id))
+                    .join(User, User.id == StudentXP.student_id)
+                    .filter(StudentXP.total_xp > (xp.total_xp or 0))
+                    .scalar()
+                    or 0
+                )
+        if higher < 10:
+            _award_badge('top_10')
+
+    compute_student_platform_rating(user_id, commit=False)
+    update_all_platform_ranks(commit=False)
+
+
 @platform_user_bp.route('/exercises/<exercise_id>/submit', methods=['POST'])
 @require_auth
 def submit_exercise(exercise_id):
@@ -498,18 +612,8 @@ def submit_exercise(exercise_id):
     score = round(passed_count / len(all_cases) * 100, 1)
     solved = passed_count == len(all_cases)
 
-    # Upsert progress
-    prog = PlatformProgress.query.filter_by(
-        user_id=g.user_id, exercise_id=exercise_id
-    ).first()
-
-    if not prog:
-        prog = PlatformProgress(
-            user_id=g.user_id,
-            exercise_id=exercise_id,
-            course_id=ex.course_id,
-        )
-        db.session.add(prog)
+    # Upsert progress (savepoint + row lock to handle concurrent first-time inserts and prevent double-XP)
+    prog = _get_or_create_progress(g.user_id, exercise_id, ex.course_id)
 
     prog.attempts     = (prog.attempts or 0) + 1
     prog.last_code     = code
@@ -525,20 +629,7 @@ def submit_exercise(exercise_id):
             prog.solved_at = datetime.utcnow()
             prog.xp_earned = ex.xp_reward
             ex.solves_count = (ex.solves_count or 0) + 1
-
-            # Real-time Track-2 platform sync
-            from app.models.practice import StudentXP, StudentBadge
-            from app.platform_rank.rating import compute_student_platform_rating, update_all_platform_ranks
-            xp = StudentXP.query.filter_by(student_id=g.user_id).first()
-            if not xp:
-                xp = StudentXP(student_id=g.user_id)
-                db.session.add(xp)
-            xp.add_xp(ex.xp_reward)
-            xp.update_streak()
-            if not StudentBadge.query.filter_by(student_id=g.user_id, badge_id='first_solve').first():
-                db.session.add(StudentBadge(student_id=g.user_id, badge_id='first_solve'))
-            db.session.flush()
-            compute_student_platform_rating(g.user_id, commit=False)
+            _sync_platform_solve_rewards(g.user_id, ex)
     else:
         if not was_already_solved:
             prog.status = 'attempted'
@@ -561,7 +652,7 @@ def submit_exercise(exercise_id):
 @platform_user_bp.route('/exercises/<exercise_id>/answer', methods=['POST'])
 @require_auth
 def submit_mcq(exercise_id):
-    """Submit MCQ answer — reveals correct answer + explanation."""
+    """Submit MCQ answer — reveals correct answer + explanation once solved."""
     ex = _ensure_learner_exercise(PlatformExercise.query.get_or_404(exercise_id))
     lock_resp = _pro_lock_response(ex, g.user_id)
     if lock_resp:
@@ -578,13 +669,8 @@ def submit_mcq(exercise_id):
     answer = raw_answer.strip().upper()
     correct = answer == (ex.mcq_answer or '').upper()
 
-    # Save progress
-    prog = PlatformProgress.query.filter_by(
-        user_id=g.user_id, exercise_id=exercise_id
-    ).first()
-    if not prog:
-        prog = PlatformProgress(user_id=g.user_id, exercise_id=exercise_id, course_id=ex.course_id)
-        db.session.add(prog)
+    # Save progress (savepoint + row lock to handle concurrent first-time inserts)
+    prog = _get_or_create_progress(g.user_id, exercise_id, ex.course_id)
 
     prog.attempts    = (prog.attempts or 0) + 1
     prog.xp_earned   = prog.xp_earned or 0
@@ -594,29 +680,20 @@ def submit_mcq(exercise_id):
         prog.solved_at  = datetime.utcnow()
         prog.xp_earned  = ex.xp_reward
         ex.solves_count = (ex.solves_count or 0) + 1
-
-        from app.models.practice import StudentXP, StudentBadge
-        from app.platform_rank.rating import compute_student_platform_rating
-        xp = StudentXP.query.filter_by(student_id=g.user_id).first()
-        if not xp:
-            xp = StudentXP(student_id=g.user_id)
-            db.session.add(xp)
-        xp.add_xp(ex.xp_reward)
-        xp.update_streak()
-        if not StudentBadge.query.filter_by(student_id=g.user_id, badge_id='first_solve').first():
-            db.session.add(StudentBadge(student_id=g.user_id, badge_id='first_solve'))
-        db.session.flush()
-        compute_student_platform_rating(g.user_id, commit=False)
+        _sync_platform_solve_rewards(g.user_id, ex)
 
     db.session.commit()
 
-    return jsonify({
+    reveal = bool(correct or prog.status == 'solved')
+    resp = {
         'correct':     correct,
         'your_answer': answer,
-        'correct_answer': ex.mcq_answer,
-        'explanation': ex.mcq_explanation,
         'xp_earned':   prog.xp_earned if correct else 0,
-    }), 200
+    }
+    if reveal:
+        resp['correct_answer'] = ex.mcq_answer
+        resp['explanation'] = ex.mcq_explanation
+    return jsonify(resp), 200
 
 
 # ── Authenticated: My Progress ────────────────────────────────────────────────
@@ -632,13 +709,8 @@ def complete_simulation(exercise_id):
     if ex.exercise_type not in ('simulation', 'reading'):
         return jsonify({'error': 'Not a simulation or reading exercise'}), 400
 
-    prog = PlatformProgress.query.filter_by(
-        user_id=g.user_id, exercise_id=exercise_id
-    ).first()
-    if not prog:
-        prog = PlatformProgress(user_id=g.user_id, exercise_id=exercise_id,
-                            course_id=ex.course_id)
-        db.session.add(prog)
+    # Save progress (savepoint + row lock to handle concurrent first-time inserts)
+    prog = _get_or_create_progress(g.user_id, exercise_id, ex.course_id)
 
     already_solved = prog.status == 'solved'
     prog.attempts    = (prog.attempts or 0) + 1
@@ -649,19 +721,7 @@ def complete_simulation(exercise_id):
         prog.solved_at  = datetime.utcnow()
         prog.xp_earned  = ex.xp_reward
         ex.solves_count = (ex.solves_count or 0) + 1
-
-        from app.models.practice import StudentXP, StudentBadge
-        from app.platform_rank.rating import compute_student_platform_rating
-        xp = StudentXP.query.filter_by(student_id=g.user_id).first()
-        if not xp:
-            xp = StudentXP(student_id=g.user_id)
-            db.session.add(xp)
-        xp.add_xp(ex.xp_reward)
-        xp.update_streak()
-        if not StudentBadge.query.filter_by(student_id=g.user_id, badge_id='first_solve').first():
-            db.session.add(StudentBadge(student_id=g.user_id, badge_id='first_solve'))
-        db.session.flush()
-        compute_student_platform_rating(g.user_id, commit=False)
+        _sync_platform_solve_rewards(g.user_id, ex)
 
     db.session.commit()
 
@@ -677,10 +737,21 @@ def complete_simulation(exercise_id):
 def my_progress():
     """Get current user's progress across all platform courses, incorporating StudentXP and Practice solves."""
     from app.models.practice import StudentXP, PracticeSubmission
-    records = PlatformProgress.query.filter_by(user_id=g.user_id).order_by(
-        PlatformProgress.solved_at.desc().nullslast(),
-        PlatformProgress.id.desc(),
-    ).all()
+    records = (
+        PlatformProgress.query
+        .join(PlatformExercise, PlatformExercise.id == PlatformProgress.exercise_id)
+        .join(PlatformCourse, PlatformCourse.id == PlatformExercise.course_id)
+        .filter(
+            PlatformProgress.user_id == g.user_id,
+            PlatformExercise.is_published.is_(True),
+            PlatformCourse.is_published.is_(True),
+        )
+        .order_by(
+            PlatformProgress.solved_at.desc().nullslast(),
+            PlatformProgress.id.desc(),
+        )
+        .all()
+    )
 
     # Group by course
     by_course = {}
@@ -722,6 +793,7 @@ def my_progress():
 def course_certificate(course_id):
     """Download verified certificate for a completed platform course or study plan."""
     import pathlib
+    from flask import current_app
     from app.models.user import User as _User
 
     course = PlatformCourse.query.filter(
@@ -737,12 +809,43 @@ def course_certificate(course_id):
             if not prog or not prog.completed_at:
                 return jsonify({'error': 'Complete the plan first to earn your certificate.'}), 400
             path = prog.certificate_path
-            if not path or not os.path.exists(path):
-                from app.practice.routes import _generate_plan_certificate
-                prog.certificate_path = _generate_plan_certificate(g.user_id, plan)
-                db.session.commit()
-                path = prog.certificate_path
-            return send_file(path, as_attachment=True, download_name=f'nexlab_certificate_{plan.slug}.pdf')
+            resp_path = os.path.realpath(path) if path else None
+            cert_dir = os.path.realpath(os.path.join(current_app.root_path, '..', 'certificates'))
+            if (
+                not resp_path
+                or os.path.commonpath([resp_path, cert_dir]) != cert_dir
+                or not os.path.exists(resp_path)
+            ):
+                try:
+                    from app.practice.routes import _generate_plan_certificate
+                    prog.certificate_path = _generate_plan_certificate(g.user_id, plan)
+                    db.session.commit()
+                    path = prog.certificate_path
+                    resp_path = os.path.realpath(path) if path else None
+                except Exception as exc:
+                    current_app.logger.warning('[platform_user] certificate regeneration failed: %s', exc)
+                    return jsonify({'error': 'Certificate unavailable.'}), 404
+            if (
+                not resp_path
+                or os.path.commonpath([resp_path, cert_dir]) != cert_dir
+                or not os.path.exists(resp_path)
+            ):
+                return jsonify({'error': 'Certificate unavailable.'}), 404
+            cert_row = None
+            try:
+                from app.models.certificates import IssuedCertificate
+                cert_row = IssuedCertificate.query.filter_by(
+                    user_id=g.user_id, course_slug=plan.slug, track_type='study_plan'
+                ).first()
+                if cert_row and (cert_row.status or '').lower() == 'revoked':
+                    return jsonify({'error': 'This certificate has been revoked and cannot be downloaded.'}), 403
+            except Exception as exc:
+                current_app.logger.warning('[platform_user] certificate verify header lookup failed: %s', exc)
+            resp = send_file(resp_path, as_attachment=True, download_name=f'nexlab_certificate_{plan.slug}.pdf')
+            if cert_row:
+                resp.headers['X-Certificate-Code'] = cert_row.certificate_code
+                resp.headers['X-Verify-URL'] = f'/verify/{cert_row.certificate_code}'
+            return resp
         return jsonify({'error': 'Course not found.'}), 404
 
     # Check that user solved all published exercises in this course
@@ -782,6 +885,8 @@ def course_certificate(course_id):
         issued_at=issued_dt,
         commit=True,
     )
+    if (getattr(cert_row, 'status', None) or '').lower() == 'revoked':
+        return jsonify({'error': 'This certificate has been revoked and cannot be downloaded.'}), 403
     cert_code = cert_row.certificate_code
     issued = (cert_row.issued_at or issued_dt).strftime('%d %B %Y')
     verify_url = f'/verify/{cert_code}'
@@ -876,21 +981,24 @@ def leaderboard(course_id):
         PlatformProgress.user_id
     ).order_by(db.text('total_xp DESC')).limit(20).all()
 
+    from app.db_rls import rls_bypass_context
+
     user_ids = [r[0] for r in rows]
-    users = (
-        {u.id: u.full_name for u in User.query.filter(User.id.in_(user_ids)).all()}
-        if user_ids else {}
-    )
-    public_ids = (
-        {
-            x.student_id
-            for x in StudentXP.query.filter(
-                StudentXP.student_id.in_(user_ids),
-                StudentXP.profile_public.is_(True),
-            ).all()
-        }
-        if user_ids else set()
-    )
+    with rls_bypass_context():
+        users = (
+            {u.id: u.full_name for u in User.query.filter(User.id.in_(user_ids)).all()}
+            if user_ids else {}
+        )
+        public_ids = (
+            {
+                x.student_id
+                for x in StudentXP.query.filter(
+                    StudentXP.student_id.in_(user_ids),
+                    StudentXP.profile_public.is_(True),
+                ).all()
+            }
+            if user_ids else set()
+        )
     viewer_id = getattr(g, 'user_id', None)
 
     return jsonify({'leaderboard': [
@@ -1177,8 +1285,8 @@ def download_platform_user_invoice(invoice_id):
     import html as _html
     import json as _json
     from flask import make_response
-    from flask_jwt_extended import decode_token
     from sqlalchemy import or_
+    from app.auth.utils import validate_manual_token_user
     from app.models.billing import Invoice
 
     raw_token = None
@@ -1190,15 +1298,9 @@ def download_platform_user_invoice(invoice_id):
     if not raw_token:
         return jsonify({'error': 'Authentication required'}), 401
 
-    try:
-        decoded = decode_token(raw_token)
-        uid = decoded.get('sub')
-    except Exception:
-        return jsonify({'error': 'Invalid or expired token'}), 401
-
-    user = User.query.get(uid)
-    if not user or not user.is_active:
-        return jsonify({'error': 'Unauthorized'}), 401
+    user, auth_err = validate_manual_token_user(raw_token)
+    if auth_err:
+        return auth_err
 
     if user.role == 'platform_admin':
         inv = Invoice.query.filter(or_(Invoice.id == invoice_id, Invoice.invoice_number == invoice_id)).first_or_404()
@@ -1238,7 +1340,9 @@ def download_platform_user_invoice(invoice_id):
         }
         response = make_response(_json.dumps(receipt_data, indent=2))
         response.headers['Content-Type'] = 'application/json; charset=utf-8'
-        response.headers['Content-Disposition'] = f'attachment; filename="{inv.invoice_number}.json"'
+        from werkzeug.utils import secure_filename as _sf
+        safe_inv_num = _sf(str(inv.invoice_number or 'invoice')) or 'invoice'
+        response.headers['Content-Disposition'] = f'attachment; filename="{safe_inv_num}.json"'
         return response
 
     esc = _html.escape
@@ -1350,18 +1454,37 @@ def request_pro_upgrade():
         return jsonify({'error': 'notes must be at most 1000 characters.'}), 400
     notes = notes_str or None
 
+    _IND_PLAN_CANONICAL = {
+        'free': 'basic',
+        'individual_free': 'basic',
+        'basic': 'basic',
+        'pro': 'pro',
+        'individual_pro': 'pro',
+        'ultimate': 'ultimate',
+        'individual_ultra': 'ultimate',
+        'ultra': 'ultimate',
+    }
+    canon_requested = _IND_PLAN_CANONICAL.get(requested_plan.lower(), requested_plan.lower())
     sub = UserSubscription.query.filter_by(user_id=g.user_id).first()
     current_plan = sub.plan_key if sub else 'individual_free'
+    canon_current = _IND_PLAN_CANONICAL.get((current_plan or '').lower(), (current_plan or '').lower())
     if sub:
         is_active = (sub.status or '').lower() in ('active', 'trialing')
         not_expired = (sub.current_period_end is None or sub.current_period_end > datetime.utcnow())
-        if is_active and not_expired and current_plan == requested_plan:
+        if is_active and not_expired and canon_current == canon_requested:
             return jsonify({'error': f'You already have an active {requested_plan} subscription.'}), 409
 
-    existing = UserPlanRequest.query.filter_by(
+    pending_rows = UserPlanRequest.query.filter_by(
         user_id=g.user_id,
         status='pending',
-    ).order_by(UserPlanRequest.created_at.desc()).first()
+    ).order_by(UserPlanRequest.created_at.desc()).all()
+    existing = next(
+        (
+            r for r in pending_rows
+            if _IND_PLAN_CANONICAL.get((r.requested_plan or '').lower(), (r.requested_plan or '').lower()) == canon_requested
+        ),
+        None,
+    )
     if existing:
         return jsonify({
             'status': 'already_requested',
@@ -1458,12 +1581,49 @@ def create_direct_user_ticket():
 
     now = datetime.utcnow()
     sla_fr, sla_res = compute_sla_deadlines(priority, created_at=now)
+    def _is_safe_attachment_url(raw_url):
+        if not isinstance(raw_url, str):
+            return False
+        s = raw_url.strip()
+        if not s or s.startswith('//'):
+            return False
+        from urllib.parse import urlparse as _urlparse
+        p = _urlparse(s)
+        return p.scheme.lower() in ('http', 'https') and bool(p.netloc)
+
+    def _validate_attachments(items):
+        if not isinstance(items, list):
+            return 'attachments must be a list.'
+        for item in items[:10]:
+            if isinstance(item, str):
+                if not _is_safe_attachment_url(item):
+                    return 'Attachment URLs must use http:// or https://.'
+            elif isinstance(item, dict):
+                for key in ('url', 'href', 'src'):
+                    if key in item and item[key] is not None and not _is_safe_attachment_url(item[key]):
+                        return 'Attachment URLs must use http:// or https://.'
+            else:
+                return 'Each attachment must be a URL string or object.'
+        return None
+
     attachments = data.get('attachments')
     attachments_json = None
     if isinstance(attachments, list):
+        att_err = _validate_attachments(attachments)
+        if att_err:
+            return jsonify({'error': att_err}), 400
         attachments_json = _json.dumps(attachments[:10])
+    elif attachments is not None:
+        return jsonify({'error': 'attachments must be a list.'}), 400
     elif isinstance(data.get('attachments_json'), str):
-        attachments_json = data.get('attachments_json')
+        try:
+            parsed_att = _json.loads(data.get('attachments_json'))
+        except (ValueError, TypeError):
+            return jsonify({'error': 'attachments_json must be valid JSON.'}), 400
+        att_err = _validate_attachments(parsed_att)
+        if att_err:
+            return jsonify({'error': att_err}), 400
+        attachments_json = _json.dumps(parsed_att[:10])
 
     context_payload = data.get('context')
     context_json = None
@@ -1487,7 +1647,7 @@ def create_direct_user_ticket():
         'attachments_json': attachments_json,
     }
     if hasattr(SupportTicket, 'requester_role'):
-        ticket_kwargs['requester_role'] = 'platform_user'
+        ticket_kwargs['requester_role'] = getattr(g, 'role', None) or 'platform_user'
     if hasattr(SupportTicket, 'context_json') and context_json is not None:
         ticket_kwargs['context_json'] = context_json
 
@@ -1540,7 +1700,7 @@ def reply_direct_user_ticket(tid):
     reply = SupportTicketReply(
         ticket_id=ticket.id,
         sender_id=g.user_id,
-        sender_role='platform_user',
+        sender_role=getattr(g, 'role', None) or 'platform_user',
         sender_name=(user.full_name if user and user.full_name else 'Learner'),
         body=body,
         is_internal=False,
@@ -1626,28 +1786,39 @@ def create_course_note(course_id):
     course = _resolve_course_by_id_or_slug(course_id)
     if not course:
         return jsonify({'error': 'Course not found.'}), 404
-    data = request.get_json(silent=True) or {}
-    title = (data.get('title') or '').strip()
-    content = (data.get('content') or '').strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    raw_title = data.get('title')
+    raw_content = data.get('content')
+    if not isinstance(raw_title, str) or not isinstance(raw_content, str):
+        return jsonify({'error': 'title and content must be strings.'}), 400
+    title = raw_title.strip()
+    content = raw_content.strip()
     if not title or not content:
         return jsonify({'error': 'Both title and content are required.'}), 400
     if len(title) > 200 or len(content) > 8000:
         return jsonify({'error': 'Note exceeds maximum allowed length.'}), 400
-    from app.models.practice_extras import CourseNote
     note_id = data.get('id')
+    exercise_id = data.get('exercise_id')
+    if note_id is not None and not isinstance(note_id, str):
+        return jsonify({'error': 'id must be a string.'}), 400
+    if exercise_id is not None and not isinstance(exercise_id, str):
+        return jsonify({'error': 'exercise_id must be a string.'}), 400
+    from app.models.practice_extras import CourseNote
     if note_id:
         note = CourseNote.query.filter_by(id=note_id, user_id=g.user_id, course_id=course.id).first()
         if not note:
             return jsonify({'error': 'Note not found.'}), 404
         note.title = title
         note.content = content
-        note.exercise_id = data.get('exercise_id') or note.exercise_id
+        note.exercise_id = exercise_id or note.exercise_id
         db.session.commit()
         return jsonify({'note': note.to_dict()}), 200
     note = CourseNote(
         user_id=g.user_id,
         course_id=course.id,
-        exercise_id=data.get('exercise_id'),
+        exercise_id=exercise_id,
         title=title,
         content=content,
     )
@@ -1685,8 +1856,6 @@ def list_course_editorials(course_id):
         .all()
     )
     caller_id = _optional_jwt_user_id()
-    has_pro = _user_has_pro_access(caller_id) if caller_id else False
-    free_preview = int(getattr(course, 'free_preview_count', 3) or 3)
     editorials = []
     for idx, ex in enumerate(exercises):
         hint = (getattr(ex, 'hint_text', None) or '').strip()
@@ -1694,7 +1863,10 @@ def list_course_editorials(course_id):
         desc = (getattr(ex, 'description', None) or '').strip()
         if not (hint or solution or desc):
             continue
-        ex_locked = bool(getattr(ex, 'is_pro_only', False) or (getattr(course, 'is_premium', False) and idx >= free_preview)) and not has_pro
+        is_pro_only = bool(getattr(ex, 'is_pro_only', False))
+        pro_lock = _pro_lock_response(ex, caller_id)
+        has_pro = _user_has_pro_access(caller_id) if caller_id else False
+        ex_locked = (is_pro_only and not has_pro) or (pro_lock is not None)
         editorials.append({
             'id': ex.id,
             'order_index': idx + 1,
@@ -1703,9 +1875,10 @@ def list_course_editorials(course_id):
             'difficulty': (ex.difficulty or 'easy').capitalize(),
             'exercise_type': getattr(ex, 'exercise_type', 'code') or 'code',
             'summary': desc[:360] + ('...' if len(desc) > 360 else ''),
-            'approach': hint or 'Break the problem into input parsing, core logic, and edge-case validation before optimizing.',
+            'approach': None if ex_locked else (hint or 'Break the problem into input parsing, core logic, and edge-case validation before optimizing.'),
             'solution_code': None if ex_locked else (solution if solution else None),
             'locked': ex_locked,
+            'upgrade_required': ex_locked,
             'language': getattr(ex, 'language', None) or course.language or 'python',
         })
     return jsonify({'course_id': course.id, 'course_title': course.title, 'editorials': editorials}), 200
@@ -1745,11 +1918,24 @@ def create_course_discussion(course_id):
     course = _resolve_course_by_id_or_slug(course_id)
     if not course:
         return jsonify({'error': 'Course not found.'}), 404
-    data = request.get_json(silent=True) or {}
-    body = (data.get('body') or '').strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    raw_body = data.get('body')
+    raw_title = data.get('title')
+    raw_tag = data.get('tag')
     parent_id = data.get('parent_id')
-    title = (data.get('title') or '').strip()
-    tag = (data.get('tag') or 'Question').strip()[:40]
+    if not isinstance(raw_body, str):
+        return jsonify({'error': 'body must be a string.'}), 400
+    if raw_title is not None and not isinstance(raw_title, str):
+        return jsonify({'error': 'title must be a string.'}), 400
+    if raw_tag is not None and not isinstance(raw_tag, str):
+        return jsonify({'error': 'tag must be a string.'}), 400
+    if parent_id is not None and not isinstance(parent_id, str):
+        return jsonify({'error': 'parent_id must be a string.'}), 400
+    body = raw_body.strip()
+    title = (raw_title or '').strip()
+    tag = (raw_tag or 'Question').strip()[:40]
     if not body:
         return jsonify({'error': 'Message body is required.'}), 400
     if not parent_id and not title:
@@ -1777,18 +1963,254 @@ def create_course_discussion(course_id):
 @platform_user_bp.route('/courses/<course_id>/discussions/<disc_id>/upvote', methods=['POST'])
 @require_auth
 def upvote_course_discussion(course_id, disc_id):
-    """Upvote a discussion thread or reply."""
+    """Upvote a discussion thread or reply (persisted per-user dedup across workers/restarts)."""
     course = _resolve_course_by_id_or_slug(course_id)
     if not course:
         return jsonify({'error': 'Course not found.'}), 404
-    from app.models.practice_extras import CourseDiscussion
+    from sqlalchemy.exc import IntegrityError
+    from app.models.practice_extras import CourseDiscussion, CourseDiscussionUpvote
     post = CourseDiscussion.query.filter_by(id=disc_id, course_id=course.id).first()
     if not post:
         return jsonify({'error': 'Discussion post not found.'}), 404
+
+    existing = CourseDiscussionUpvote.query.filter_by(
+        discussion_id=post.id, user_id=g.user_id
+    ).first()
+    if existing:
+        return jsonify({
+            'id': post.id,
+            'upvotes': post.upvotes or 0,
+            'already_upvoted': True,
+        }), 409
+
+    try:
+        db.session.add(CourseDiscussionUpvote(discussion_id=post.id, user_id=g.user_id))
+        db.session.flush()
+    except IntegrityError:
+        db.session.rollback()
+        post = CourseDiscussion.query.filter_by(id=disc_id, course_id=course.id).first()
+        return jsonify({
+            'id': post.id if post else disc_id,
+            'upvotes': (post.upvotes or 0) if post else 0,
+            'already_upvoted': True,
+        }), 409
+
     CourseDiscussion.query.filter_by(id=post.id).update(
         {CourseDiscussion.upvotes: db.func.coalesce(CourseDiscussion.upvotes, 0) + 1},
         synchronize_session=False,
     )
     db.session.commit()
     db.session.refresh(post)
-    return jsonify({'id': post.id, 'upvotes': post.upvotes}), 200
+    return jsonify({'id': post.id, 'upvotes': post.upvotes, 'already_upvoted': False}), 200
+
+
+@platform_user_bp.route('/billing/checkout', methods=['POST'])
+@require_role('platform_user')
+def create_platform_user_checkout():
+    """Initiate a self-serve individual Pro checkout (Razorpay/Stripe when keys exist, else upgrade request)."""
+    import os as _os
+    import uuid as _uuid
+    from app.models.plan_catalog import PlanTier, seed_default_plan_tiers
+    from app.models.billing import Invoice
+    from app.models.certificates import UserPlanRequest
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object.'}), 400
+    raw_plan_key = data.get('plan_key') if data.get('plan_key') is not None else data.get('requested_plan')
+    if raw_plan_key is None:
+        plan_key = 'individual_pro'
+    elif not isinstance(raw_plan_key, str):
+        return jsonify({'error': 'plan_key must be a string.'}), 400
+    else:
+        plan_key = raw_plan_key.strip().lower()
+    raw_cycle = data.get('billing_cycle')
+    billing_cycle = (raw_cycle.strip().lower() if isinstance(raw_cycle, str) else 'monthly')
+    raw_provider = data.get('provider')
+    provider = (raw_provider.strip().lower() if isinstance(raw_provider, str) else 'razorpay')
+    if billing_cycle not in ('monthly', 'yearly'):
+        billing_cycle = 'monthly'
+    if provider not in ('razorpay', 'stripe'):
+        provider = 'razorpay'
+
+    if PlanTier.query.filter_by(scope='individual').count() == 0:
+        seed_default_plan_tiers()
+    lookup_keys = [plan_key]
+    if plan_key.startswith('individual_'):
+        lookup_keys.append(plan_key[len('individual_'):])
+    else:
+        lookup_keys.append(f'individual_{plan_key}')
+    tier = PlanTier.query.filter(
+        PlanTier.scope == 'individual',
+        PlanTier.is_active.is_(True),
+        PlanTier.key.in_(lookup_keys),
+    ).first()
+    if not tier:
+        return jsonify({'error': f'Unknown or inactive individual plan: {plan_key}'}), 400
+    if billing_cycle == 'yearly':
+        raw_price = tier.price_yearly if tier.price_yearly is not None else (
+            float(tier.price_monthly) * 10.0 if tier.price_monthly is not None else 0.0
+        )
+    else:
+        raw_price = tier.price_monthly if tier.price_monthly is not None else 0.0
+    amount = float(raw_price or 0.0)
+    if amount <= 0:
+        return jsonify({'error': 'Selected plan is not a paid plan.'}), 400
+    plan_name = tier.name
+
+    _CURRENCY_SYMBOLS = {
+        'INR': '₹',
+        'USD': '$',
+        'EUR': '€',
+        'GBP': '£',
+        'AED': 'AED ',
+        'SGD': 'S$',
+        'AUD': 'A$',
+        'CAD': 'C$',
+        'JPY': '¥',
+    }
+    currency_code = (getattr(tier, 'currency', None) or 'INR').upper()
+    currency_symbol = _CURRENCY_SYMBOLS.get(currency_code, f'{currency_code} ')
+
+    rzp_id = (_os.environ.get('RAZORPAY_KEY_ID') or '').strip()
+    rzp_secret = (_os.environ.get('RAZORPAY_KEY_SECRET') or '').strip()
+    stripe_key = (_os.environ.get('STRIPE_SECRET_KEY') or '').strip()
+
+    inv_num = f"INV-U-{datetime.utcnow().strftime('%Y%m%d')}-{_uuid.uuid4().hex[:6].upper()}"
+    is_gateway = (provider == 'razorpay' and rzp_id and rzp_secret) or (provider == 'stripe' and stripe_key)
+    invoice = Invoice(
+        institution_id=None,
+        user_id=g.user_id,
+        billing_scope='individual',
+        invoice_number=inv_num,
+        amount=amount,
+        currency=currency_symbol,
+        plan=plan_name,
+        billing_cycle=billing_cycle,
+        status='pending',
+        payment_method=provider.title(),
+        payment_provider=provider,
+        provider_reference=inv_num if is_gateway else None,
+        notes=f'Individual checkout for {plan_key} ({billing_cycle})',
+    )
+    db.session.add(invoice)
+    db.session.flush()
+
+    req = (
+        UserPlanRequest.query
+        .filter_by(user_id=g.user_id, requested_plan=plan_key, billing_cycle=billing_cycle, status='pending')
+        .order_by(UserPlanRequest.created_at.desc())
+        .first()
+    )
+    if req:
+        req.amount_inr = amount
+        req.notes = f'Checkout invoice {inv_num}'
+    else:
+        req = UserPlanRequest(
+            user_id=g.user_id,
+            requested_plan=plan_key,
+            billing_cycle=billing_cycle,
+            status='pending',
+            amount_inr=amount,
+            notes=f'Checkout invoice {inv_num}',
+        )
+        db.session.add(req)
+    db.session.commit()
+
+    from app.institution.quota import (
+        to_minor_units,
+        _create_razorpay_order,
+        _create_stripe_checkout_session,
+    )
+    amount_minor = to_minor_units(amount, currency_code)
+
+    if provider == 'razorpay' and rzp_id and rzp_secret:
+        notes_payload = {
+            'invoice_id': invoice.id,
+            'invoice_number': inv_num,
+            'user_id': g.user_id,
+            'plan_key': plan_key,
+        }
+        try:
+            order = _create_razorpay_order(
+                key_id=rzp_id,
+                key_secret=rzp_secret,
+                amount_minor=amount_minor,
+                currency=currency_code,
+                receipt=inv_num,
+                notes=notes_payload,
+            )
+        except RuntimeError as exc:
+            invoice.status = 'failed'
+            invoice.notes = f'{invoice.notes or ""} | Gateway error: {exc}'.strip()
+            db.session.commit()
+            return jsonify({'error': str(exc), 'invoice_id': invoice.id}), 503
+        order_id = str(order['id'])[:128]
+        invoice.provider_reference = order_id
+        db.session.commit()
+        return jsonify({
+            'mode': 'gateway',
+            'provider': 'razorpay',
+            'key_id': rzp_id,
+            'order_id': order_id,
+            'amount_paise': amount_minor,
+            'currency': currency_code,
+            'invoice_id': invoice.id,
+            'invoice_number': inv_num,
+            'provider_reference': order_id,
+            'request_id': req.id,
+            'notes': notes_payload,
+        }), 201
+
+    if provider == 'stripe' and stripe_key:
+        origin = (_os.environ.get('FRONTEND_URL') or request.host_url or '').rstrip('/')
+        success_url = f'{origin}/billing?checkout=success&invoice={inv_num}'
+        cancel_url = f'{origin}/billing?checkout=cancelled&invoice={inv_num}'
+        meta = {
+            'invoice_id': invoice.id,
+            'invoice_number': inv_num,
+            'user_id': g.user_id,
+            'plan_key': plan_key,
+        }
+        try:
+            session = _create_stripe_checkout_session(
+                secret_key=stripe_key,
+                amount_minor=amount_minor,
+                currency=currency_code,
+                product_name=f'{plan_name} ({billing_cycle})',
+                client_reference_id=inv_num,
+                success_url=success_url,
+                cancel_url=cancel_url,
+                metadata=meta,
+            )
+        except RuntimeError as exc:
+            invoice.status = 'failed'
+            invoice.notes = f'{invoice.notes or ""} | Gateway error: {exc}'.strip()
+            db.session.commit()
+            return jsonify({'error': str(exc), 'invoice_id': invoice.id}), 503
+        session_id = str(session['id'])[:128]
+        invoice.provider_reference = session_id
+        db.session.commit()
+        return jsonify({
+            'mode': 'gateway',
+            'provider': 'stripe',
+            'session_id': session_id,
+            'checkout_url': session.get('url'),
+            'amount_cents': amount_minor,
+            'currency': currency_code.lower(),
+            'invoice_id': invoice.id,
+            'invoice_number': inv_num,
+            'provider_reference': session_id,
+            'request_id': req.id,
+        }), 201
+
+    return jsonify({
+        'mode': 'manual_request',
+        'provider': 'manual',
+        'invoice_id': invoice.id,
+        'invoice_number': inv_num,
+        'request_id': req.id,
+        'amount': amount,
+        'currency': currency_code,
+        'message': 'Pro upgrade request submitted. Payment gateway keys are not enabled in this environment; platform admin can approve directly.',
+    }), 201

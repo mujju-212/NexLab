@@ -453,6 +453,8 @@ def update_user(user_id):
               staff_id, department_id, year_of_study, semester, section_id.
     """
     user = User.query.filter_by(id=user_id, institution_id=g.institution_id).first_or_404()
+    if user.role == 'platform_admin':
+        return jsonify({'error': 'Forbidden: cannot modify a platform administrator account.'}), 403
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'error': 'Request body must be a JSON object'}), 400
@@ -487,8 +489,16 @@ def update_user(user_id):
     if 'email' in data and data['email']:
         if not isinstance(data['email'], str):
             return jsonify({'error': 'email must be a string'}), 400
+        import re as _re_email
         new_email = data['email'].strip().lower()
+        if not _re_email.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', new_email):
+            return jsonify({'error': 'Invalid email address format.'}), 400
         if new_email != user.email.lower():
+            inst_for_dom = Institution.query.get(g.institution_id) if g.institution_id else None
+            if inst_for_dom and getattr(inst_for_dom, 'enforce_email_domain', False):
+                allowed_dom = (getattr(inst_for_dom, 'domain', None) or '').strip().lower().lstrip('@')
+                if allowed_dom and not new_email.endswith(f'@{allowed_dom}'):
+                    return jsonify({'error': f'Email must belong to the @{allowed_dom} domain.'}), 400
             existing = User.query.filter(User.email.ilike(new_email), User.id != user_id).first()
             if existing:
                 return jsonify({'error': f'Email {new_email} is already in use by another user.'}), 409
@@ -579,7 +589,13 @@ def change_user_role(user_id):
     user.role = new_role
     if old_role == 'student' and new_role != 'student':
         SectionStudent.query.filter_by(student_id=user.id).delete(synchronize_session=False)
+    if old_role != new_role:
+        _apply_force_logout(user)
     db.session.commit()
+    if old_role != new_role:
+        from app.auth.utils import invalidate_force_logout_cache
+        invalidate_force_logout_cache(user.id)
+        socketio.emit('force_logout', {'reason': 'Your account role was updated. Please sign in again.'}, room=f"user_{user.id}")
     _write_audit(g.user_id, g.institution_id, 'change_user_role', 'user', user_id,
                  detail=f'{old_role} -> {new_role}')
     return jsonify({'user': user.to_dict()}), 200
@@ -624,6 +640,8 @@ def delete_user(user_id):
     """
     from sqlalchemy.exc import IntegrityError
     user = User.query.filter_by(id=user_id, institution_id=g.institution_id).first_or_404()
+    if user.role == 'platform_admin':
+        return jsonify({'error': 'Forbidden: cannot modify a platform administrator account.'}), 403
 
     if user.id == g.user_id:
         return jsonify({'error': 'You cannot delete your own account'}), 400
@@ -678,12 +696,42 @@ def bulk_upload_users():
         return jsonify({'error': 'CSV file exceeds 2 MB maximum size'}), 413
     content = raw_bytes.decode('utf-8', errors='replace')
     rows_all = list(csv.DictReader(io.StringIO(content)))
-    if len(rows_all) > 500:
-        return jsonify({'error': 'CSV file exceeds maximum of 500 rows per upload'}), 400
+    want_async = (request.args.get('async', '').lower() in ('1', 'true', 'yes')) or (
+        (request.form.get('async', '') or '').lower() in ('1', 'true', 'yes')
+    )
+    if want_async or len(rows_all) > 100:
+        if len(rows_all) > 5000:
+            return jsonify({'error': 'CSV file exceeds maximum of 5000 rows per async upload'}), 400
+        from app.services.background_jobs import enqueue_background_job
+        job = enqueue_background_job(
+            user_id=g.user_id,
+            institution_id=g.institution_id,
+            role=g.role,
+            job_type='bulk_user_upload',
+            title=f'Bulk User CSV Import ({len(rows_all)} rows)',
+            input_payload={'csv_text': content, 'row_count': len(rows_all)},
+        )
+        return jsonify({
+            'async': True,
+            'job_id': job.id,
+            'status': job.status,
+            'row_count': len(rows_all),
+            'poll_url': f'/api/institution/jobs/{job.id}',
+            'message': f'Queued {len(rows_all)} rows for background import.',
+        }), 202
     reader = rows_all
     import re as _re_bulk
     _email_re = _re_bulk.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
-    created, skipped, rejected, failed, created_creds = [], [], [], [], []
+    created, skipped, failed, created_creds = [], [], [], []
+    rejected_students, rejected_instructors = [], []
+
+    inst_obj = db.session.get(Institution, g.institution_id)
+    op_cfg = inst_obj.get_operational_settings() if inst_obj else Institution.OPERATIONAL_DEFAULTS
+    allowed_domain = (
+        inst_obj.email_domain.strip().lstrip('@').lower()
+        if (op_cfg.get('enforce_email_domain') and inst_obj and inst_obj.email_domain)
+        else None
+    )
 
     # Plan cap is checked per row so a 500-row CSV fills the remaining seats
     # instead of being rejected wholesale.
@@ -701,6 +749,17 @@ def bulk_upload_users():
         if not _email_re.match(email):
             failed.append({'row': idx, 'email': email, 'reason': 'Invalid email format'})
             continue
+        if allowed_domain and not email.endswith(f'@{allowed_domain}'):
+            failed.append({
+                'row': idx,
+                'email': email,
+                'reason': f'Email must belong to the institution verified domain (@{allowed_domain})',
+            })
+            continue
+        full_name = (row.get('full_name') or '').strip()
+        if not full_name:
+            failed.append({'row': idx, 'email': email, 'reason': 'Full name is required'})
+            continue
         if User.query.filter_by(email=email).first():
             skipped.append(email)
             continue
@@ -712,10 +771,10 @@ def bulk_upload_users():
             continue
 
         if role == 'student' and seats is not None and new_students >= seats:
-            rejected.append(email)
+            rejected_students.append(email)
             continue
         if role == 'instructor' and instr_seats is not None and new_instructors >= instr_seats:
-            rejected.append(email)
+            rejected_instructors.append(email)
             continue
 
         dept_code = (row.get('department_code') or row.get('department') or '').strip().upper()
@@ -739,7 +798,7 @@ def bulk_upload_users():
                 password_hash=bcrypt.hashpw(temp_password.encode(),
                                             bcrypt.gensalt()).decode(),
                 must_change_password=True,
-                full_name=(row.get('full_name') or '').strip(),
+                full_name=full_name,
                 role=role,
                 roll_number=(row.get('roll_number') or '').strip() or None,
                 staff_id=(row.get('staff_id') or '').strip() or None,
@@ -763,10 +822,12 @@ def bulk_upload_users():
             failed.append({'email': email, 'row': idx, 'reason': str(exc)[:200]})
 
     db.session.commit()
+    rejected = rejected_students + rejected_instructors
     if created:
         _write_audit(g.user_id, g.institution_id, 'bulk_upload', 'user', None,
                      f"Bulk upload: {len(created)} created, {len(skipped)} duplicate(s), "
-                     f"{len(rejected)} over plan limit")
+                     f"{len(rejected)} over plan limit "
+                     f"({len(rejected_students)} student(s), {len(rejected_instructors)} instructor(s))")
     payload = {
         'created': len(created), 'skipped': len(skipped), 'skipped_emails': skipped,
         # One-time credentials — hand these out, they are never shown again.
@@ -777,8 +838,18 @@ def bulk_upload_users():
         payload['message'] = f"{len(failed)} row(s) failed (see failed_rows)."
     if rejected:
         payload['rejected_over_limit'] = rejected
-        payload['message'] = (payload.get('message', '') + f" {len(rejected)} student row(s) "
-                              f"skipped — the {quota['plan']} plan allows {quota['limit']} students.").strip()
+        payload['rejected_students_over_limit'] = rejected_students
+        payload['rejected_instructors_over_limit'] = rejected_instructors
+        parts = []
+        if rejected_students:
+            parts.append(
+                f"{len(rejected_students)} student row(s) skipped — the {quota['plan']} plan allows {quota['limit']} students."
+            )
+        if rejected_instructors:
+            parts.append(
+                f"{len(rejected_instructors)} instructor row(s) skipped — the {instr_quota['plan']} plan allows {instr_quota['limit']} instructors."
+            )
+        payload['message'] = (payload.get('message', '') + ' ' + ' '.join(parts)).strip()
     return jsonify(payload), 201
 
 
@@ -786,6 +857,8 @@ def bulk_upload_users():
 @require_role('institution_admin')
 def toggle_user_active(user_id):
     user = User.query.filter_by(id=user_id, institution_id=g.institution_id).first_or_404()
+    if user.role == 'platform_admin':
+        return jsonify({'error': 'Forbidden: cannot modify a platform administrator account.'}), 403
 
     # Re-activating a student consumes a seat, so it goes through the same cap.
     if not user.is_active and user.role == 'student':
@@ -3874,7 +3947,7 @@ def students_at_risk():
     )
     cfg = get_analytics_config(iid)
     bands_cfg = cfg.get('risk_bands', {})
-    default_threshold = float(bands_cfg.get('watch', 30.0))
+    default_threshold = float(bands_cfg.get('watch', 35.0))
 
     try:
         threshold = float(request.args.get('threshold', default_threshold))
@@ -4253,23 +4326,28 @@ def risk_overview():
         if not d_students:
             continue
         d_total = len(d_students)
-        d_bands = {'critical': 0, 'high': 0, 'watch': 0, 'ok': 0}
+        d_bands = {'critical': 0, 'high': 0, 'watch': 0, 'ok': 0, 'unmeasured': 0}
         d_measured_scores = []
         for ds in d_students:
             r_val = ds['risk'].get('risk_score')
             if not isinstance(r_val, (int, float)):
+                d_bands['unmeasured'] += 1
                 continue
             band = ds['risk']['risk_band']
             d_bands[band] = d_bands.get(band, 0) + 1
             d_measured_scores.append(float(r_val))
 
-        d_avg_risk = round(sum(d_measured_scores) / len(d_measured_scores), 1) if d_measured_scores else None
+        d_assessed = len(d_measured_scores)
+        d_unmeasured = d_bands['unmeasured']
+        d_avg_risk = round(sum(d_measured_scores) / d_assessed, 1) if d_assessed else None
         by_department.append({
             'department_id': d.id,
             'name': d.name,
             'code': d.code or d.name[:4].upper(),
             'avg_risk': d_avg_risk,
             'total_students': d_total,
+            'assessed_students': d_assessed,
+            'unmeasured_students': d_unmeasured,
             'bands': d_bands,
             'band_percentages': {
                 k: round((v / d_total) * 100.0, 1) for k, v in d_bands.items()
@@ -4342,11 +4420,11 @@ def risk_overview():
             'risk_band': r['risk_band'],
             'primary_reason': r['primary_reason'],
             # Component values may be None when a student lacks data
-            'mastery': round(float(comps.get('mastery') or 0.0), 1),
-            'grade_avg': round(float(comps.get('grade') or 0.0), 1),
-            'attendance': round(float(comps.get('attendance') or 0.0), 1),
-            'engagement': round(float(comps.get('focus') or 0.0), 1),
-            'consistency': round(float(comps.get('consistency') or 0.0), 1),
+            'mastery': round(float(comps['mastery']), 1) if comps.get('mastery') is not None else None,
+            'grade_avg': round(float(comps['grade']), 1) if comps.get('grade') is not None else None,
+            'attendance': round(float(comps['attendance']), 1) if comps.get('attendance') is not None else None,
+            'engagement': round(float(comps['focus']), 1) if comps.get('focus') is not None else None,
+            'consistency': round(float(comps['consistency']), 1) if comps.get('consistency') is not None else None,
             'last_active': last_active,
             'trend_arrow': r.get('trend_arrow', 'stable'),
             'components': comps,
@@ -5099,18 +5177,18 @@ def analytics_attendance():
         u_tot = len(s_atts)
         u_credit = sum(ATT_CREDIT_MAP.get(a.status, 0.0) for a in s_atts)
         u_missed = sum(1 for a in s_atts if a.status == 'absent')
-        u_rate = round((u_credit / u_tot * 100.0), 1) if u_tot > 0 else 0.0
-
-        risk_lvl = 'Critical' if u_rate < 50.0 else ('High' if u_rate < 65.0 else ('Warning' if u_rate < 75.0 else 'Good'))
-
-        # Real 5-point sparkline from recent attendance using canonical ATT_CREDIT_MAP
-        recent_atts = s_atts[-5:]
-        if recent_atts:
+        if u_tot > 0:
+            u_rate = round((u_credit / u_tot * 100.0), 1)
+            risk_lvl = 'Critical' if u_rate < 50.0 else ('High' if u_rate < 65.0 else ('Warning' if u_rate < 75.0 else 'Good'))
+            # Real 5-point sparkline from recent attendance using canonical ATT_CREDIT_MAP
+            recent_atts = s_atts[-5:]
             recent_spark = [round(ATT_CREDIT_MAP.get(a.status, 0.0) * 100.0, 1) for a in recent_atts]
             while len(recent_spark) < 5:
                 recent_spark.insert(0, recent_spark[0] if recent_spark else u_rate)
         else:
-            recent_spark = [u_rate] * 5
+            u_rate = None
+            risk_lvl = 'Unassessed'
+            recent_spark = []
 
         dept_str = (u.department.name.replace('& Engineering', '').replace('& Communication', '').strip()) if u.department else 'Unassigned'
         student_entries.append({
@@ -5126,15 +5204,18 @@ def analytics_attendance():
             'risk_level': risk_lvl,
         })
 
-    # Prioritize students with recorded sessions and attendance rate < 75%
-    active_low = [s for s in student_entries if s['total_sessions'] > 0 and s['attendance_rate'] < 75.0]
+    # Prioritize students with recorded sessions and attendance rate < 75%;
+    # keep unassessed (total_sessions == 0) students separate.
+    active_students = [s for s in student_entries if s['total_sessions'] > 0]
+    unassessed_students = [s for s in student_entries if s['total_sessions'] == 0]
+
+    active_low = [s for s in active_students if s['attendance_rate'] < 75.0]
     active_low.sort(key=lambda s: (s['attendance_rate'], -s['missed_sessions']))
 
-    other_students = [s for s in student_entries if s not in active_low]
-    other_students.sort(key=lambda s: (-s['missed_sessions'], s['attendance_rate']))
+    other_active = [s for s in active_students if s['attendance_rate'] >= 75.0]
+    other_active.sort(key=lambda s: (-s['missed_sessions'], s['attendance_rate']))
 
-    combined = active_low + other_students
-    low_attendance_students = combined[:50]
+    low_attendance_students = (active_low + other_active)[:50]
 
     return jsonify({
         'avg_attendance_rate': avg_rate,
@@ -5148,6 +5229,7 @@ def analytics_attendance():
         'by_department': by_department,
         'heatmap': heatmap,
         'low_attendance_students': low_attendance_students,
+        'unassessed_students': unassessed_students,
         'period': {'from': date_from.strftime('%Y-%m-%d'), 'to': date_to.strftime('%Y-%m-%d'), 'days': days},
         'generated_at': datetime.utcnow().isoformat(),
     }), 200
@@ -7167,8 +7249,11 @@ def bulk_user_action():
                      'change_role', 'section_assign', 'delete')
     if action not in valid_actions:
         return jsonify({'error': f'action must be one of: {", ".join(valid_actions)}'}), 400
+    MAX_BULK_ACTION_IDS = 200
     if not isinstance(user_ids, list) or not user_ids or not all(isinstance(uid, str) for uid in user_ids):
         return jsonify({'error': 'user_ids must be a non-empty list of user IDs'}), 400
+    if len(user_ids) > MAX_BULK_ACTION_IDS:
+        return jsonify({'error': f'user_ids exceeds maximum batch size of {MAX_BULK_ACTION_IDS} per request'}), 400
 
     # Validate all IDs belong to this institution upfront
     users = User.query.filter(
@@ -7184,6 +7269,16 @@ def bulk_user_action():
     processed = 0
     skipped   = 0
     errors    = []
+
+    # Never allow institution admins to modify platform_admin accounts
+    target_users = []
+    for u in users:
+        if u.role == 'platform_admin':
+            errors.append({'user_id': u.id, 'reason': 'Cannot modify a platform administrator account'})
+            skipped += 1
+            continue
+        target_users.append(u)
+    users = target_users
 
     if action == 'deactivate':
         for user in users:
@@ -7228,7 +7323,7 @@ def bulk_user_action():
         if new_role not in ('student', 'instructor'):
             return jsonify({'error': 'role must be "student" or "instructor"'}), 400
         if new_role == 'student':
-            converting = [u for u in users if u.id != g.user_id and u.role != 'student']
+            converting = [u for u in users if u.id != g.user_id and u.role != 'student' and u.is_active]
             if converting:
                 q = student_quota(g.institution_id)
                 if q['remaining'] is not None and len(converting) > q['remaining']:
@@ -7238,7 +7333,7 @@ def bulk_user_action():
                         'quota': q,
                     }), 403
         elif new_role == 'instructor':
-            converting = [u for u in users if u.id != g.user_id and u.role != 'instructor']
+            converting = [u for u in users if u.id != g.user_id and u.role != 'instructor' and u.is_active]
             if converting:
                 iq = instructor_quota(g.institution_id)
                 if iq['remaining'] is not None and len(converting) > iq['remaining']:
@@ -7254,6 +7349,8 @@ def bulk_user_action():
             user.role = new_role
             if old_role == 'student' and new_role != 'student':
                 SectionStudent.query.filter_by(student_id=user.id).delete(synchronize_session=False)
+            if old_role != new_role:
+                _apply_force_logout(user)
             processed += 1
 
     elif action == 'section_assign':
@@ -7301,7 +7398,7 @@ def bulk_user_action():
     db.session.commit()
 
     # Invalidate JWT cache and emit force_logout socket events for relevant actions
-    if action in ('deactivate', 'force_logout'):
+    if action in ('deactivate', 'force_logout', 'change_role'):
         from app.auth.utils import invalidate_force_logout_cache
         for uid in [u.id for u in users if u.id != g.user_id]:
             invalidate_force_logout_cache(uid)
@@ -8456,7 +8553,7 @@ def get_billing_overview():
     quota = student_quota(g.institution_id)
     plan_key = quota['plan']
     spec = get_plan_spec(plan_key)
-    student_cap = quota['limit'] or spec['students_limit']
+    student_cap = quota['limit'] if quota['limit'] is not None else spec['students_limit']
     students_count = quota['used']
     instructors_count = User.query.filter_by(
         institution_id=g.institution_id, role='instructor', is_active=True
@@ -8699,13 +8796,24 @@ def update_billing_plan():
             'message': f'Upgrade request to {spec["name"]} submitted for Platform Admin approval.',
         }), 202
 
-    # Case 2: Downgrade to free tier (check student headroom warning)
+    # Case 2: Downgrade to free tier (check student, instructor, and subject headroom)
     if new_plan == 'free' and current_plan != 'free':
+        from app.institution.quota import instructor_quota, subject_quota
         free_spec = get_plan_spec('free')
         q = student_quota(g.institution_id)
         if q['used'] > free_spec['students_limit']:
             return jsonify({
                 'error': f"Cannot downgrade to Free Tier while {q['used']} active students exceed the Free limit ({free_spec['students_limit']}). Deactivate students first or contact support.",
+            }), 409
+        iq = instructor_quota(g.institution_id)
+        if free_spec.get('instructors_limit') is not None and iq['used'] > free_spec['instructors_limit']:
+            return jsonify({
+                'error': f"Cannot downgrade to Free Tier while {iq['used']} active instructors exceed the Free limit ({free_spec['instructors_limit']}). Deactivate instructors first or contact support.",
+            }), 409
+        sq = subject_quota(g.institution_id)
+        if free_spec.get('subjects_limit') is not None and sq['used'] > free_spec['subjects_limit']:
+            return jsonify({
+                'error': f"Cannot downgrade to Free Tier while {sq['used']} active subjects exceed the Free limit ({free_spec['subjects_limit']}). Archive subjects first or contact support.",
             }), 409
         inst.plan = 'free'
         inst.auto_renewal = False
@@ -9009,7 +9117,7 @@ def download_invoice(invoice_id):
     Accepts either Authorization: Bearer or access_token cookie so browser tabs work seamlessly.
     """
     import html as _html
-    from flask_jwt_extended import decode_token
+    from app.auth.utils import validate_manual_token_user
     from app.models.billing import Invoice
 
     raw_token = None
@@ -9021,15 +9129,9 @@ def download_invoice(invoice_id):
     if not raw_token:
         return jsonify({'error': 'Authentication required'}), 401
 
-    try:
-        decoded = decode_token(raw_token)
-        uid = decoded.get('sub')
-    except Exception:
-        return jsonify({'error': 'Invalid or expired token'}), 401
-
-    user = User.query.get(uid)
-    if not user or not user.is_active:
-        return jsonify({'error': 'Unauthorized'}), 401
+    user, err_resp = validate_manual_token_user(raw_token)
+    if err_resp is not None:
+        return err_resp
     if user.role not in ('institution_admin', 'platform_admin'):
         return jsonify({'error': 'Forbidden'}), 403
 
@@ -9070,9 +9172,12 @@ def download_invoice(invoice_id):
             'notes': inv.notes or '',
             'issued_by': 'NexLab Virtual Labs Platform',
         }
+        import re as _re
+        from werkzeug.utils import secure_filename
+        safe_name = _re.sub(r'\.{2,}', '_', secure_filename(str(inv.invoice_number or 'invoice'))).strip('._') or 'invoice'
         response = make_response(json.dumps(receipt_data, indent=2))
         response.headers['Content-Type'] = 'application/json; charset=utf-8'
-        response.headers['Content-Disposition'] = f'attachment; filename="{inv.invoice_number}.json"'
+        response.headers['Content-Disposition'] = f'attachment; filename="{safe_name}.json"'
         return response
 
     esc = _html.escape
@@ -9150,9 +9255,12 @@ def download_invoice(invoice_id):
   </div>
 </body>
 </html>"""
+    import re as _re
+    from werkzeug.utils import secure_filename
+    safe_name = _re.sub(r'\.{2,}', '_', secure_filename(str(inv.invoice_number or 'invoice'))).strip('._') or 'invoice'
     response = make_response(html_doc)
     response.headers['Content-Type'] = 'text/html; charset=utf-8'
-    response.headers['Content-Disposition'] = f'inline; filename="{inv.invoice_number}.html"'
+    response.headers['Content-Disposition'] = f'inline; filename="{safe_name}.html"'
     return response
 
 
@@ -9493,12 +9601,52 @@ def create_support_ticket():
     now = datetime.utcnow()
     sla_fr, sla_res = compute_sla_deadlines(priority, created_at=now)
 
+    def _is_safe_ticket_url(u):
+        if not isinstance(u, str):
+            return False
+        s = u.strip()
+        if not s:
+            return False
+        if s.startswith('https://') or s.startswith('http://'):
+            return True
+        if s.startswith('/') and not s.startswith('//'):
+            return True
+        return False
+
     attachments = data.get('attachments')
     attachments_json = None
     if isinstance(attachments, list):
-        attachments_json = json.dumps(attachments[:10])
+        safe_atts = []
+        for att in attachments[:10]:
+            if isinstance(att, str):
+                if not _is_safe_ticket_url(att):
+                    return jsonify({'error': 'Attachment URLs must use http://, https://, or a relative / path.'}), 400
+                safe_atts.append(att.strip())
+            elif isinstance(att, dict):
+                att_url = att.get('url') or att.get('href')
+                if att_url is not None and not _is_safe_ticket_url(att_url):
+                    return jsonify({'error': 'Attachment URLs must use http://, https://, or a relative / path.'}), 400
+                safe_atts.append(att)
+        attachments_json = json.dumps(safe_atts)
     elif isinstance(data.get('attachments_json'), str):
-        attachments_json = data.get('attachments_json')
+        try:
+            parsed_atts = json.loads(data.get('attachments_json'))
+        except (TypeError, ValueError):
+            return jsonify({'error': 'attachments_json must be valid JSON.'}), 400
+        if not isinstance(parsed_atts, list):
+            return jsonify({'error': 'attachments_json must be a JSON array.'}), 400
+        safe_atts = []
+        for att in parsed_atts[:10]:
+            if isinstance(att, str):
+                if not _is_safe_ticket_url(att):
+                    return jsonify({'error': 'Attachment URLs must use http://, https://, or a relative / path.'}), 400
+                safe_atts.append(att.strip())
+            elif isinstance(att, dict):
+                att_url = att.get('url') or att.get('href')
+                if att_url is not None and not _is_safe_ticket_url(att_url):
+                    return jsonify({'error': 'Attachment URLs must use http://, https://, or a relative / path.'}), 400
+                safe_atts.append(att)
+        attachments_json = json.dumps(safe_atts)
 
     context_payload = data.get('context')
     context_json = None
@@ -9800,3 +9948,243 @@ init_ai_routes(institution_bp)
 
 
 
+
+
+@institution_bp.route('/jobs/<job_id>', methods=['GET'])
+@require_role('institution_admin', 'platform_admin')
+def get_institution_background_job(job_id):
+    """Poll status/result of an asynchronous institution background job."""
+    from app.models.admin_copilot import AIAsyncJob
+    if g.institution_id is not None:
+        job = AIAsyncJob.query.filter_by(id=job_id, institution_id=g.institution_id).first()
+    elif g.role == 'platform_admin':
+        job = AIAsyncJob.query.filter_by(id=job_id).first()
+    else:
+        job = AIAsyncJob.query.filter_by(id=job_id, user_id=g.user_id).first()
+    if not job:
+        return jsonify({'error': 'Job not found'}), 404
+    job_dict = job.to_dict()
+    job_dict.pop('input_payload', None)
+    return jsonify({'job': job_dict}), 200
+
+
+_CURRENCY_SYMBOLS = {
+    'INR': '₹',
+    'USD': '$',
+    'EUR': '€',
+    'GBP': '£',
+    'AED': 'AED ',
+    'SGD': 'S$',
+    'AUD': 'A$',
+    'CAD': 'C$',
+    'JPY': '¥',
+}
+
+
+@institution_bp.route('/billing/checkout', methods=['POST'])
+@require_role('institution_admin')
+@require_institution
+def create_institution_checkout():
+    """Initiate a self-serve plan checkout (Razorpay/Stripe when keys exist, else admin-approval request)."""
+    import os as _os
+    import uuid as _uuid
+    from app.models.plan_catalog import PlanTier
+    from app.models.billing import Invoice, PlanChangeRequest
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be a JSON object'}), 400
+    plan_key = (data.get('plan_key') or data.get('plan') or '').strip().lower()
+    billing_cycle = (data.get('billing_cycle') or 'monthly').strip().lower()
+    provider = (data.get('provider') or 'razorpay').strip().lower()
+    if billing_cycle not in ('monthly', 'yearly'):
+        return jsonify({'error': 'billing_cycle must be "monthly" or "yearly"'}), 400
+    if provider not in ('razorpay', 'stripe'):
+        return jsonify({'error': 'provider must be "razorpay" or "stripe"'}), 400
+
+    tier = PlanTier.query.filter_by(key=plan_key, scope='institution', is_active=True).first()
+    if not tier:
+        return jsonify({'error': 'Invalid or unavailable institution plan'}), 400
+    if tier.key == 'free':
+        return jsonify({'error': 'Free plan does not require payment checkout. Contact support to downgrade.'}), 400
+
+    raw_price = tier.price_yearly if billing_cycle == 'yearly' else tier.price_monthly
+    if billing_cycle == 'yearly' and raw_price is None:
+        return jsonify({'error': 'Yearly billing is not available for this plan'}), 400
+    amount = float(raw_price or 0.0)
+    if amount <= 0:
+        return jsonify({'error': 'Selected plan requires custom enterprise quoting'}), 400
+
+    inst = db.session.get(Institution, g.institution_id)
+    if inst and (inst.plan or '').strip().lower() == tier.key:
+        return jsonify({'error': 'Institution is already on the selected plan.'}), 409
+
+    existing_pending = PlanChangeRequest.query.filter_by(
+        institution_id=g.institution_id,
+        requested_plan=tier.key,
+        status='pending',
+    ).first()
+    if existing_pending:
+        return jsonify({
+            'error': 'A pending upgrade request for this plan already exists.',
+            'request_id': existing_pending.id,
+        }), 409
+
+    currency_code = (tier.currency or 'INR').upper()
+    currency_symbol = _CURRENCY_SYMBOLS.get(currency_code, f'{currency_code} ')
+
+    rzp_id = (_os.environ.get('RAZORPAY_KEY_ID') or '').strip()
+    rzp_secret = (_os.environ.get('RAZORPAY_KEY_SECRET') or '').strip()
+    stripe_key = (_os.environ.get('STRIPE_SECRET_KEY') or '').strip()
+    is_gateway = (provider == 'razorpay' and bool(rzp_id and rzp_secret)) or (provider == 'stripe' and bool(stripe_key))
+
+    inv_num = f"INV-{datetime.utcnow().strftime('%Y%m%d')}-{_uuid.uuid4().hex[:6].upper()}"
+    invoice = Invoice(
+        institution_id=g.institution_id,
+        billing_scope='institution',
+        invoice_number=inv_num,
+        amount=amount,
+        currency=currency_symbol,
+        plan=tier.name,
+        billing_cycle=billing_cycle,
+        status='pending',
+        payment_method=provider.title(),
+        payment_provider=provider,
+        provider_reference=inv_num if is_gateway else None,
+        notes=f'Checkout initiated for {tier.key} ({billing_cycle})',
+    )
+    db.session.add(invoice)
+    db.session.flush()
+
+    req = PlanChangeRequest(
+        institution_id=g.institution_id,
+        requested_by=g.user_id,
+        current_plan=inst.plan if inst else 'free',
+        requested_plan=tier.key,
+        billing_cycle=billing_cycle,
+        status='pending',
+        notes=f'Invoice {inv_num} ({provider})',
+    )
+    db.session.add(req)
+    db.session.commit()
+
+    try:
+        from app.notifications import notify_platform_admins
+        notify_platform_admins(
+            notif_type='billing',
+            title=f'Plan Checkout Request: {tier.name}',
+            message=f'{inst.name if inst else g.institution_id} initiated checkout for {tier.name} ({billing_cycle}) — Invoice {inv_num}.',
+            commit=True,
+        )
+    except Exception:
+        pass
+    _write_audit(
+        g.user_id,
+        g.institution_id,
+        'billing_checkout_initiated',
+        'plan_change_request',
+        req.id,
+        f'Initiated checkout for {tier.key} ({billing_cycle}), invoice {inv_num}, provider {provider}',
+    )
+
+    from app.institution.quota import (
+        to_minor_units,
+        _create_razorpay_order,
+        _create_stripe_checkout_session,
+    )
+    amount_minor = to_minor_units(amount, currency_code)
+
+    if provider == 'razorpay' and rzp_id and rzp_secret:
+        notes_payload = {
+            'invoice_id': invoice.id,
+            'invoice_number': inv_num,
+            'institution_id': g.institution_id,
+            'plan_key': tier.key,
+        }
+        try:
+            order = _create_razorpay_order(
+                key_id=rzp_id,
+                key_secret=rzp_secret,
+                amount_minor=amount_minor,
+                currency=currency_code,
+                receipt=inv_num,
+                notes=notes_payload,
+            )
+        except RuntimeError as exc:
+            invoice.status = 'failed'
+            invoice.notes = f'{invoice.notes or ""} | Gateway error: {exc}'.strip()
+            req.status = 'cancelled'
+            req.review_note = f'Gateway order creation failed: {exc}'[:500]
+            db.session.commit()
+            return jsonify({'error': str(exc), 'invoice_id': invoice.id}), 503
+        order_id = str(order['id'])[:128]
+        invoice.provider_reference = order_id
+        db.session.commit()
+        return jsonify({
+            'mode': 'gateway',
+            'provider': 'razorpay',
+            'key_id': rzp_id,
+            'order_id': order_id,
+            'amount_paise': amount_minor,
+            'currency': currency_code,
+            'invoice_id': invoice.id,
+            'invoice_number': inv_num,
+            'provider_reference': order_id,
+            'request_id': req.id,
+            'notes': notes_payload,
+        }), 201
+
+    if provider == 'stripe' and stripe_key:
+        origin = (_os.environ.get('FRONTEND_URL') or request.host_url or '').rstrip('/')
+        success_url = f'{origin}/institution/billing?checkout=success&invoice={inv_num}'
+        cancel_url = f'{origin}/institution/billing?checkout=cancelled&invoice={inv_num}'
+        meta = {
+            'invoice_id': invoice.id,
+            'invoice_number': inv_num,
+            'institution_id': g.institution_id,
+            'plan_key': tier.key,
+        }
+        try:
+            session = _create_stripe_checkout_session(
+                secret_key=stripe_key,
+                amount_minor=amount_minor,
+                currency=currency_code,
+                product_name=f'{tier.name} ({billing_cycle})',
+                client_reference_id=inv_num,
+                success_url=success_url,
+                cancel_url=cancel_url,
+                metadata=meta,
+            )
+        except RuntimeError as exc:
+            invoice.status = 'failed'
+            invoice.notes = f'{invoice.notes or ""} | Gateway error: {exc}'.strip()
+            req.status = 'cancelled'
+            req.review_note = f'Gateway order creation failed: {exc}'[:500]
+            db.session.commit()
+            return jsonify({'error': str(exc), 'invoice_id': invoice.id}), 503
+        session_id = str(session['id'])[:128]
+        invoice.provider_reference = session_id
+        db.session.commit()
+        return jsonify({
+            'mode': 'gateway',
+            'provider': 'stripe',
+            'session_id': session_id,
+            'checkout_url': session.get('url'),
+            'amount_cents': amount_minor,
+            'currency': currency_code.lower(),
+            'invoice_id': invoice.id,
+            'invoice_number': inv_num,
+            'provider_reference': session_id,
+            'request_id': req.id,
+        }), 201
+
+    return jsonify({
+        'mode': 'manual_request',
+        'provider': 'manual',
+        'invoice_id': invoice.id,
+        'invoice_number': inv_num,
+        'request_id': req.id,
+        'amount': amount,
+        'currency': currency_code,
+        'message': 'Upgrade request submitted. Payment gateway keys are not enabled in this environment; platform admin can approve directly.',
+    }), 201

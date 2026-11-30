@@ -266,6 +266,8 @@ def reset_user_password(user_id):
     user = User.query.filter_by(
         id=user_id, institution_id=g.institution_id
     ).first_or_404()
+    if user.role == 'platform_admin':
+        return jsonify({'error': 'Forbidden: cannot modify a platform administrator account.'}), 403
 
     data = request.get_json(silent=True)
     if data is None:
@@ -872,8 +874,9 @@ def live_sessions():
     """All currently active lab sessions, enriched with subject/instructor names, live summary metrics, and recent activity."""
     from app.models.session import SessionAttendance
 
-    sessions = LabSession.query.filter_by(
-        institution_id=g.institution_id, status='active'
+    sessions = LabSession.query.filter(
+        LabSession.institution_id == g.institution_id,
+        LabSession.status.in_(['active', 'live']),
     ).order_by(LabSession.started_at.desc()).all()
 
     result = _enrich_sessions(sessions)
@@ -2170,6 +2173,9 @@ def update_ai_policy():
     """
     import json as _json
     from app.models.ai_usage import AIPolicy
+    from app.models.institution import Institution
+    from app.institution.quota import get_plan_spec
+
     data = request.get_json(silent=True)
     if data is None:
         data = {}
@@ -2177,20 +2183,57 @@ def update_ai_policy():
         return jsonify({'error': 'Request body must be a JSON object'}), 400
     policy = AIPolicy.get_or_create(g.institution_id, updated_by=g.user_id)
 
+    inst_obj = db.session.get(Institution, g.institution_id)
+    plan_name = (inst_obj.plan if inst_obj and inst_obj.plan else 'free').lower()
+    spec = get_plan_spec(plan_name)
+    custom_limits = inst_obj.get_custom_limits() if (inst_obj and hasattr(inst_obj, 'get_custom_limits')) else {}
+
+    plan_daily_ceiling = None
+    if custom_limits.get('ai_daily_calls') is not None:
+        plan_daily_ceiling = int(custom_limits['ai_daily_calls']) * 2_000
+    elif inst_obj and inst_obj.groq_limit_override is not None:
+        plan_daily_ceiling = int(inst_obj.groq_limit_override) * 2_000
+    elif spec.get('groq_daily_default'):
+        plan_daily_ceiling = int(spec['groq_daily_default']) * 2_000
+
+    plan_monthly_ceiling = None
+    if custom_limits.get('ai_tokens_monthly') is not None:
+        plan_monthly_ceiling = int(custom_limits['ai_tokens_monthly'])
+    elif spec.get('ai_tokens_monthly') is not None:
+        plan_monthly_ceiling = int(spec['ai_tokens_monthly'])
+
+    is_platform_admin = getattr(g, 'role', None) == 'platform_admin'
+    is_quota_capped = bool(
+        (plan_daily_ceiling is not None and plan_daily_ceiling > 0)
+        or (plan_monthly_ceiling is not None and plan_monthly_ceiling > 0)
+    )
+
     bool_fields = ['ai_enabled_global', 'ai_enabled_students',
                    'ai_enabled_instructors', 'hard_stop']
     int_fields  = ['daily_token_quota', 'monthly_token_quota', 'per_student_daily_quota']
 
+    if 'hard_stop' in data and not bool(data['hard_stop']) and is_quota_capped and not is_platform_admin:
+        return jsonify({
+            'error': 'Only platform administrators can disable hard_stop on a quota-capped plan.'
+        }), 403
+
+    changed_fields = []
     for field in bool_fields:
         if field in data:
             setattr(policy, field, bool(data[field]))
+            changed_fields.append(field)
 
     MAX_TOKEN_QUOTA = 100_000_000   # 100M tokens — sanity ceiling
+    field_ceilings = {
+        'daily_token_quota': plan_daily_ceiling,
+        'monthly_token_quota': plan_monthly_ceiling,
+    }
     for field in int_fields:
         if field in data:
             val = data[field]
             if val is None or val == '':
                 setattr(policy, field, None)
+                changed_fields.append(field)
                 continue
             if isinstance(val, bool):   # bool is an int subclass — reject explicitly
                 return jsonify({'error': f'{field} must be a positive integer or null'}), 400
@@ -2203,7 +2246,16 @@ def update_ai_policy():
                                          f'zero/negative quotas would block AI permanently'}), 400
             if val > MAX_TOKEN_QUOTA:
                 return jsonify({'error': f'{field} may not exceed {MAX_TOKEN_QUOTA:,}'}), 400
+            ceiling = field_ceilings.get(field)
+            if not is_platform_admin and ceiling is not None and ceiling > 0 and val > ceiling:
+                return jsonify({
+                    'error': f'{field} ({val:,}) exceeds the {plan_name} plan ceiling ({ceiling:,}). '
+                             f'Contact your platform administrator to raise plan limits.',
+                    'ceiling': ceiling,
+                    'plan': plan_name,
+                }), 400
             setattr(policy, field, val)
+            changed_fields.append(field)
 
     if 'features_enabled' in data:
         incoming = data['features_enabled']
@@ -2213,10 +2265,22 @@ def update_ai_policy():
             merged.update({k: bool(v) for k, v in incoming.items()
                            if k in AIPolicy.FEATURE_DEFAULTS})
             policy.features_enabled = _json.dumps(merged)
+            changed_fields.append('features_enabled')
 
     policy.updated_by = g.user_id
     policy.updated_at = datetime.utcnow()
 
+    db.session.commit()
+    write_audit(
+        actor_id=g.user_id,
+        institution_id=g.institution_id,
+        action='update_ai_policy',
+        target_type='ai_policy',
+        target_id=g.institution_id,
+        detail=f"Updated AI policy fields: {', '.join(changed_fields) or 'none'}",
+        module='AI Governance',
+        severity='medium',
+    )
     db.session.commit()
     return jsonify({'policy': policy.to_dict()}), 200
 
@@ -3011,7 +3075,7 @@ def analytics_grades():
 
 
 # ── 2. Attendance Analytics ───────────────────────────────────────────────────
-@institution_ext_bp.route('/analytics/attendance', methods=['GET'])
+@institution_ext_bp.route('/analytics/attendance/summary', methods=['GET'])
 @require_role('institution_admin')
 def analytics_attendance():
     """

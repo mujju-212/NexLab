@@ -6,8 +6,37 @@ _enterprise) so a platform admin can change them without a deploy. Everything
 that displays or enforces plan limits reads from this single module so platform
 admin and institution admin stay 100% consistent.
 """
+import logging
 from app.models.user import User
 from app.models.institution import Institution, PlatformConfig
+
+logger = logging.getLogger(__name__)
+
+# ISO 4217 currency precision sets for payment gateway minor-unit conversion
+ZERO_DECIMAL_CURRENCIES = frozenset({
+    'BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW',
+    'MGA', 'PYG', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF',
+})
+THREE_DECIMAL_CURRENCIES = frozenset({
+    'BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND',
+})
+
+
+def to_minor_units(amount, currency: str) -> int:
+    """Convert a major-unit currency amount to gateway minor units (ISO 4217)."""
+    code = str(currency or 'INR').strip().upper()
+    if code in ZERO_DECIMAL_CURRENCIES:
+        mult = 1
+    elif code in THREE_DECIMAL_CURRENCIES:
+        mult = 1000
+    else:
+        mult = 100
+    return int(round(float(amount or 0.0) * mult))
+
+
+class QuotaCheckError(RuntimeError):
+    """Raised when a quota check cannot complete reliably (must fail closed with 503)."""
+
 
 # Single source of truth for plan specifications & defaults
 PLAN_CATALOG_DEFAULTS = {
@@ -39,7 +68,7 @@ PLAN_CATALOG_DEFAULTS = {
         'subtitle': 'For growing departments with expanded seats and AI quotas.',
         'description': 'For growing departments with expanded seats and AI quotas.',
         'price_monthly': 1999,
-        'price_yearly': 1599,
+        'price_yearly': 19990,
         'price_label': None,
         'popular': False,
         'config_key': 'max_students_starter',
@@ -61,7 +90,7 @@ PLAN_CATALOG_DEFAULTS = {
         'subtitle': 'For growing institutions that need more capacity and priority support.',
         'description': 'For growing institutions that need more capacity and priority support.',
         'price_monthly': 4999,
-        'price_yearly': 3999,
+        'price_yearly': 49990,
         'price_label': None,
         'popular': True,
         'config_key': 'max_students_pro',
@@ -112,18 +141,15 @@ _PLAN_LIMIT_KEYS = {k: v['config_key'] for k, v in PLAN_CATALOG_DEFAULTS.items()
 
 
 def _load_db_plan_tier(plan_key: str):
-    """Best-effort DB lookup of PlanTier; returns None if table missing or uninitialized."""
+    """Best-effort DB lookup of PlanTier using a savepoint so outer locks are never rolled back."""
     try:
         from app.models.plan_catalog import PlanTier
         from app.extensions import db
-        row = PlanTier.query.filter_by(scope='institution', key=plan_key, is_active=True).first()
-        return row
-    except Exception:
-        try:
-            from app.extensions import db
-            db.session.rollback()
-        except Exception:
-            pass
+        with db.session.begin_nested():
+            row = PlanTier.query.filter_by(scope='institution', key=plan_key, is_active=True).first()
+            return row
+    except Exception as exc:
+        logger.warning('PlanTier lookup failed for %r (falling back to defaults): %s', plan_key, exc)
         return None
 
 
@@ -198,31 +224,40 @@ def get_plans_catalog(scope: str = 'institution') -> list:
     """Return ordered list of all plans (PlanTier DB if seeded, else PLAN_CATALOG_DEFAULTS)."""
     try:
         from app.models.plan_catalog import PlanTier
-        rows = (
-            PlanTier.query.filter_by(scope=scope, is_active=True)
-            .order_by(PlanTier.sort_order.asc(), PlanTier.created_at.asc())
-            .all()
-        )
-        if rows:
-            out = []
-            for r in rows:
-                base = PLAN_CATALOG_DEFAULTS.get(r.key, {})
-                out.append({
-                    **base,
-                    **r.to_dict(),
-                    'students_default': r.students_limit if r.students_limit is not None else base.get('students_default'),
-                    'groq_daily_default': r.ai_daily_calls if r.ai_daily_calls is not None else base.get('groq_daily_default', 50),
-                })
-            return out
-    except Exception:
-        try:
-            from app.extensions import db
-            db.session.rollback()
-        except Exception:
-            pass
+        from app.extensions import db
+        with db.session.begin_nested():
+            rows = (
+                PlanTier.query.filter_by(scope=scope, is_active=True)
+                .order_by(PlanTier.sort_order.asc(), PlanTier.created_at.asc())
+                .all()
+            )
+            if rows:
+                out = []
+                for r in rows:
+                    base = PLAN_CATALOG_DEFAULTS.get(r.key, {})
+                    out.append({
+                        **base,
+                        **r.to_dict(),
+                        'students_default': r.students_limit if r.students_limit is not None else base.get('students_default'),
+                        'groq_daily_default': r.ai_daily_calls if r.ai_daily_calls is not None else base.get('groq_daily_default', 50),
+                    })
+                return out
+    except Exception as exc:
+        logger.warning('PlanTier catalog lookup failed for scope=%r (falling back to defaults): %s', scope, exc)
     if scope != 'institution':
         return []
     return [get_plan_spec(k) for k in PLAN_ORDER]
+
+
+def _lock_institution(institution_id: str):
+    """Fetch Institution with a row-level lock (FOR UPDATE) where supported (PostgreSQL),
+    falling back safely on SQLite or environments without SELECT ... FOR UPDATE."""
+    if not institution_id:
+        return None
+    try:
+        return Institution.query.filter_by(id=institution_id).with_for_update().first()
+    except Exception:
+        return Institution.query.get(institution_id)
 
 
 def student_quota(institution_id: str) -> dict:
@@ -232,7 +267,7 @@ def student_quota(institution_id: str) -> dict:
     Respects `Institution.custom_limits_json['students_limit']` override.
     Returns {plan, used, limit, remaining, percent_used, is_full}.
     """
-    inst = Institution.query.get(institution_id)
+    inst = _lock_institution(institution_id)
     plan = (inst.plan if inst and inst.plan else 'free').lower()
 
     used = User.query.filter_by(
@@ -267,7 +302,7 @@ def student_headroom(institution_id: str, adding: int = 1):
 
 def instructor_quota(institution_id: str) -> dict:
     """Current active instructor headcount against plan / custom_limits cap."""
-    inst = Institution.query.get(institution_id)
+    inst = _lock_institution(institution_id)
     plan = (inst.plan if inst and inst.plan else 'free').lower()
     spec = get_plan_spec(plan)
     used = User.query.filter_by(
@@ -288,6 +323,7 @@ def instructor_quota(institution_id: str) -> dict:
 
 def instructor_headroom(institution_id: str, adding: int = 1):
     """Return None when `adding` more instructors fits the plan, else an error dict."""
+    _lock_institution(institution_id)
     q = instructor_quota(institution_id)
     if q['limit'] is None or q['used'] + adding <= q['limit']:
         return None
@@ -302,7 +338,7 @@ def instructor_headroom(institution_id: str, adding: int = 1):
 def subject_quota(institution_id: str) -> dict:
     """Current active subject count against plan / custom_limits cap."""
     from app.models.subject import Subject
-    inst = Institution.query.get(institution_id)
+    inst = _lock_institution(institution_id)
     plan = (inst.plan if inst and inst.plan else 'free').lower()
     spec = get_plan_spec(plan)
     used = Subject.query.filter_by(
@@ -323,6 +359,7 @@ def subject_quota(institution_id: str) -> dict:
 
 def subject_headroom(institution_id: str, adding: int = 1):
     """Return None when `adding` more subjects fits the plan, else an error dict."""
+    _lock_institution(institution_id)
     q = subject_quota(institution_id)
     if q['limit'] is None or q['used'] + adding <= q['limit']:
         return None
@@ -461,6 +498,82 @@ def compute_quota(institution_id: str) -> dict:
     }
 
 
+def check_compute_quota(institution_id: str) -> dict:
+    """
+    Check an institution's concurrent active labs and monthly compute minutes
+    against its effective `compute_quota()` limits.
+
+    Returns {
+        'allowed': bool,
+        'plan': str,
+        'limits': dict,
+        'usage': {'active_labs': int, 'monthly_compute_minutes': float},
+        'reason': str | None,
+    }
+    """
+    from datetime import datetime
+    limits = compute_quota(institution_id)
+    active_labs = 0
+    monthly_compute_minutes = 0.0
+
+    try:
+        from app.models.session import LabSession
+        active_labs = LabSession.query.filter_by(
+            institution_id=institution_id, status='active'
+        ).count()
+        month_start = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        sessions_this_month = LabSession.query.filter(
+            LabSession.institution_id == institution_id,
+            LabSession.scheduled_at >= month_start,
+            LabSession.status.in_(['active', 'completed']),
+        ).all()
+        monthly_compute_minutes = float(sum(
+            (getattr(s, 'duration_minutes', 0) or 0) for s in sessions_this_month
+        ))
+    except Exception as exc:
+        logger.exception('Compute quota check failed for institution_id=%s: %s', institution_id, exc)
+        raise QuotaCheckError('Compute quota verification temporarily unavailable.') from exc
+
+    max_concurrent = limits.get('max_concurrent_runs')
+    daily_exec_limit = limits.get('daily_exec_runs_limit')
+    # Derive a generous monthly compute minute ceiling from plan limits if not explicitly set
+    monthly_minutes_limit = (
+        limits.get('monthly_compute_minutes_limit')
+        if limits.get('monthly_compute_minutes_limit') is not None
+        else (daily_exec_limit * 30 if daily_exec_limit is not None else None)
+    )
+
+    reason = None
+    allowed = True
+    if max_concurrent is not None and active_labs >= max_concurrent:
+        allowed = False
+        reason = (
+            f"Concurrent lab limit reached for the {limits['plan']} plan "
+            f"({active_labs}/{max_concurrent})."
+        )
+    elif monthly_minutes_limit is not None and monthly_compute_minutes >= monthly_minutes_limit:
+        allowed = False
+        reason = (
+            f"Monthly compute quota reached for the {limits['plan']} plan "
+            f"({monthly_compute_minutes:.0f}/{monthly_minutes_limit} minutes)."
+        )
+
+    return {
+        'allowed': allowed,
+        'plan': limits['plan'],
+        'limits': {
+            'max_concurrent_runs': max_concurrent,
+            'daily_exec_runs_limit': daily_exec_limit,
+            'monthly_compute_minutes_limit': monthly_minutes_limit,
+        },
+        'usage': {
+            'active_labs': active_labs,
+            'monthly_compute_minutes': monthly_compute_minutes,
+        },
+        'reason': reason,
+    }
+
+
 def enroll_students_in_section(section_id: str, student_ids: list[str], institution_id: str):
     """Transactionally enroll one or more students in a section, enforcing max_students capacity.
 
@@ -503,3 +616,122 @@ def enroll_students_in_section(section_id: str, student_ids: list[str], institut
     for sid in to_add:
         db.session.add(SectionStudent(section_id=sec.id, student_id=sid))
     return to_add, already, None
+
+
+def _create_razorpay_order(
+    key_id: str,
+    key_secret: str,
+    amount_minor: int,
+    currency: str,
+    receipt: str,
+    notes: dict | None = None,
+    timeout: int = 15,
+) -> dict:
+    """Create a server-authoritative Razorpay Order via REST API.
+
+    Raises RuntimeError on missing credentials, HTTP errors, or invalid JSON response.
+    """
+    import base64
+    import json
+    import urllib.error
+    import urllib.request
+
+    if not key_id or not key_secret:
+        raise RuntimeError('Razorpay API credentials are not configured.')
+
+    payload = {
+        'amount': int(amount_minor),
+        'currency': str(currency or 'INR').strip().upper(),
+        'receipt': str(receipt)[:40],
+        'notes': notes or {},
+    }
+    data = json.dumps(payload).encode('utf-8')
+    token = base64.b64encode(f'{key_id}:{key_secret}'.encode('utf-8')).decode('ascii')
+    req = urllib.request.Request(
+        'https://api.razorpay.com/v1/orders',
+        data=data,
+        headers={
+            'Authorization': f'Basic {token}',
+            'Content-Type': 'application/json',
+        },
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read().decode('utf-8')
+            order = json.loads(body)
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode('utf-8', errors='replace') if exc.fp else ''
+        logger.error('Razorpay order creation failed (HTTP %s): %s', exc.code, err_body[:500])
+        raise RuntimeError(f'Razorpay order creation failed (HTTP {exc.code}).') from exc
+    except Exception as exc:
+        logger.exception('Razorpay order creation error: %s', exc)
+        raise RuntimeError('Razorpay order creation failed.') from exc
+
+    if not isinstance(order, dict) or not order.get('id'):
+        raise RuntimeError('Razorpay returned an invalid order payload.')
+    return order
+
+
+def _create_stripe_checkout_session(
+    secret_key: str,
+    amount_minor: int,
+    currency: str,
+    product_name: str,
+    client_reference_id: str,
+    success_url: str,
+    cancel_url: str,
+    metadata: dict | None = None,
+    timeout: int = 15,
+) -> dict:
+    """Create a server-authoritative Stripe Checkout Session via REST API.
+
+    Raises RuntimeError on missing credentials, HTTP errors, or invalid JSON response.
+    """
+    import json
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    if not secret_key:
+        raise RuntimeError('Stripe secret key is not configured.')
+
+    form = {
+        'mode': 'payment',
+        'client_reference_id': str(client_reference_id),
+        'success_url': str(success_url),
+        'cancel_url': str(cancel_url),
+        'line_items[0][quantity]': '1',
+        'line_items[0][price_data][currency]': str(currency or 'inr').strip().lower(),
+        'line_items[0][price_data][unit_amount]': str(int(amount_minor)),
+        'line_items[0][price_data][product_data][name]': str(product_name)[:120],
+    }
+    for k, v in (metadata or {}).items():
+        form[f'metadata[{k}]'] = str(v)
+
+    data = urllib.parse.urlencode(form).encode('utf-8')
+    req = urllib.request.Request(
+        'https://api.stripe.com/v1/checkout/sessions',
+        data=data,
+        headers={
+            'Authorization': f'Bearer {secret_key}',
+            'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read().decode('utf-8')
+            session = json.loads(body)
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode('utf-8', errors='replace') if exc.fp else ''
+        logger.error('Stripe session creation failed (HTTP %s): %s', exc.code, err_body[:500])
+        raise RuntimeError(f'Stripe checkout session creation failed (HTTP {exc.code}).') from exc
+    except Exception as exc:
+        logger.exception('Stripe session creation error: %s', exc)
+        raise RuntimeError('Stripe checkout session creation failed.') from exc
+
+    if not isinstance(session, dict) or not session.get('id'):
+        raise RuntimeError('Stripe returned an invalid checkout session payload.')
+    return session
+
