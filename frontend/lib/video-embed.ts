@@ -22,7 +22,12 @@ const DIRECT_VIDEO_EXT_RE = /\.(mp4|webm|ogg)(\?.*|#.*)?$/i;
 export function isSafeMediaUrl(value: string): string {
   const url = (value || '').trim();
   if (!url) return '';
-  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) {
+  // Reject control characters (ASCII 0x00-0x1F and 0x7F)
+  if (/[\u0000-\u001f\u007f]/.test(url)) return '';
+  // Reject backslash or percent-encoded traversal/backslash sequences
+  const lower = url.toLowerCase();
+  if (url.includes('\\') || lower.includes('%2e%2e') || lower.includes('%5c')) return '';
+  if (url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\') && !url.split('/').includes('..')) {
     return url;
   }
   return /^https?:\/\//i.test(url) ? url : '';

@@ -279,7 +279,8 @@ export function useSocket({
     const SOCKET_URL = process.env.NEXT_PUBLIC_SOCKET_URL || (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5000');
 
     const socket = io(SOCKET_URL, {
-      auth:       { token },
+      ...(token ? { auth: { token } } : {}),
+      withCredentials: true,
       // polling-only avoids websocket handshake failure when running on development server
       transports: ['polling'],
     });

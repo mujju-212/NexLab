@@ -35,7 +35,7 @@ export const SUBJECT_ICONS: SubjectIconDef[] = [
     name: 'Data Structures & Algorithms',
     category: 'Core CS',
     src: '/subjects/datastruct.jpg',
-    gradient: 'linear-gradient(135deg, #6366f1, #4f46e5)',
+    gradient: 'linear-gradient(135deg, #6366f1, #7c3aed)',
     tags: ['dsa', 'data structures', 'arrays', 'trees', 'graphs', 'cs3401', 'cs201'],
   },
   {
@@ -85,7 +85,7 @@ export const SUBJECT_ICONS: SubjectIconDef[] = [
     name: 'Cybersecurity & Cryptography',
     category: 'Systems & Networks',
     src: '/subjects/cybersecurity.jpg',
-    gradient: 'linear-gradient(135deg, #06b6d4, #4f46e5)',
+    gradient: 'linear-gradient(135deg, #06b6d4, #7c3aed)',
     tags: ['cyber', 'security', 'cryptography', 'infosec', 'hacking', 'firewall', 'iam'],
   },
 
@@ -257,7 +257,7 @@ export function getSubjectIconDef(iconKey?: string, code?: string, name?: string
       name: 'Custom Uploaded Icon',
       category: 'Custom',
       src: cleanUrl,
-      gradient: 'linear-gradient(135deg, #7c3aed, #4f46e5)',
+      gradient: 'linear-gradient(135deg, #7c3aed, #7c3aed)',
       tags: ['custom', 'uploaded'],
       isCustom: true,
     };

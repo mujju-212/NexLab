@@ -26,7 +26,7 @@ export function riskColor(score: number | null | undefined): string {
   if (score == null) return '#9ca3af';
   if (score >= 70) return '#ef4444'; // Critical
   if (score >= 50) return '#f97316'; // High
-  if (score >= 30) return '#f59e0b'; // Watch
+  if (score >= 35) return '#f59e0b'; // Watch
   return '#10b981';                 // OK
 }
 

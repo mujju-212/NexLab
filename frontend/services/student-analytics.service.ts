@@ -113,11 +113,16 @@ export interface GentleStandingResponse {
 }
 
 export interface AttendanceRollupResponse {
-  scheduled_sessions: number;
-  attended_sessions: number;
-  attendance_rate: number;
-  active_participant_sessions: number;
-  active_rate: number;
+  scheduled_sessions?: number;
+  attended_sessions?: number;
+  present?: number;
+  late?: number;
+  partial?: number;
+  absent?: number;
+  scheduled?: number;
+  attendance_rate: number | null;
+  active_participant_sessions?: number;
+  active_rate: number | null;
   sessions?: Array<{
     session_id: string;
     title: string;
@@ -180,6 +185,7 @@ export interface AcademicLeaderboardItem {
   position: number;
   student_id: string;
   name: string;
+  roll_number?: string | null;
   rank_score: number;
   mastery: number;
   engagement: number;
@@ -198,30 +204,40 @@ export interface AcademicLeaderboardResponse {
   current_user?: AcademicLeaderboardItem | null;
 }
 
+export interface PlatformLeaderboardEntry {
+  position: number;
+  student_id: string;
+  full_name?: string;
+  student_name?: string;
+  avatar_url: string | null;
+  rating: number;
+  level: number;
+  level_name: string;
+  problems_solved: number;
+  easy_solved?: number;
+  medium_solved?: number;
+  hard_solved?: number;
+  percentile: number;
+  is_current_user?: boolean;
+}
+
 export interface PlatformLeaderboardResponse {
   scope: 'global' | 'topic' | 'institution';
   scope_id: string | null;
+  topic?: string | null;
   period: 'all_time' | 'monthly' | 'weekly';
   cohort_size: number;
-  leaderboard: Array<{
-    position: number;
-    student_id: string;
-    full_name: string;
-    avatar_url: string | null;
-    rating: number;
-    level: number;
-    level_name: string;
-    problems_solved: number;
-    easy_solved: number;
-    medium_solved: number;
-    hard_solved: number;
-    percentile: number;
-    is_current_user?: boolean;
-  }>;
+  leaderboard: PlatformLeaderboardEntry[];
   current_user: {
     position: number | null;
     rating: number;
     percentile: number | null;
+  } | null;
+  my_standing?: {
+    position: number | null;
+    rating: number | null;
+    percentile: number | null;
+    [key: string]: unknown;
   } | null;
 }
 
@@ -365,6 +381,7 @@ export interface PlatformDashboardResponse {
     level: number | null;
     level_name: string | null;
     current_xp: number | null;
+    current_level_xp?: number | null;
     next_level_xp: number | null;
     streak_days: number | null;
     week_dots: Array<{ day: string; active: boolean }>;
@@ -418,6 +435,7 @@ export interface PlatformDashboardResponse {
   topic_performance: {
     strongest: Array<{ topic: string; pct: number; color: string }>;
     needs_focus: Array<{ topic: string; pct: number; color: string }>;
+    all_topics?: Array<{ topic: string; pct: number; color: string }>;
   };
   recent_submissions: Array<{
     id: string;

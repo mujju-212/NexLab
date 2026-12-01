@@ -1,9 +1,9 @@
 import { io, Socket } from 'socket.io-client';
 import Cookies from 'js-cookie';
+import { useAuthStore } from '@/store/auth-store';
 
 let socketInstance: Socket | null = null;
-let currentToken: string | null = null;
-let socketUnavailable = false;
+let currentAuthKey: string | null = null;
 
 const NON_SOCKET_ROUTE_PREFIXES = ['/u/', '/verify/', '/login', '/register', '/practice', '/student'];
 
@@ -13,19 +13,6 @@ function isNonSocketRoute(): boolean {
   return NON_SOCKET_ROUTE_PREFIXES.some((prefix) => path === prefix.replace(/\/$/, '') || path.startsWith(prefix));
 }
 
-function isSocketMarkedUnavailable(): boolean {
-  if (socketUnavailable) return true;
-  try {
-    if (typeof window !== 'undefined' && window.sessionStorage?.getItem('nexlab_socket_unavailable') === '1') {
-      socketUnavailable = true;
-      return true;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return false;
-}
-
 /**
  * Get or initialize the global authenticated Socket.IO connection.
  * Used for receiving real-time user-level notifications (e.g. session started,
@@ -33,20 +20,25 @@ function isSocketMarkedUnavailable(): boolean {
  */
 export function getGlobalSocket(): Socket | null {
   if (typeof window === 'undefined') return null;
-  if (isSocketMarkedUnavailable() || (!process.env.NEXT_PUBLIC_SOCKET_URL && isNonSocketRoute())) return null;
+  if (!process.env.NEXT_PUBLIC_SOCKET_URL && isNonSocketRoute()) return null;
 
   const token = Cookies.get('access_token');
-  if (!token) {
+  const csrfToken = Cookies.get('csrf_access_token');
+  const isAuthenticated = useAuthStore.getState().isAuthenticated;
+
+  if (!token && !csrfToken && !isAuthenticated) {
     if (socketInstance) {
       socketInstance.disconnect();
       socketInstance = null;
-      currentToken = null;
+      currentAuthKey = null;
     }
     return null;
   }
 
+  const authKey = token || csrfToken || 'cookie-session';
+
   // Reconnect if user/token changed
-  if (socketInstance && currentToken !== token) {
+  if (socketInstance && currentAuthKey !== authKey) {
     socketInstance.disconnect();
     socketInstance = null;
   }
@@ -55,22 +47,15 @@ export function getGlobalSocket(): Socket | null {
     const SOCKET_URL =
       process.env.NEXT_PUBLIC_SOCKET_URL ||
       (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5000');
-    currentToken = token;
+    currentAuthKey = authKey;
     const sock = io(SOCKET_URL, {
-      auth: { token },
+      ...(token ? { auth: { token } } : {}),
+      withCredentials: true,
       transports: ['polling'],
-      reconnection: false,
+      reconnection: true,
+      reconnectionAttempts: 5,
+      reconnectionDelay: 2000,
       timeout: 4000,
-    });
-    sock.on('connect_error', () => {
-      // If the backend is running without a Socket.IO transport (e.g. plain WSGI),
-      // stop polling cleanly instead of flooding HTTP 400 requests.
-      socketUnavailable = true;
-      try { window.sessionStorage?.setItem('nexlab_socket_unavailable', '1'); } catch {}
-      sock.disconnect();
-      if (socketInstance === sock) {
-        socketInstance = null;
-      }
     });
     socketInstance = sock;
   }
@@ -82,6 +67,6 @@ export function disconnectGlobalSocket(): void {
   if (socketInstance) {
     socketInstance.disconnect();
     socketInstance = null;
-    currentToken = null;
+    currentAuthKey = null;
   }
 }

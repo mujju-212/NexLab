@@ -39,7 +39,13 @@ export function useServerCountdown(
   serverNowIso?: string | null,
   graceSeconds = 0,
 ): Countdown {
-  const offsetRef = useRef(0);
+  const computeOffset = (iso?: string | null): number => {
+    if (!iso) return 0;
+    const serverMs = new Date(iso).getTime();
+    return Number.isNaN(serverMs) ? 0 : serverMs - Date.now();
+  };
+
+  const offsetRef = useRef<number>(computeOffset(serverNowIso));
   const graceMs = Math.max(0, Math.floor((graceSeconds || 0) * 1000));
 
   useEffect(() => {
@@ -60,6 +66,9 @@ export function useServerCountdown(
   const [armedFor, setArmedFor] = useState<string | null>(null);
 
   useEffect(() => {
+    if (serverNowIso) {
+      offsetRef.current = computeOffset(serverNowIso);
+    }
     setRemainingMs(compute());
     setArmedFor(targetIso ?? null);
     if (!targetIso) return;

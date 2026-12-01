@@ -4,7 +4,7 @@ import { apiClient } from './api-client';
 export type ExamType = 'mcq' | 'coding' | 'mixed';
 export type QuestionType = 'mcq' | 'coding';
 export type WindowState = 'upcoming' | 'open' | 'closed';
-export type AttemptStatus = 'in_progress' | 'submitted' | 'expired';
+export type AttemptStatus = 'in_progress' | 'submitted' | 'expired' | 'grading_pending';
 
 export interface ExamTestCase {
   input: string;
@@ -135,8 +135,8 @@ export interface ExamResultReviewItem {
   prompt: string;
   points: number;
   your_answer: unknown;
-  correct: boolean;
-  earned: number;
+  correct: boolean | null;
+  earned: number | null;
   explanation?: string | null;
   options?: string[];
   correct_answer?: string | null;
@@ -146,10 +146,12 @@ export interface ExamResultReviewItem {
 export interface ExamResult {
   attempt: ExamAttempt;
   exam: { id: string; title: string; pass_threshold: number; exam_type: ExamType };
-  score: number;
-  passed: boolean;
-  total_points: number;
-  max_points: number;
+  score: number | null;
+  passed: boolean | null;
+  total_points: number | null;
+  max_points: number | null;
+  grading_pending?: boolean;
+  answers_released?: boolean;
   review: ExamResultReviewItem[];
 }
 
@@ -410,7 +412,7 @@ export const examService = {
   async getMyExam(id: string): Promise<{
     exam: Exam; server_now: string; attempts_used: number; attempts_remaining: number;
     can_start: boolean; code_execution_available?: boolean;
-    is_locked?: boolean; lock_reason?: 'upcoming' | 'closed' | 'max_attempts' | 'archived' | null;
+    is_locked?: boolean; lock_reason?: 'unpublished' | 'code_runner_unavailable' | 'upcoming' | 'closed' | 'no_attempts' | 'max_attempts' | 'archived' | null;
     lock_message?: string | null; grace_seconds?: number;
     in_progress_attempt: ExamAttempt | null; latest_attempt: ExamAttempt | null;
   }> {

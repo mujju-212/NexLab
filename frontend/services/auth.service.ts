@@ -1,5 +1,7 @@
 import { apiClient } from './api-client';
 import Cookies from 'js-cookie';
+import { disconnectGlobalSocket } from '@/lib/socket';
+import { queryClient } from '@/lib/query-client';
 
 export interface LoginDto {
   email: string;
@@ -113,9 +115,9 @@ export const authService = {
       return data;
     }
     const auth = data as AuthResponse;
-    Cookies.set('access_token', auth.token, { expires: 7, path: '/', sameSite: 'lax' });
+    // Backend sets HttpOnly nexlab_access + csrf_access_token cookies; purge any legacy localStorage token.
     if (typeof window !== 'undefined') {
-      localStorage.setItem('access_token', auth.token);
+      localStorage.removeItem('access_token');
     }
     return auth;
   },
@@ -136,9 +138,8 @@ export const authService = {
 
   async register(dto: RegisterDto): Promise<AuthResponse> {
     const { data } = await apiClient.post<AuthResponse>('/auth/register', dto);
-    Cookies.set('access_token', data.token, { expires: 7, path: '/', sameSite: 'lax' });
     if (typeof window !== 'undefined') {
-      localStorage.setItem('access_token', data.token);
+      localStorage.removeItem('access_token');
     }
     return data;
   },
@@ -146,8 +147,11 @@ export const authService = {
   async logout(): Promise<void> {
     try { await apiClient.post('/auth/logout'); } catch { /* stateless logout ok */ }
     Cookies.remove('access_token', { path: '/' });
+    Cookies.remove('csrf_access_token', { path: '/' });
     if (typeof window !== 'undefined') {
       localStorage.removeItem('access_token');
+      disconnectGlobalSocket();
+      queryClient.clear();
     }
   },
 
@@ -200,11 +204,8 @@ export const authService = {
     });
     // A fresh token is returned when the old one carried the
     // must_change_password claim — swap it in so the session continues.
-    if (data.token) {
-      Cookies.set('access_token', data.token, { expires: 7, path: '/', sameSite: 'lax' });
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('access_token', data.token);
-      }
+    if (data.token && typeof window !== 'undefined') {
+      localStorage.removeItem('access_token');
     }
     return data;
   },

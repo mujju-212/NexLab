@@ -69,6 +69,11 @@ export interface BulkUploadResponse {
   failed_rows?: Array<{ email: string; row: number; reason: string }>;
   rejected_over_limit?: string[];
   message?: string;
+  async?: boolean;
+  job_id?: string;
+  poll_url?: string;
+  row_count?: number;
+  status?: string;
 }
 
 export interface UpdateUserDto {
@@ -2599,6 +2604,11 @@ export const institutionService = {
     const { data } = await apiClient.post<BulkUploadResponse>('/institution/users/bulk-upload', form, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
+    return data;
+  },
+
+  async getJobStatus(jobId: string): Promise<any> {
+    const { data } = await apiClient.get('/institution/jobs/' + encodeURIComponent(jobId));
     return data;
   },
 

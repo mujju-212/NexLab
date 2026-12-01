@@ -1,5 +1,4 @@
 import { apiClient } from './api-client';
-import Cookies from 'js-cookie';
 
 export interface SessionConflict {
   session_id: string;
@@ -170,13 +169,10 @@ export const sessionService = {
 
   // GET /api/instructor/sessions/<id>/attendance/export (authenticated CSV download)
   async exportAttendanceCsv(id: string) {
-    const base = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
-    const token = Cookies.get('access_token');
-    const res = await fetch(`${base}/instructor/sessions/${id}/attendance/export`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!res.ok) throw new Error('Export failed');
-    const blob = await res.blob();
+    const { data: blob } = await apiClient.get<Blob>(
+      `/instructor/sessions/${id}/attendance/export`,
+      { responseType: 'blob' }
+    );
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;

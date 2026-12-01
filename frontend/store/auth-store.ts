@@ -65,8 +65,8 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: 'auth-store',
-      onRehydrateStorage: () => (state) => {
-        state?.setHasHydrated(true);
+      onRehydrateStorage: () => () => {
+        useAuthStore.getState().setHasHydrated(true);
       },
     }
   )

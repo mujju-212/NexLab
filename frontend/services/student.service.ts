@@ -150,6 +150,8 @@ export interface QuizStartResponse {
   time_limit_minutes: number | null;
   /** Server clock (ISO-Z) captured when the questions were fetched. */
   server_now: string;
+  /** Server-side quiz start timestamp (ISO-Z) if already started. */
+  started_at?: string | null;
 }
 
 // ── Exam types ───────────────────────────────────────────────────────────────
@@ -303,11 +305,12 @@ export const studentService = {
   // ── Quiz Gate ───────────────────────────────────────────────────────────────
   // GET /api/student/prelab/<module_id>/quiz/start
   async getQuizQuestions(moduleId: string): Promise<QuizStartResponse> {
-    const { data } = await apiClient.get<{ questions: QuizQuestion[]; time_limit_minutes?: number | null; server_now?: string }>(`/student/prelab/${moduleId}/quiz/start`);
+    const { data } = await apiClient.get<{ questions: QuizQuestion[]; time_limit_minutes?: number | null; server_now?: string; started_at?: string | null }>(`/student/prelab/${moduleId}/quiz/start`);
     return {
       questions: data.questions,
       time_limit_minutes: data.time_limit_minutes ?? null,
       server_now: data.server_now ?? new Date().toISOString(),
+      started_at: data.started_at ?? null,
     };
   },
 
@@ -412,9 +415,9 @@ export const studentService = {
     return data;
   },
 
-  async markAllAnnouncementsRead(): Promise<{ marked_read: number }> {
-    const { data } = await apiClient.post('/student/announcements/read-all');
-    return data;
+  async markAllAnnouncementsRead(): Promise<{ marked_count: number }> {
+    const { data } = await apiClient.post<{ marked_count?: number; marked_read?: number }>('/student/announcements/read-all');
+    return { marked_count: data?.marked_count ?? data?.marked_read ?? 0 };
   },
 
   async toggleAnnouncementLike(id: string): Promise<{ liked: boolean; likes_count: number }> {

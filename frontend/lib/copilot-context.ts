@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 
 export type CopilotDisplayMode = 'docked' | 'hover' | 'float';
 
@@ -103,14 +103,21 @@ export function setCopilotSidebarWidth(width: number) {
   emit();
 }
 
-export function setCopilotScreenContext(ctx: CopilotScreenContext) {
+let currentContextOwner: symbol | null = null;
+
+export function setCopilotScreenContext(ctx: CopilotScreenContext, owner?: symbol) {
   ensureHydrated();
+  if (owner) currentContextOwner = owner;
   state = { ...state, screenContext: ctx };
   emit();
 }
 
-export function clearCopilotScreenContext() {
+export function clearCopilotScreenContext(owner?: symbol) {
   ensureHydrated();
+  if (owner && currentContextOwner && currentContextOwner !== owner) {
+    return;
+  }
+  currentContextOwner = null;
   state = { ...state, screenContext: {} };
   emit();
 }
@@ -168,10 +175,38 @@ export function useCopilotContextStore(): CopilotStoreState {
  */
 export function useRegisterCopilotContext(ctx: CopilotScreenContext) {
   const serialized = JSON.stringify(ctx || {});
+  const ownerRef = useRef<symbol | null>(null);
+  if (!ownerRef.current) {
+    ownerRef.current = Symbol('copilot-context-owner');
+  }
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
-    setCopilotScreenContext(JSON.parse(serialized));
+    const owner = ownerRef.current!;
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+    }
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      setCopilotScreenContext(JSON.parse(serialized), owner);
+    }, 150);
+
     return () => {
-      clearCopilotScreenContext();
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
     };
   }, [serialized]);
+
+  useEffect(() => {
+    const owner = ownerRef.current!;
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      clearCopilotScreenContext(owner);
+    };
+  }, []);
 }

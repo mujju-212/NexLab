@@ -17,31 +17,13 @@ const nextConfig: NextConfig = {
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           {
             key: 'Permissions-Policy',
-            value: 'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()',
+            value: 'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(self "https://checkout.razorpay.com" "https://js.stripe.com" "https://checkout.stripe.com"), usb=()',
           },
           { key: 'X-DNS-Prefetch-Control', value: 'on' },
-          {
-            key: 'Content-Security-Policy',
-            value: [
-              "default-src 'self'",
-              process.env.NODE_ENV === 'production'
-                ? "script-src 'self' 'unsafe-inline' blob: https://cdn.jsdelivr.net https://meet.jit.si"
-                : "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://meet.jit.si",
-              "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-              "font-src 'self' data: https://fonts.gstatic.com",
-              process.env.NODE_ENV === 'production' && process.env.NEXT_LOCAL_START !== '1'
-                ? "img-src 'self' data: blob: https:"
-                : "img-src 'self' data: blob: https: http://localhost:5000 http://127.0.0.1:5000",
-              process.env.NODE_ENV === 'production' && process.env.NEXT_LOCAL_START !== '1'
-                ? "connect-src 'self' https: wss:"
-                : "connect-src 'self' http://localhost:5000 http://127.0.0.1:5000 ws://localhost:5000 ws://127.0.0.1:5000 https: wss:",
-              "frame-src 'self' blob: https://meet.jit.si https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com",
-              "worker-src 'self' blob:",
-              "object-src 'none'",
-              "base-uri 'self'",
-              "frame-ancestors 'self'",
-            ].join('; '),
-          },
+          ...(process.env.NODE_ENV === 'production'
+            ? [{ key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' }]
+            : []),
+          // Content-Security-Policy (without per-request nonce; uses 'unsafe-inline' for static prerendering) is emitted by middleware.ts
         ],
       },
     ];
@@ -96,11 +78,20 @@ const nextConfig: NextConfig = {
           source: '/api/:path*',
           destination: `${API_URL}/:path*`,
         },
+        {
+          source: '/lab_records/:path*',
+          destination: `${BACKEND_URL}/lab_records/:path*`,
+        },
       ],
     };
   },
   async redirects() {
     return [
+      { source: '/instructor/content', destination: '/instructor/experiments', permanent: false },
+      { source: '/instructor/classes', destination: '/instructor/management', permanent: false },
+      { source: '/instructor/catch-up', destination: '/instructor/sessions', permanent: false },
+      { source: '/instructor/viva', destination: '/instructor/grading', permanent: false },
+      { source: '/instructor/students', destination: '/instructor/analytics?tab=students', permanent: false },
       {
         source: '/free/analytics',
         destination: '/practice/progress',
@@ -114,6 +105,51 @@ const nextConfig: NextConfig = {
       {
         source: '/practice/analytics',
         destination: '/practice/progress',
+        permanent: false,
+      },
+      {
+        source: '/practice/daily',
+        destination: '/practice/library/daily',
+        permanent: false,
+      },
+      {
+        source: '/practice/quest',
+        destination: '/practice/library/quest',
+        permanent: false,
+      },
+      {
+        source: '/practice/library/study-plans',
+        destination: '/practice/library?tab=plans',
+        permanent: false,
+      },
+      {
+        source: '/admin/ai-usage',
+        destination: '/admin/monitoring',
+        permanent: false,
+      },
+      {
+        source: '/practice/courses',
+        destination: '/practice',
+        permanent: false,
+      },
+      {
+        source: '/practice/certificates',
+        destination: '/practice/progress',
+        permanent: false,
+      },
+      {
+        source: '/practice/settings',
+        destination: '/practice/profile',
+        permanent: false,
+      },
+      {
+        source: '/practice/upgrade',
+        destination: '/practice/profile',
+        permanent: false,
+      },
+      {
+        source: '/practice/announcements',
+        destination: '/practice/dashboard',
         permanent: false,
       },
     ];

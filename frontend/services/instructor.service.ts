@@ -424,18 +424,17 @@ export const instructorService = {
   ): Promise<{ text: string; chars: number; source: string }> {
     const form = new FormData();
     form.append('file', file);
-    const token = (await import('js-cookie')).default.get('access_token');
-    const base = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
-    const res = await fetch(`${base}/instructor/experiments/${expId}/ai/extract-text`, {
-      method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: form,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.error || `Server returned status ${res.status}`);
+    try {
+      const { data } = await apiClient.post<{ text: string; chars: number; source: string }>(
+        `/instructor/experiments/${expId}/ai/extract-text`,
+        form,
+        { headers: { 'Content-Type': undefined } }
+      );
+      return data;
+    } catch (err: unknown) {
+      const e = err as { response?: { status?: number; data?: { error?: string } }; message?: string };
+      throw new Error(e?.response?.data?.error || (e?.response?.status ? `Server returned status ${e.response.status}` : e?.message || 'Extraction failed'));
     }
-    return data;
   },
 
   async extractTextFromUrl(
@@ -530,16 +529,11 @@ export const instructorService = {
   async uploadSimulation(expId: string, file: File) {
     const form = new FormData();
     form.append('file', file);
-    // Use dynamic import for SSR safety (same pattern as extractTextFromFile).
-    const token = (await import('js-cookie')).default.get('access_token');
-    const base = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
-    const res = await fetch(`${base}/instructor/experiments/${expId}/simulation/upload`, {
-      method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: form,
-    });
-    const data = await res.json();
-    if (!res.ok) throw { response: { data } };
+    const { data } = await apiClient.post(
+      `/instructor/experiments/${expId}/simulation/upload`,
+      form,
+      { headers: { 'Content-Type': undefined } }
+    );
     return data;
   },
 

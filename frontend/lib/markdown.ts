@@ -15,7 +15,7 @@ import DOMPurify from 'dompurify';
 const SENT = String.fromCharCode(0); // sentinel wrapping inline-code placeholders
 
 const escapeHtml = (s: string) =>
-  s.replace(/&/g, '&amp;')
+  s.replace(/\0/g, '').replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
