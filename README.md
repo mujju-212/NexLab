@@ -477,7 +477,7 @@ Major project/
 │   ├── services/             # Axios API client, auth interceptors, SWR caching layers
 │   ├── store/                # Zustand client state (auth session, active labs)
 │   └── next.config.ts        # Next.js API rewrites and Socket.IO proxy routing
-├── docs/                     # Comprehensive 33-file technical documentation suite
+├── docs/                     # Role-based User Manual suite (`docs/user-manual/`)
 ├── files/                    # Brand assets, high-res logo, and hero banners
 ├── screenshots/              # Responsive viewport UI verification captures
 ├── setup.sh                  # One-shot bootstrap script for Linux/macOS
@@ -510,14 +510,13 @@ The test validates:
 
 ## 📖 Documentation Index
 
-For exhaustive technical references, inspect the dedicated [`docs/`](docs/) directory:
+For role-based user guides, QA reports, and test cases, inspect [`docs/user-manual/`](docs/user-manual/):
 
-- [**01-platform/01-overview.md**](docs/01-platform/01-overview.md) — Comprehensive architecture and product philosophy.
-- [**02-database/02-table-reference.md**](docs/02-database/02-table-reference.md) — Reference for all 103 PostgreSQL tables and columns.
-- [**03-backend/03-api-reference.md**](docs/03-backend/03-api-reference.md) — Route catalog detailing all 538 backend endpoints.
-- [**04-ai/02-roles-and-tools.md**](docs/04-ai/02-roles-and-tools.md) — Detailed catalog of all 65 AI agent tools.
-- [**07-ml/01-ml-system.md**](docs/07-ml/01-ml-system.md) — ML training pipeline, focus models, and plagiarism algorithms.
-- [**08-operations/01-setup-and-run.md**](docs/08-operations/01-setup-and-run.md) — Production deployment and operations guide.
+- [**User Manual Index**](docs/user-manual/README.md) — Complete navigation across all 5 NexLab user roles.
+- [**Complete User Manual**](docs/user-manual/NexLab_Complete_User_Manual.md) — End-to-end manual covering all portals and workflows.
+- [**Role Chapters**](docs/user-manual/chapters/) — Individual chapters organized by portal and persona.
+- [**Real-User Test Cases**](docs/user-manual/NexLab_Real_User_Test_Cases.md) — End-to-end functional acceptance test scenarios.
+- [**5-Role Visual QA Report**](docs/user-manual/NexLab_5Role_Visual_QA_Report.md) — Desktop and mobile visual verification ledger.
 
 ---
 
