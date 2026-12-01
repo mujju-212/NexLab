@@ -53,7 +53,7 @@ export const TwoTrackHero: React.FC<TwoTrackHeroProps> = ({
 
   const standingLabel =
     standingBand === 'ok'
-      ? 'On track ✓'
+      ? 'On track'
       : standingBand === 'watch'
       ? 'Needs focus'
       : standingBand ? 'Guidance available' : 'Standing unavailable';
@@ -121,7 +121,7 @@ export const TwoTrackHero: React.FC<TwoTrackHeroProps> = ({
           <div className={styles.trackHeader}>
             <div className={styles.trackTitle}>
               <GraduationCap size={18} />
-              <span>🎓 Track 1 · Academic Surface</span>
+              <span>Track 1 · Academic Surface</span>
             </div>
             <span className={`${styles.trackPill} ${standingClass}`}>
               {standingBand === 'ok' ? <CheckCircle2 size={13} /> : standingBand ? <AlertCircle size={13} /> : null}
@@ -197,7 +197,7 @@ export const TwoTrackHero: React.FC<TwoTrackHeroProps> = ({
           <div className={styles.trackHeader}>
             <div className={styles.trackTitle}>
               <Trophy size={18} />
-              <span>🏆 Track 2 · Platform Competitive</span>
+              <span>Track 2 · Platform Competitive</span>
             </div>
             <span className={`${styles.trackPill} ${styles.ratingPill}`}>
               {platform?.level_name || '—'}
@@ -261,18 +261,20 @@ export const TwoTrackHero: React.FC<TwoTrackHeroProps> = ({
       {/* Primary Tab Navigation Strip */}
       <div className={styles.tabNav}>
         {[
-          { id: 'overview', label: '🏠 Overview', icon: LayoutDashboard },
-          { id: 'academic', label: '🎓 Academic', icon: BookOpen },
-          { id: 'platform', label: '🏆 Platform', icon: Trophy },
-          { id: 'knowledge', label: '🧭 Knowledge Map', icon: Compass },
+          { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+          { id: 'academic', label: 'Academic', icon: BookOpen },
+          { id: 'platform', label: 'Platform', icon: Trophy },
+          { id: 'knowledge', label: 'Knowledge Map', icon: Compass },
         ].map((tab) => {
           const isActive = activeTab === tab.id;
+          const Icon = tab.icon;
           return (
             <button
               key={tab.id}
               onClick={() => onTabChange(tab.id)}
               className={`${styles.tabBtn} ${isActive ? styles.tabBtnActive : ''}`}
             >
+              <Icon size={15} />
               <span>{tab.label}</span>
             </button>
           );

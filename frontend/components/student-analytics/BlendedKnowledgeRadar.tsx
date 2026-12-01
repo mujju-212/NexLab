@@ -30,9 +30,9 @@ export const BlendedKnowledgeRadar: React.FC<BlendedKnowledgeRadarProps> = ({
   const radarData = (knowledgeMap || []).map((k) => ({
     topic: k.topic.length > 14 ? `${k.topic.slice(0, 12)}…` : k.topic,
     fullTopic: k.topic,
-    academic: k.academic_score ?? 0,
-    practice: k.practice_strength ?? 0,
-    blended: k.blended_score,
+    academic: k.academic_score ?? null,
+    practice: k.practice_strength ?? null,
+    blended: k.blended_score ?? null,
   }));
 
   const getBandClass = (band: string) => {
@@ -157,13 +157,13 @@ export const BlendedKnowledgeRadar: React.FC<BlendedKnowledgeRadarProps> = ({
                             {d.fullTopic}
                           </p>
                           <p style={{ margin: '0 0 0.2rem', color: '#7c3aed' }}>
-                            Academic Mastery: <strong>{d.academic}%</strong>
+                            Academic Mastery: <strong>{d.academic != null ? `${d.academic}%` : '—'}</strong>
                           </p>
                           <p style={{ margin: '0 0 0.2rem', color: '#10b981' }}>
-                            Practice Strength: <strong>{d.practice}%</strong>
+                            Practice Strength: <strong>{d.practice != null ? `${d.practice}%` : '—'}</strong>
                           </p>
                           <p style={{ margin: '0', color: '#0f172a', fontWeight: 700 }}>
-                            Blended Score: {d.blended}%
+                            Blended Score: {d.blended != null ? `${d.blended}%` : '—'}
                           </p>
                         </div>
                       );
@@ -178,7 +178,7 @@ export const BlendedKnowledgeRadar: React.FC<BlendedKnowledgeRadarProps> = ({
           {/* Topic Breakdown List */}
           <div className={styles.topicList}>
             {knowledgeMap.map((item) => {
-              const pct = Math.min(100, Math.max(0, item.blended_score));
+              const pct = item.blended_score != null ? Math.min(100, Math.max(0, item.blended_score)) : 0;
               const isFocus = focusTopics.includes(item.topic);
               return (
                 <div key={item.topic} className={styles.topicItem}>
@@ -202,7 +202,9 @@ export const BlendedKnowledgeRadar: React.FC<BlendedKnowledgeRadarProps> = ({
                       <span className={`${styles.scoreBadge} ${getBandClass(item.band)}`}>
                         {item.band}
                       </span>
-                      <strong style={{ color: '#0f172a' }}>{item.blended_score}%</strong>
+                      <strong style={{ color: '#0f172a' }}>
+                        {item.blended_score != null ? `${item.blended_score}%` : '—'}
+                      </strong>
                     </div>
                   </div>
 

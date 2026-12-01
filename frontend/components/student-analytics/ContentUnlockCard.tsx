@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Lock, Unlock, Zap, ShieldCheck, Sparkles, ChevronRight } from 'lucide-react';
+import { Lock, Unlock, Zap, Sparkles, Circle, Crown } from 'lucide-react';
 import type { ContentUnlocksResponse } from '@/services/student-analytics.service';
 import styles from './student-analytics.module.css';
 
@@ -17,7 +17,7 @@ interface ContentUnlockCardProps {
         next_unlock?: {
           tier: string;
           requirement: string;
-          current: number;
+          current: number | string;
           target: number;
           progress_pct: number;
         } | null;
@@ -33,28 +33,28 @@ export const ContentUnlockCard: React.FC<ContentUnlockCardProps> = ({ unlocks })
       desc: 'Fundamental algorithms, recursion, and core data structures.',
       req: 'Always accessible to all registered learners.',
       isUnlocked: true,
-      icon: '🟢',
+      icon: <Circle size={18} fill="#10b981" color="#059669" />,
     },
     {
       name: 'Medium',
       desc: 'Complex trees, graph traversal, and dynamic programming.',
       req: 'Requires 15 Easy Solves OR Rating ≥ 300.',
       isUnlocked: unlocks?.unlocked_tiers?.includes('Medium') ?? false,
-      icon: '🟡',
+      icon: <Circle size={18} fill="#f59e0b" color="#d97706" />,
     },
     {
       name: 'Hard',
       desc: 'Advanced NP problems, segment trees, and system design.',
       req: 'Requires 20 Medium Solves OR Rating ≥ 1,500.',
       isUnlocked: unlocks?.unlocked_tiers?.includes('Hard') ?? false,
-      icon: '🔴',
+      icon: <Circle size={18} fill="#ef4444" color="#dc2626" />,
     },
     {
       name: 'Grandmaster Contests',
       desc: 'Weekly speed matches and competitive institution cups.',
       req: 'Requires Level 5 OR Rating ≥ 3,000.',
       isUnlocked: unlocks?.unlocked_tiers?.includes('Grandmaster') ?? false,
-      icon: '👑',
+      icon: <Crown size={18} color="#d97706" />,
     },
   ];
 

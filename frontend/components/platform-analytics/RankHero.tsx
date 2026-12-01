@@ -6,6 +6,7 @@ import { LevelRing } from '@/components/student-analytics/LevelRing';
 import { ShowcaseModal } from './ShowcaseModal';
 import type { PlatformStanding, PlatformDifficultyMix, PlatformUnlocksData } from '@/services/platform-user.service';
 import styles from './platform-analytics.module.css';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 interface RankHeroProps {
   standing: PlatformStanding;
@@ -26,12 +27,7 @@ export const RankHero: React.FC<RankHeroProps> = ({
 }) => {
   const [showcaseOpen, setShowcaseOpen] = useState(false);
 
-  const initials = userName
-    .split(' ')
-    .map((n) => n[0])
-    .join('')
-    .toUpperCase()
-    .slice(0, 2) || 'NL';
+  const initials = getAvatarInitials(userName, 'NL');
 
   const solvedTotal = standing.problems_solved || difficultyMix?.total_solved || 0;
   const easySolved = standing.easy_solved || difficultyMix?.easy || 0;

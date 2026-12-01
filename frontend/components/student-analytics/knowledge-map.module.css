@@ -5,7 +5,6 @@
   flex-direction: column;
   gap: 1.25rem;
   width: 100%;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   color: #0f172a;
 }
 
@@ -198,13 +197,17 @@
 
 @media (max-width: 768px) {
   .kpiStrip {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
   }
-}
-
-@media (max-width: 480px) {
-  .kpiStrip {
-    grid-template-columns: 1fr;
+  .kpiStrip > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .kpiCard {
+    padding: 0.85rem 0.95rem;
+  }
+  .kpiValue {
+    font-size: 1.35rem;
   }
 }
 
@@ -255,6 +258,7 @@
   display: flex;
   align-items: baseline;
   gap: 0.45rem;
+  flex-wrap: wrap;
 }
 
 .kpiValue {
@@ -272,9 +276,16 @@
   font-weight: 700;
   color: #16a34a;
   background: #f0fdf4;
-  padding: 0.15rem 0.4rem;
+  padding: 0.15rem 0.45rem;
   border-radius: 9999px;
   border: 1px solid #bbf7d0;
+  white-space: nowrap;
+}
+
+.kpiDeltaNeutral {
+  background: #f1f5f9;
+  color: #64748b;
+  border-color: #e2e8f0;
 }
 
 .kpiSubtext {
@@ -413,12 +424,22 @@
 .canvasAreaWrapper {
   position: relative;
   width: 100%;
-  height: 520px;
+  height: 480px;
   background: radial-gradient(circle at center, #fafbfc 0%, #f1f5f9 100%);
   border-radius: 0.75rem;
   border: 1px solid #f1f5f9;
   overflow: hidden;
   user-select: none;
+}
+
+@media (max-width: 640px) {
+  .mapCardHeader {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .canvasAreaWrapper {
+    height: 340px;
+  }
 }
 
 .zoomDock {

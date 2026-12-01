@@ -37,25 +37,34 @@ export const StudentTrendsForecast: React.FC<StudentTrendsForecastProps> = ({
         projected: Math.round(p.projected),
         lower95: Math.round(p.lower_95),
         upper95: Math.round(p.upper_95),
+        ciBase: Math.round(p.lower_95),
+        ciBand: Math.max(0, Math.round(p.upper_95) - Math.round(p.lower_95)),
         isProjected: true,
       }))
     : (forecast as any)?.projected_final != null
-    ? [
-        {
-          name: `Next Lab`,
-          fullName: `Projected Next Lab`,
-          score: null,
-          autoGrade: null,
-          projected: Math.round((forecast as any).projected_final),
-          lower95: Math.round(Array.isArray((forecast as any)?.confidence_interval) ? (forecast as any).confidence_interval[0] : (forecast as any).projected_final - 10),
-          upper95: Math.round(Array.isArray((forecast as any)?.confidence_interval) ? (forecast as any).confidence_interval[1] : (forecast as any).projected_final + 10),
-          isProjected: true,
-        },
-      ]
+    ? (() => {
+        const pf = Math.round((forecast as any).projected_final);
+        const l95 = Math.round(Array.isArray((forecast as any)?.confidence_interval) ? (forecast as any).confidence_interval[0] : pf - 10);
+        const u95 = Math.round(Array.isArray((forecast as any)?.confidence_interval) ? (forecast as any).confidence_interval[1] : pf + 10);
+        return [
+          {
+            name: `Next Lab`,
+            fullName: `Projected Next Lab`,
+            score: null,
+            autoGrade: null,
+            projected: pf,
+            lower95: l95,
+            upper95: u95,
+            ciBase: l95,
+            ciBand: Math.max(0, u95 - l95),
+            isProjected: true,
+          },
+        ];
+      })()
     : [];
 
   const chartData = [
-    ...historical.map((h, i) => ({
+    ...historical.map((h) => ({
       name: h.experiment_title.length > 12 ? `${h.experiment_title.slice(0, 10)}…` : h.experiment_title,
       fullName: h.experiment_title,
       score: Math.round(h.final_grade),
@@ -63,6 +72,8 @@ export const StudentTrendsForecast: React.FC<StudentTrendsForecastProps> = ({
       projected: null,
       lower95: null,
       upper95: null,
+      ciBase: null,
+      ciBand: null,
       isProjected: false,
     })),
     ...projectedPoints,
@@ -168,13 +179,23 @@ export const StudentTrendsForecast: React.FC<StudentTrendsForecastProps> = ({
               />
               <Legend wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
 
-              {/* Shaded Forecast Band */}
+              {/* Shaded Forecast Band [lower95, upper95] */}
               <Area
                 type="monotone"
-                dataKey="upper95"
+                dataKey="ciBase"
+                stackId="ci"
+                stroke="none"
+                fill="transparent"
+                legendType="none"
+                tooltipType="none"
+              />
+              <Area
+                type="monotone"
+                dataKey="ciBand"
+                stackId="ci"
                 stroke="none"
                 fill="#ede9fe"
-                fillOpacity={0.6}
+                fillOpacity={0.7}
                 name="95% Confidence Band"
               />
 

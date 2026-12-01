@@ -13,7 +13,7 @@ interface UnlockTrackerProps {
   nextUnlock?: {
     tier: string;
     requirement: string;
-    current: number;
+    current: number | string;
     target: number;
     progress_pct: number;
   } | null;

@@ -220,7 +220,7 @@ export const PlatformCoursesTab: React.FC<PlatformCoursesTabProps> = ({
       result.sort((a, b) => (a.completion_pct ?? 0) - (b.completion_pct ?? 0));
     } else if (sortBy === 'Alphabetical') {
       result.sort((a, b) => a.title.localeCompare(b.title));
-    } else if (sortBy === 'Most Lessons') {
+    } else if (sortBy === 'Most Exercises') {
       result.sort((a, b) => (b.exercise_count ?? 0) - (a.exercise_count ?? 0));
     }
 
@@ -303,7 +303,7 @@ export const PlatformCoursesTab: React.FC<PlatformCoursesTabProps> = ({
         <svg width="24" height="24" viewBox="0 0 48 48" fill="none">
           <circle cx="14" cy="14" r="6" fill="#8b5cf6" />
           <circle cx="34" cy="18" r="5" fill="#3b82f6" />
-          <circle cx="22" cy="34" r="6.5" fill="#6366f1" />
+          <circle cx="22" cy="34" r="6.5" fill="#7c3aed" />
           <circle cx="38" cy="36" r="4.5" fill="#ec4899" />
           <line x1="18" y1="17" x2="30" y2="19" stroke="#cbd5e1" strokeWidth="2.5" />
           <line x1="16" y1="19" x2="20" y2="28" stroke="#cbd5e1" strokeWidth="2.5" />
@@ -557,10 +557,20 @@ export const PlatformCoursesTab: React.FC<PlatformCoursesTabProps> = ({
             <BookOpen size={20} />
           </div>
           <div className={styles.courseStatContent}>
-            <div className={styles.courseStatVal}>{totalEnrolled}</div>
+            <div className={styles.courseStatVal}>
+              {isLoading && !coursesData ? (
+                <span style={{ display: 'inline-block', width: 32, height: 22, borderRadius: 6, background: '#e2e8f0' }} aria-label="Loading" />
+              ) : (
+                totalEnrolled
+              )}
+            </div>
             <div className={styles.courseStatLbl}>Enrolled Courses</div>
             <div className={`${styles.courseStatSub} ${styles.courseStatGreen}`}>
-              {enrolledThisMonth != null ? `+${enrolledThisMonth} this month` : ''}
+              {isLoading && !coursesData ? (
+                <span style={{ display: 'inline-block', width: 72, height: 12, borderRadius: 4, background: '#e2e8f0' }} />
+              ) : (
+                enrolledThisMonth != null ? `+${enrolledThisMonth} this month` : ''
+              )}
             </div>
           </div>
         </div>
@@ -571,10 +581,20 @@ export const PlatformCoursesTab: React.FC<PlatformCoursesTabProps> = ({
             <CheckCircle2 size={20} />
           </div>
           <div className={styles.courseStatContent}>
-            <div className={styles.courseStatVal}>{completedCourses}</div>
+            <div className={styles.courseStatVal}>
+              {isLoading && !coursesData ? (
+                <span style={{ display: 'inline-block', width: 32, height: 22, borderRadius: 6, background: '#e2e8f0' }} aria-label="Loading" />
+              ) : (
+                completedCourses
+              )}
+            </div>
             <div className={styles.courseStatLbl}>Completed Courses</div>
             <div className={`${styles.courseStatSub} ${styles.courseStatGreen}`}>
-              {completedPct}% completion
+              {isLoading && !coursesData ? (
+                <span style={{ display: 'inline-block', width: 72, height: 12, borderRadius: 4, background: '#e2e8f0' }} />
+              ) : (
+                `${completedPct}% completion`
+              )}
             </div>
           </div>
         </div>
@@ -585,7 +605,13 @@ export const PlatformCoursesTab: React.FC<PlatformCoursesTabProps> = ({
             <Zap size={20} />
           </div>
           <div className={styles.courseStatContent}>
-            <div className={styles.courseStatVal}>{totalSolved}</div>
+            <div className={styles.courseStatVal}>
+              {isLoading && !coursesData ? (
+                <span style={{ display: 'inline-block', width: 32, height: 22, borderRadius: 6, background: '#e2e8f0' }} aria-label="Loading" />
+              ) : (
+                totalSolved
+              )}
+            </div>
             <div className={styles.courseStatLbl}>Total Exercises Solved</div>
             <div className={`${styles.courseStatSub} ${styles.courseStatMuted}`}>
               Across all courses
@@ -599,7 +625,13 @@ export const PlatformCoursesTab: React.FC<PlatformCoursesTabProps> = ({
             <Award size={20} />
           </div>
           <div className={styles.courseStatContent}>
-            <div className={styles.courseStatVal}>{verifiedCerts}</div>
+            <div className={styles.courseStatVal}>
+              {isLoading && !coursesData ? (
+                <span style={{ display: 'inline-block', width: 32, height: 22, borderRadius: 6, background: '#e2e8f0' }} aria-label="Loading" />
+              ) : (
+                verifiedCerts
+              )}
+            </div>
             <div className={styles.courseStatLbl}>Verified Certificates</div>
             <div className={`${styles.courseStatSub} ${styles.courseStatMuted}`}>
               Showcase your achievements
@@ -835,7 +867,7 @@ export const PlatformCoursesTab: React.FC<PlatformCoursesTabProps> = ({
             <option value="Progress: High to Low">Progress: High to Low</option>
             <option value="Progress: Low to High">Progress: Low to High</option>
             <option value="Alphabetical">Alphabetical</option>
-            <option value="Most Lessons">Most Lessons</option>
+            <option value="Most Exercises">Most Exercises</option>
           </select>
         </div>
 
@@ -1017,7 +1049,7 @@ export const PlatformCoursesTab: React.FC<PlatformCoursesTabProps> = ({
 
                       <div className={styles.enrolledLessonCountRow}>
                         <span>
-                          {course.solved_count ?? 0} / {course.exercise_count ?? 0} lessons
+                          {course.solved_count ?? 0} / {course.exercise_count ?? 0} exercises
                         </span>
                         <span className={styles.enrolledXpSpan}>
                           <Zap size={11} fill="#d97706" /> +{course.xp_earned ?? 0} XP

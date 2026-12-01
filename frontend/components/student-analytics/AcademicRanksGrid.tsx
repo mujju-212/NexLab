@@ -12,7 +12,7 @@ interface AcademicRanksGridProps {
         {
           position: number;
           cohort_size: number;
-          percentile: number;
+          percentile: number | null;
           rank_score: number;
           components?: Record<string, number>;
         }
@@ -62,7 +62,7 @@ export const AcademicRanksGrid: React.FC<AcademicRanksGridProps> = ({ ranks }) =
               label: `${scope.toUpperCase()} Standing`,
               icon: <Award size={16} />,
             };
-            const topPct = Math.max(1, 100 - (data.percentile ?? 90));
+            const topPct = data.percentile != null ? Math.max(1, 100 - data.percentile) : null;
             return (
               <div key={scope} className={styles.rankCard}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -76,7 +76,7 @@ export const AcademicRanksGrid: React.FC<AcademicRanksGridProps> = ({ ranks }) =
                 </div>
 
                 <div className={styles.rankPercentile}>
-                  <span>Top {topPct}%</span>
+                  <span>{topPct != null ? `Top ${Math.round(topPct)}%` : '—'}</span>
                 </div>
 
                 {data.components && (

@@ -36,11 +36,25 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   error,
   onRetry,
 }) => {
-  if (loading) return <div style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>Loading analytics from your records…</div>;
+  if (loading) return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
+        {[0, 1, 2].map((i) => (
+          <div key={i} style={{ height: 112, borderRadius: 16, background: '#f1f5f9', border: '1px solid #e2e8f0' }} />
+        ))}
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} style={{ height: 92, borderRadius: 14, background: '#f8fafc', border: '1px solid #e2e8f0' }} />
+        ))}
+      </div>
+    </div>
+  );
   if (error) return (
-    <div role="alert" style={{ padding: '1.5rem', border: '1px solid #fecaca', borderRadius: 12, color: '#991b1b', background: '#fef2f2' }}>
-      <p>Could not load your analytics. No sample data is shown.</p>
-      <button onClick={onRetry} style={{ padding: '0.4rem 0.75rem', borderRadius: 8, border: '1px solid #cbd5e1', background: 'white', cursor: 'pointer' }}>Retry</button>
+    <div role="alert" style={{ padding: '1.75rem', border: '1px solid #fecaca', borderRadius: 16, color: '#991b1b', background: '#fef2f2', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, textAlign: 'center' }}>
+      <p style={{ margin: 0, fontWeight: 600, fontSize: 15 }}>Could not load your analytics right now.</p>
+      <p style={{ margin: 0, fontSize: 13, color: '#7f1d1d' }}>Please retry to fetch your live academic and practice records.</p>
+      <button onClick={onRetry} style={{ marginTop: 4, padding: '8px 18px', borderRadius: 10, border: 'none', background: '#7c3aed', color: '#fff', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>Retry</button>
     </div>
   );
   return (

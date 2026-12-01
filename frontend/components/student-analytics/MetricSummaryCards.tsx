@@ -55,7 +55,7 @@ export const MetricSummaryCards: React.FC<MetricSummaryCardsProps> = ({ overview
             <TrendingUp size={18} />
           </div>
           <div className={styles.metricTitles}>
-            <h4>Overall Progress</h4>
+            <h3>Overall Progress</h3>
             <p>Blended mastery score</p>
           </div>
         </div>
@@ -83,7 +83,7 @@ export const MetricSummaryCards: React.FC<MetricSummaryCardsProps> = ({ overview
             <Sparkles size={18} />
           </div>
           <div className={styles.metricTitles}>
-            <h4>Concepts Mastered</h4>
+            <h3>Concepts Mastered</h3>
             <p>Across academic + practice</p>
           </div>
         </div>
@@ -105,7 +105,7 @@ export const MetricSummaryCards: React.FC<MetricSummaryCardsProps> = ({ overview
             <Package size={18} />
           </div>
           <div className={styles.metricTitles}>
-            <h4>Experiments Completed</h4>
+            <h3>Experiments Completed</h3>
             <p>Out of assigned total</p>
           </div>
         </div>
@@ -140,7 +140,7 @@ export const MetricSummaryCards: React.FC<MetricSummaryCardsProps> = ({ overview
             <Code2 size={18} />
           </div>
           <div className={styles.metricTitles}>
-            <h4>Practice Problems Solved</h4>
+            <h3>Practice Problems Solved</h3>
             <p>Easy • Medium • Hard</p>
           </div>
         </div>

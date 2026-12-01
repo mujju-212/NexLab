@@ -61,7 +61,7 @@ export const LearningTrendCard: React.FC<LearningTrendCardProps> = ({ overview }
         <select
           value={weeksFilter}
           onChange={(e) => setWeeksFilter(e.target.value as any)}
-          className={styles.filterPillSelect}
+          aria-label="Filter trend timeframe" className={styles.filterPillSelect}
         >
           <option value="12">Last 12 Weeks</option>
           <option value="6">Last 6 Weeks</option>

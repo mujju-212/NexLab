@@ -136,7 +136,12 @@ export const TopStandingsRow: React.FC<TopStandingsRowProps> = ({
   const rankPos = instRank?.position ?? sectionRank?.position ?? null;
   const cohortSize = instRank?.cohort_size ?? sectionRank?.cohort_size ?? null;
   const rankPercentile = instRank?.percentile ?? sectionRank?.percentile ?? null;
-  const topPct = rankPercentile != null ? Math.max(1, 100 - Math.round(rankPercentile)) : null;
+  const topPct =
+    rankPos != null && cohortSize != null && rankPos > 0 && cohortSize > 0
+      ? Math.max(1, Math.min(100, Math.round((rankPos / cohortSize) * 100)))
+      : rankPercentile != null
+        ? Math.max(1, Math.min(100, 100 - Math.round(rankPercentile)))
+        : null;
   const rawAverage = academic?.grades?.avg_grade ?? null;
   const avgGrade = rawAverage != null ? Math.round(rawAverage) : null;
 
@@ -163,9 +168,12 @@ export const TopStandingsRow: React.FC<TopStandingsRowProps> = ({
     ? Math.max(1, 100 - Math.round(platform.global_percentile))
     : null;
   const curXp = (platform as any)?.total_xp ?? null;
+  const curLevelXp = (platform as any)?.current_level_xp ?? null;
   const nextXp = (platform as any)?.next_level_xp ?? null;
   const xpPct = curXp != null && nextXp != null && nextXp > 0
-    ? Math.min(100, Math.max(0, Math.round((curXp / nextXp) * 100)))
+    ? curLevelXp != null && nextXp > curLevelXp
+      ? Math.min(100, Math.max(0, Math.round(((curXp - curLevelXp) / Math.max(1, nextXp - curLevelXp)) * 100)))
+      : Math.min(100, Math.max(0, Math.round((curXp / nextXp) * 100)))
     : null;
   const problemsSolved = platform?.problems_solved ?? null;
   const easySolved = platform?.easy_solved ?? null;
@@ -194,7 +202,7 @@ export const TopStandingsRow: React.FC<TopStandingsRowProps> = ({
             <div className={`${styles.headerIconCircle} ${styles.profileIconBg}`}>
               <User size={16} />
             </div>
-            <h3>Student Profile</h3>
+            <h2>Student Profile</h2>
           </div>
 
         </div>
@@ -246,14 +254,16 @@ export const TopStandingsRow: React.FC<TopStandingsRowProps> = ({
                 </button>
               </div>
               <p className={styles.profileSub}>{displayDept}</p>
-              <div
-                className={styles.quoteChip}
-                onClick={() => setIsEditModalOpen(true)}
-                title={`"${activeQuote}" - Click to edit personal quote`}
-              >
-                <Sparkles size={11} style={{ flexShrink: 0 }} />
-                <span>&ldquo;{activeQuote}&rdquo;</span>
-              </div>
+              {activeQuote && (
+                <div
+                  className={styles.quoteChip}
+                  onClick={() => setIsEditModalOpen(true)}
+                  title={`"${activeQuote}" - Click to edit personal quote`}
+                >
+                  <Sparkles size={11} style={{ flexShrink: 0 }} />
+                  <span>&ldquo;{activeQuote}&rdquo;</span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -283,7 +293,7 @@ export const TopStandingsRow: React.FC<TopStandingsRowProps> = ({
                 <defs>
                   <linearGradient id="growthGrad" x1="0%" y1="0%" x2="100%" y2="100%">
                     <stop offset="0%" stopColor="#8b5cf6" />
-                    <stop offset="100%" stopColor="#6366f1" />
+                    <stop offset="100%" stopColor="#7c3aed" />
                   </linearGradient>
                 </defs>
               </svg>
@@ -294,26 +304,17 @@ export const TopStandingsRow: React.FC<TopStandingsRowProps> = ({
           </div>
         </div>
 
-        <div className={styles.standingFooter}>
-          <div className={styles.footerMetric} title={`Campus: ${displayInst}`}>
+        <div className={styles.profileMetaFooter}>
+          <div className={styles.profileMetaItem} title={`Campus: ${displayInst}`}>
             <Building2 size={13} className={styles.footerMetricIcon} />
             <span className={styles.footerMetricLabel}>Campus</span>
-            <span className={styles.footerMetricVal}>
-              {displayInst.length > 11 ? displayInst.slice(0, 11) + '…' : displayInst}
-            </span>
+            <span className={styles.profileMetaVal}>{displayInst}</span>
           </div>
 
-          <div className={styles.footerMetric} title={`Roll Number: ${displayRoll}`}>
+          <div className={styles.profileMetaItem} title={`Roll Number: ${displayRoll}`}>
             <User size={13} className={styles.footerMetricIcon} />
             <span className={styles.footerMetricLabel}>Roll</span>
-            <span className={styles.footerMetricVal}>{displayRoll}</span>
-          </div>
-
-          <div className={styles.footerMetric} style={{ justifyContent: 'flex-end' }}>
-            <div className={styles.statusBadge}>
-              <span className={styles.statusDot} />
-              <span>Profile</span>
-            </div>
+            <span className={styles.profileMetaVal}>{displayRoll}</span>
           </div>
         </div>
       </div>
@@ -325,7 +326,7 @@ export const TopStandingsRow: React.FC<TopStandingsRowProps> = ({
             <div className={`${styles.headerIconCircle} ${styles.academicIconBg}`}>
               <GraduationCap size={16} />
             </div>
-            <h3>Academic Standing</h3>
+            <h2>Academic Standing</h2>
           </div>
           <span className={`${styles.pillBadge} ${styles.pillGreen}`}>
             ● {standingLabel}
@@ -406,7 +407,7 @@ export const TopStandingsRow: React.FC<TopStandingsRowProps> = ({
             <div className={`${styles.headerIconCircle} ${styles.platformIconBg}`}>
               <Trophy size={16} />
             </div>
-            <h3>Platform Standing</h3>
+            <h2>Platform Standing</h2>
           </div>
           <span className={`${styles.pillBadge} ${styles.pillOrange}`}>
             {levelName}

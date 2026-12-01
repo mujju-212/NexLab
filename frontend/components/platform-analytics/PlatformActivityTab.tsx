@@ -21,12 +21,13 @@ import styles from './platform-analytics.module.css';
 
 interface PlatformActivityTabProps {
   activity?: PlatformActivityData;
+  standingStreak?: number;
 }
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activity: initialActivity }) => {
+export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activity: initialActivity, standingStreak }) => {
   const currentYear = new Date().getFullYear();
   const [metricView, setMetricView] = useState<'cumulative' | 'daily'>('cumulative');
   const [selectedYear, setSelectedYear] = useState<number>(currentYear);
@@ -71,15 +72,18 @@ export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activi
   // Real Database Summary Values
   const summary = activity?.summary;
   const activeDays = summary?.total_active_days ?? 0;
-  const currentStreak = summary?.current_streak ?? 0;
-  const longestStreak = summary?.longest_streak ?? 0;
+  const currentStreak = standingStreak ?? summary?.current_streak ?? 0;
+  const longestStreak = Math.max(summary?.longest_streak ?? 0, currentStreak);
   const totalSubmissions = summary?.total_submissions ?? 0;
   const maxDailySolves = (summary as any)?.max_daily_solves ?? summary?.max_daily_count ?? 0;
   const maxDailyDate = summary?.most_active_date;
 
   const acceptanceRate = accuracyData?.acceptance_rate != null ? Number(accuracyData.acceptance_rate.toFixed(1)) : 0;
   const firstTryRate = accuracyData?.first_try_rate != null ? Number(accuracyData.first_try_rate.toFixed(1)) : 0;
-  const avgAttempts = accuracyData?.avg_attempts != null ? Number(accuracyData.avg_attempts.toFixed(1)) : 1.0;
+  const avgAttempts =
+    totalSubmissions > 0 && accuracyData?.avg_attempts != null
+      ? Number(accuracyData.avg_attempts.toFixed(1))
+      : '—';
 
   // ── 1. Interactive 365-Day Real Database Heatmap ─────────────────────────
   const { weeks, monthHeaders } = useMemo(() => {
@@ -199,9 +203,12 @@ export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activi
   const plotWidth = chartWidth - padLeft - padRight;
   const plotHeight = chartHeight - padTop - padBottom;
 
-  // Max values from live data
-  const maxSolved = Math.max(5, Math.ceil(Math.max(...chartPoints.map((p) => p.solved), 1) * 1.2));
-  const maxXP = Math.max(50, Math.ceil(Math.max(...chartPoints.map((p) => p.xp), 10) * 1.2));
+  // Max values from live data (rounded to clean multiples for even integer Y-axis ticks)
+  const rawMaxSolved = Math.max(...chartPoints.map((p) => p.solved), 1) * 1.2;
+  const maxSolved = Math.max(4, Math.ceil(rawMaxSolved / 4) * 4);
+  const rawMaxXP = Math.max(...chartPoints.map((p) => p.xp), 10) * 1.2;
+  const xpStep = rawMaxXP > 400 ? 100 : 40;
+  const maxXP = Math.max(40, Math.ceil(rawMaxXP / xpStep) * xpStep);
 
   // Compute coordinate mapping for points
   const mappedPoints = useMemo(() => {
@@ -335,10 +342,10 @@ export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activi
               <Flame size={18} />
             </div>
             <div>
-              <div className={styles.activityTopValue}>{currentStreak} days</div>
+              <div className={styles.activityTopValue}>{currentStreak} {currentStreak === 1 ? 'day' : 'days'}</div>
               <div className={styles.activityTopLabel}>Current Streak</div>
               <div className={styles.activityTopTrend} style={{ color: '#64748b' }}>
-                All-time best: {longestStreak} days
+                All-time best: {longestStreak} {longestStreak === 1 ? 'day' : 'days'}
               </div>
             </div>
           </div>
@@ -614,7 +621,7 @@ export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activi
             </div>
             <div>
               <div className={styles.heatmapMilestoneLabel}>Active Days</div>
-              <div className={styles.heatmapMilestoneTitle}>{activeDays} days</div>
+              <div className={styles.heatmapMilestoneTitle}>{activeDays} {activeDays === 1 ? 'day' : 'days'}</div>
               <div className={styles.heatmapMilestoneSub} style={{ color: '#7c3aed' }}>Total across period</div>
             </div>
           </div>
@@ -625,7 +632,7 @@ export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activi
             </div>
             <div>
               <div className={styles.heatmapMilestoneLabel}>Longest Streak</div>
-              <div className={styles.heatmapMilestoneTitle}>{longestStreak} days</div>
+              <div className={styles.heatmapMilestoneTitle}>{longestStreak} {longestStreak === 1 ? 'day' : 'days'}</div>
               <div className={styles.heatmapMilestoneSub} style={{ color: '#64748b' }}>All-time record</div>
             </div>
           </div>
@@ -636,7 +643,7 @@ export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activi
             </div>
             <div>
               <div className={styles.heatmapMilestoneLabel}>Current Streak</div>
-              <div className={styles.heatmapMilestoneTitle}>{currentStreak} days</div>
+              <div className={styles.heatmapMilestoneTitle}>{currentStreak} {currentStreak === 1 ? 'day' : 'days'}</div>
               <div className={styles.heatmapMilestoneSub} style={{ color: '#2563eb' }}>Keep it going!</div>
             </div>
           </div>
@@ -708,12 +715,12 @@ export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activi
           </div>
 
           {/* Interactive SVG Chart */}
-          <div className={styles.chartContainerRel}>
+          <div className={styles.chartContainerRel} style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
             <svg
               width="100%"
               height="230"
               viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-              style={{ overflow: 'visible' }}
+              style={{ overflow: 'visible', minWidth: '480px' }}
             >
               <defs>
                 <linearGradient id="amberAreaGrad" x1="0" y1="0" x2="0" y2="1">
@@ -743,7 +750,7 @@ export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activi
                       x={padLeft - 8}
                       y={y + 3.5}
                       textAnchor="end"
-                      fontSize="9.5"
+                      fontSize="11"
                       fontWeight="600"
                       fill="#94a3b8"
                       fontFamily="'Space Grotesk', sans-serif"
@@ -754,7 +761,7 @@ export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activi
                       x={padLeft + plotWidth + 8}
                       y={y + 3.5}
                       textAnchor="start"
-                      fontSize="9.5"
+                      fontSize="11"
                       fontWeight="600"
                       fill="#94a3b8"
                       fontFamily="'Space Grotesk', sans-serif"
@@ -1038,7 +1045,7 @@ export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activi
                   <Flame size={13} />
                   <span>Longest Streak</span>
                 </div>
-                <div className={styles.recordVal}>{longestStreak} days</div>
+                <div className={styles.recordVal}>{longestStreak} {longestStreak === 1 ? 'day' : 'days'}</div>
                 <div className={styles.recordSub}>Consecutive solves</div>
               </div>
 

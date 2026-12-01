@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Trophy, Globe, Building, Hash, ShieldCheck, Flame, Medal, Award } from 'lucide-react';
+import { Trophy, Globe, Building, Hash, ShieldCheck, Medal, Award, Crown } from 'lucide-react';
 import type { PlatformLeaderboardResponse } from '@/services/student-analytics.service';
 import styles from './student-analytics.module.css';
 
@@ -179,7 +179,9 @@ export const PlatformLeaderboardView: React.FC<PlatformLeaderboardViewProps> = (
         <div className={styles.podiumRow}>
           {/* Silver (Rank 2) */}
           <div className={`${styles.podiumCard} ${styles.podiumSilver}`}>
-            <span style={{ position: 'absolute', top: 12, right: 12, fontSize: '1rem' }}>🥈 #2</span>
+            <span style={{ position: 'absolute', top: 12, right: 12, fontSize: '0.9rem', fontWeight: 700, color: '#64748b', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+              <Medal size={15} /> #2
+            </span>
             <div className={styles.podiumAvatar} style={{ background: '#94a3b8' }}>
               {top3[1].full_name?.charAt(0) || '2'}
             </div>
@@ -197,7 +199,9 @@ export const PlatformLeaderboardView: React.FC<PlatformLeaderboardViewProps> = (
 
           {/* Gold (Rank 1) */}
           <div className={`${styles.podiumCard} ${styles.podiumGold}`} style={{ transform: 'scale(1.04)' }}>
-            <span style={{ position: 'absolute', top: 12, right: 12, fontSize: '1.2rem' }}>👑 #1</span>
+            <span style={{ position: 'absolute', top: 12, right: 12, fontSize: '1rem', fontWeight: 800, color: '#b45309', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+              <Crown size={17} /> #1
+            </span>
             <div className={styles.podiumAvatar} style={{ background: '#f59e0b', width: 56, height: 56 }}>
               {top3[0].full_name?.charAt(0) || '1'}
             </div>
@@ -215,7 +219,9 @@ export const PlatformLeaderboardView: React.FC<PlatformLeaderboardViewProps> = (
 
           {/* Bronze (Rank 3) */}
           <div className={`${styles.podiumCard} ${styles.podiumBronze}`}>
-            <span style={{ position: 'absolute', top: 12, right: 12, fontSize: '1rem' }}>🥉 #3</span>
+            <span style={{ position: 'absolute', top: 12, right: 12, fontSize: '0.9rem', fontWeight: 700, color: '#c2410c', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+              <Award size={15} /> #3
+            </span>
             <div className={styles.podiumAvatar} style={{ background: '#ea580c' }}>
               {top3[2].full_name?.charAt(0) || '3'}
             </div>
@@ -250,7 +256,21 @@ export const PlatformLeaderboardView: React.FC<PlatformLeaderboardViewProps> = (
             {list.map((row) => (
               <tr key={row.student_id} className={row.is_current_user ? styles.currentUserRow : ''}>
                 <td style={{ fontWeight: 800 }}>
-                  {row.position === 1 ? '🥇 1' : row.position === 2 ? '🥈 2' : row.position === 3 ? '🥉 3' : `#${row.position}`}
+                  {row.position === 1 ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', color: '#b45309' }}>
+                      <Trophy size={14} /> 1
+                    </span>
+                  ) : row.position === 2 ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', color: '#64748b' }}>
+                      <Medal size={14} /> 2
+                    </span>
+                  ) : row.position === 3 ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', color: '#c2410c' }}>
+                      <Award size={14} /> 3
+                    </span>
+                  ) : (
+                    `#${row.position}`
+                  )}
                 </td>
                 <td>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>

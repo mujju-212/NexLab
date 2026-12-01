@@ -110,13 +110,10 @@
 
 @media (max-width: 768px) {
   .kpiGrid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-}
-
-@media (max-width: 520px) {
-  .kpiGrid {
-    grid-template-columns: 1fr;
+  .kpiGrid > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 }
 
@@ -201,7 +198,7 @@
 
 .kpiSubtext {
   font-size: 0.75rem;
-  color: #94a3b8;
+  color: #475569;
   font-weight: 500;
 }
 
@@ -310,7 +307,7 @@
 
 .chartAxisText {
   font-size: 11px;
-  fill: #94a3b8;
+  fill: #475569;
   font-weight: 500;
 }
 
@@ -405,7 +402,7 @@
   text-align: left;
   font-size: 0.6875rem;
   font-weight: 700;
-  color: #94a3b8;
+  color: #475569;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   padding: 0.5rem 0.6rem;
@@ -490,7 +487,7 @@
   text-align: left;
   font-size: 0.6875rem;
   font-weight: 700;
-  color: #94a3b8;
+  color: #475569;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   padding: 0.4rem 0.5rem;
@@ -614,7 +611,7 @@
 .donutFooter {
   text-align: center;
   font-size: 0.75rem;
-  color: #94a3b8;
+  color: #475569;
   font-weight: 500;
   margin-top: 0.75rem;
 }
@@ -689,7 +686,7 @@
   text-align: left;
   font-size: 0.6875rem;
   font-weight: 700;
-  color: #94a3b8;
+  color: #475569;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   padding: 0.5rem 0.6rem;
@@ -731,7 +728,7 @@
 }
 
 .dateCell {
-  color: #94a3b8;
+  color: #475569;
   font-size: 0.75rem;
 }
 
@@ -811,21 +808,28 @@
   }
   .kpiGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+  .kpiGrid > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .kpiCard {
+    padding: 0.9rem 1rem;
+    min-height: 120px;
+  }
+  .kpiValue {
+    font-size: 1.35rem;
   }
   .card {
     min-width: 0;
   }
   /* Bare tables scroll horizontally instead of widening their card */
-  .recentTable {
+  .recentTable,
+  .subjectTable,
+  .conceptTable {
     display: block;
     width: 100%;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
-  }
-}
-
-@media (max-width: 520px) {
-  .kpiGrid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }

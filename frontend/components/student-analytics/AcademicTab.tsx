@@ -202,7 +202,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
     height = 24,
     fillGradient = true
   ) => {
-    if (!points || points.length === 0) return null;
+    if (!points || points.length < 2) return null;
     const min = Math.min(...points);
     const max = Math.max(...points);
     const range = Math.max(1, max - min);
@@ -411,7 +411,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
         <svg
           className={styles.chartSvg}
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-          preserveAspectRatio="none"
+          preserveAspectRatio="xMidYMid meet"
         >
           {/* Y-Axis Horizontal Grid Lines & Labels */}
           {[100, 75, 50, 25, 0].map((val) => {
@@ -564,14 +564,17 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
               </span>
               <span className={styles.tooltipValue}>{overallVal}%</span>
             </div>
-            {performanceTrend.subjects.map((s, sIdx) => (
-              <div key={`tooltip-${s.code}-${sIdx}`} className={styles.tooltipRow}>
-                <span>
-                  <span className={styles.tooltipDot} style={{ background: s.color }} /> {s.code}:
-                </span>
-                <span className={styles.tooltipValue}>{s.data[activeIdx]}%</span>
-              </div>
-            ))}
+            {visibleSubjects.map((s, sIdx) => {
+              const val = s.data?.[activeIdx];
+              return (
+                <div key={`tooltip-${s.code}-${sIdx}`} className={styles.tooltipRow}>
+                  <span>
+                    <span className={styles.tooltipDot} style={{ background: s.color }} /> {s.code}:
+                  </span>
+                  <span className={styles.tooltipValue}>{val != null ? `${val}%` : '—'}</span>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -610,7 +613,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
                   onClick={() => handleSelectSubject((s as any).id || s.code.toLowerCase())}
                 >
                   <span>{s.name}</span>
-                  <span style={{ fontSize: '0.7rem', color: '#94a3b8' }}>{s.avg_grade}%</span>
+                  <span style={{ fontSize: '0.7rem', color: '#94a3b8' }}>{s.avg_grade != null ? `${s.avg_grade}%` : '—'}</span>
                 </li>
               ))}
             </ul>
@@ -640,56 +643,6 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
                   {item.label}
                 </li>
               ))}
-            </ul>
-          )}
-        </div>
-
-        {/* Date Range Filter Dropdown */}
-        <div className={styles.filterGroup} style={{ marginLeft: 'auto' }}>
-          <button
-            className={styles.filterBtn}
-            onClick={() => setOpenDropdown(openDropdown === 'period' ? null : 'period')}
-          >
-            <Calendar size={14} color="#64748b" />
-            <span>
-              {selectedPeriod === '30d' || selectedPeriod === '30'
-                ? 'Last 30 Days'
-                : selectedPeriod === '60d' || selectedPeriod === '60'
-                ? 'Last 60 Days'
-                : selectedPeriod === '90d' || selectedPeriod === '90' || selectedPeriod === '12w'
-                ? 'Last 90 Days'
-                : selectedPeriod === 'all'
-                ? 'All Time'
-                : 'Last 30 Days'}
-            </span>
-            <ChevronDown size={14} />
-          </button>
-          {openDropdown === 'period' && (
-            <ul className={styles.dropdownMenu} style={{ right: 0, left: 'auto' }}>
-              <li
-                className={`${styles.dropdownItem} ${selectedPeriod === '30d' ? styles.dropdownItemActive : ''}`}
-                onClick={() => { setSelectedPeriod('30d'); setOpenDropdown(null); }}
-              >
-                Last 30 Days
-              </li>
-              <li
-                className={`${styles.dropdownItem} ${selectedPeriod === '60d' ? styles.dropdownItemActive : ''}`}
-                onClick={() => { setSelectedPeriod('60d'); setOpenDropdown(null); }}
-              >
-                Last 60 Days
-              </li>
-              <li
-                className={`${styles.dropdownItem} ${selectedPeriod === '90d' || selectedPeriod === '12w' ? styles.dropdownItemActive : ''}`}
-                onClick={() => { setSelectedPeriod('90d'); setOpenDropdown(null); }}
-              >
-                Last 90 Days
-              </li>
-              <li
-                className={`${styles.dropdownItem} ${selectedPeriod === 'all' ? styles.dropdownItemActive : ''}`}
-                onClick={() => { setSelectedPeriod('all'); setOpenDropdown(null); }}
-              >
-                All Time
-              </li>
             </ul>
           )}
         </div>
@@ -729,7 +682,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
         {/* Card 2: Subjects Enrolled */}
         <div className={styles.kpiCard}>
           <div className={styles.kpiTop}>
-            <div className={styles.kpiIconBox} style={{ background: '#eef2ff', color: '#4f46e5' }}>
+            <div className={styles.kpiIconBox} style={{ background: '#f5f3ff', color: '#7c3aed' }}>
               <BookOpen size={18} />
             </div>
             <div>
@@ -865,7 +818,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
             <div className={styles.cardTitleWrap}>
               <TrendingUp size={20} className={styles.cardIcon} />
               <div>
-                <h3 className={styles.cardTitle}>Academic Performance Trend</h3>
+                <h2 className={styles.cardTitle}>Academic Performance Trend</h2>
                 <p className={styles.cardSubtitle}>Your subject-wise grades and overall trend over time.</p>
               </div>
             </div>
@@ -936,7 +889,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
             <div className={styles.cardTitleWrap}>
               <BarChart3 size={20} className={styles.cardIcon} />
               <div>
-                <h3 className={styles.cardTitle}>Subject Performance</h3>
+                <h2 className={styles.cardTitle}>Subject Performance</h2>
                 <p className={styles.cardSubtitle}>Average grade and completion per subject</p>
               </div>
             </div>
@@ -972,7 +925,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
                       }}
                     >
                       <span>{s.name}</span>
-                      <span style={{ fontSize: '0.7rem', color: '#94a3b8' }}>{s.avg_grade}%</span>
+                      <span style={{ fontSize: '0.7rem', color: '#94a3b8' }}>{s.avg_grade != null ? `${s.avg_grade}%` : '—'}</span>
                     </li>
                   ))}
                 </ul>
@@ -980,7 +933,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
             </div>
           </div>
 
-          <div style={{ maxHeight: 380, overflowY: 'auto' }}>
+          <div style={{ maxHeight: 380, overflowY: 'auto', overflowX: 'auto' }}>
             <table className={styles.subjectTable}>
               <thead>
                 <tr>
@@ -1067,7 +1020,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
             <div className={styles.cardTitleWrap}>
               <Sparkles size={20} className={styles.cardIcon} />
               <div>
-                <h3 className={styles.cardTitle}>Concept Mastery (Academic)</h3>
+                <h2 className={styles.cardTitle}>Concept Mastery (Academic)</h2>
                 <p className={styles.cardSubtitle}>Mastery level for key concepts in your enrolled subjects.</p>
               </div>
             </div>
@@ -1111,7 +1064,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
             </div>
           </div>
 
-          <table className={styles.conceptTable}>
+          <div style={{ overflowX: 'auto' }}><table className={styles.conceptTable}>
             <thead>
               <tr>
                 <th>Concept</th>
@@ -1120,7 +1073,13 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
               </tr>
             </thead>
             <tbody>
-              {filteredConcepts.slice(0, conceptLimit === 'all' ? filteredConcepts.length : conceptLimit).map((c, cIdx) => (
+              {filteredConcepts.length === 0 ? (
+                <tr>
+                  <td colSpan={3} style={{ textAlign: 'center', color: '#64748b', padding: '1.25rem', fontSize: '0.82rem' }}>
+                    No concept mastery records match this filter.
+                  </td>
+                </tr>
+              ) : filteredConcepts.slice(0, conceptLimit === 'all' ? filteredConcepts.length : conceptLimit).map((c, cIdx) => (
                 <tr key={`concept-${c.concept}-${c.subject}-${cIdx}`}>
                   <td>
                     <span className={styles.conceptName}>{c.concept}</span>
@@ -1145,7 +1104,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         </div>
 
         {/* Column 2: Attendance Donut Chart */}
@@ -1153,7 +1112,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
           <div className={styles.cardHeader}>
             <div className={styles.cardTitleWrap}>
               <Calendar size={20} className={styles.cardIcon} />
-              <h3 className={styles.cardTitle}>Attendance</h3>
+              <h2 className={styles.cardTitle}>Attendance</h2>
             </div>
 
           </div>
@@ -1228,7 +1187,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
             <div className={styles.cardTitleWrap}>
               <ShieldCheck size={20} className={styles.cardIcon} />
               <div>
-                <h3 className={styles.cardTitle}>Risk & Guidance</h3>
+                <h2 className={styles.cardTitle}>Risk & Guidance</h2>
               </div>
             </div>
 
@@ -1274,7 +1233,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
                     )}
                   </div>
                   <div>
-                    <h4 className={styles.guidanceTitle}>{item.title}</h4>
+                    <h3 className={styles.guidanceTitle}>{item.title}</h3>
                     <p className={styles.guidanceDesc}>{item.description}</p>
                   </div>
                 </div>
@@ -1292,7 +1251,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
             <div className={styles.cardTitleWrap}>
               <FileText size={20} className={styles.cardIcon} />
               <div>
-                <h3 className={styles.cardTitle}>Recent Grades</h3>
+                <h2 className={styles.cardTitle}>Recent Grades</h2>
                 <p className={styles.cardSubtitle}>Your latest experiment grades and feedback.</p>
               </div>
             </div>
@@ -1306,7 +1265,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
             </button>
           </div>
 
-          <table className={styles.recentTable}>
+          <div style={{ overflowX: 'auto' }}><table className={styles.recentTable}>
             <thead>
               <tr>
                 <th>Experiment</th>
@@ -1352,7 +1311,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         </div>
 
         {/* Right: Completion Progress */}
@@ -1361,7 +1320,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
             <div className={styles.cardTitleWrap}>
               <CheckCircle2 size={20} className={styles.cardIcon} />
               <div>
-                <h3 className={styles.cardTitle}>Completion Progress</h3>
+                <h2 className={styles.cardTitle}>Completion Progress</h2>
                 <p className={styles.cardSubtitle}>Experiments completion per subject</p>
               </div>
             </div>
@@ -1500,7 +1459,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
 
             {/* Subject Filter Tabs */}
             <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
-              {['all', 'DSA', 'DBMS', 'CN', 'OS'].map((sCode, sIdx) => (
+              {['all', ...Array.from(new Set(subjectPerformance.map((s) => s.code).filter(Boolean)))].map((sCode, sIdx) => (
                 <button
                   key={`filter-tab-${sCode}-${sIdx}`}
                   style={{
@@ -1664,7 +1623,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
 
             {/* Subject Filter Tabs */}
             <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
-              {['all', 'DSA', 'DBMS', 'CN', 'OS'].map((sCode, sIdx) => (
+              {['all', ...Array.from(new Set(subjectPerformance.map((s) => s.code).filter(Boolean)))].map((sCode, sIdx) => (
                 <button
                   key={`concept-modal-tab-${sCode}-${sIdx}`}
                   type="button"
@@ -1686,7 +1645,7 @@ export const AcademicTab: React.FC<AcademicTabProps> = ({
             </div>
 
             {/* Scrollable Concept Table */}
-            <div style={{ overflowY: 'auto', maxHeight: '450px' }}>
+            <div style={{ overflowY: 'auto', overflowX: 'auto', maxHeight: '450px' }}>
               <table className={styles.conceptTable}>
                 <thead>
                   <tr>

@@ -247,6 +247,26 @@
   font-weight: 500;
 }
 
+.addQuoteBtn {
+  align-self: flex-start;
+  background: transparent;
+  border: 1px dashed #cbd5e1;
+  border-radius: 6px;
+  color: #64748b;
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  cursor: pointer;
+  margin-top: 2px;
+  transition: all 0.15s ease;
+}
+
+.addQuoteBtn:hover {
+  border-color: #7c3aed;
+  color: #7c3aed;
+  background: #f5f3ff;
+}
+
 /* Zone 2: Rating */
 .ratingZone {
   display: flex;
@@ -329,15 +349,42 @@
 }
 
 .ringSvgWrap {
-  width: 68px;
-  height: 68px;
+  position: relative;
+  width: 72px;
+  height: 72px;
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ringCenter {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  text-align: center;
+  gap: 1px;
+}
+
+.ringLevel {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #4c1d95;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .levelInfo,
 .levelTextGroup {
   display: flex;
   flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
 }
 
 .levelBadge,
@@ -345,14 +392,15 @@
   font-size: 0.8125rem;
   font-weight: 700;
   color: #1e293b;
-  margin-bottom: 0.25rem;
+  margin-bottom: 0.1rem;
 }
 
 .xpProgressText,
 .levelXpCounter {
-  font-size: 0.7125rem;
+  font-size: 0.72rem;
   color: #64748b;
-  font-weight: 500;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 1300px) {
@@ -462,6 +510,48 @@
   margin-top: 0.75rem;
 }
 
+.badgesEmpty {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+  padding: 0.85rem 1rem;
+  border-radius: 0.75rem;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+}
+
+.badgesEmptyIcon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: #f1f5f9;
+  color: #7c3aed;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.badgesEmptyText {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.badgesEmptyTitle {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.badgesEmptySub {
+  font-size: 0.72rem;
+  color: #64748b;
+  line-height: 1.35;
+}
+
 .badgeItem {
   display: flex;
   flex-direction: column;
@@ -504,13 +594,17 @@
 
 @media (max-width: 1024px) {
   .kpiGrid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 540px) {
   .kpiGrid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+  .kpiGrid > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 }
 
@@ -1394,3 +1488,28 @@
   background: #6d28d9;
 }
 
+/* ── Mobile Overflow & Scroll Containment ─────────────────────────────────── */
+@media (max-width: 768px) {
+  .topStandingRow,
+  .activityRow,
+  .bottomRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .card {
+    min-width: 0;
+  }
+  .kpiCard {
+    padding: 0.9rem 1rem;
+    min-height: 118px;
+  }
+  .kpiValue {
+    font-size: 1.35rem;
+  }
+  .recentTable,
+  .leaderboardTable {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}

@@ -112,19 +112,28 @@ export const GentleStandingCard: React.FC<GentleStandingCardProps> = ({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: '0.35rem' }}>
               <span style={{ fontSize: '0.78rem', color: '#701a75' }}>Scheduled Sessions</span>
               <strong style={{ fontSize: '0.9rem', color: '#701a75' }}>
-                {attendance?.attended_sessions ?? 0} / {attendance?.scheduled_sessions ?? 0}
+                {(() => {
+                  const attended =
+                    attendance?.attended_sessions ??
+                    (attendance?.present != null || attendance?.late != null
+                      ? (attendance.present ?? 0) + (attendance.late ?? 0)
+                      : null);
+                  const scheduled = attendance?.scheduled_sessions ?? attendance?.scheduled ?? null;
+                  if (attended == null || scheduled == null) return '—';
+                  return `${attended} / ${scheduled}`;
+                })()}
               </strong>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: '0.25rem' }}>
               <span style={{ fontSize: '0.78rem', color: '#701a75' }}>Attendance Rate</span>
               <strong style={{ fontSize: '0.95rem', color: '#86198f' }}>
-                {attendance?.attendance_rate ?? 100}%
+                {attendance?.attendance_rate != null ? `${attendance.attendance_rate}%` : '—'}
               </strong>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: '0.25rem' }}>
               <span style={{ fontSize: '0.78rem', color: '#701a75' }}>Active Participation</span>
               <strong style={{ fontSize: '0.95rem', color: '#86198f' }}>
-                {attendance?.active_rate ?? 100}%
+                {attendance?.active_rate != null ? `${attendance.active_rate}%` : '—'}
               </strong>
             </div>
           </div>
@@ -145,17 +154,32 @@ export const GentleStandingCard: React.FC<GentleStandingCardProps> = ({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: '0.35rem' }}>
               <span style={{ fontSize: '0.78rem', color: '#14532d' }}>Confidence Rating</span>
               <strong style={{ fontSize: '0.95rem', color: '#166534' }}>
-                {integrity?.confidence_score ?? 100}%
+                {integrity?.confidence_score != null ? `${integrity.confidence_score}%` : '—'}
               </strong>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: '0.25rem' }}>
               <span style={{ fontSize: '0.78rem', color: '#14532d' }}>Recorded Flags</span>
               <strong style={{ fontSize: '0.9rem', color: '#166534' }}>
-                {integrity?.proctor_events_count ?? 0} Events
+                {integrity?.proctor_events_count != null ? `${integrity.proctor_events_count} Events` : '—'}
               </strong>
             </div>
-            <div style={{ fontSize: '0.72rem', color: '#15803d', marginTop: '0.4rem' }}>
-              ✓ Verified transparent audit trail. No academic violations active.
+            <div
+              style={{
+                fontSize: '0.72rem',
+                color:
+                  (integrity?.proctor_events_count ?? 0) > 0 || (integrity?.confidence_score != null && integrity.confidence_score < 85)
+                    ? '#b45309'
+                    : '#15803d',
+                marginTop: '0.4rem',
+              }}
+            >
+              {integrity == null
+                ? 'Integrity audit data not available.'
+                : (integrity.proctor_events_count ?? 0) > 0
+                ? `${integrity.proctor_events_count} proctor flag(s) recorded for review.`
+                : integrity.confidence_score != null && integrity.confidence_score < 85
+                ? 'Confidence score is below threshold; review recommended.'
+                : '✓ Verified transparent audit trail. No academic violations active.'}
             </div>
           </div>
         </div>

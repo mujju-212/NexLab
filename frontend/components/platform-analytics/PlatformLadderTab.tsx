@@ -17,7 +17,6 @@ import {
   Lock,
   PieChart,
   ChevronRight,
-  ChevronDown,
 } from 'lucide-react';
 import { platformUserService } from '@/services/platform-user.service';
 import type {
@@ -57,16 +56,15 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
   const [scope, setScope] = useState<'global' | 'topic'>('global');
   const [topic, setTopic] = useState('Array');
   const [period, setPeriod] = useState<'monthly' | 'weekly' | 'all_time'>('all_time');
-  const [timeframe, setTimeframe] = useState('All Time');
 
   // Query real leaderboard from platform API
   const { data: boardData, isLoading: boardLoading } = useQuery({
-    queryKey: ['free-leaderboard', scope, topic, period, timeframe],
+    queryKey: ['free-leaderboard', scope, topic, period],
     queryFn: () =>
       platformUserService.getPlatformLeaderboard({
         scope,
         scope_id: scope === 'topic' ? topic : undefined,
-        period: timeframe === 'Last 90 days' ? '90d' : period,
+        period,
         limit: 25,
       }),
     staleTime: 60 * 1000,
@@ -124,7 +122,7 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
     { badge_id: 'easy_10', title: 'Beginner Badge', sub: 'Path completed', icon: '🎯' },
     { badge_id: 'streak_7', title: 'Streak Master', sub: '7-day streak', icon: '🔥' },
     { badge_id: 'centurion', title: '100 Solves', sub: 'Century milestone', icon: '🏆' },
-    { badge_id: 'hard_5', title: 'Hard Hitter', sub: 'Solve 20 Hard', icon: '💎' },
+    { badge_id: 'hard_5', title: 'Hard Hitter', sub: 'Solve 5 Hard', icon: '💎' },
   ];
 
 
@@ -137,8 +135,23 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
   const hardUnlocked = Boolean(unlocks?.hard_unlocked);
   const contestsUnlocked = Boolean(unlocks?.contests_unlocked);
 
-  const medProgressPct = Math.min(100, Math.round((Math.min(15, easySolved) / 15) * 100));
-  const hardProgressPct = Math.min(100, Math.round((Math.min(20, mediumSolved) / 20) * 100));
+  const computedMedProgressPct = medUnlocked
+    ? 100
+    : Math.min(100, Math.round(Math.max((Math.min(15, easySolved) / 15) * 100, (rating / 300) * 100)));
+  const computedHardProgressPct = hardUnlocked
+    ? 100
+    : Math.min(100, Math.round(Math.max((Math.min(20, mediumSolved) / 20) * 100, (rating / 1500) * 100)));
+
+  const nextUnlockPct = unlocks?.next_unlock?.progress_pct != null
+    ? Math.min(100, Math.round(unlocks.next_unlock.progress_pct))
+    : (!medUnlocked ? computedMedProgressPct : computedHardProgressPct);
+
+  const medProgressPct = medUnlocked
+    ? 100
+    : (!medUnlocked && unlocks?.next_unlock?.progress_pct != null ? nextUnlockPct : computedMedProgressPct);
+  const hardProgressPct = hardUnlocked
+    ? 100
+    : (medUnlocked && !hardUnlocked && unlocks?.next_unlock?.progress_pct != null ? nextUnlockPct : computedHardProgressPct);
   const contestProgressPct = contestsUnlocked ? 100 : Math.min(100, Math.round((rating / 500) * 100));
 
   return (
@@ -189,20 +202,6 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
               </defs>
             </svg>
           </div>
-
-          {/* Share Profile Button */}
-          <button
-            type="button"
-            className={styles.ladderShareBtn}
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenShare?.();
-            }}
-            aria-label="Share public competitive profile"
-          >
-            <Share2 size={15} />
-            <span>Share Profile</span>
-          </button>
         </div>
       </div>
 
@@ -365,14 +364,6 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
               <BarChart3 size={16} color="#3b82f6" />
               <h3 className={styles.ladderCardTitle}>Key Stats</h3>
             </div>
-            <button
-              type="button"
-              className={styles.ladderDropdownBtn}
-              onClick={() => setTimeframe(timeframe === 'Last 90 days' ? 'All Time' : 'Last 90 days')}
-            >
-              <span>{timeframe}</span>
-              <ChevronDown size={12} />
-            </button>
           </div>
 
           <div className={styles.keyStatsRow}>
@@ -707,7 +698,7 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
               {hardUnlocked
                 ? 'All Core Problem Tiers Unlocked'
                 : !medUnlocked
-                  ? `Next: Medium Difficulty (${Math.min(100, Math.round((easySolved / 15) * 100))}% unlocked)`
+                  ? `Next: Medium Difficulty (${medProgressPct}% unlocked)`
                   : `Next: Hard Difficulty (${hardProgressPct}% unlocked)`}
             </span>
             <ChevronRight size={13} />
@@ -860,7 +851,7 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
             ) : (
               <div className={styles.tierLockedNotice}>
                 <Lock size={12} />
-                <span>Reach Lv 5 or 1200 Rating</span>
+                <span>Reach Lv 3 or 500 Rating</span>
               </div>
             )}
           </div>
@@ -1020,7 +1011,7 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
                                   ? 'linear-gradient(135deg, #1e293b, #0f172a)'
                                   : row.position === 2
                                   ? 'linear-gradient(135deg, #8b5cf6, #7c3aed)'
-                                  : 'linear-gradient(135deg, #6366f1, #4f46e5)',
+                                  : 'linear-gradient(135deg, #7c3aed, #6d28d9)',
                             }}
                           >
                             {(row.student_name || 'NL').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || 'NL'}

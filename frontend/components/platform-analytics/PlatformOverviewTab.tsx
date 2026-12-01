@@ -26,7 +26,7 @@ function CrownCrestBadge() {
       <defs>
         <linearGradient id="crestGrad" x1="0%" y1="0%" x2="100%" y2="100%">
           <stop offset="0%" stopColor="#7c3aed" />
-          <stop offset="100%" stopColor="#6366f1" />
+          <stop offset="100%" stopColor="#7c3aed" />
         </linearGradient>
       </defs>
       <path
@@ -136,9 +136,9 @@ function MiniCourseLogo({ slug }: { slug: string }) {
         <polygon points="14,24 24,29 14,34 4,29" fill="#38bdf8"/>
         <polygon points="4,29 14,34 14,42 4,37" fill="#0284c7"/>
         <polygon points="14,34 24,29 24,37 14,42" fill="#0ea5e9"/>
-        <polygon points="34,24 44,29 34,34 24,29" fill="#818cf8"/>
-        <polygon points="24,29 34,34 34,42 24,37" fill="#4338ca"/>
-        <polygon points="34,34 44,29 44,37 34,42" fill="#6366f1"/>
+        <polygon points="34,24 44,29 34,34 24,29" fill="#a78bfa"/>
+        <polygon points="24,29 34,34 34,42 24,37" fill="#6d28d9"/>
+        <polygon points="34,34 44,29 44,37 34,42" fill="#7c3aed"/>
       </svg>
     );
   }
@@ -146,9 +146,9 @@ function MiniCourseLogo({ slug }: { slug: string }) {
     <svg width="34" height="34" viewBox="0 0 48 48" fill="none">
       <circle cx="24" cy="10" r="4.5" fill="#38bdf8" stroke="#0284c7" strokeWidth="2"/>
       <circle cx="10" cy="36" r="4.5" fill="#60a5fa" stroke="#2563eb" strokeWidth="2"/>
-      <circle cx="38" cy="36" r="4.5" fill="#818cf8" stroke="#4f46e5" strokeWidth="2"/>
+      <circle cx="38" cy="36" r="4.5" fill="#a78bfa" stroke="#7c3aed" strokeWidth="2"/>
       <line x1="24" y1="15" x2="13" y2="32" stroke="#38bdf8" strokeWidth="2" strokeLinecap="round"/>
-      <line x1="24" y1="15" x2="35" y2="32" stroke="#818cf8" strokeWidth="2" strokeLinecap="round"/>
+      <line x1="24" y1="15" x2="35" y2="32" stroke="#a78bfa" strokeWidth="2" strokeLinecap="round"/>
     </svg>
   );
 }
@@ -205,12 +205,12 @@ function TopicProficiencyRadarSVG({
     .join(' ');
 
   return (
-    <div style={{ position: 'relative', width: 300, height: 270 }}>
-      <svg width="300" height="270" viewBox="0 0 300 270" fill="none">
+    <div style={{ position: 'relative', width: '100%', maxWidth: 320, margin: '0 auto' }}>
+      <svg width="100%" viewBox="-26 -14 352 298" fill="none" style={{ display: 'block', height: 'auto' }}>
         <defs>
           <linearGradient id="radarFillGrad" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor="#7c3aed" stopOpacity="0.32" />
-            <stop offset="100%" stopColor="#6366f1" stopOpacity="0.15" />
+            <stop offset="100%" stopColor="#7c3aed" stopOpacity="0.15" />
           </linearGradient>
           <filter id="radarGlow" x="-20%" y="-20%" width="140%" height="140%">
             <feGaussianBlur stdDeviation="3" result="blur" />
@@ -261,7 +261,7 @@ function TopicProficiencyRadarSVG({
         {topics.map((t, i) => {
           const frac = Math.min(1, Math.max(0.12, (t.score || 0) / 100));
           const { x: px, y: py } = getCoords(i, frac);
-          const { x: lx, y: ly } = getCoords(i, 1.24);
+          const { x: lx, y: ly } = getCoords(i, 1.28);
           const isSelected = activeTopicIndex === i;
 
           return (
@@ -299,7 +299,7 @@ function TopicProficiencyRadarSVG({
               <g transform={`translate(${lx}, ${ly})`}>
                 <text
                   x="0"
-                  y="-7"
+                  y="-10"
                   textAnchor="middle"
                   fontSize="10"
                   fontWeight={isSelected ? '800' : '700'}
@@ -310,7 +310,7 @@ function TopicProficiencyRadarSVG({
                 </text>
                 <rect
                   x="-13"
-                  y="-5"
+                  y="-4"
                   width="26"
                   height="16"
                   rx="4"
@@ -321,7 +321,7 @@ function TopicProficiencyRadarSVG({
                 />
                 <text
                   x="0"
-                  y="6.5"
+                  y="7.5"
                   textAnchor="middle"
                   fontSize="9.5"
                   fontWeight="800"
@@ -416,7 +416,8 @@ export const PlatformOverviewTab: React.FC<PlatformOverviewTabProps> = ({
   const currentLevelXp = standing.current_level_xp ?? 0;
   const xpForNext = standing.next_level_xp ?? 100;
   const xpSpan = Math.max(1, xpForNext - currentLevelXp);
-  const levelPct = xpForNext > 0 ? Math.min(100, Math.round((currentXp / xpForNext) * 100)) : 100;
+  const xpInBand = Math.max(0, currentXp - currentLevelXp);
+  const levelPct = xpForNext > currentLevelXp ? Math.min(100, Math.round((xpInBand / xpSpan) * 100)) : 100;
   const xpRemaining = Math.max(0, xpForNext - currentXp);
 
   const streakDays = standing.streak_days ?? 0;
@@ -469,12 +470,29 @@ export const PlatformOverviewTab: React.FC<PlatformOverviewTabProps> = ({
   // Real Database Enrolled Courses
   const enrolledCourses = overview?.courses ?? [];
 
-  // Next Unlock Target from Database
-  const nextUnlockInfo = unlocks?.next_unlock;
-  const gateTitle = nextUnlockInfo?.target || (unlocks?.medium_unlocked ? 'Hard Difficulty Problems' : 'Medium Difficulty Problems');
-  const gateRequirement = nextUnlockInfo?.requirement || (unlocks?.medium_unlocked ? 'Solve 20 Medium problems OR attain 1500+ Platform Rating' : 'Solve 15 Easy problems OR attain 300+ Platform Rating');
-  const gateCurrent = nextUnlockInfo?.current || (unlocks?.medium_unlocked ? `${medSolved}/20 medium solved` : `${easySolved}/15 easy solved`);
-  const gateProgressPct = nextUnlockInfo?.progress_pct != null ? Math.round(nextUnlockInfo.progress_pct) : null;
+  // Next Unlock Target (aligned with PlatformLadderTab formula & labels)
+  const medUnlocked = Boolean(unlocks?.medium_unlocked);
+  const hardUnlocked = Boolean(unlocks?.hard_unlocked);
+  const gateTitle = hardUnlocked
+    ? 'All Core Problem Tiers Unlocked'
+    : !medUnlocked
+      ? 'Medium Difficulty Problems'
+      : 'Hard Difficulty Problems';
+  const gateRequirement = hardUnlocked
+    ? 'Easy, Medium & Hard difficulty tiers are accessible'
+    : !medUnlocked
+      ? '15 easy solves OR Rating ≥ 300'
+      : '20 medium solves OR Rating ≥ 1,500';
+  const gateCurrent = hardUnlocked
+    ? 'All core tiers unlocked'
+    : !medUnlocked
+      ? `${Math.min(15, easySolved)} / 15 easy solved`
+      : `${Math.min(20, medSolved)} / 20 medium solved`;
+  const gateProgressPct = hardUnlocked
+    ? 100
+    : !medUnlocked
+      ? Math.min(100, Math.round((Math.min(15, easySolved) / 15) * 100))
+      : Math.min(100, Math.round((Math.min(20, medSolved) / 20) * 100));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
@@ -542,7 +560,7 @@ export const PlatformOverviewTab: React.FC<PlatformOverviewTabProps> = ({
             <div className={styles.statItemCol}>
               <Target size={18} color="#ea580c" />
               <div className={styles.statNumBlock}>
-                <span className={styles.statNumBig}>{accuracy.toFixed(1)}%</span>
+                <span className={styles.statNumBig}>{Number(accuracy ?? 0).toFixed(1)}%</span>
                 <span className={styles.statNumLabel}>Accuracy</span>
               </div>
             </div>
@@ -597,7 +615,7 @@ export const PlatformOverviewTab: React.FC<PlatformOverviewTabProps> = ({
         </div>
 
         <div className={styles.highlightCardInteractive} onClick={() => onNavigateTab('ladder')}>
-          <div className={styles.highlightIconCircle} style={{ background: '#e0e7ff', color: '#4f46e5' }}>
+          <div className={styles.highlightIconCircle} style={{ background: '#ede9fe', color: '#7c3aed' }}>
             <Lock size={17} />
           </div>
           <div className={styles.highlightInfoBlock}>
@@ -616,10 +634,20 @@ export const PlatformOverviewTab: React.FC<PlatformOverviewTabProps> = ({
             <Zap size={18} />
           </div>
           <div className={styles.highlightInfoBlock}>
-            <span className={styles.highlightCardTitle}>
-              {dbHighlights.find(h => h.toLowerCase().includes('fastest')) || dbHighlights[0] || 'Active Learner'}
-            </span>
-            <span className={styles.highlightCardSub}>Recorded on your profile</span>
+            {(() => {
+              const rawHighlight = dbHighlights.find(h => h.toLowerCase().includes('fastest')) || dbHighlights[0] || '';
+              const isWelcomeCopy = !rawHighlight || rawHighlight.length > 36 || rawHighlight.toLowerCase().includes('welcome');
+              return (
+                <>
+                  <span className={styles.highlightCardTitle}>
+                    {isWelcomeCopy ? 'Start Your Score' : rawHighlight}
+                  </span>
+                  <span className={styles.highlightCardSub}>
+                    {isWelcomeCopy ? 'Solve problems to rank' : 'Recorded on your profile'}
+                  </span>
+                </>
+              );
+            })()}
           </div>
           <ChevronRight size={15} className={styles.highlightChevron} />
         </div>
@@ -827,7 +855,7 @@ export const PlatformOverviewTab: React.FC<PlatformOverviewTabProps> = ({
             <div className={styles.gateProgressBar}>
               <div
                 className={styles.gateProgressFill}
-                style={{ width: `${gateProgressPct != null ? Math.min(100, Math.max(5, gateProgressPct)) : 5}%` }}
+                style={{ width: `${Math.min(100, Math.max(0, gateProgressPct))}%` }}
               />
             </div>
 
@@ -849,7 +877,11 @@ export const PlatformOverviewTab: React.FC<PlatformOverviewTabProps> = ({
               <BookOpen size={18} />
             </div>
             <div>
-              <h3 className={styles.cardTitle}>Enrolled Courses &amp; Certifications</h3>
+              <h3 className={styles.cardTitle}>
+                {enrolledCourses.some((c) => (c.completion_pct ?? 0) > 0 || (c.solved_count ?? 0) > 0)
+                  ? 'Enrolled Courses & Certifications'
+                  : 'Recommended Courses & Certifications'}
+              </h3>
               <p className={styles.cardSubtitle}>
                 Continue learning with structured courses and earn certificates
               </p>

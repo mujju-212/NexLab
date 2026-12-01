@@ -78,7 +78,7 @@ export const AchievementsCard: React.FC<AchievementsCardProps> = ({ overview }) 
           ) : achievements.slice(0, 3).map((ach) => (
             <div key={ach.id} className={styles.achievementBadgeCard}>
               {renderBadgeIcon(ach)}
-              <h5 className={styles.badgeTitle}>{ach.title || 'Earned badge'}</h5>
+              <h3 className={styles.badgeTitle}>{ach.title || 'Earned badge'}</h3>
               <p className={styles.badgeSubtitle}>{ach.subtitle || ''}</p>
             </div>
           ))}
@@ -181,7 +181,7 @@ export const AchievementsCard: React.FC<AchievementsCardProps> = ({ overview }) 
                 >
                   {renderBadgeIcon(ach)}
                   <div>
-                    <h5 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>{ach.title}</h5>
+                    <h3 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>{ach.title}</h3>
                     <p style={{ margin: '0.15rem 0', fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>{ach.subtitle}</p>
                     <p style={{ margin: '0.35rem 0 0', fontSize: '0.72rem', color: '#94a3b8', lineHeight: 1.35 }}>
                       {(ach as any).description || (ach as any).desc || ''}

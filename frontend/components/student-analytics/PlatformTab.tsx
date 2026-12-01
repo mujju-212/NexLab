@@ -25,7 +25,6 @@ import {
   TrendingUp,
   Info,
   Edit2,
-  Calendar,
   X,
   Search,
 } from 'lucide-react';
@@ -81,8 +80,9 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
   // Topic performance view toggle: 'strongest' | 'needs_focus'
   const [topicTab, setTopicTab] = useState<'strongest' | 'needs_focus'>('strongest');
 
-  // Leaderboard scope: 'global' | 'topic' | 'friends' | 'institution'
-  const [leaderboardScope, setLeaderboardScope] = useState<'global' | 'topic' | 'friends' | 'institution'>('global');
+  // Leaderboard scope: only scopes supported by backend/app/platform_rank/leaderboard.py
+  const [leaderboardScope, setLeaderboardScope] = useState<'global' | 'topic' | 'institution'>('global');
+  const [leaderboardTopic, setLeaderboardTopic] = useState<string>('');
 
   // Activity trend hovered week index (null by default so tooltip only shows on hover)
   const [hoveredWeekIndex, setHoveredWeekIndex] = useState<number | null>(null);
@@ -194,13 +194,66 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
 
   const nextUnlocks = dashboardData?.next_unlocks || [];
 
+  const leaderboardPeriod: 'all_time' | 'monthly' | 'weekly' =
+    selectedPeriod === '7d' ? 'weekly' : selectedPeriod === '30d' ? 'monthly' : 'all_time';
+
+  const activeLeaderboardTopic =
+    leaderboardTopic ||
+    (selectedTopic !== 'all' ? selectedTopic : '') ||
+    topicPerf.strongest[0]?.topic ||
+    topicPerf.needs_focus[0]?.topic ||
+    '';
+
+  const {
+    data: liveLeaderboard,
+    isFetching: liveLeaderboardLoading,
+    isError: liveLeaderboardError,
+  } = useQuery<PlatformLeaderboardResponse>({
+    queryKey: [
+      'platform-leaderboard-widget',
+      user?.id ?? 'anonymous',
+      leaderboardScope,
+      leaderboardPeriod,
+      leaderboardScope === 'topic' ? activeLeaderboardTopic : '',
+    ],
+    queryFn: () =>
+      studentAnalyticsService.getPlatformLeaderboard({
+        scope: leaderboardScope,
+        period: leaderboardPeriod,
+        scope_id: leaderboardScope === 'topic' && activeLeaderboardTopic ? activeLeaderboardTopic : undefined,
+        limit: 50,
+      }),
+    enabled: leaderboardScope !== 'topic' || Boolean(activeLeaderboardTopic),
+    staleTime: 30 * 1000,
+  });
+
+  const avatarPalette = ['#7c3aed', '#0284c7', '#059669', '#d97706', '#db2777', '#7c3aed'];
   const leaderboardEntries = useMemo(() => {
-    if (dashboardData?.leaderboard?.entries?.length) {
+    if (liveLeaderboard?.leaderboard) {
+      return liveLeaderboard.leaderboard.map((entry, idx) => {
+        const displayNameVal = entry.full_name || (entry as any).name || 'Anonymous Coder';
+        const parts = displayNameVal.trim().split(/\s+/);
+        const init = parts.length >= 2
+          ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+          : displayNameVal.slice(0, 2).toUpperCase();
+        return {
+          rank: entry.position,
+          name: displayNameVal,
+          initials: init,
+          rating: entry.rating,
+          avatar_color: avatarPalette[idx % avatarPalette.length],
+          is_current_user: Boolean(entry.is_current_user),
+        };
+      });
+    }
+    if (leaderboardScope === 'global' && !liveLeaderboardError && dashboardData?.leaderboard?.entries?.length) {
       return dashboardData.leaderboard.entries;
     }
-    // No leaderboard rows from the API => show none (the UI renders an empty state).
     return [];
-  }, [dashboardData]);
+  }, [liveLeaderboard, liveLeaderboardError, leaderboardScope, dashboardData]);
+
+  const myLeaderboardStanding: { position: number | null; rating: number | null; percentile: number | null } | null =
+    liveLeaderboard?.my_standing || liveLeaderboard?.current_user || null;
 
   // Filter options come from catalog rows (Problem.source, is_daily, difficulty, topics).
   const problemTypeOptions = dashboardData?.filter_options.problem_types ?? [];
@@ -210,7 +263,7 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
 
   // Helper function to render SVG sparklines
   const renderSparkline = (data: number[], strokeColor: string, fillColor?: string) => {
-    if (!data || data.length === 0) return null;
+    if (!data || data.length < 2) return null;
     const min = Math.min(...data);
     const max = Math.max(...data);
     const range = max - min || 1;
@@ -258,7 +311,22 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
   };
 
   // Level Ring calculations
-  const levelPct = standing.current_xp != null && standing.next_level_xp != null && standing.next_level_xp > 0 ? Math.min(100, Math.round((standing.current_xp / standing.next_level_xp) * 100)) : null;
+  const levelPct =
+    standing.current_xp != null && standing.next_level_xp != null && standing.next_level_xp > 0
+      ? standing.current_level_xp != null && standing.next_level_xp > standing.current_level_xp
+        ? Math.min(
+            100,
+            Math.max(
+              0,
+              Math.round(
+                ((standing.current_xp - standing.current_level_xp) /
+                  Math.max(1, standing.next_level_xp - standing.current_level_xp)) *
+                  100
+              )
+            )
+          )
+        : Math.min(100, Math.round((standing.current_xp / standing.next_level_xp) * 100))
+      : null;
   const ringRadius = 26;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference - ((levelPct ?? 0) / 100) * ringCircumference;
@@ -371,36 +439,6 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
             </ul>
           )}
         </div>
-
-        {/* Filter 4: Date Range */}
-        <div className={styles.filterGroup} style={{ marginLeft: 'auto' }}>
-          <button
-            type="button"
-            className={`${styles.filterBtn} ${openDropdown === 'period' ? styles.filterBtnActive : ''}`}
-            onClick={() => setOpenDropdown(openDropdown === 'period' ? null : 'period')}
-          >
-            <Calendar size={13} style={{ color: '#64748b' }} />
-            <span>{periodOptions.find((o) => o.id === selectedPeriod)?.label || 'Last 30 Days'}</span>
-            <ChevronDown size={14} />
-          </button>
-          {openDropdown === 'period' && (
-            <ul className={styles.dropdownMenu} style={{ right: 0, left: 'auto' }}>
-              {periodOptions.map((opt) => (
-                <li
-                  key={opt.id}
-                  className={`${styles.dropdownItem} ${selectedPeriod === opt.id ? styles.dropdownItemActive : ''}`}
-                  onClick={() => {
-                    setSelectedPeriod(opt.id);
-                    setOpenDropdown(null);
-                  }}
-                >
-                  {opt.label}
-                  {selectedPeriod === opt.id && <CheckCircle2 size={13} />}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
       </div>
 
       {/* ── ROW 1: STANDING HERO CARD & BADGES ──────────────────────────────── */}
@@ -428,19 +466,32 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
             <div className={styles.profileInfo}>
               <h3 className={styles.profileName}>{displayName}</h3>
               <div className={styles.profileSub}>{displayDept}</div>
-              <div
-                className={styles.profileQuote}
-                style={{ cursor: 'pointer' }}
-                onClick={() => {
-                  setQuoteInput(customQuote);
-                  setActiveModal('quote');
-                }}
-                title="Click to edit personal quote"
-              >
-                <span style={{ color: '#7c3aed', marginRight: '4px' }}>“</span>
-                {customQuote}
-                <span style={{ color: '#7c3aed', marginLeft: '4px' }}>”</span>
-              </div>
+              {customQuote && customQuote.trim() ? (
+                <div
+                  className={styles.profileQuote}
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => {
+                    setQuoteInput(customQuote);
+                    setActiveModal('quote');
+                  }}
+                  title="Click to edit personal quote"
+                >
+                  <span style={{ color: '#7c3aed', marginRight: '3px' }}>&ldquo;</span>
+                  {customQuote.trim()}
+                  <span style={{ color: '#7c3aed', marginLeft: '3px' }}>&rdquo;</span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.addQuoteBtn}
+                  onClick={() => {
+                    setQuoteInput('');
+                    setActiveModal('quote');
+                  }}
+                >
+                  + Add motto
+                </button>
+              )}
             </div>
           </div>
 
@@ -479,7 +530,7 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
           {/* Zone 3: Level Ring */}
           <div className={styles.levelZone}>
             <div className={styles.ringSvgWrap}>
-              <svg width="68" height="68" viewBox="0 0 68 68">
+              <svg width="72" height="72" viewBox="0 0 68 68">
                 {/* Background Ring */}
                 <circle cx="34" cy="34" r={ringRadius} stroke="#f1f5f9" strokeWidth="5" fill="none" />
                 {/* Foreground Progress */}
@@ -503,8 +554,8 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
                 </defs>
               </svg>
               <div className={styles.ringCenter}>
-                <Sparkles size={11} style={{ color: '#7c3aed', marginBottom: '1px' }} />
-                <span className={styles.ringLevel}>{standing.level != null ? `Level ${standing.level}` : '—'}</span>
+                <Sparkles size={11} style={{ color: '#7c3aed' }} />
+                <span className={styles.ringLevel}>{standing.level != null ? `Lv ${standing.level}` : '—'}</span>
               </div>
             </div>
             <div className={styles.levelInfo}>
@@ -566,23 +617,37 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
               View All <ArrowRight size={13} />
             </button>
           </div>
-          <div className={styles.badgesGrid}>
-            {badges.map((b) => (
-              <div key={b.id} className={styles.badgeItem}>
-                <div
-                  className={styles.badgeIconBox}
-                  style={{
-                    background: b.bg,
-                    color: b.color,
-                    border: `1px solid ${b.color}25`,
-                  }}
-                >
-                  {b.badge_text || '★'}
+          {badges.length > 0 ? (
+            <div className={styles.badgesGrid}>
+              {badges.map((b) => (
+                <div key={b.id} className={styles.badgeItem}>
+                  <div
+                    className={styles.badgeIconBox}
+                    style={{
+                      background: b.bg,
+                      color: b.color,
+                      border: `1px solid ${b.color}25`,
+                    }}
+                  >
+                    {b.badge_text || '★'}
+                  </div>
+                  <span className={styles.badgeTitle}>{b.title}</span>
                 </div>
-                <span className={styles.badgeTitle}>{b.title}</span>
+              ))}
+            </div>
+          ) : (
+            <div className={styles.badgesEmpty}>
+              <div className={styles.badgesEmptyIcon}>
+                <Award size={18} />
               </div>
-            ))}
-          </div>
+              <div className={styles.badgesEmptyText}>
+                <span className={styles.badgesEmptyTitle}>No badges earned yet</span>
+                <span className={styles.badgesEmptySub}>
+                  Solve your 1st problem, hit a 7-day streak, or reach Top 10 to unlock.
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -864,65 +929,71 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
             <svg className={styles.donutSvg} viewBox="0 0 140 140">
               <circle cx="70" cy="70" r={donutR} stroke="#f1f5f9" strokeWidth="12" fill="none" />
               {/* Easy Arc */}
-              <circle
-                cx="70"
-                cy="70"
-                r={donutR}
-                stroke="#10b981"
-                strokeWidth={hoveredDiff === 'easy' ? 16 : 12}
-                strokeDasharray={`${easyStroke} ${donutC - easyStroke}`}
-                strokeDashoffset="0"
-                strokeLinecap="round"
-                fill="none"
-                transform="rotate(-90 70 70)"
-                className={styles.donutArcInteractive}
-                style={{
-                  opacity: hoveredDiff && hoveredDiff !== 'easy' ? 0.45 : 1,
-                  filter: hoveredDiff === 'easy' ? 'drop-shadow(0 0 6px rgba(16, 185, 129, 0.4))' : 'none',
-                }}
-                onMouseEnter={() => setHoveredDiff('easy')}
-                onMouseLeave={() => setHoveredDiff(null)}
-              />
+              {difficultyDist.easy.count > 0 && (
+                <circle
+                  cx="70"
+                  cy="70"
+                  r={donutR}
+                  stroke="#10b981"
+                  strokeWidth={hoveredDiff === 'easy' ? 16 : 12}
+                  strokeDasharray={`${easyStroke} ${donutC - easyStroke}`}
+                  strokeDashoffset="0"
+                  strokeLinecap="round"
+                  fill="none"
+                  transform="rotate(-90 70 70)"
+                  className={styles.donutArcInteractive}
+                  style={{
+                    opacity: hoveredDiff && hoveredDiff !== 'easy' ? 0.45 : 1,
+                    filter: hoveredDiff === 'easy' ? 'drop-shadow(0 0 6px rgba(16, 185, 129, 0.4))' : 'none',
+                  }}
+                  onMouseEnter={() => setHoveredDiff('easy')}
+                  onMouseLeave={() => setHoveredDiff(null)}
+                />
+              )}
               {/* Medium Arc */}
-              <circle
-                cx="70"
-                cy="70"
-                r={donutR}
-                stroke="#f59e0b"
-                strokeWidth={hoveredDiff === 'medium' ? 16 : 12}
-                strokeDasharray={`${medStroke} ${donutC - medStroke}`}
-                strokeDashoffset={-easyStroke}
-                strokeLinecap="round"
-                fill="none"
-                transform="rotate(-90 70 70)"
-                className={styles.donutArcInteractive}
-                style={{
-                  opacity: hoveredDiff && hoveredDiff !== 'medium' ? 0.45 : 1,
-                  filter: hoveredDiff === 'medium' ? 'drop-shadow(0 0 6px rgba(245, 158, 11, 0.4))' : 'none',
-                }}
-                onMouseEnter={() => setHoveredDiff('medium')}
-                onMouseLeave={() => setHoveredDiff(null)}
-              />
+              {difficultyDist.medium.count > 0 && (
+                <circle
+                  cx="70"
+                  cy="70"
+                  r={donutR}
+                  stroke="#f59e0b"
+                  strokeWidth={hoveredDiff === 'medium' ? 16 : 12}
+                  strokeDasharray={`${medStroke} ${donutC - medStroke}`}
+                  strokeDashoffset={-easyStroke}
+                  strokeLinecap="round"
+                  fill="none"
+                  transform="rotate(-90 70 70)"
+                  className={styles.donutArcInteractive}
+                  style={{
+                    opacity: hoveredDiff && hoveredDiff !== 'medium' ? 0.45 : 1,
+                    filter: hoveredDiff === 'medium' ? 'drop-shadow(0 0 6px rgba(245, 158, 11, 0.4))' : 'none',
+                  }}
+                  onMouseEnter={() => setHoveredDiff('medium')}
+                  onMouseLeave={() => setHoveredDiff(null)}
+                />
+              )}
               {/* Hard Arc */}
-              <circle
-                cx="70"
-                cy="70"
-                r={donutR}
-                stroke="#ef4444"
-                strokeWidth={hoveredDiff === 'hard' ? 16 : 12}
-                strokeDasharray={`${hardStroke} ${donutC - hardStroke}`}
-                strokeDashoffset={-(easyStroke + medStroke)}
-                strokeLinecap="round"
-                fill="none"
-                transform="rotate(-90 70 70)"
-                className={styles.donutArcInteractive}
-                style={{
-                  opacity: hoveredDiff && hoveredDiff !== 'hard' ? 0.45 : 1,
-                  filter: hoveredDiff === 'hard' ? 'drop-shadow(0 0 6px rgba(239, 68, 68, 0.4))' : 'none',
-                }}
-                onMouseEnter={() => setHoveredDiff('hard')}
-                onMouseLeave={() => setHoveredDiff(null)}
-              />
+              {difficultyDist.hard.count > 0 && (
+                <circle
+                  cx="70"
+                  cy="70"
+                  r={donutR}
+                  stroke="#ef4444"
+                  strokeWidth={hoveredDiff === 'hard' ? 16 : 12}
+                  strokeDasharray={`${hardStroke} ${donutC - hardStroke}`}
+                  strokeDashoffset={-(easyStroke + medStroke)}
+                  strokeLinecap="round"
+                  fill="none"
+                  transform="rotate(-90 70 70)"
+                  className={styles.donutArcInteractive}
+                  style={{
+                    opacity: hoveredDiff && hoveredDiff !== 'hard' ? 0.45 : 1,
+                    filter: hoveredDiff === 'hard' ? 'drop-shadow(0 0 6px rgba(239, 68, 68, 0.4))' : 'none',
+                  }}
+                  onMouseEnter={() => setHoveredDiff('hard')}
+                  onMouseLeave={() => setHoveredDiff(null)}
+                />
+              )}
             </svg>
 
             <div className={styles.donutCenterText}>
@@ -1142,12 +1213,12 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
                       </span>
                     </td>
                     <td>
-                      <span className={sub.is_accepted ? styles.resultAccepted : styles.resultWrong}>
+                      <span className={(sub.is_accepted || (sub.result || '').toLowerCase() === 'accepted') ? styles.resultAccepted : styles.resultWrong}>
                         {sub.result}
                       </span>
                     </td>
                     <td style={{ color: '#64748b', fontSize: '0.75rem' }}>{sub.time}</td>
-                    <td className={sub.is_accepted ? styles.xpGain : ''} style={{ fontSize: '0.75rem' }}>
+                    <td className={(sub.is_accepted || (sub.result || '').toLowerCase() === 'accepted') ? styles.xpGain : ''} style={{ fontSize: '0.75rem' }}>
                       {sub.xp}
                     </td>
                     <td className={styles.dateCell}>{sub.date}</td>
@@ -1178,7 +1249,7 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
                 </div>
                 <div className={styles.unlockContent}>
                   <div className={styles.unlockTitleRow}>
-                    <h5 className={styles.unlockTitle}>{u.title}</h5>
+                    <h3 className={styles.unlockTitle}>{u.title}</h3>
                     <span className={styles.unlockCount}>
                       {u.current != null ? `${u.current.toLocaleString()} / ${u.target.toLocaleString()}` : `— / ${u.target.toLocaleString()}`}
                     </span>
@@ -1187,7 +1258,7 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
                     <div
                       className={styles.unlockFill}
                       style={{
-                        width: `${u.current != null ? Math.min(100, (u.current / u.target) * 100) : 0}%`,
+                        width: `${u.current != null && u.target > 0 ? Math.min(100, (u.current / u.target) * 100) : 0}%`,
                         background: u.color,
                       }}
                     />
@@ -1218,9 +1289,9 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
             </button>
           </div>
 
-          {/* Scope Pills: Global | Topic | Friends | Institution */}
+          {/* Scope Pills: Global | Topic | Institution */}
           <div className={styles.scopePillsRow}>
-            {(['global', 'topic', 'friends', 'institution'] as const).map((sc) => (
+            {(['global', 'topic', 'institution'] as const).map((sc) => (
               <button
                 key={sc}
                 type="button"
@@ -1231,40 +1302,93 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
                   ? 'Global'
                   : sc === 'topic'
                   ? 'Topic'
-                  : sc === 'friends'
-                  ? 'Friends'
                   : 'Institution'}
               </button>
             ))}
           </div>
 
-          <div style={{ overflowX: 'auto' }}>
-            <table className={styles.leaderboardTable}>
-              <thead>
-                <tr>
-                  <th style={{ width: '40px' }}>Rank</th>
-                  <th>Student</th>
-                  <th style={{ textAlign: 'right' }}>Rating</th>
-                </tr>
-              </thead>
-              <tbody>
-                {leaderboardEntries.map((entry) => (
-                  <tr key={entry.rank} className={entry.is_current_user ? styles.currentUserRow : ''}>
-                    <td className={styles.rankNum}>#{entry.rank}</td>
-                    <td>
-                      <div className={styles.userCell}>
-                        <div className={styles.miniAvatar} style={{ background: entry.avatar_color }}>
-                          {entry.initials}
-                        </div>
-                        <span className={styles.leaderName}>{entry.name}</span>
-                      </div>
-                    </td>
-                    <td className={styles.ratingCell}>{entry.rating != null ? entry.rating.toLocaleString() : '—'}</td>
-                  </tr>
+          {leaderboardScope === 'topic' && (
+            <div style={{ marginBottom: '0.6rem' }}>
+              <select
+                value={activeLeaderboardTopic}
+                onChange={(e) => setLeaderboardTopic(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '0.35rem 0.6rem',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  borderRadius: '0.45rem',
+                  border: '1px solid #e2e8f0',
+                  background: '#f8fafc',
+                  color: '#334155',
+                }}
+              >
+                {Array.from(
+                  new Set([
+                    ...(topicPerf.all_topics?.map((t) => t.topic) || []),
+                    ...topicPerf.strongest.map((t) => t.topic),
+                    ...topicPerf.needs_focus.map((t) => t.topic),
+                    ...topicOptions.filter((o) => o.id !== 'all').map((o) => o.label),
+                  ])
+                ).map((topicName) => (
+                  <option key={topicName} value={topicName}>
+                    {topicName}
+                  </option>
                 ))}
-              </tbody>
-            </table>
+              </select>
+            </div>
+          )}
+
+          <div style={{ overflowX: 'auto' }}>
+            {liveLeaderboardLoading ? (
+              <div style={{ padding: '1.25rem', textAlign: 'center', fontSize: '0.8rem', color: '#64748b' }}>
+                Loading {leaderboardScope} leaderboard…
+              </div>
+            ) : liveLeaderboardError ? (
+              <div style={{ padding: '1.25rem', textAlign: 'center', fontSize: '0.8rem', color: '#dc2626' }}>
+                Could not load leaderboard for this scope.
+              </div>
+            ) : leaderboardEntries.length === 0 ? (
+              <div style={{ padding: '1.25rem', textAlign: 'center', fontSize: '0.8rem', color: '#64748b' }}>
+                No entries yet for this scope.
+              </div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}><table className={styles.leaderboardTable}>
+                <thead>
+                  <tr>
+                    <th style={{ width: '40px' }}>Rank</th>
+                    <th>Student</th>
+                    <th style={{ textAlign: 'right' }}>Rating</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {leaderboardEntries.slice(0, 5).map((entry) => (
+                    <tr key={`${leaderboardScope}-${entry.rank}-${entry.name}`} className={entry.is_current_user ? styles.currentUserRow : ''}>
+                      <td className={styles.rankNum}>#{entry.rank}</td>
+                      <td>
+                        <div className={styles.userCell}>
+                          <div className={styles.miniAvatar} style={{ background: entry.avatar_color }}>
+                            {entry.initials}
+                          </div>
+                          <span className={styles.leaderName}>{entry.name}</span>
+                        </div>
+                      </td>
+                      <td className={styles.ratingCell}>{entry.rating != null ? entry.rating.toLocaleString() : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table></div>
+            )}
           </div>
+
+          {myLeaderboardStanding && myLeaderboardStanding.position != null && (
+            <div style={{ marginTop: '0.6rem', paddingTop: '0.5rem', borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', fontWeight: 600, color: '#475569' }}>
+              <span>Your standing ({leaderboardScope})</span>
+              <span style={{ color: '#7c3aed' }}>
+                #{myLeaderboardStanding.position} · {myLeaderboardStanding.rating != null ? Math.round(myLeaderboardStanding.rating).toLocaleString() : '—'} pts
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1367,65 +1491,72 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
               </button>
             </div>
             <div className={styles.modalBody}>
-              <div className={styles.modalFilterTabs}>
-                <button
-                  className={`${styles.modalTabBtn} ${modalTopicTab === 'all' ? styles.modalTabBtnActive : ''}`}
-                  onClick={() => setModalTopicTab('all')}
-                >
-                  All Topics ({topicPerf.strongest.length + topicPerf.needs_focus.length})
-                </button>
-                <button
-                  className={`${styles.modalTabBtn} ${modalTopicTab === 'strongest' ? styles.modalTabBtnActive : ''}`}
-                  onClick={() => setModalTopicTab('strongest')}
-                >
-                  Strongest (≥70%)
-                </button>
-                <button
-                  className={`${styles.modalTabBtn} ${modalTopicTab === 'needs_focus' ? styles.modalTabBtnActive : ''}`}
-                  onClick={() => setModalTopicTab('needs_focus')}
-                >
-                  Needs Focus (&lt;70%)
-                </button>
-              </div>
-
-              <div className={styles.topicList} style={{ gap: '0.85rem' }}>
-                {(modalTopicTab === 'strongest'
-                  ? topicPerf.strongest
-                  : modalTopicTab === 'needs_focus'
-                  ? topicPerf.needs_focus
-                  : [...topicPerf.strongest, ...topicPerf.needs_focus]
-                ).length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '2rem 1rem', color: '#64748b' }}>
-                    <p style={{ margin: 0, fontSize: '0.9rem', fontWeight: 600 }}>No topic practice records found.</p>
-                    <p style={{ margin: '0.35rem 0 1rem', fontSize: '0.78rem', color: '#94a3b8' }}>
-                      Complete problems across Easy, Medium, and Hard tiers to generate proficiency data.
-                    </p>
-                    <Link
-                      href="/student/practice"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.35rem',
-                        padding: '0.45rem 1rem',
-                        background: '#7c3aed',
-                        color: '#ffffff',
-                        borderRadius: '0.5rem',
-                        fontSize: '0.8rem',
-                        fontWeight: 700,
-                        textDecoration: 'none',
-                      }}
-                    >
-                      <span>Start Practice</span>
-                      <ArrowRight size={13} />
-                    </Link>
-                  </div>
-                ) : (
-                  (modalTopicTab === 'strongest'
+              {(() => {
+                const allTopics =
+                  topicPerf.all_topics && topicPerf.all_topics.length > 0
+                    ? topicPerf.all_topics
+                    : Array.from(
+                        new Map(
+                          [...topicPerf.strongest, ...topicPerf.needs_focus].map((t) => [t.topic.toLowerCase(), t])
+                        ).values()
+                      );
+                const visibleModalTopics =
+                  modalTopicTab === 'strongest'
                     ? topicPerf.strongest
                     : modalTopicTab === 'needs_focus'
                     ? topicPerf.needs_focus
-                    : [...topicPerf.strongest, ...topicPerf.needs_focus]
-                  ).map((item, idx) => (
+                    : allTopics;
+                return (
+                  <>
+                    <div className={styles.modalFilterTabs}>
+                      <button
+                        className={`${styles.modalTabBtn} ${modalTopicTab === 'all' ? styles.modalTabBtnActive : ''}`}
+                        onClick={() => setModalTopicTab('all')}
+                      >
+                        All Topics ({allTopics.length})
+                      </button>
+                      <button
+                        className={`${styles.modalTabBtn} ${modalTopicTab === 'strongest' ? styles.modalTabBtnActive : ''}`}
+                        onClick={() => setModalTopicTab('strongest')}
+                      >
+                        Strongest (≥70%)
+                      </button>
+                      <button
+                        className={`${styles.modalTabBtn} ${modalTopicTab === 'needs_focus' ? styles.modalTabBtnActive : ''}`}
+                        onClick={() => setModalTopicTab('needs_focus')}
+                      >
+                        Needs Focus (&lt;70%)
+                      </button>
+                    </div>
+
+                    <div className={styles.topicList} style={{ gap: '0.85rem' }}>
+                      {visibleModalTopics.length === 0 ? (
+                        <div style={{ textAlign: 'center', padding: '2rem 1rem', color: '#64748b' }}>
+                          <p style={{ margin: 0, fontSize: '0.9rem', fontWeight: 600 }}>No topic practice records found.</p>
+                          <p style={{ margin: '0.35rem 0 1rem', fontSize: '0.78rem', color: '#94a3b8' }}>
+                            Complete problems across Easy, Medium, and Hard tiers to generate proficiency data.
+                          </p>
+                          <Link
+                            href="/student/practice"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.35rem',
+                              padding: '0.45rem 1rem',
+                              background: '#7c3aed',
+                              color: '#ffffff',
+                              borderRadius: '0.5rem',
+                              fontSize: '0.8rem',
+                              fontWeight: 700,
+                              textDecoration: 'none',
+                            }}
+                          >
+                            <span>Start Practice</span>
+                            <ArrowRight size={13} />
+                          </Link>
+                        </div>
+                      ) : (
+                        visibleModalTopics.map((item, idx) => (
                     <div key={idx} className={styles.topicRow}>
                       <span className={styles.topicName} style={{ minWidth: '150px' }}>
                         {item.topic}
@@ -1443,9 +1574,12 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
                         {item.pct}%
                       </span>
                     </div>
-                  ))
-                )}
-              </div>
+                      ))
+                    )}
+                  </div>
+                  </>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -1522,12 +1656,12 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
                             </span>
                           </td>
                           <td>
-                            <span className={sub.is_accepted ? styles.resultAccepted : styles.resultWrong}>
+                            <span className={(sub.is_accepted || (sub.result || '').toLowerCase() === 'accepted') ? styles.resultAccepted : styles.resultWrong}>
                               {sub.result}
                             </span>
                           </td>
                           <td style={{ color: '#64748b', fontSize: '0.75rem' }}>{sub.time}</td>
-                          <td className={sub.is_accepted ? styles.xpGain : ''} style={{ fontSize: '0.75rem' }}>
+                          <td className={(sub.is_accepted || (sub.result || '').toLowerCase() === 'accepted') ? styles.xpGain : ''} style={{ fontSize: '0.75rem' }}>
                             {sub.xp}
                           </td>
                           <td className={styles.dateCell}>{sub.date}</td>
@@ -1547,42 +1681,122 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
           <div className={styles.modalContent} onClick={(e) => e.stopPropagation()} style={{ maxWidth: '640px' }}>
             <div className={styles.modalHeader}>
               <div className={styles.modalTitleGroup}>
-                <h3>Platform Standings & Rankings</h3>
-                <p>Global leaderboard for competitive programming on NexLab.</p>
+                <h3>
+                  {leaderboardScope === 'institution'
+                    ? 'Institution Standings & Rankings'
+                    : leaderboardScope === 'topic'
+                    ? 'Topic Standings & Rankings'
+                    : 'Global Platform Standings'}
+                </h3>
+                <p>
+                  {leaderboardScope === 'institution'
+                    ? 'Institution leaderboard for competitive programming on NexLab.'
+                    : leaderboardScope === 'topic'
+                    ? `Topic-scoped leaderboard${activeLeaderboardTopic ? ` for ${activeLeaderboardTopic}` : ''} on NexLab.`
+                    : 'Global leaderboard for competitive programming on NexLab.'}
+                </p>
               </div>
               <button className={styles.modalCloseBtn} onClick={() => setActiveModal(null)}>
                 <X size={16} />
               </button>
             </div>
             <div className={styles.modalBody}>
-              <div style={{ overflowX: 'auto', maxHeight: '440px' }}>
-                <table className={styles.leaderboardTable}>
-                  <thead>
-                    <tr>
-                      <th style={{ width: '50px' }}>Rank</th>
-                      <th>Student</th>
-                      <th style={{ textAlign: 'right' }}>Platform Rating</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {leaderboardEntries.map((entry) => (
-                      <tr key={entry.rank} className={entry.is_current_user ? styles.currentUserRow : ''}>
-                        <td className={styles.rankNum}>#{entry.rank}</td>
-                        <td>
-                          <div className={styles.userCell}>
-                            <div className={styles.miniAvatar} style={{ background: entry.avatar_color }}>
-                              {entry.initials}
-                            </div>
-                            <span className={styles.leaderName}>
-                              {entry.name} {entry.is_current_user && '(You)'}
-                            </span>
-                          </div>
-                        </td>
-                        <td className={styles.ratingCell}>{entry.rating != null ? entry.rating.toLocaleString() : '—'}</td>
-                      </tr>
+              <div className={styles.scopePillsRow} style={{ marginBottom: '0.85rem' }}>
+                {(['global', 'topic', 'institution'] as const).map((sc) => (
+                  <button
+                    key={sc}
+                    type="button"
+                    className={`${styles.scopePill} ${leaderboardScope === sc ? styles.scopePillActive : ''}`}
+                    onClick={() => setLeaderboardScope(sc)}
+                  >
+                    {sc === 'global' ? 'Global' : sc === 'topic' ? 'Topic' : 'Institution'}
+                  </button>
+                ))}
+              </div>
+
+              {leaderboardScope === 'topic' && (
+                <div style={{ marginBottom: '0.85rem' }}>
+                  <select
+                    value={activeLeaderboardTopic}
+                    onChange={(e) => setLeaderboardTopic(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '0.45rem 0.7rem',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      borderRadius: '0.45rem',
+                      border: '1px solid #e2e8f0',
+                      background: '#f8fafc',
+                      color: '#334155',
+                    }}
+                  >
+                    {Array.from(
+                      new Set([
+                        ...(topicPerf.all_topics?.map((t) => t.topic) || []),
+                        ...topicPerf.strongest.map((t) => t.topic),
+                        ...topicPerf.needs_focus.map((t) => t.topic),
+                        ...topicOptions.filter((o) => o.id !== 'all').map((o) => o.label),
+                      ])
+                    ).map((topicName) => (
+                      <option key={topicName} value={topicName}>
+                        {topicName}
+                      </option>
                     ))}
-                  </tbody>
-                </table>
+                  </select>
+                </div>
+              )}
+
+              {myLeaderboardStanding && myLeaderboardStanding.position != null && (
+                <div style={{ marginBottom: '0.85rem', padding: '0.6rem 0.85rem', borderRadius: '0.5rem', background: '#f5f3ff', border: '1px solid #ddd6fe', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem', fontWeight: 600, color: '#4c1d95' }}>
+                  <span>Your Standing ({leaderboardScope})</span>
+                  <span>
+                    Rank #{myLeaderboardStanding.position} · {myLeaderboardStanding.rating != null ? Math.round(myLeaderboardStanding.rating).toLocaleString() : '—'} pts
+                  </span>
+                </div>
+              )}
+
+              <div style={{ overflowX: 'auto', maxHeight: '440px' }}>
+                {liveLeaderboardLoading ? (
+                  <div style={{ padding: '2rem', textAlign: 'center', fontSize: '0.85rem', color: '#64748b' }}>
+                    Loading {leaderboardScope} leaderboard…
+                  </div>
+                ) : liveLeaderboardError ? (
+                  <div style={{ padding: '2rem', textAlign: 'center', fontSize: '0.85rem', color: '#dc2626' }}>
+                    Could not load leaderboard for this scope.
+                  </div>
+                ) : leaderboardEntries.length === 0 ? (
+                  <div style={{ padding: '2rem', textAlign: 'center', fontSize: '0.85rem', color: '#64748b' }}>
+                    No entries found for this scope.
+                  </div>
+                ) : (
+                  <div style={{ overflowX: 'auto' }}><table className={styles.leaderboardTable}>
+                    <thead>
+                      <tr>
+                        <th style={{ width: '50px' }}>Rank</th>
+                        <th>Student</th>
+                        <th style={{ textAlign: 'right' }}>Platform Rating</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {leaderboardEntries.map((entry) => (
+                        <tr key={`modal-${leaderboardScope}-${entry.rank}-${entry.name}`} className={entry.is_current_user ? styles.currentUserRow : ''}>
+                          <td className={styles.rankNum}>#{entry.rank}</td>
+                          <td>
+                            <div className={styles.userCell}>
+                              <div className={styles.miniAvatar} style={{ background: entry.avatar_color }}>
+                                {entry.initials}
+                              </div>
+                              <span className={styles.leaderName}>
+                                {entry.name} {entry.is_current_user && '(You)'}
+                              </span>
+                            </div>
+                          </td>
+                          <td className={styles.ratingCell}>{entry.rating != null ? entry.rating.toLocaleString() : '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table></div>
+                )}
               </div>
             </div>
           </div>

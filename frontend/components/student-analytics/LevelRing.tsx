@@ -6,6 +6,7 @@ interface LevelRingProps {
   level: number | null;
   levelName?: string | null;
   currentXp?: number | null;
+  currentLevelXp?: number | null;
   nextXp?: number | null;
   size?: number;
   strokeWidth?: number;
@@ -15,6 +16,7 @@ export const LevelRing: React.FC<LevelRingProps> = ({
   level,
   levelName,
   currentXp,
+  currentLevelXp,
   nextXp,
   size = 64,
   strokeWidth = 6,
@@ -22,7 +24,11 @@ export const LevelRing: React.FC<LevelRingProps> = ({
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const hasProgress = currentXp != null && nextXp != null && nextXp > 0;
-  const progress = hasProgress ? Math.min(1, Math.max(0, currentXp / nextXp)) : 0;
+  const progress = hasProgress
+    ? currentLevelXp != null && nextXp > currentLevelXp
+      ? Math.min(1, Math.max(0, (currentXp - currentLevelXp) / Math.max(1, nextXp - currentLevelXp)))
+      : Math.min(1, Math.max(0, currentXp / nextXp))
+    : 0;
   const strokeDashoffset = circumference - progress * circumference;
 
   return (

@@ -225,7 +225,7 @@ export const PlatformSkillsTab: React.FC<PlatformSkillsTabProps> = ({
             type="button"
             className={styles.viewAllBadgesLink}
             onClick={() => router.push('/practice/library')}
-            style={{ border: 'none', background: 'transparent' }}
+            style={{ border: 'none', background: 'transparent', whiteSpace: 'nowrap', flexShrink: 0 }}
           >
             <span>View All</span>
             <span style={{ fontSize: '13px' }}>→</span>
@@ -269,7 +269,7 @@ export const PlatformSkillsTab: React.FC<PlatformSkillsTabProps> = ({
                     <div className={styles.reinforceMeta}>
                       <span>{prob.topic}</span>
                       <span>·</span>
-                      <span>{acc != null ? `${acc}%` : '—'} acceptance</span>
+                      <span>{acc != null ? `${acc}%` : '—'} acc</span>
                     </div>
 
                     <button
@@ -277,7 +277,7 @@ export const PlatformSkillsTab: React.FC<PlatformSkillsTabProps> = ({
                       className={styles.reinforceSolveBtn}
                       onClick={(e) => {
                         e.stopPropagation();
-                        router.push(`/practice/library?problem=${prob.slug || prob.id}`);
+                        router.push(`/practice/library/${prob.slug || prob.id}`);
                       }}
                     >
                       <span>Solve</span>

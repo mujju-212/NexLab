@@ -29,6 +29,8 @@ import {
   FileText,
   List,
   Compass,
+  Network,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -71,7 +73,7 @@ const MINDMAP_LAYOUT: Record<string, DomainLayoutCoord> = {
       'Searching': { x: 680, y: 155, textAnchor: 'start', textDx: 10, textDy: -2 },
       'Greedy': { x: 690, y: 200, textAnchor: 'start', textDx: 10, textDy: -2 },
       'Dynamic Programming': { x: 675, y: 245, textAnchor: 'start', textDx: 10, textDy: -2 },
-      'Graph Algorithms': { x: 640, y: 285, textAnchor: 'start', textDx: 10, textDy: -2 },
+      'Recursion': { x: 640, y: 285, textAnchor: 'start', textDx: 10, textDy: -2 },
     },
   },
   'Databases': {
@@ -82,7 +84,7 @@ const MINDMAP_LAYOUT: Record<string, DomainLayoutCoord> = {
       'SQL Basics': { x: 220, y: 310, textAnchor: 'end', textDx: -10, textDy: -2 },
       'Relational Model': { x: 190, y: 350, textAnchor: 'end', textDx: -10, textDy: -2 },
       'Normalization': { x: 185, y: 395, textAnchor: 'end', textDx: -10, textDy: -2 },
-      'Transaction': { x: 205, y: 440, textAnchor: 'end', textDx: -10, textDy: -2 },
+      'Transactions': { x: 205, y: 440, textAnchor: 'end', textDx: -10, textDy: -2 },
       'Query Optimization': { x: 250, y: 475, textAnchor: 'end', textDx: -10, textDy: -2 },
     },
   },
@@ -276,9 +278,245 @@ export const KnowledgeMapTab: React.FC<KnowledgeMapTabProps> = ({
     }
   };
 
-  if (isLoading) return <div className={styles.container} style={{ padding: '2rem', color: '#64748b' }}>Loading knowledge-map records…</div>;
-  if (isError) return <div role="alert" className={styles.container} style={{ padding: '2rem', color: '#991b1b' }}>Could not load knowledge-map records. No sample data is shown. <button onClick={() => refetch()}>Retry</button></div>;
-  if (domains.length === 0) return <div className={styles.container} style={{ padding: '2rem', color: '#64748b' }}>No measured concept mastery is available yet. Knowledge-map scores are not estimated from missing data.</div>;
+  if (isLoading) {
+    return (
+      <div
+        className={styles.container}
+        style={{
+          padding: '3rem 2rem',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '0.6rem',
+          color: '#64748b',
+          fontSize: '0.9rem',
+          fontWeight: 600,
+        }}
+      >
+        <RefreshCw size={16} className="animate-spin" />
+        <span>Loading knowledge-map records…</span>
+      </div>
+    );
+  }
+  if (isError) {
+    return (
+      <div
+        role="alert"
+        className={styles.container}
+        style={{
+          padding: '1.5rem 2rem',
+          background: '#fef2f2',
+          border: '1px solid #fecaca',
+          borderRadius: '1rem',
+          color: '#991b1b',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '1rem',
+        }}
+      >
+        <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>
+          Could not load knowledge-map records. No sample data is shown.
+        </span>
+        <button
+          onClick={() => refetch()}
+          style={{
+            padding: '0.45rem 0.9rem',
+            borderRadius: '0.5rem',
+            border: '1px solid #fca5a5',
+            background: '#ffffff',
+            color: '#991b1b',
+            fontWeight: 600,
+            cursor: 'pointer',
+          }}
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+  if (domains.length === 0) {
+    const fallbackConcepts = (_legacyMap ?? []).filter(
+      (item) => item && typeof item.topic === 'string' && item.topic.trim().length > 0
+    );
+    if (fallbackConcepts.length > 0) {
+      const sorted = [...fallbackConcepts].sort((a, b) => (b.blended_score ?? 0) - (a.blended_score ?? 0));
+      const avgScore = Math.round(
+        sorted.reduce((sum, item) => sum + (Number.isFinite(item.blended_score) ? item.blended_score : 0), 0) /
+          sorted.length
+      );
+      const strongCount = sorted.filter((c) => (c.blended_score ?? 0) >= 75).length;
+      const focusCount = sorted.filter((c) => (c.blended_score ?? 0) < 50).length;
+
+      return (
+        <div className={styles.container}>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+              gap: '1rem',
+            }}
+          >
+            <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '0.875rem', padding: '1rem 1.25rem' }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>Tracked Concepts</div>
+              <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#0f172a', marginTop: '0.2rem', fontVariantNumeric: 'tabular-nums' }}>
+                {sorted.length}
+              </div>
+            </div>
+            <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '0.875rem', padding: '1rem 1.25rem' }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>Average Mastery</div>
+              <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#7c3aed', marginTop: '0.2rem', fontVariantNumeric: 'tabular-nums' }}>
+                {avgScore}%
+              </div>
+            </div>
+            <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '0.875rem', padding: '1rem 1.25rem' }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>Strong (≥75%)</div>
+              <div style={{ fontSize: '1.6rem', fontWeight: 800, color: '#10b981', marginTop: '0.2rem', fontVariantNumeric: 'tabular-nums' }}>
+                {strongCount}
+              </div>
+            </div>
+            <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '0.875rem', padding: '1rem 1.25rem' }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>Needs Focus (&lt;50%)</div>
+              <div style={{ fontSize: '1.6rem', fontWeight: 800, color: focusCount > 0 ? '#ef4444' : '#64748b', marginTop: '0.2rem', fontVariantNumeric: 'tabular-nums' }}>
+                {focusCount}
+              </div>
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
+              gap: '1rem',
+            }}
+          >
+            {sorted.map((item) => {
+              const score = Math.max(0, Math.min(100, Math.round(item.blended_score ?? 0)));
+              const barColor = score >= 75 ? '#10b981' : score >= 50 ? '#f59e0b' : '#ef4444';
+              const badgeBg = score >= 75 ? '#dcfce7' : score >= 50 ? '#fef3c7' : '#fee2e2';
+              const badgeText = score >= 75 ? '#15803d' : score >= 50 ? '#b45309' : '#b91c1c';
+              return (
+                <div
+                  key={item.topic}
+                  style={{
+                    background: '#ffffff',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '0.875rem',
+                    padding: '1.15rem 1.25rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.7rem',
+                    boxShadow: '0 1px 3px rgba(15, 23, 42, 0.03)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '0.75rem' }}>
+                    <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: '#0f172a', textTransform: 'capitalize' }}>
+                      {item.topic}
+                    </h4>
+                    <span
+                      style={{
+                        fontSize: '0.7rem',
+                        fontWeight: 700,
+                        padding: '0.2rem 0.55rem',
+                        borderRadius: '9999px',
+                        background: badgeBg,
+                        color: badgeText,
+                        whiteSpace: 'nowrap',
+                        textTransform: 'capitalize',
+                      }}
+                    >
+                      {item.band || (score >= 75 ? 'Strong' : score >= 50 ? 'Developing' : 'Focus')}
+                    </span>
+                  </div>
+
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', fontWeight: 600, color: '#64748b', marginBottom: '0.35rem' }}>
+                      <span>Mastery</span>
+                      <span style={{ color: '#0f172a', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{score}%</span>
+                    </div>
+                    <div style={{ height: '7px', borderRadius: '9999px', background: '#f1f5f9', overflow: 'hidden' }}>
+                      <div style={{ width: `${score}%`, height: '100%', borderRadius: '9999px', background: barColor, transition: 'width 0.3s ease' }} />
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', fontSize: '0.72rem', color: '#475569' }}>
+                    <span style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '0.375rem', padding: '0.2rem 0.5rem', fontVariantNumeric: 'tabular-nums' }}>
+                      Academic: <strong>{item.academic_score != null ? `${Math.round(item.academic_score)}%` : '—'}</strong>
+                    </span>
+                    <span style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '0.375rem', padding: '0.2rem 0.5rem', fontVariantNumeric: 'tabular-nums' }}>
+                      Practice: <strong>{item.practice_strength != null ? `${Math.round(item.practice_strength)}%` : '—'}</strong>
+                    </span>
+                  </div>
+
+                  {item.recommended_action && (
+                    <p style={{ margin: 0, fontSize: '0.74rem', color: '#64748b', lineHeight: 1.4 }}>
+                      {item.recommended_action}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        className={styles.container}
+        style={{
+          background: '#ffffff',
+          border: '1px dashed #cbd5e1',
+          borderRadius: '1rem',
+          padding: '3rem 2rem',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          textAlign: 'center',
+          gap: '0.75rem',
+        }}
+      >
+        <div
+          style={{
+            width: '48px',
+            height: '48px',
+            borderRadius: '12px',
+            background: '#f5f3ff',
+            color: '#7c3aed',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Network size={22} />
+        </div>
+        <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: '#0f172a' }}>
+          No measured concept mastery yet
+        </h3>
+        <p style={{ margin: 0, fontSize: '0.85rem', color: '#64748b', maxWidth: '460px', lineHeight: 1.5 }}>
+          Complete lab experiments or practice problems tagged with concepts to build your interactive mastery graph. Knowledge-map scores are never estimated from missing data.
+        </p>
+        {onNavigateTab && (
+          <button
+            onClick={() => onNavigateTab('platform')}
+            style={{
+              marginTop: '0.35rem',
+              padding: '0.5rem 1rem',
+              borderRadius: '0.5rem',
+              border: '1px solid #ddd6fe',
+              background: '#f5f3ff',
+              color: '#7c3aed',
+              fontSize: '0.82rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            Explore Practice &amp; Platform
+          </button>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className={styles.container} ref={containerRef}>
@@ -419,7 +657,7 @@ export const KnowledgeMapTab: React.FC<KnowledgeMapTabProps> = ({
           </div>
           <div className={styles.kpiValueRow}>
             <span className={styles.kpiValue}>{kpi?.blended_mastery_score != null ? `${kpi.blended_mastery_score}%` : '—'}</span>
-            <span className={styles.kpiDeltaBadge}>
+            <span className={`${styles.kpiDeltaBadge} ${!kpi?.blended_delta ? styles.kpiDeltaNeutral : ''}`}>
               {kpi?.blended_delta ? <><TrendingUp size={11} /> {kpi.blended_delta}</> : 'Trend unavailable'}
             </span>
           </div>
@@ -549,9 +787,7 @@ export const KnowledgeMapTab: React.FC<KnowledgeMapTabProps> = ({
           {viewType === 'map' ? (
             <div
               className={styles.canvasAreaWrapper}
-              style={{
-                height: isFullscreen ? '78vh' : '480px',
-              }}
+              style={isFullscreen ? { height: '78vh' } : undefined}
               onMouseDown={handleMouseDown}
               onMouseMove={handleMouseMove}
               onMouseUp={handleMouseUp}
@@ -1092,13 +1328,13 @@ export const KnowledgeMapTab: React.FC<KnowledgeMapTabProps> = ({
               <div className={styles.calloutBox}>
                 <Lightbulb size={18} className={styles.calloutIcon} />
                 <div className={styles.calloutContent}>
-                  <h5>Why focus on this?</h5>
+                  <h3>Why focus on this?</h3>
                   <p>{activeConcept.callout_reason}</p>
                 </div>
               </div>
 
               {/* Recommended Next Steps */}
-              <h5 className={styles.recommendedSectionTitle}>Recommended Next Steps</h5>
+              <h3 className={styles.recommendedSectionTitle}>Recommended Next Steps</h3>
               <div className={styles.stepsList}>
                 {activeConcept.recommended_steps.length === 0 ? (
                   <p style={{ color: '#64748b' }}>No recorded next-step recommendations are available.</p>
@@ -1283,7 +1519,7 @@ export const KnowledgeMapTab: React.FC<KnowledgeMapTabProps> = ({
                     style={{ width: `${Math.min(100, item.score)}%` }}
                   />
                 </div>
-                <span className={styles.rankedRowScore}>{Math.round(item.score)}%</span>
+                <span className={styles.rankedRowScore}>{Math.round(item.score ?? 0)}%</span>
               </div>
             ))}
           </div>
@@ -1329,7 +1565,7 @@ export const KnowledgeMapTab: React.FC<KnowledgeMapTabProps> = ({
                     style={{ width: `${Math.min(100, item.score)}%` }}
                   />
                 </div>
-                <span className={styles.rankedRowScore}>{Math.round(item.score)}%</span>
+                <span className={styles.rankedRowScore}>{Math.round(item.score ?? 0)}%</span>
               </div>
             ))}
           </div>
@@ -1455,6 +1691,7 @@ export const KnowledgeMapTab: React.FC<KnowledgeMapTabProps> = ({
               </h3>
               <button
                 onClick={() => setIsVideoModalOpen(false)}
+                aria-label="Close modal"
                 style={{
                   border: 'none',
                   background: '#f1f5f9',
@@ -1462,10 +1699,13 @@ export const KnowledgeMapTab: React.FC<KnowledgeMapTabProps> = ({
                   width: '28px',
                   height: '28px',
                   cursor: 'pointer',
-                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: '#475569',
                 }}
               >
-                ✕
+                <X size={16} />
               </button>
             </div>
             <div
@@ -1763,7 +2003,7 @@ export const KnowledgeMapTab: React.FC<KnowledgeMapTabProps> = ({
                         style={{ width: `${Math.min(100, item.score)}%` }}
                       />
                     </div>
-                    <span className={styles.rankedRowScore}>{Math.round(item.score)}%</span>
+                    <span className={styles.rankedRowScore}>{Math.round(item.score ?? 0)}%</span>
                   </div>
                 ))}
             </div>
@@ -1898,7 +2138,7 @@ export const KnowledgeMapTab: React.FC<KnowledgeMapTabProps> = ({
                         style={{ width: `${Math.min(100, item.score)}%` }}
                       />
                     </div>
-                    <span className={styles.rankedRowScore}>{Math.round(item.score)}%</span>
+                    <span className={styles.rankedRowScore}>{Math.round(item.score ?? 0)}%</span>
                   </div>
                 ))}
             </div>

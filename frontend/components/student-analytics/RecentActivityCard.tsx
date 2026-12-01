@@ -91,7 +91,7 @@ export const RecentActivityCard: React.FC<RecentActivityCardProps> = ({ overview
               <div className={styles.activityLeft}>
                 {getIcon(item)}
                 <div className={styles.activityText}>
-                  <h5>{item.title || 'Activity title unavailable'}</h5>
+                  <h3>{item.title || 'Activity title unavailable'}</h3>
                   <p>{item.category || ''}</p>
                 </div>
               </div>
@@ -222,7 +222,7 @@ export const RecentActivityCard: React.FC<RecentActivityCardProps> = ({ overview
                     <div className={styles.activityLeft}>
                       {getIcon(item)}
                       <div className={styles.activityText}>
-                        <h5 style={{ fontSize: '0.88rem' }}>{item.title}</h5>
+                        <h3 style={{ fontSize: '0.88rem' }}>{item.title}</h3>
                         <p>{item.category || ''}</p>
                       </div>
                     </div>
