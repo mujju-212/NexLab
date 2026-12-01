@@ -37,7 +37,7 @@ export default function DashboardCharts({ data, stats }: {
         <div className={styles.cardHeader}>
           <div className={styles.cardTitleGroup}>
             <BarChart2 size={18} className={styles.cardTitleIcon} />
-            <h3 className={styles.cardTitle}>Student &amp; Instructor Growth</h3>
+            <h2 className={styles.cardTitle}>Student &amp; Instructor Growth</h2>
           </div>
           <select
             aria-label="Growth timeframe"
@@ -59,7 +59,7 @@ export default function DashboardCharts({ data, stats }: {
               data-active={showStudents}
               title="Toggle Students series"
             >
-              <span className={styles.legendDot} style={{ background: '#4f46e5' }} />
+              <span className={styles.legendDot} style={{ background: '#7c3aed' }} />
               Students
             </button>
             <button
@@ -106,7 +106,7 @@ export default function DashboardCharts({ data, stats }: {
                   contentStyle={{ background: '#ffffff', borderRadius: 10, border: '1px solid #e2e8f0', boxShadow: '0 4px 14px rgba(15,23,42,0.08)' }}
                   labelStyle={{ fontWeight: 700, color: '#0f172a' }}
                 />
-                {showStudents && <Bar dataKey="students" name="Students" fill="#4f46e5" radius={[5, 5, 0, 0]} barSize={20} maxBarSize={28} isAnimationActive={false} />}
+                {showStudents && <Bar dataKey="students" name="Students" fill="#7c3aed" radius={[5, 5, 0, 0]} barSize={20} maxBarSize={28} isAnimationActive={false} />}
                 {showInstructors && <Bar dataKey="instructors" name="Instructors" fill="#64748b" radius={[5, 5, 0, 0]} barSize={20} maxBarSize={28} isAnimationActive={false} />}
               </BarChart>
             </ResponsiveContainer>
@@ -161,7 +161,7 @@ export default function DashboardCharts({ data, stats }: {
               data-active={showLive}
               title="Toggle Live series"
             >
-              <span className={styles.legendDot} style={{ background: '#6366f1' }} />
+              <span className={styles.legendDot} style={{ background: '#7c3aed' }} />
               Live
             </button>
           </div>
@@ -197,7 +197,7 @@ export default function DashboardCharts({ data, stats }: {
                 />
                 {showScheduled && <Bar dataKey="scheduled" name="Scheduled" fill="#c084fc" radius={[3, 3, 0, 0]} maxBarSize={14} isAnimationActive={false} />}
                 {showCompleted && <Bar dataKey="completed" name="Completed" fill="#10b981" radius={[3, 3, 0, 0]} maxBarSize={14} isAnimationActive={false} />}
-                {showLive && <Bar dataKey="live" name="Live" fill="#6366f1" radius={[3, 3, 0, 0]} maxBarSize={14} isAnimationActive={false} />}
+                {showLive && <Bar dataKey="live" name="Live" fill="#7c3aed" radius={[3, 3, 0, 0]} maxBarSize={14} isAnimationActive={false} />}
               </BarChart>
             </ResponsiveContainer>
           )}

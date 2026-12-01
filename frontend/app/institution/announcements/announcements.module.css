@@ -207,7 +207,7 @@
 
 .badgeSuccess {
   background: #ecfdf5;
-  color: #059669;
+  color: #047857;
 }
 
 .badgeWarning {
@@ -218,7 +218,7 @@
 .statActionBtn {
   background: #ffffff;
   border: 1px solid #ede8f5;
-  color: #4f46e5;
+  color: #7c3aed;
   padding: 18px 22px;
   border-radius: 16px;
   font-size: 13.5px;
@@ -238,9 +238,9 @@
 
 .statActionBtn:hover {
   background: #f5f3ff;
-  border-color: #c7d2fe;
-  color: #4338ca;
-  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.1);
+  border-color: #ddd6fe;
+  color: #6d28d9;
+  box-shadow: 0 4px 12px rgba(124, 58, 237, 0.1);
 }
 
 /* ── Tab Navigation ─────────────────────────────────────────────────── */
@@ -860,7 +860,7 @@
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #7c3aed, #4f46e5);
+  background: linear-gradient(135deg, #7c3aed, #6d28d9);
   color: #ffffff;
   font-size: 12px;
   font-weight: 700;
@@ -1155,7 +1155,7 @@
 
 .statusSent {
   background: #ecfdf5;
-  color: #059669;
+  color: #047857;
 }
 
 .statusScheduled {
@@ -1285,18 +1285,63 @@
 
 /* ── Mobile (≤640px): app-style single-column layout ─────────────────────── */
 @media (max-width: 640px) {
-  .statsRow { grid-template-columns: repeat(2, 1fr) !important; gap: 10px; }
-  .composeGrid, .targetGrid, .scopeGrid, .templatesGrid { grid-template-columns: 1fr !important; }
-  .modalMetricsGrid { grid-template-columns: repeat(2, 1fr); }
-  .tableResponsive { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .statsRow { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px; }
+  .composeGrid, .targetGrid, .scopeGrid, .templatesGrid { grid-template-columns: minmax(0, 1fr) !important; }
+  .modalMetricsGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tableResponsive { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
   .tableResponsive table { min-width: 680px; }
   .searchBox { min-width: 0; width: 100%; }
   .tableHeaderControls { width: 100%; flex-wrap: wrap; }
+  .statCard { padding: 14px 12px; gap: 10px; min-width: 0; max-width: 100%; box-sizing: border-box; }
+  .statIconWrap { width: 38px; height: 38px; }
+  .statInfo { min-width: 0; flex: 1; }
+  .statLabel { font-size: 12px; overflow-wrap: break-word; }
+  .statBadge { white-space: normal; line-height: 1.25; }
+  .statActionBtn { min-width: 0; width: 100%; padding: 14px 12px; white-space: normal; }
+  .composeCard, .previewBox, .templatesBox, .tableCard, .heroBanner, .titleGroup {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  .composeCard, .previewBox, .templatesBox, .tableCard { padding: 16px; }
+  .tabNavRow { min-width: 0; max-width: 100%; }
+  .tabPills { min-width: 0; max-width: 100%; }
+  .previewHeader { min-width: 0; max-width: 100%; }
+  .previewHeaderLeft { flex-shrink: 1; min-width: 0; }
+  .previewSub { white-space: normal; }
+}
+
+@media (max-width: 480px) {
+  .statsRow { grid-template-columns: 1fr !important; gap: 10px; }
+  .modalMetricsGrid { grid-template-columns: 1fr; }
 }
 
 /* ══ Touch targets (≤768px): finger-sized controls — desktop untouched ══ */
 @media (max-width: 768px) {
+  .pageContainer { max-width: 100%; min-width: 0; box-sizing: border-box; }
+  .statsRow { min-width: 0; max-width: 100%; box-sizing: border-box; }
+  .statCard { min-width: 0; max-width: 100%; box-sizing: border-box; }
   .chipBtn, .filterBtn, .sendBtn, .draftBtn, .settingsBtn, .tabBtn, .statActionBtn, .roleToggleBtn { min-height: 44px; }
   .searchInput, .selectInput { min-height: 44px; }
   .actionIconBtn { width: 44px; height: 44px; }
+}
+
+/* ── Mobile App Native Polish (390px & 375px) ── */
+@media (max-width: 768px) {
+  .chip,
+  .uploadBtn,
+  .secondaryBtn,
+  .primaryBtn,
+  .tabBtn {
+    min-height: 40px !important;
+  }
+  .searchInput {
+    min-height: 40px !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .container button, .container input[type="text"], .container input[type="search"], .container select, .page button, .page input[type="text"], .page select {
+    min-height: 40px !important;
+  }
 }

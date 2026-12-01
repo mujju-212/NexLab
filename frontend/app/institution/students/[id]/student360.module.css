@@ -356,6 +356,7 @@
 }
 
 .kpiTile {
+  min-width: 0;
   background: #ffffff;
   border: 1px solid #ede9fe;
   border-radius: 12px;
@@ -411,6 +412,7 @@
 }
 
 .panel {
+  min-width: 0;
   background: #ffffff;
   border: 1px solid #ede9fe;
   border-radius: 14px;
@@ -826,5 +828,28 @@
   .kpiTile {
     box-shadow: none !important;
     break-inside: avoid;
+  }
+}
+
+/* ── Student 360 Mobile Touch Targets (≤768px) ── */
+@media (max-width: 768px) {
+  .backBtn, .actionBtn, .tabBtn, .linkBtn {
+    min-height: 40px !important;
+    min-width: 40px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .metaStrip {
+    grid-template-columns: 1fr !important;
+    gap: 10px !important;
+  }
+  .metaVal {
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: unset !important;
+    line-height: 1.35;
   }
 }

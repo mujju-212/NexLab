@@ -1068,7 +1068,7 @@ export default function ProfilePage() {
                       <Laptop size={18} />
                     </div>
                     <div>
-                      <p style={{ margin: 0, fontSize: 13.5, fontWeight: 700, color: '#1e1b4b' }}>
+                      <p style={{ margin: 0, fontSize: 13.5, fontWeight: 700, color: '#0f172a' }}>
                         {profileData?.security?.current_session?.device || 'Current browser session'}
                       </p>
                       <p style={{ margin: '2px 0 0', fontSize: 11.5, color: '#64748b' }}>
@@ -1205,7 +1205,7 @@ export default function ProfilePage() {
                     initials
                   )}
                 </div>
-                <h4 style={{ margin: '0 0 4px 0', fontSize: 18, color: '#1e1b4b', fontWeight: 700 }}>
+                <h4 style={{ margin: '0 0 4px 0', fontSize: 18, color: '#0f172a', fontWeight: 700 }}>
                   {profileData?.user?.full_name || 'Institution Admin'}
                 </h4>
                 <p style={{ margin: '0 0 8px 0', fontSize: 13, color: '#7c3aed', fontWeight: 600 }}>

@@ -39,7 +39,7 @@
 }
 
 .breadcrumbCurrent {
-  color: #1e1b4b;
+  color: #0f172a;
   font-weight: 600;
 }
 
@@ -117,7 +117,7 @@
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  background: linear-gradient(135deg, rgba(124, 58, 237, 0.14), rgba(99, 102, 241, 0.14));
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.14), rgba(124, 58, 237, 0.14));
   color: #7c3aed;
   display: flex;
   align-items: center;
@@ -133,7 +133,7 @@
 .monitoringTitle {
   font-size: 13px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
 }
 
 .monitoringSubtitle {
@@ -151,7 +151,7 @@
   padding: 11px 22px;
   border-radius: 12px;
   border: none;
-  background: linear-gradient(135deg, #7c3aed 0%, #6366f1 100%);
+  background: linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%);
   color: #ffffff;
   font-size: 13.5px;
   font-weight: 700;
@@ -196,7 +196,7 @@
 }
 
 .tabItem:hover {
-  color: #1e1b4b;
+  color: #0f172a;
   background: rgba(241, 245, 249, 0.7);
 }
 
@@ -289,7 +289,7 @@
 
 .kpiSubtext {
   font-size: 11.5px;
-  color: #94a3b8;
+  color: #475569;
   margin-top: 2px;
   display: flex;
   align-items: center;
@@ -321,7 +321,7 @@
 .kpiProgressPercent {
   font-size: 11.5px;
   font-weight: 700;
-  color: #10b981;
+  color: #047857;
 }
 
 /* ── 5-Item Filter Strip ───────────────────────────────────────────────────── */
@@ -396,7 +396,7 @@
 .filterLabel {
   font-size: 11px;
   font-weight: 600;
-  color: #94a3b8;
+  color: #475569;
   text-transform: capitalize;
 }
 
@@ -588,19 +588,19 @@
 /* ── Live Sessions Grid ────────────────────────────────────────────────────── */
 .liveSessionsGrid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
   gap: 18px;
 }
 
 @media (max-width: 1120px) {
   .liveSessionsGrid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
   }
 }
 
 @media (max-width: 720px) {
   .liveSessionsGrid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
   }
 }
 
@@ -1170,7 +1170,7 @@
   padding: 10px 20px;
   border-radius: 10px;
   border: none;
-  background: linear-gradient(135deg, #7c3aed 0%, #6366f1 100%);
+  background: linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%);
   color: #ffffff;
   font-size: 13px;
   font-weight: 700;
@@ -1189,6 +1189,8 @@
 }
 
 .rosterTableWrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   max-height: 400px;
   overflow-y: auto;
   border: 1px solid #f1f5f9;
@@ -2049,7 +2051,7 @@
 .agendaDateHeader {
   font-size: 13.5px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   padding-bottom: 6px;
   border-bottom: 1.5px solid #f1f5f9;
   display: flex;
@@ -2249,7 +2251,7 @@
 .filterLabel {
   font-size: 11px;
   font-weight: 600;
-  color: #94a3b8;
+  color: #475569;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   line-height: 1.2;
@@ -4256,7 +4258,8 @@
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 14px;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
 }
 
@@ -4914,7 +4917,7 @@
     -webkit-tap-highlight-color: transparent;
   }
   .tabItemActive {
-    background: linear-gradient(135deg, #7c3aed 0%, #6366f1 100%);
+    background: linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%);
     color: #fff;
   }
   .sectionActions {
@@ -5002,5 +5005,195 @@
   .weekGridScroll {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* ── Sessions Contrast & Mobile Polish ── */
+.liveBadgeHeader {
+  color: #166534 !important;
+}
+@media (max-width: 768px) {
+  .tabItem {
+    min-height: 40px !important;
+  }
+  .kpiCard button {
+    min-width: 40px !important;
+    min-height: 40px !important;
+  }
+}
+@media (max-width: 640px) {
+  .cardActions {
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+  }
+  .cardActions > button {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    min-height: 42px !important;
+    justify-content: center !important;
+  }
+  .btnCardEnd {
+    max-width: 100% !important;
+  }
+  .kpiValue, .kpiNumber {
+    white-space: nowrap !important;
+    font-size: 1.25rem !important;
+  }
+  .btnPrimary, .startBtn {
+    width: 100% !important;
+    justify-content: center !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .searchBox input { min-height: 40px; }
+  .kpiSubtext { color: #475569; }
+  .kpiProgressPercent { color: #047857; }
+}
+
+/* ── Sessions Desktop & Mobile Polish (Unbiased Review Fixes) ── */
+.sessionsGrid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 410px), 1fr)) !important;
+}
+.sessionActions, .cardActions {
+  flex-wrap: wrap !important;
+  gap: 8px !important;
+}
+.sessionActions button, .cardActions button {
+  flex: 1 1 auto;
+  min-width: 108px;
+  white-space: nowrap;
+}
+@media (max-width: 768px) {
+  .kpiCard {
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 10px !important;
+    padding: 14px !important;
+  }
+  .kpiIconBox, .kpiIcon {
+    width: 34px !important;
+    height: 34px !important;
+  }
+  .kpiContent {
+    width: 100% !important;
+  }
+  .tabsBar, .tabBar {
+    position: relative;
+    -webkit-mask-image: linear-gradient(90deg, #000 84%, transparent 100%);
+    mask-image: linear-gradient(90deg, #000 84%, transparent 100%);
+    padding-right: 28px !important;
+  }
+  /* Reflow Recent Activity table into clean stacked mobile cards */
+  .activityTable thead, .table thead {
+    display: none !important;
+  }
+  .activityTable, .activityTable tbody, .activityTable tr, .activityTable td,
+  .table, .table tbody, .table tr, .table td {
+    display: block !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+  .activityTable tr, .table tr {
+    padding: 12px 14px !important;
+    border-bottom: 1px solid #f1f5f9 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 4px !important;
+  }
+  .activityTable td, .table td {
+    padding: 0 !important;
+    border: none !important;
+    white-space: normal !important;
+    word-break: break-word !important;
+  }
+  .tableWrap, .tableWrapper {
+    overflow-x: hidden !important;
+  }
+}
+
+/* ── Sessions Final Polish (v4 Review Fixes) ── */
+.liveCardsGrid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)) !important;
+}
+.activityTableWrap {
+  overflow-x: auto;
+}
+.activityTable th:nth-child(3),
+.activityTable td:nth-child(3) {
+  min-width: 245px;
+}
+.metricLabel, .statLabel, .kpiCardLabel {
+  white-space: nowrap;
+}
+@media (max-width: 768px) {
+  .activityTableWrap {
+    overflow-x: hidden !important;
+  }
+  .tabsBar, .tabBar, .tabsContainer {
+    -webkit-mask-image: linear-gradient(90deg, #000 91%, transparent 100%) !important;
+    mask-image: linear-gradient(90deg, #000 91%, transparent 100%) !important;
+    padding-right: 20px !important;
+  }
+  .tabBtn {
+    padding-left: 10px !important;
+    padding-right: 10px !important;
+  }
+}
+
+/* ── Sessions v5 Polish ── */
+.liveSessionsGrid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)) !important;
+}
+.sessionStatLabel, .metricTitle {
+  white-space: nowrap !important;
+}
+@media (max-width: 768px) {
+  .tabNav, .tabsNav, .viewTabs {
+    -webkit-mask-image: linear-gradient(90deg, #000 84%, transparent 100%) !important;
+    mask-image: linear-gradient(90deg, #000 84%, transparent 100%) !important;
+    padding-right: 28px !important;
+  }
+}
+
+/* ── Sessions v6 Polish ── */
+@media (max-width: 768px) {
+  .monitoringCard {
+    display: none !important;
+  }
+  .startSessionBtn, .primaryBtn, .btnStart {
+    width: 100% !important;
+    justify-content: center !important;
+  }
+  .statLabel, .metricSub, .studentsOnlineLabel {
+    white-space: nowrap !important;
+    font-size: 0.72rem !important;
+  }
+}
+
+/* ── Sessions v7 Final Polish ── */
+.monitoringCard {
+  display: none !important;
+}
+.statBoxLabel {
+  white-space: nowrap !important;
+  font-size: 0.72rem !important;
+}
+@media (max-width: 768px) {
+  .heroRight, .headerActions {
+    width: 100% !important;
+  }
+  .heroRight button, .headerActions button {
+    width: 100% !important;
+    justify-content: center !important;
+  }
+  .tabsBar {
+    -webkit-mask-image: linear-gradient(90deg, #000 84%, transparent 100%) !important;
+    mask-image: linear-gradient(90deg, #000 84%, transparent 100%) !important;
+    padding-right: 32px !important;
+  }
+  .tabItem {
+    padding-left: 10px !important;
+    padding-right: 10px !important;
   }
 }

@@ -11,7 +11,7 @@
   margin: 0 auto;
   padding-bottom: 60px;
   font-family: var(--font-sans);
-  color: #1e1b4b;
+  color: #0f172a;
 }
 
 /* ── Breadcrumbs ─────────────────────────────────────────────────────────── */
@@ -64,7 +64,7 @@
   font-family: var(--font-display);
   font-size: 26px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0 0 4px 0;
   letter-spacing: -0.02em;
 }
@@ -245,7 +245,7 @@
   font-family: var(--font-display);
   font-size: 21px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0;
 }
 
@@ -361,7 +361,7 @@
   font-family: var(--font-display);
   font-size: 16px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0 0 2px 0;
   display: flex;
   align-items: center;
@@ -541,7 +541,7 @@
 .eyeBtn {
   background: none;
   border: none;
-  color: #94a3b8;
+  color: #475569;
   cursor: pointer;
   padding: 0;
   display: flex;
@@ -607,7 +607,7 @@
 .twoFactorTitle {
   font-size: 14px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0 0 6px 0;
 }
 
@@ -812,7 +812,7 @@
   font-family: var(--font-display);
   font-size: 17px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0;
 }
 
@@ -846,7 +846,7 @@
   bottom: 24px;
   right: 24px;
   z-index: 1000;
-  background: #1e1b4b;
+  background: #0f172a;
   color: #ffffff;
   padding: 12px 20px;
   border-radius: 12px;
@@ -929,4 +929,10 @@
 .fieldInput::placeholder, .passwordInput::placeholder {
   color: #64748b;
   opacity: 1;
+}
+
+@media (max-width: 768px) {
+  .page button, .container button, .page input, .container input, .actionBtn, .editBtn, .photoBtn, .publicBtn, .inputField {
+    min-height: 40px !important;
+  }
 }

@@ -13,6 +13,7 @@ import InstitutionShell from '@/components/layout/InstitutionShell';
 import { institutionService } from '@/services/institution.service';
 import { useAuthStore } from '@/store/auth-store';
 import { SkeletonBlock, ErrorRetryBanner } from '@/components/ui/Skeleton';
+import { confirmDialog } from '@/components/ui/confirm';
 import styles from './settings.module.css';
 
 interface OperationalSettings {
@@ -248,6 +249,13 @@ export default function InstitutionSettingsPage() {
   };
 
   const handleResetDefaults = async () => {
+    const ok = await confirmDialog({
+      title: 'Reset policy defaults?',
+      message: 'This will revert all operational policy settings to the recommended defaults.',
+      confirmLabel: 'Reset Defaults',
+      danger: true,
+    });
+    if (!ok) return;
     setResetting(true);
     setToast(null);
     try {
@@ -381,7 +389,7 @@ export default function InstitutionSettingsPage() {
                   <p className={styles.cardSub}>
                     {loading
                       ? 'Fetching institution configuration…'
-                      : `Institution Code: ${identity.code} · ${form.institution_type ? form.institution_type.charAt(0).toUpperCase() + form.institution_type.slice(1) : 'University'}`}
+                      : `Institution Code: ${identity.code} · ${form.institution_type ? form.institution_type.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : 'University'}`}
                   </p>
                 </div>
               </div>

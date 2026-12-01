@@ -212,17 +212,17 @@ export default function UserDetailPage() {
                 <div key={label} style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', background:'rgba(245,243,255,0.5)', borderRadius:10 }}>
                   <Icon size={14} style={{ color:'#9333ea', flexShrink:0 }} />
                   <div>
-                    <p style={{ margin:0, fontSize:11, fontWeight:700, color:'#9891a6', textTransform:'uppercase', letterSpacing:'0.05em' }}>{label}</p>
+                    <p style={{ margin:0, fontSize:11, fontWeight:700, color:'#475569', textTransform:'uppercase', letterSpacing:'0.05em' }}>{label}</p>
                     <p style={{ margin:'2px 0 0', fontSize:13.5, fontWeight:600, color:'#201b2e' }}>{value}</p>
                   </div>
                 </div>
               ))}
 
               <div style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', background: user.is_active?'rgba(240,253,244,0.8)':'rgba(248,250,252,0.8)', borderRadius:10 }}>
-                <CheckCircle size={14} style={{ color: user.is_active?'#22c55e':'#9891a6', flexShrink:0 }} />
+                <CheckCircle size={14} style={{ color: user.is_active?'#22c55e':'#475569', flexShrink:0 }} />
                 <div style={{ flex:1 }}>
-                  <p style={{ margin:0, fontSize:11, fontWeight:700, color:'#9891a6', textTransform:'uppercase', letterSpacing:'0.05em' }}>Status</p>
-                  <p style={{ margin:'2px 0 0', fontSize:13.5, fontWeight:600, color: user.is_active?'#16a34a':'#9891a6' }}>{user.is_active?'Active':'Inactive'}</p>
+                  <p style={{ margin:0, fontSize:11, fontWeight:700, color:'#475569', textTransform:'uppercase', letterSpacing:'0.05em' }}>Status</p>
+                  <p style={{ margin:'2px 0 0', fontSize:13.5, fontWeight:600, color: user.is_active?'#15803d':'#475569' }}>{user.is_active?'Active':'Inactive'}</p>
                 </div>
               </div>
             </div>
@@ -230,7 +230,7 @@ export default function UserDetailPage() {
 
           {/* Actions */}
           <div style={{ background:'rgba(255,255,255,0.78)', borderRadius:16, border:'1px solid rgba(255,255,255,0.9)', padding:18, boxShadow:'0 2px 8px rgba(0,0,0,0.04)', display:'flex', flexDirection:'column', gap:10 }}>
-            <p style={{ margin:'0 0 6px', fontSize:12, fontWeight:700, color:'#9891a6', textTransform:'uppercase', letterSpacing:'0.05em' }}>Actions</p>
+            <p style={{ margin:'0 0 6px', fontSize:12, fontWeight:700, color:'#475569', textTransform:'uppercase', letterSpacing:'0.05em' }}>Actions</p>
             {user.role === 'student' && (
               <button
                 className={styles.btnPrimary}
@@ -279,7 +279,7 @@ export default function UserDetailPage() {
                   { title: 'Billing & Security', desc: 'Configure organization settings, compliance policies, and subscription plan.' },
                 ].map(item => (
                   <div key={item.title} style={{ padding:'12px 14px', borderRadius:12, background:'#faf8ff', border:'1px solid #f1ebff' }}>
-                    <p style={{ margin:0, fontSize:13, fontWeight:700, color:'#1e1b4b' }}>{item.title}</p>
+                    <p style={{ margin:0, fontSize:13, fontWeight:700, color:'#0f172a' }}>{item.title}</p>
                     <p style={{ margin:'4px 0 0', fontSize:12, color:'#64748b', lineHeight:1.45 }}>{item.desc}</p>
                   </div>
                 ))}
@@ -298,7 +298,7 @@ export default function UserDetailPage() {
               </div>
 
               {sections.length === 0 ? (
-                <div style={{ textAlign:'center', padding:'24px 16px', color:'#9891a6', fontSize:14 }}>
+                <div style={{ textAlign:'center', padding:'24px 16px', color:'#475569', fontSize:14 }}>
                   Not enrolled in any section yet.
                 </div>
               ) : sections.map(sec => (
@@ -306,7 +306,7 @@ export default function UserDetailPage() {
                   <BookOpen size={14} style={{ color:'#9333ea', flexShrink:0 }} />
                   <div>
                     <p style={{ margin:0, fontSize:14, fontWeight:700, color:'#201b2e' }}>{sec.section_name}</p>
-                    <p style={{ margin:'2px 0 0', fontSize:12, color:'#9891a6' }}>
+                    <p style={{ margin:'2px 0 0', fontSize:12, color:'#475569' }}>
                       {sec.batch_name ?? 'Unassigned batch'}{sec.program ? ` · ${sec.program}` : ''}
                     </p>
                   </div>
@@ -324,11 +324,11 @@ export default function UserDetailPage() {
                 </div>
                 <div>
                   <p style={{ margin:0, fontFamily:'Space Grotesk,sans-serif', fontSize:15, fontWeight:700, color:'#201b2e' }}>Teaching Assignments</p>
-                  <p style={{ margin:0, fontSize:12, color:'#9891a6' }}>{teaching.length} subject{teaching.length === 1 ? '' : 's'} assigned</p>
+                  <p style={{ margin:0, fontSize:12, color:'#475569' }}>{teaching.length} subject{teaching.length === 1 ? '' : 's'} assigned</p>
                 </div>
               </div>
               {teaching.length === 0 ? (
-                <div style={{ textAlign:'center', padding:'24px 16px', color:'#9891a6', fontSize:14 }}>
+                <div style={{ textAlign:'center', padding:'24px 16px', color:'#475569', fontSize:14 }}>
                   No subjects assigned yet.
                 </div>
               ) : teaching.map(t => (
@@ -338,7 +338,7 @@ export default function UserDetailPage() {
                     <p style={{ margin:0, fontSize:14, fontWeight:700, color:'#201b2e' }}>
                       {t.subject_name}{t.subject_code ? ` (${t.subject_code})` : ''}
                     </p>
-                    <p style={{ margin:'2px 0 0', fontSize:12, color:'#9891a6' }}>
+                    <p style={{ margin:'2px 0 0', fontSize:12, color:'#475569' }}>
                       Section {t.section_name ?? '—'}{t.co_instructor_name ? ` · with ${t.co_instructor_name}` : ''}
                     </p>
                   </div>
@@ -356,17 +356,17 @@ export default function UserDetailPage() {
                 </div>
                 <div>
                   <p style={{ margin:0, fontFamily:'Space Grotesk,sans-serif', fontSize:15, fontWeight:700, color:'#201b2e' }}>Sessions Conducted</p>
-                  <p style={{ margin:0, fontSize:12, color:'#9891a6' }}>{totalSessionsCount} total session{totalSessionsCount === 1 ? '' : 's'}</p>
+                  <p style={{ margin:0, fontSize:12, color:'#475569' }}>{totalSessionsCount} total session{totalSessionsCount === 1 ? '' : 's'}</p>
                 </div>
               </div>
 
               {sessions.length === 0 ? (
-                <div style={{ textAlign:'center', padding:'24px 16px', color:'#9891a6', fontSize:14 }}>
+                <div style={{ textAlign:'center', padding:'24px 16px', color:'#475569', fontSize:14 }}>
                   No sessions conducted yet.
                 </div>
               ) : (
                 <>
-                  <div className={styles.tableWrap}>
+                  <div className={styles.tableWrap} tabIndex={0}>
                     <table className={styles.table}>
                       <thead><tr><th>Session</th><th>Status</th><th>Date</th></tr></thead>
                       <tbody>
@@ -399,7 +399,7 @@ export default function UserDetailPage() {
           <div style={{ background:'rgba(255,255,255,0.78)', borderRadius:16, border:'1px solid rgba(255,255,255,0.9)', padding:18, boxShadow:'0 2px 8px rgba(0,0,0,0.04)', display:'flex', alignItems:'center', gap:12 }}>
             <Calendar size={16} style={{ color:'#9333ea', flexShrink:0 }} />
             <div>
-              <p style={{ margin:0, fontSize:11, fontWeight:700, color:'#9891a6', textTransform:'uppercase' }}>Member Since</p>
+              <p style={{ margin:0, fontSize:11, fontWeight:700, color:'#475569', textTransform:'uppercase' }}>Member Since</p>
               <p style={{ margin:'2px 0 0', fontSize:14, fontWeight:600, color:'#201b2e' }}>
                 {new Date(user.created_at).toLocaleDateString('en-IN', { day:'numeric', month:'long', year:'numeric' })}
               </p>
@@ -447,7 +447,7 @@ export default function UserDetailPage() {
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
                     <span style={{ color: '#64748b' }}>Force Logout:</span>
-                    <span style={{ color: '#16a34a', fontWeight: 600 }}>Active sessions revoked</span>
+                    <span style={{ color: '#15803d', fontWeight: 600 }}>Active sessions revoked</span>
                   </div>
                 </div>
 

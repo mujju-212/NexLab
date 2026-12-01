@@ -28,8 +28,8 @@ const PAGE_SIZE = 8; // Matching the 8 rows per page in reference screenshot
 
 // Deterministic pastel avatar background generator from name
 const AVATAR_COLORS = [
-  '#7c3aed', '#2563eb', '#059669', '#d97706', '#dc2626',
-  '#db2777', '#4f46e5', '#0891b2', '#65a30d', '#9333ea'
+  '#7c3aed', '#2563eb', '#047857', '#b45309', '#dc2626',
+  '#db2777', '#7c3aed', '#0e7490', '#4d7c0f', '#9333ea'
 ];
 
 function getAvatarColor(name: string): string {
@@ -168,7 +168,7 @@ export default function UsersPage() {
     semester: 3,
   });
 
-  const showToast = (msg: string) => toast.info(msg);
+  const showToast = (msg: string, type: 'success' | 'error' | 'info' = 'success') => toast[type](msg);
 
   // ── 1. Users list — server-side filtering + pagination, react-query cached ─
   // Debounce the search box so typing doesn't fire one request per keystroke.
@@ -336,7 +336,11 @@ export default function UsersPage() {
   };
 
   const handleOpenResetPassword = (u: InstitutionUser) => {
-    const generated = `Nx-${Math.random().toString(36).slice(2, 8)}${Math.floor(Math.random() * 89 + 10)}!A`;
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
+    const bytes = new Uint32Array(12);
+    window.crypto.getRandomValues(bytes);
+    const randomPart = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+    const generated = `Nx-${randomPart}`;
     setResetPwUser(u);
     setTempPassword(generated);
     setCopiedPw(false);
@@ -467,6 +471,49 @@ export default function UsersPage() {
     try {
       const result = await institutionService.bulkUploadUsers(file);
       setShowAddModal(false);
+
+      if (result.async && result.job_id) {
+        showToast(
+          result.message ||
+            `Bulk import queued (${result.row_count ?? 'multiple'} rows). Processing in background…`
+        );
+        const maxAttempts = 60;
+        let finished = false;
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          const job = await institutionService.getJobStatus(result.job_id);
+          const jobData = job?.job ?? job;
+          const status = jobData?.status;
+          if (status === 'completed') {
+            finished = true;
+            refreshUsers();
+            const payload = jobData?.result_payload ?? jobData?.result ?? jobData;
+            const created = Number(payload?.created ?? 0);
+            const skipped = Number(payload?.skipped ?? 0);
+            if (Array.isArray(payload?.credentials) && payload.credentials.length > 0) {
+              setBulkCredsResult({
+                created,
+                skipped,
+                credentials: payload.credentials,
+                message: payload.message,
+              });
+            } else {
+              showToast(`Imported ${created} users successfully! (${skipped} skipped)`);
+            }
+            break;
+          }
+          if (status === 'failed') {
+            finished = true;
+            showToast(jobData?.error_message || jobData?.error || jobData?.message || 'Bulk CSV import job failed.');
+            break;
+          }
+        }
+        if (!finished) {
+          showToast('Bulk import is still processing. Please refresh shortly.');
+        }
+        return;
+      }
+
       refreshUsers();
       if (result.credentials && result.credentials.length > 0) {
         setBulkCredsResult({
@@ -487,8 +534,14 @@ export default function UsersPage() {
 
   const handleDownloadBulkCreds = () => {
     if (!bulkCredsResult?.credentials || bulkCredsResult.credentials.length === 0) return;
+    const escapeCsvCell = (value: string) => {
+      const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const header = 'email,temporary_password\n';
-    const rows = bulkCredsResult.credentials.map(c => `"${c.email}","${c.temp_password}"`).join('\n');
+    const rows = bulkCredsResult.credentials
+      .map((c) => `${escapeCsvCell(c.email)},${escapeCsvCell(c.temp_password)}`)
+      .join('\n');
     const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -527,35 +580,15 @@ export default function UsersPage() {
 
         {/* ── Toast Notification ──────────────────────────────────────────── */}
         {/* ── 1. Hero Banner matching Reference Image ───────────────────────── */}
-        <div className={styles.heroBanner}>
-          <div className={styles.heroContent}>
-            <h1 className={styles.heroTitle}>User Management</h1>
-            <p className={styles.heroSubtitle}>Manage all students and instructors in your institution.</p>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
+          <div style={{ minWidth: 0 }}>
+            <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>User Management</h1>
+            <p style={{ margin: '2px 0 0', fontSize: 13, color: '#64748b' }}>Manage students and instructors across your institution.</p>
           </div>
-
-          <div className={styles.heroCommunityWrap}>
-            <Image
-              src="/user_community_vector.png"
-              alt="Learning Community"
-              width={190}
-              height={95}
-              className={styles.heroCommunityImg}
-              priority
-            />
-          </div>
-
-          <div className={styles.heroQuoteBox}>
-            <h4 className={styles.heroQuoteTitle}>Build a stronger learning community</h4>
-            <p className={styles.heroQuoteText}>Add, manage and empower your students and instructors.</p>
-            <div className={styles.heroQuoteUnderline} />
-          </div>
-
-          <div className={styles.heroActionWrap}>
-            <button className={styles.btnAddUser} onClick={() => { setAddMode('single'); setShowAddModal(true); }}>
-              <Plus size={16} strokeWidth={2.5} />
-              <span>Add User</span>
-            </button>
-          </div>
+          <button className={styles.btnAddUser} onClick={() => { setAddMode('single'); setShowAddModal(true); }} style={{ boxShadow: 'none' }}>
+            <Plus size={16} strokeWidth={2.5} />
+            <span>Add User</span>
+          </button>
         </div>
 
         {/* ── 2. 4 Stat KPI Cards ──────────────────────────────────────────── */}
@@ -638,7 +671,7 @@ export default function UsersPage() {
                     </span>
                   </>
                 ) : (
-                  <span className={styles.kpiGrowth}>100% of accounts active</span>
+                  <span className={styles.kpiGrowth}>100% active</span>
                 )}
               </div>
             </div>
@@ -739,24 +772,7 @@ export default function UsersPage() {
             />
           </div>
 
-          {/* Filter 1: All Roles */}
-          <select
-            className={styles.filterSelect}
-            aria-label="Filter by role"
-            value={roleFilter}
-            onChange={e => {
-              const v = e.target.value as 'all' | 'student' | 'instructor' | 'institution_admin';
-              setRoleFilter(v);
-              setActiveTab(v);
-            }}
-          >
-            <option value="all">All Roles</option>
-            <option value="student">Student</option>
-            <option value="instructor">Instructor</option>
-            {counts.admin > 0 && <option value="institution_admin">Admin</option>}
-          </select>
-
-          {/* Filter 2: All Statuses */}
+          {/* Filter 1: All Statuses */}
           <select
             className={styles.filterSelect}
             aria-label="Filter by status"
@@ -1697,7 +1713,7 @@ export default function UsersPage() {
                           className={styles.formInput}
                           placeholder="e.g. NDU2024012"
                           value={form.roll_number || form.staff_id || ''}
-                          onChange={e => setForm({ ...form, roll_number: e.target.value, staff_id: e.target.value })}
+                          onChange={e => setForm({ ...form, ...(form.role === 'student' ? { roll_number: e.target.value } : { staff_id: e.target.value }) })}
                         />
                       </div>
 

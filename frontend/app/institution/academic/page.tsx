@@ -341,7 +341,7 @@ function AcademicPageContent() {
     color: '#7c3aed',
   });
 
-  const DEPT_COLORS = ['#7c3aed', '#2563eb', '#10b981', '#f59e0b', '#ec4899', '#ef4444', '#6366f1', '#64748b'];
+  const DEPT_COLORS = ['#7c3aed', '#2563eb', '#10b981', '#f59e0b', '#ec4899', '#ef4444', '#7c3aed', '#64748b'];
 
   const openAddDept = () => {
     setEditingDeptId(null);
@@ -1060,7 +1060,7 @@ function AcademicPageContent() {
                 </div>
                 <div className={styles.kpiMeta}>
                   <div className={styles.kpiNumber}>{years.length}</div>
-                  <div className={styles.kpiLabel}>Academic Years</div>
+                  <div className={styles.kpiLabel}>{years.length === 1 ? 'Academic Year' : 'Academic Years'}</div>
                   <div className={styles.kpiMetaSub}>
                     {years.length === 0
                       ? 'No academic years yet'
@@ -1132,7 +1132,7 @@ function AcademicPageContent() {
                   />
                 </div>
 
-                <select
+                <select aria-label="Filter selection"
                   value={yearStatusFilter}
                   onChange={e => setYearStatusFilter(e.target.value)}
                   className={styles.selectInput}
@@ -1224,7 +1224,7 @@ function AcademicPageContent() {
                                   openEditYear(yr);
                                 }}
                               >
-                                <Edit3 size={13} style={{ color: '#6366f1' }} />
+                                <Edit3 size={13} style={{ color: '#7c3aed' }} />
                               </button>
                               <button
                                 className={styles.btnIcon}
@@ -1280,7 +1280,7 @@ function AcademicPageContent() {
                                       const bStudentsCount = bSections.reduce((acc, s) => acc + (s.students_count || 0), 0);
                                       return (
                                         <tr key={b.id}>
-                                          <td style={{ fontWeight: 700, color: '#1e1b4b' }}>{b.name}</td>
+                                          <td style={{ fontWeight: 700, color: '#0f172a' }}>{b.name}</td>
                                           <td>{b.program || b.department_name || '—'}</td>
                                           <td>{bSections.length}</td>
                                           <td>{bStudentsCount}</td>
@@ -1303,7 +1303,7 @@ function AcademicPageContent() {
                                                 title="Edit Batch"
                                                 onClick={() => openEditBatch(b)}
                                               >
-                                                <Edit3 size={12} style={{ color: '#6366f1' }} />
+                                                <Edit3 size={12} style={{ color: '#7c3aed' }} />
                                               </button>
                                               <button
                                                 className={styles.btnIcon}
@@ -1374,7 +1374,7 @@ function AcademicPageContent() {
                         const isBatchActive = parentYr ? parentYr.is_active : true;
                         return (
                         <tr key={b.id}>
-                          <td style={{ fontWeight: 700, color: '#1e1b4b' }}>{b.name}</td>
+                          <td style={{ fontWeight: 700, color: '#0f172a' }}>{b.name}</td>
                           <td>{b.year_label || '—'}</td>
                           <td>{b.program || b.department_name || '—'}</td>
                           <td>{b.sections_count ?? 0}</td>
@@ -1398,7 +1398,7 @@ function AcademicPageContent() {
                                 title="Edit Batch"
                                 onClick={() => openEditBatch(b)}
                               >
-                                <Edit3 size={12} style={{ color: '#6366f1' }} />
+                                <Edit3 size={12} style={{ color: '#7c3aed' }} />
                               </button>
                               <button
                                 className={styles.btnIcon}
@@ -1601,7 +1601,7 @@ function AcademicPageContent() {
                               <Building2 size={18} />
                             </div>
                             <div>
-                              <div style={{ fontWeight: 700, color: '#1e1b4b' }}>{d.name}</div>
+                              <div style={{ fontWeight: 700, color: '#0f172a' }}>{d.name}</div>
                               <div style={{ fontSize: 11.5, color: '#64748b' }}>
                                 {d.description || 'Core engineering and academic programs'}
                               </div>
@@ -1739,7 +1739,7 @@ function AcademicPageContent() {
             {/* Filter Row */}
             <div className={styles.toolbar}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <select
+                <select aria-label="Filter selection"
                   value={sectionBatchFilter}
                   onChange={e => setSectionBatchFilter(e.target.value)}
                   className={styles.selectInput}
@@ -1750,7 +1750,7 @@ function AcademicPageContent() {
                   ))}
                 </select>
 
-                <select
+                <select aria-label="Filter selection"
                   value={sectionYearFilter}
                   onChange={e => setSectionYearFilter(e.target.value)}
                   className={styles.selectInput}
@@ -1761,7 +1761,7 @@ function AcademicPageContent() {
                   ))}
                 </select>
 
-                <select
+                <select aria-label="Filter selection"
                   value={sectionStatusFilter}
                   onChange={e => setSectionStatusFilter(e.target.value)}
                   className={styles.selectInput}
@@ -1841,7 +1841,7 @@ function AcademicPageContent() {
                               >
                                 {s.name.slice(0, 1).toUpperCase()}
                               </div>
-                              <span style={{ fontWeight: 700, color: '#1e1b4b' }}>Section {s.name}</span>
+                              <span style={{ fontWeight: 700, color: '#0f172a' }}>Section {s.name}</span>
                             </div>
                           </td>
                           <td>
@@ -2046,7 +2046,7 @@ function AcademicPageContent() {
                   />
                 </div>
 
-                <select
+                <select aria-label="Filter selection"
                   value={subjectDeptFilter}
                   onChange={e => setSubjectDeptFilter(e.target.value)}
                   className={styles.selectInput}
@@ -2116,7 +2116,7 @@ function AcademicPageContent() {
                               <Image src={iconDef.src} alt={sub.name} fill unoptimized={Boolean(iconDef.isCustom)} sizes="36px" style={{ objectFit: 'cover' }} />
                             </div>
                             <div>
-                              <div style={{ fontWeight: 700, color: '#1e1b4b' }}>{sub.name}</div>
+                              <div style={{ fontWeight: 700, color: '#0f172a' }}>{sub.name}</div>
                               <div style={{ fontSize: 11.5, color: '#64748b' }}>
                                 {sub.description || 'No description'}
                               </div>
@@ -2587,7 +2587,7 @@ function AcademicPageContent() {
                         .slice((studentPage - 1) * STUDENTS_PER_PAGE, studentPage * STUDENTS_PER_PAGE)
                         .map((s, idx) => {
                           const isEnrolled = !!enrolledStudentsMap[s.id];
-                          const initials = s.full_name?.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'ST';
+                          const initials = getAvatarInitials(s.full_name, 'ST') || 'ST';
                           return (
                             <tr key={s.id}>
                               <td>
@@ -2615,7 +2615,7 @@ function AcademicPageContent() {
                                     {initials}
                                   </div>
                                   <div>
-                                    <div style={{ fontWeight: 700, fontSize: 12.5, color: '#1e1b4b' }}>{s.full_name}</div>
+                                    <div style={{ fontWeight: 700, fontSize: 12.5, color: '#0f172a' }}>{s.full_name}</div>
                                     <div style={{ fontSize: 11, color: '#64748b' }}>{s.email}</div>
                                   </div>
                                 </div>
@@ -2702,7 +2702,7 @@ function AcademicPageContent() {
                     style={{
                       flex: '1 1 auto', padding: '7px 10px', fontSize: 11.5, fontWeight: 700, borderRadius: 6, border: 'none', cursor: 'pointer', whiteSpace: 'normal', lineHeight: 1.3,
                       background: assignScope === 'single' ? '#ffffff' : 'transparent',
-                      color: assignScope === 'single' ? '#1e1b4b' : '#64748b',
+                      color: assignScope === 'single' ? '#0f172a' : '#64748b',
                       boxShadow: assignScope === 'single' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
                     }}
                     onClick={() => setAssignScope('single')}
@@ -2789,7 +2789,7 @@ function AcademicPageContent() {
                 {/* Subject Selector */}
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel}>Subject *</label>
-                  <select
+                  <select aria-label="Filter selection"
                     value={assignSubjectId}
                     onChange={e => setAssignSubjectId(e.target.value)}
                     className={styles.fieldInput}
@@ -2812,7 +2812,7 @@ function AcademicPageContent() {
                           <Image src={getSubjectIconDef(pickedSub.icon || pickedSub.code || pickedSub.name).src} alt={pickedSub.name} fill unoptimized={Boolean(getSubjectIconDef(pickedSub.icon || pickedSub.code || pickedSub.name).isCustom)} sizes="28px" style={{ objectFit: 'cover' }} />
                         </div>
                         <div>
-                          <div style={{ fontSize: 12.5, fontWeight: 700, color: '#1e1b4b' }}>{pickedSub.name}</div>
+                          <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a' }}>{pickedSub.name}</div>
                           <div style={{ fontSize: 11, color: '#64748b' }}>Code: {pickedSub.code || '—'}</div>
                         </div>
                       </div>
@@ -2827,7 +2827,7 @@ function AcademicPageContent() {
                 {/* Instructor Selector */}
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel}>Instructor *</label>
-                  <select
+                  <select aria-label="Filter selection"
                     value={assignInstructorId}
                     onChange={e => setAssignInstructorId(e.target.value)}
                     className={styles.fieldInput}
@@ -2843,7 +2843,7 @@ function AcademicPageContent() {
                 {assignInstructorId && (() => {
                   const pickedInst = instructors.find(i => i.id === assignInstructorId);
                   if (!pickedInst) return null;
-                  const instInitials = pickedInst.full_name?.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'IN';
+                  const instInitials = getAvatarInitials(pickedInst.full_name, 'IN') || 'IN';
                   return (
                     <div className={styles.previewInfoCard}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -2851,7 +2851,7 @@ function AcademicPageContent() {
                           {instInitials}
                         </div>
                         <div>
-                          <div style={{ fontSize: 12.5, fontWeight: 700, color: '#1e1b4b' }}>{pickedInst.full_name}</div>
+                          <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a' }}>{pickedInst.full_name}</div>
                           <div style={{ fontSize: 11, color: '#64748b' }}>{pickedInst.email}</div>
                         </div>
                       </div>
@@ -2958,7 +2958,7 @@ function AcademicPageContent() {
                                   style={{ objectFit: 'cover' }}
                                 />
                               </div>
-                              <span style={{ fontWeight: 700, color: '#1e1b4b' }}>{assign.subject_name}</span>
+                              <span style={{ fontWeight: 700, color: '#0f172a' }}>{assign.subject_name}</span>
                             </div>
                           </td>
                           <td>
@@ -2970,7 +2970,7 @@ function AcademicPageContent() {
                                 {instInitials}
                               </div>
                               <div>
-                                <div style={{ fontWeight: 700, fontSize: 12.5, color: '#1e1b4b' }}>{assign.instructor_name}</div>
+                                <div style={{ fontWeight: 700, fontSize: 12.5, color: '#0f172a' }}>{assign.instructor_name}</div>
                                 <div style={{ fontSize: 11, color: '#64748b' }}>{assign.instructor_email || '—'}</div>
                               </div>
                             </div>
@@ -3119,7 +3119,7 @@ function AcademicPageContent() {
                         >
                           <div className={styles.dotGreen} />
                           <div>
-                            <div style={{ fontSize: 13, fontWeight: 700, color: '#1e1b4b' }}>Active</div>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Active</div>
                             <div style={{ fontSize: 11, color: '#64748b' }}>Visible for enrollment and academic activities</div>
                           </div>
                         </div>
@@ -3130,7 +3130,7 @@ function AcademicPageContent() {
                         >
                           <div className={styles.dotGray} />
                           <div>
-                            <div style={{ fontSize: 13, fontWeight: 700, color: '#1e1b4b' }}>Archived</div>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Archived</div>
                             <div style={{ fontSize: 11, color: '#64748b' }}>Inactive / past or draft academic cycle</div>
                           </div>
                         </div>
@@ -3171,7 +3171,7 @@ function AcademicPageContent() {
 
                         <div className={styles.fieldGroup}>
                           <label className={styles.fieldLabel}>Program / Course *</label>
-                          <select
+                          <select aria-label="Filter selection"
                             className={styles.fieldInput}
                             value={yearForm.program}
                             onChange={e => setYearForm(f => ({ ...f, program: e.target.value }))}
@@ -3228,7 +3228,7 @@ function AcademicPageContent() {
                     </div>
 
                     <div className={styles.previewInfoCard} style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: '#1e1b4b' }}>
+                      <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>
                         Academic Year: {yearForm.startYear} &ndash; {yearForm.endYear}
                       </div>
                       <div style={{ fontSize: 12, color: '#64748b' }}>Status: {yearForm.status.toUpperCase()}</div>
@@ -3367,7 +3367,7 @@ function AcademicPageContent() {
                         >
                           <div className={styles.dotGreen} />
                           <div>
-                            <div style={{ fontSize: 13, fontWeight: 700, color: '#1e1b4b' }}>Active</div>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Active</div>
                             <div style={{ fontSize: 11, color: '#64748b' }}>Available for use</div>
                           </div>
                         </div>
@@ -3378,7 +3378,7 @@ function AcademicPageContent() {
                         >
                           <div className={styles.dotGray} />
                           <div>
-                            <div style={{ fontSize: 13, fontWeight: 700, color: '#1e1b4b' }}>Inactive</div>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Inactive</div>
                             <div style={{ fontSize: 11, color: '#64748b' }}>Keep for future use</div>
                           </div>
                         </div>
@@ -3416,7 +3416,7 @@ function AcademicPageContent() {
                           <Building2 size={16} />
                         </div>
                         <div>
-                          <div style={{ fontSize: 14, fontWeight: 700, color: '#1e1b4b' }}>{deptForm.name}</div>
+                          <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>{deptForm.name}</div>
                           <div style={{ fontSize: 12, color: '#64748b' }}>Code: {deptForm.code || 'None'}</div>
                         </div>
                       </div>
@@ -3501,7 +3501,7 @@ function AcademicPageContent() {
 
                     <div className={styles.fieldGroup}>
                       <label className={styles.fieldLabel}>Department / Batch *</label>
-                      <select
+                      <select aria-label="Filter selection"
                         className={styles.fieldInput}
                         value={sectionForm.batch_id}
                         onChange={e => setSectionForm(f => ({ ...f, batch_id: e.target.value }))}
@@ -3547,7 +3547,7 @@ function AcademicPageContent() {
 
                     <div className={styles.fieldGroup}>
                       <label className={styles.fieldLabel}>Academic Year *</label>
-                      <select
+                      <select aria-label="Filter selection"
                         className={styles.fieldInput}
                         value={sectionForm.academic_year_id}
                         onChange={e => setSectionForm(f => ({ ...f, academic_year_id: e.target.value }))}
@@ -3580,7 +3580,7 @@ function AcademicPageContent() {
                         >
                           <div className={styles.dotGreen} />
                           <div>
-                            <div style={{ fontSize: 13, fontWeight: 700, color: '#1e1b4b' }}>Active</div>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Active</div>
                             <div style={{ fontSize: 11, color: '#64748b' }}>Available for enrollment</div>
                           </div>
                         </div>
@@ -3591,7 +3591,7 @@ function AcademicPageContent() {
                         >
                           <div className={styles.dotGray} />
                           <div>
-                            <div style={{ fontSize: 13, fontWeight: 700, color: '#1e1b4b' }}>Inactive</div>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Inactive</div>
                             <div style={{ fontSize: 11, color: '#64748b' }}>Keep for future use</div>
                           </div>
                         </div>
@@ -3608,7 +3608,7 @@ function AcademicPageContent() {
                     </div>
 
                     <div className={styles.previewInfoCard} style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
-                      <div style={{ fontSize: 14, fontWeight: 700, color: '#1e1b4b' }}>
+                      <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>
                         Section Name: {sectionForm.name}
                       </div>
                       <div style={{ fontSize: 12, color: '#64748b' }}>
@@ -3718,7 +3718,7 @@ function AcademicPageContent() {
 
                       <div className={styles.fieldGroup}>
                         <label className={styles.fieldLabel}>Department *</label>
-                        <select
+                        <select aria-label="Filter selection"
                           className={styles.fieldInput}
                           value={subjectForm.department_id}
                           onChange={e => setSubjectForm(f => ({ ...f, department_id: e.target.value }))}
@@ -3768,7 +3768,7 @@ function AcademicPageContent() {
 
                       <div className={styles.fieldGroup}>
                         <label className={styles.fieldLabel}>Subject Type</label>
-                        <select
+                        <select aria-label="Filter selection"
                           className={styles.fieldInput}
                           value={subjectForm.subject_type}
                           onChange={e => setSubjectForm(f => ({ ...f, subject_type: e.target.value }))}
@@ -3789,7 +3789,7 @@ function AcademicPageContent() {
                         >
                           <div className={styles.dotGreen} />
                           <div>
-                            <div style={{ fontSize: 13, fontWeight: 700, color: '#1e1b4b' }}>Active</div>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Active</div>
                             <div style={{ fontSize: 11, color: '#64748b' }}>Available for enrollment</div>
                           </div>
                         </div>
@@ -3800,7 +3800,7 @@ function AcademicPageContent() {
                         >
                           <div className={styles.dotGray} />
                           <div>
-                            <div style={{ fontSize: 13, fontWeight: 700, color: '#1e1b4b' }}>Inactive</div>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Inactive</div>
                             <div style={{ fontSize: 11, color: '#64748b' }}>Keep for future use</div>
                           </div>
                         </div>
@@ -3844,7 +3844,7 @@ function AcademicPageContent() {
                           <Image src={getSubjectIconDef(subjectForm.icon).src} alt={subjectForm.name || 'Subject'} fill unoptimized={Boolean(getSubjectIconDef(subjectForm.icon).isCustom)} sizes="36px" style={{ objectFit: 'cover' }} />
                         </div>
                         <div>
-                          <div style={{ fontSize: 14, fontWeight: 700, color: '#1e1b4b' }}>{subjectForm.name}</div>
+                          <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>{subjectForm.name}</div>
                           <div style={{ fontSize: 12, color: '#64748b' }}>Code: {subjectForm.code}</div>
                         </div>
                       </div>
@@ -3902,7 +3902,7 @@ function AcademicPageContent() {
               <div className={styles.drawerBody}>
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel}>Academic Year *</label>
-                  <select
+                  <select aria-label="Filter selection"
                     className={styles.fieldInput}
                     value={batchModalForm.year_id}
                     onChange={e => setBatchModalForm(f => ({ ...f, year_id: e.target.value }))}
@@ -3927,7 +3927,7 @@ function AcademicPageContent() {
 
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel}>Department</label>
-                  <select
+                  <select aria-label="Filter selection"
                     className={styles.fieldInput}
                     value={batchModalForm.department_id}
                     onChange={e => setBatchModalForm(f => ({ ...f, department_id: e.target.value }))}
@@ -4009,7 +4009,7 @@ function AcademicPageContent() {
                     >
                       <div className={styles.dotGreen} />
                       <div>
-                        <div style={{ fontSize: 13, fontWeight: 700, color: '#1e1b4b' }}>Active</div>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Active</div>
                         <div style={{ fontSize: 11, color: '#64748b' }}>Current academic cycle</div>
                       </div>
                     </div>
@@ -4020,7 +4020,7 @@ function AcademicPageContent() {
                     >
                       <div className={styles.dotGray} />
                       <div>
-                        <div style={{ fontSize: 13, fontWeight: 700, color: '#1e1b4b' }}>Completed</div>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Completed</div>
                         <div style={{ fontSize: 11, color: '#64748b' }}>Archived year</div>
                       </div>
                     </div>
@@ -4055,7 +4055,7 @@ function AcademicPageContent() {
               <div className={styles.drawerBody}>
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel}>Academic Year *</label>
-                  <select
+                  <select aria-label="Filter selection"
                     className={styles.fieldInput}
                     value={editBatchForm.year_id}
                     onChange={e => setEditBatchForm(f => ({ ...f, year_id: e.target.value }))}
@@ -4080,7 +4080,7 @@ function AcademicPageContent() {
 
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel}>Department</label>
-                  <select
+                  <select aria-label="Filter selection"
                     className={styles.fieldInput}
                     value={editBatchForm.department_id}
                     onChange={e => setEditBatchForm(f => ({ ...f, department_id: e.target.value }))}
@@ -4138,14 +4138,14 @@ function AcademicPageContent() {
                       style={{
                         width: 36, height: 36, borderRadius: 8,
                         background: assignModalSubject.color || '#ede9fe',
-                        color: '#fff',
+                        color: assignModalSubject.color ? '#fff' : '#5b21b6',
                         display: 'flex', alignItems: 'center', justifyContent: 'center'
                       }}
                     >
                       <BookOpen size={18} />
                     </div>
                     <div>
-                      <div style={{ fontSize: 13.5, fontWeight: 700, color: '#1e1b4b' }}>{assignModalSubject.name}</div>
+                      <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a' }}>{assignModalSubject.name}</div>
                       <div style={{ fontSize: 11, color: '#64748b' }}>
                         Code: {assignModalSubject.code || '—'} &bull; Dept: {departments.find(d => d.id === assignModalSubject.department_id)?.name || 'General'}
                       </div>
@@ -4156,7 +4156,7 @@ function AcademicPageContent() {
                 {/* Instructor Field */}
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel}>Lead Instructor *</label>
-                  <select
+                  <select aria-label="Filter selection"
                     className={styles.fieldInput}
                     value={assignModalInstructorId}
                     onChange={e => setAssignModalInstructorId(e.target.value)}
@@ -4174,7 +4174,7 @@ function AcademicPageContent() {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   <div className={styles.fieldGroup}>
                     <label className={styles.fieldLabel}>Academic Year</label>
-                    <select
+                    <select aria-label="Filter selection"
                       className={styles.fieldInput}
                       value={assignModalYearId}
                       onChange={e => {
@@ -4199,7 +4199,7 @@ function AcademicPageContent() {
 
                   <div className={styles.fieldGroup}>
                     <label className={styles.fieldLabel}>Batch / Class</label>
-                    <select
+                    <select aria-label="Filter selection"
                       className={styles.fieldInput}
                       value={assignModalBatchId}
                       onChange={e => {
@@ -4283,7 +4283,7 @@ function AcademicPageContent() {
                                   );
                                 }}
                               />
-                              <span style={{ fontWeight: 600, fontSize: 12.5, color: '#1e1b4b' }}>
+                              <span style={{ fontWeight: 600, fontSize: 12.5, color: '#0f172a' }}>
                                 Section {sec.name}
                               </span>
                               <span style={{ fontSize: 11, color: '#64748b' }}>
@@ -4351,7 +4351,7 @@ function AcademicPageContent() {
                 {/* Source Section */}
                 <div className={styles.fieldGroup}>
                   <label className={styles.fieldLabel}>Source Section (Copy from) *</label>
-                  <select
+                  <select aria-label="Filter selection"
                     className={styles.fieldInput}
                     value={copySourceSectionId}
                     onChange={e => {

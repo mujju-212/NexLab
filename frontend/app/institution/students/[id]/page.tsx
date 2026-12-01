@@ -122,8 +122,17 @@ export default function Student360Page() {
 
   if (isError || !data) {
     return (
-      <InstitutionShell activePage="Analytics" title="Student 360" subtitle="Profile unavailable">
-        <div style={{ padding: '20px 0' }}>
+      <InstitutionShell activePage="Analytics" title="Student 360" subtitle="Profile unavailable" activeSubPageLabel="Student 360">
+        <div style={{ padding: '12px 0 20px' }}>
+          <div style={{ marginBottom: 14 }}>
+            <button
+              type="button"
+              onClick={() => router.push('/institution/users')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 12px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+            >
+              ← Back to Users
+            </button>
+          </div>
           <ErrorState
             title="Could not load Student 360 dossier"
             message="The student record could not be retrieved from the analytics service."
@@ -341,9 +350,12 @@ export default function Student360Page() {
                   {kpis.grade_avg != null ? `${fmt(kpis.grade_avg)}%` : '—'}
                 </div>
                 <div className={s.kpiFoot}>
-                  {grades.length > 0
-                    ? `Across ${grades.length} graded item${grades.length === 1 ? '' : 's'}`
-                    : 'No graded items yet'}
+                  {(() => {
+                    const gradedCount = grades.filter((g) => g.final_grade != null && kpis.grade_avg != null).length;
+                    return gradedCount > 0
+                      ? `Across ${gradedCount} graded item${gradedCount === 1 ? '' : 's'}`
+                      : 'No finalized grades yet';
+                  })()}
                 </div>
               </div>
 
@@ -389,7 +401,12 @@ export default function Student360Page() {
                 </div>
                 <div className={s.kpiFoot}>
                   {attendance.total_count > 0
-                    ? `${attendance.present_count} present of ${attendance.total_count} sessions${kpis.focus_avg != null ? ` · Focus ${fmt(kpis.focus_avg)}%` : ''}`
+                    ? (() => {
+                        const parts = [`${attendance.present_count} present`];
+                        if ((attendance.late_count ?? 0) > 0) parts.push(`${attendance.late_count} late`);
+                        if ((attendance.partial_count ?? 0) > 0) parts.push(`${attendance.partial_count} partial`);
+                        return `${parts.join(' · ')} of ${attendance.total_count} sessions${kpis.focus_avg != null ? ` · Focus ${fmt(kpis.focus_avg)}%` : ''}`;
+                      })()
                     : 'No sessions recorded yet'}
                 </div>
               </div>
@@ -400,10 +417,10 @@ export default function Student360Page() {
                 <div className={s.panel}>
                   <div className={s.panelHeader}>
                     <div>
-                      <h3 className={s.panelTitle}>
-                        <Target size={16} style={{ color: '#4f46e5' }} />
+                      <h2 className={s.panelTitle}>
+                        <Target size={16} style={{ color: '#7c3aed' }} />
                         <span>Concept mastery map</span>
-                      </h3>
+                      </h2>
                       <p className={s.panelSubtitle}>Proficiency across evaluated curriculum concepts</p>
                     </div>
                   </div>
@@ -474,10 +491,10 @@ export default function Student360Page() {
               <div className={s.panel}>
                 <div className={s.panelHeader}>
                   <div>
-                    <h3 className={s.panelTitle}>
+                    <h2 className={s.panelTitle}>
                       <BookOpen size={16} style={{ color: '#7c3aed' }} />
                       <span>Active &amp; past subjects</span>
-                    </h3>
+                    </h2>
                     <p className={s.panelSubtitle}>Subject-level lab completion and average scores</p>
                   </div>
                   {subjects.length > 0 && (
@@ -515,10 +532,10 @@ export default function Student360Page() {
               <div className={s.panel}>
                 <div className={s.panelHeader}>
                   <div>
-                    <h3 className={s.panelTitle}>
+                    <h2 className={s.panelTitle}>
                       <Code2 size={16} style={{ color: '#7c3aed' }} />
                       <span>Individual practice &amp; courses</span>
-                    </h3>
+                    </h2>
                     <p className={s.panelSubtitle}>Self-paced platform learning outside institutional labs</p>
                   </div>
                   <button type="button" className={s.linkBtn} onClick={() => setTab('practice')}>
@@ -570,10 +587,10 @@ export default function Student360Page() {
           <div className={s.panel}>
             <div className={s.panelHeader}>
               <div>
-                <h3 className={s.panelTitle}>
+                <h2 className={s.panelTitle}>
                   <History size={16} style={{ color: '#7c3aed' }} />
                   <span>Enrollment &amp; academic year timeline</span>
-                </h3>
+                </h2>
                 <p className={s.panelSubtitle}>
                   Complete chronological record of sections, batches, academic years, and assigned subjects
                 </p>
@@ -639,10 +656,10 @@ export default function Student360Page() {
           <div className={s.panel}>
             <div className={s.panelHeader}>
               <div>
-                <h3 className={s.panelTitle}>
+                <h2 className={s.panelTitle}>
                   <BookOpen size={16} style={{ color: '#7c3aed' }} />
                   <span>Per-subject performance matrix</span>
-                </h3>
+                </h2>
                 <p className={s.panelSubtitle}>
                   Scoped lab completion, weighted lab averages, exam scores, and attendance per enrolled subject
                 </p>
@@ -812,10 +829,10 @@ export default function Student360Page() {
             <div className={s.panel}>
               <div className={s.panelHeader}>
                 <div>
-                  <h3 className={s.panelTitle}>
+                  <h2 className={s.panelTitle}>
                     <ClipboardCheck size={16} style={{ color: '#7c3aed' }} />
                     <span>Standalone timed exams</span>
-                  </h3>
+                  </h2>
                   <p className={s.panelSubtitle}>Submitted exam attempts with pass thresholds and point totals</p>
                 </div>
               </div>
@@ -960,10 +977,10 @@ export default function Student360Page() {
             <div className={s.panel}>
               <div className={s.panelHeader}>
                 <div>
-                  <h3 className={s.panelTitle}>
+                  <h2 className={s.panelTitle}>
                     <BookOpen size={16} style={{ color: '#7c3aed' }} />
                     <span>Self-paced platform courses</span>
-                  </h3>
+                  </h2>
                   <p className={s.panelSubtitle}>Individual courses taken independently in the NexLab learning hub</p>
                 </div>
               </div>
@@ -1003,7 +1020,7 @@ export default function Student360Page() {
               <div className={s.panel}>
                 <div className={s.panelHeader}>
                   <div>
-                    <h3 className={s.panelTitle}>Study plans</h3>
+                    <h2 className={s.panelTitle}>Study plans</h2>
                     <p className={s.panelSubtitle}>Structured problem tracks in progress</p>
                   </div>
                 </div>
@@ -1034,7 +1051,7 @@ export default function Student360Page() {
               <div className={s.panel}>
                 <div className={s.panelHeader}>
                   <div>
-                    <h3 className={s.panelTitle}>Earned badges</h3>
+                    <h2 className={s.panelTitle}>Earned badges</h2>
                     <p className={s.panelSubtitle}>Milestones unlocked through consistent practice</p>
                   </div>
                 </div>
@@ -1061,10 +1078,10 @@ export default function Student360Page() {
             <div className={s.panel}>
               <div className={s.panelHeader}>
                 <div>
-                  <h3 className={s.panelTitle}>
+                  <h2 className={s.panelTitle}>
                     <Calendar size={16} style={{ color: '#7c3aed' }} />
                     <span>Lab session attendance</span>
-                  </h3>
+                  </h2>
                   <p className={s.panelSubtitle}>
                     {attendance.rate != null
                       ? `Weighted rate: ${fmt(attendance.rate)}% across ${attendance.total_count} non-cancelled sessions`
@@ -1148,14 +1165,14 @@ export default function Student360Page() {
             <div className={s.panel}>
               <div className={s.panelHeader}>
                 <div>
-                  <h3 className={s.panelTitle}>
+                  <h2 className={s.panelTitle}>
                     {(integrity.total_violations ?? 0) > 0 ? (
                       <ShieldAlert size={16} style={{ color: '#dc2626' }} />
                     ) : (
                       <ShieldCheck size={16} style={{ color: '#059669' }} />
                     )}
                     <span>Proctoring &amp; integrity log</span>
-                  </h3>
+                  </h2>
                   <p className={s.panelSubtitle}>
                     {(integrity.sessions_monitored ?? 0) === 0
                       ? 'No monitored sessions or exams yet'

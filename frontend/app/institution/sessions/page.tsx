@@ -43,6 +43,7 @@ import liveStyles from './sessions.module.css';
 import { toast } from '@/components/ui/toast';
 import { SkeletonKpiRow, SkeletonTable, ErrorRetryBanner } from '@/components/ui/Skeleton';
 import { TablePagination, usePagination } from '@/components/ui/TablePagination';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -51,6 +52,17 @@ type CalViewMode = 'day' | 'week' | 'month' | 'agenda';
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const DAY_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+function safeResourceUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) {
+    return trimmed;
+  }
+  return null;
+}
 
 function defaultPlannerDateRange() {
   const start = new Date();
@@ -103,7 +115,7 @@ function computeOccurrences(startDate: string, endDate: string, dayOfWeek: numbe
 }
 
 function getAvatarColor(name?: string) {
-  const colors = ['#0284c7', '#10b981', '#7c3aed', '#f59e0b', '#ec4899', '#6366f1', '#14b8a6'];
+  const colors = ['#0284c7', '#10b981', '#7c3aed', '#f59e0b', '#ec4899', '#7c3aed', '#14b8a6'];
   if (!name) return colors[0];
   let hash = 0;
   for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
@@ -2000,7 +2012,7 @@ function SessionsPageContent() {
                 </div>
               )}
               {tab === 'history' && (
-                <div className={liveStyles.plannerHeaderSquircle} style={{ background: 'rgba(99, 102, 241, 0.12)', color: '#6366f1' }}>
+                <div className={liveStyles.plannerHeaderSquircle} style={{ background: 'rgba(124, 58, 237, 0.12)', color: '#7c3aed' }}>
                   <History size={24} strokeWidth={2.2} />
                 </div>
               )}
@@ -2143,7 +2155,7 @@ function SessionsPageContent() {
               </>
             ) : tab === 'history' ? (
               <div className={liveStyles.monitoringCard}>
-                <div className={liveStyles.monitoringIconWrap} style={{ background: 'rgba(99, 102, 241, 0.12)', color: '#6366f1' }}>
+                <div className={liveStyles.monitoringIconWrap} style={{ background: 'rgba(124, 58, 237, 0.12)', color: '#7c3aed' }}>
                   <History size={18} strokeWidth={2.4} />
                 </div>
                 <div className={liveStyles.monitoringTexts}>
@@ -2609,7 +2621,7 @@ function SessionsPageContent() {
                   const onlineCount = s.students_online_count ?? 0;
                   const totalCount = s.students_total_count ?? 0;
                   const pct = Math.round(s.students_online_percent ?? (totalCount > 0 ? (onlineCount / totalCount) * 100 : 0));
-                  const initials = s.instructor_name?.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'IN';
+                  const initials = getAvatarInitials(s.instructor_name, 'IN');
 
                   return (
                     <div
@@ -2842,7 +2854,7 @@ function SessionsPageContent() {
                 </button>
               </div>
 
-              <div className={liveStyles.activityTableWrap}>
+              <div className={liveStyles.activityTableWrap} tabIndex={0}>
                 <table className={liveStyles.activityTable}>
                   <thead>
                     <tr>
@@ -4531,7 +4543,7 @@ function SessionsPageContent() {
                       </div>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 12, paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
-                        <div className={liveStyles.upcomingAvatar} style={{ background: '#0284c7', width: 28, height: 28, fontSize: 11 }}>
+                        <div className={liveStyles.upcomingAvatar} style={{ background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)', color: '#5b21b6', border: '1px solid #ddd6fe', width: 28, height: 28, fontSize: 11 }}>
                           {(nextSession.instructor_name || 'IN')
                             .split(' ')
                             .filter(Boolean)
@@ -6855,17 +6867,20 @@ function SessionsPageContent() {
                           )}
                           <span>{res.name}</span>
                         </div>
-                        {res.url && (
-                          <a
-                            href={res.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className={liveStyles.historyResourceDownloadBtn}
-                            title="Download Resource"
-                          >
-                            <Download size={13} />
-                          </a>
-                        )}
+                        {(() => {
+                          const safeUrl = safeResourceUrl(res.url);
+                          return safeUrl ? (
+                            <a
+                              href={safeUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={liveStyles.historyResourceDownloadBtn}
+                              title="Download Resource"
+                            >
+                              <Download size={13} />
+                            </a>
+                          ) : null;
+                        })()}
                       </div>
                     ))}
                   </div>
@@ -6903,7 +6918,7 @@ function SessionsPageContent() {
                         Attendance Roster — {historySelectedSession.clean_title || historySelectedSession.title}
                       </h3>
                       <p style={{ margin: '3px 0 0', fontSize: 12, color: '#64748b' }}>
-                        {new Date(historySelectedSession.scheduled_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} • Section {historySelectedSession.section_name || 'A'} • {historySelectedSession.instructor_name || 'Dr. Rohan Kulkarni'}
+                        {new Date(historySelectedSession.scheduled_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} • Section {historySelectedSession.section_name || 'A'} • {historySelectedSession.instructor_name || 'Assigned Instructor'}
                       </p>
                     </div>
                     <button className={liveStyles.modalCloseBtn} onClick={() => setHistoryRosterOpen(false)}>
@@ -6911,7 +6926,7 @@ function SessionsPageContent() {
                     </button>
                   </div>
 
-                  <div style={{ maxHeight: 420, overflowY: 'auto', padding: '0 4px' }}>
+                  <div style={{ maxHeight: 420, overflowY: 'auto', overflowX: 'auto', WebkitOverflowScrolling: 'touch', padding: '0 4px' }}>
                     {historyRosterLoading ? (
                       <div style={{ textAlign: 'center', padding: 36, color: '#94a3b8' }}>
                         <RotateCw className={styles.spin} size={20} style={{ margin: '0 auto 8px', color: '#7c3aed' }} />
@@ -7038,7 +7053,7 @@ function SessionsPageContent() {
                     style={{
                       background: 'none',
                       border: 'none',
-                      color: '#6366f1',
+                      color: '#7c3aed',
                       fontSize: 12,
                       cursor: 'pointer',
                       fontWeight: 600,
@@ -7457,7 +7472,7 @@ function SessionsPageContent() {
                               className={liveStyles.instructorAvatar}
                               style={{ width: 28, height: 28, fontSize: 11, background: getAvatarColor(st.name) }}
                             >
-                              {st.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()}
+                              {getAvatarInitials(st.name, 'ST')}
                             </div>
                             <div>
                               <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 12.5 }}>{st.name}</div>

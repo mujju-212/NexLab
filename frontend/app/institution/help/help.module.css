@@ -11,7 +11,7 @@
   margin: 0 auto;
   padding-bottom: 60px;
   font-family: var(--font-sans);
-  color: #1e1b4b;
+  color: #0f172a;
 }
 
 /* ── Breadcrumbs ─────────────────────────────────────────────────────────── */
@@ -64,7 +64,7 @@
   font-family: var(--font-display);
   font-size: 26px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0 0 4px 0;
   letter-spacing: -0.02em;
 }
@@ -109,7 +109,7 @@
   font-family: var(--font-display);
   font-size: 14.5px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0 0 2px 0;
 }
 
@@ -210,7 +210,7 @@
 
 /* ── Search Hero Card ───────────────────────────────────────────────────── */
 .searchHeroCard {
-  background: linear-gradient(135deg, #f5f3ff 0%, #ede9fe 60%, #e0e7ff 100%);
+  background: linear-gradient(135deg, #f5f3ff 0%, #ede9fe 60%, #ede9fe 100%);
   border: 1px solid #ddd6fe;
   border-radius: 18px;
   padding: 26px 30px;
@@ -231,7 +231,7 @@
   font-family: var(--font-display);
   font-size: 20px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0 0 4px 0;
 }
 
@@ -369,7 +369,7 @@
   font-family: var(--font-display);
   font-size: 16.5px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0 0 3px 0;
 }
 
@@ -452,7 +452,7 @@
   font-family: var(--font-display);
   font-size: 13.5px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0 0 2px 0;
 }
 
@@ -470,7 +470,7 @@
 }
 
 .topicChevron {
-  color: #94a3b8;
+  color: #475569;
   margin-top: 10px;
   flex-shrink: 0;
 }
@@ -556,7 +556,7 @@
 .faqQuestionText {
   font-size: 13.5px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0;
 }
 
@@ -622,7 +622,7 @@
   padding: 2px 8px;
   background: #ecfdf5;
   border: 1px solid #a7f3d0;
-  color: #059669;
+  color: #047857;
   border-radius: 10px;
   font-size: 10.5px;
   font-weight: 700;
@@ -669,7 +669,7 @@
 .channelTitle {
   font-size: 12.5px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0 0 2px 0;
 }
 
@@ -727,7 +727,7 @@
 }
 
 .supportHoursDays {
-  color: #1e1b4b;
+  color: #0f172a;
   font-weight: 600;
 }
 
@@ -779,7 +779,7 @@
 .resourceTitle {
   font-size: 12.5px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
 }
 
 .resourceDesc {
@@ -886,14 +886,14 @@
   font-family: var(--font-display);
   font-size: 16px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0;
 }
 
 .modalCloseBtn {
   background: none;
   border: none;
-  color: #94a3b8;
+  color: #475569;
   cursor: pointer;
   padding: 4px;
   border-radius: 6px;
@@ -901,7 +901,7 @@
 
 .modalCloseBtn:hover {
   background: #f1f5f9;
-  color: #1e1b4b;
+  color: #0f172a;
 }
 
 .modalBody {
@@ -984,7 +984,7 @@
   bottom: 24px;
   right: 24px;
   z-index: 1000;
-  background: #1e1b4b;
+  background: #0f172a;
   color: #ffffff;
   padding: 12px 20px;
   border-radius: 12px;
@@ -1057,7 +1057,7 @@
 .botBubble {
   align-self: flex-start;
   background: #ffffff;
-  color: #1e1b4b;
+  color: #0f172a;
   border: 1px solid #e2e8f0;
   border-bottom-left-radius: 4px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
@@ -1140,7 +1140,7 @@
 
 .badgeResolved {
   background: #ecfdf5;
-  color: #059669;
+  color: #047857;
 }
 
 .badgeProgress {
@@ -1151,13 +1151,32 @@
 
 /* ── Mobile (≤640px): app-style single-column layout ─────────────────────── */
 @media (max-width: 640px) {
-  .contentGrid { grid-template-columns: 1fr !important; }
-  .topicsGrid { grid-template-columns: repeat(2, 1fr) !important; }
-  .tableContainer, .tableWrapper { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .pageContainer { max-width: 100%; min-width: 0; box-sizing: border-box; }
+  .tabsRow { max-width: 100%; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; box-sizing: border-box; }
+  .contentGrid { grid-template-columns: minmax(0, 1fr) !important; min-width: 0; max-width: 100%; }
+  .leftColumn, .rightColumn { min-width: 0; max-width: 100%; }
+  .sectionCard, .sideSectionCard, .searchHeroCard, .supportBannerCard, .stillNeedHelpCard {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 18px 16px;
+  }
+  .topicsGrid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px; min-width: 0; max-width: 100%; }
+  .topicCard { min-width: 0; max-width: 100%; box-sizing: border-box; padding: 14px 12px; }
+  .topicTitle, .topicDesc { overflow-wrap: break-word; word-break: break-word; }
+  .channelItem { flex-wrap: wrap; }
+  .channelLeft { min-width: 0; flex: 1; }
+  .tableContainer, .tableWrapper { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+}
+
+@media (max-width: 480px) {
+  .topicsGrid { grid-template-columns: 1fr !important; }
+  .tabItem { padding: 8px 10px; font-size: 12px; gap: 5px; }
 }
 
 /* ══ Touch targets (≤768px): finger-sized controls — desktop untouched ══ */
 @media (max-width: 768px) {
+  .pageContainer, .contentGrid, .leftColumn, .rightColumn, .tabsRow { min-width: 0; max-width: 100%; box-sizing: border-box; }
   .tabItem, .channelBtn, .searchSubmitBtn, .contactSupportBtn, .rateBtn, .cancelBtn, .saveModalBtn, .chatSendBtn { min-height: 44px; }
   .textInput, .searchInput { min-height: 44px; }
   .modalCloseBtn { width: 44px; height: 44px; }
@@ -1175,5 +1194,11 @@
   }
   .searchIllustrationBox {
     display: none !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .topicChip, .chipBtn, .quickChip, .viewAllBtn, .categorySelect, .searchInput {
+    min-height: 40px !important;
   }
 }

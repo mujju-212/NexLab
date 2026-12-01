@@ -8,7 +8,7 @@
   gap: 24px;
   padding-bottom: 84px;
   font-family: inherit;
-  color: #1e1b4b;
+  color: #0f172a;
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -35,7 +35,7 @@
   height: 52px;
   border-radius: 14px;
   background: linear-gradient(135deg, #ede9fe 0%, #ddd6fe 100%);
-  color: #4f46e5;
+  color: #7c3aed;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -46,7 +46,7 @@
 .pageTitle {
   font-size: 26px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0;
   line-height: 1.2;
 }
@@ -89,7 +89,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  background: linear-gradient(135deg, #4f46e5 0%, #4338ca 100%);
+  background: linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%);
   color: #ffffff;
   border: none;
   border-radius: 10px;
@@ -145,13 +145,13 @@
 }
 
 .navPill:hover {
-  color: #1e1b4b;
+  color: #0f172a;
   background: rgba(255, 255, 255, 0.5);
 }
 
 .navPillActive {
   background: #ffffff !important;
-  color: #4f46e5 !important;
+  color: #7c3aed !important;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
@@ -193,6 +193,7 @@
 }
 
 .kpiIconBadge {
+  flex-shrink: 0;
   width: 40px;
   height: 40px;
   border-radius: 10px;
@@ -218,11 +219,11 @@
 }
 
 .kpiBadgeUp {
-  color: #10b981;
+  color: #047857;
 }
 
 .kpiBadgeWarn {
-  color: #f59e0b;
+  color: #b45309;
 }
 
 .kpiBadgeDanger {
@@ -230,7 +231,7 @@
 }
 
 .kpiBadgeSubtitle {
-  color: #94a3b8;
+  color: #475569;
   font-weight: 400;
   margin-left: 3px;
 }
@@ -319,7 +320,7 @@
 .cardTitle {
   font-size: 16px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0;
   display: flex;
   align-items: center;
@@ -335,7 +336,7 @@
 .cardAction {
   font-size: 12.5px;
   font-weight: 600;
-  color: #4f46e5;
+  color: #7c3aed;
   background: none;
   border: none;
   cursor: pointer;
@@ -458,7 +459,7 @@
 
 .donutLegendPct {
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -493,7 +494,7 @@
 .govTitle {
   font-size: 13.5px;
   font-weight: 600;
-  color: #1e1b4b;
+  color: #0f172a;
 }
 
 .govDesc {
@@ -543,7 +544,7 @@
 }
 
 input:checked + .slider {
-  background: #4f46e5;
+  background: #7c3aed;
 }
 
 input:checked + .slider:before {
@@ -586,12 +587,12 @@ input:disabled + .slider {
 
 .filterPill:hover {
   background: #f1f5f9;
-  color: #1e1b4b;
+  color: #0f172a;
 }
 
 .filterPillActive {
   background: #ede9fe !important;
-  color: #4f46e5 !important;
+  color: #7c3aed !important;
   border-color: #ddd6fe !important;
 }
 
@@ -613,7 +614,7 @@ input:disabled + .slider {
   background: transparent;
   width: 100%;
   font-size: 13px;
-  color: #1e1b4b;
+  color: #0f172a;
 }
 
 .searchBox input::placeholder {
@@ -677,7 +678,7 @@ input:disabled + .slider {
   height: 34px;
   border-radius: 10px;
   background: linear-gradient(135deg, #ede9fe 0%, #ddd6fe 100%);
-  color: #4f46e5;
+  color: #7c3aed;
   font-weight: 700;
   font-size: 12px;
   display: flex;
@@ -688,7 +689,7 @@ input:disabled + .slider {
 
 .userName {
   font-weight: 600;
-  color: #1e1b4b;
+  color: #0f172a;
   line-height: 1.2;
 }
 
@@ -714,7 +715,7 @@ input:disabled + .slider {
 
 .roleInstructor {
   background: #f5f3ff;
-  color: #4f46e5;
+  color: #7c3aed;
 }
 
 .roleTA {
@@ -783,7 +784,7 @@ input:disabled + .slider {
 }
 
 .progressFillPurple {
-  background: #4f46e5;
+  background: #7c3aed;
 }
 
 .progressFillBlue {
@@ -824,9 +825,9 @@ input:disabled + .slider {
 }
 
 .actionBtn:hover {
-  background: #4f46e5;
+  background: #7c3aed;
   color: #ffffff;
-  border-color: #4f46e5;
+  border-color: #7c3aed;
 }
 
 .iconBtn {
@@ -845,7 +846,7 @@ input:disabled + .slider {
 
 .iconBtn:hover {
   background: #f1f5f9;
-  color: #1e1b4b;
+  color: #0f172a;
 }
 
 /* ── Quick Actions Sidebar / Cards ───────────────────────────────────────── */
@@ -888,13 +889,13 @@ input:disabled + .slider {
   align-items: center;
   justify-content: center;
   background: #ede9fe;
-  color: #4f46e5;
+  color: #7c3aed;
 }
 
 .quickActionTitle {
   font-size: 13px;
   font-weight: 600;
-  color: #1e1b4b;
+  color: #0f172a;
 }
 
 .quickActionSubtitle {
@@ -932,7 +933,7 @@ input:disabled + .slider {
 .activityAction {
   font-size: 13px;
   font-weight: 600;
-  color: #1e1b4b;
+  color: #0f172a;
 }
 
 .activityMeta {
@@ -964,7 +965,7 @@ input:disabled + .slider {
 
 .deptPct {
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
 }
 
 /* ── Feature Controls Grid & Panel ───────────────────────────────────────── */
@@ -996,7 +997,7 @@ input:disabled + .slider {
 
 .featureItemSelected {
   background: #f5f3ff !important;
-  border-left: 3px solid #4f46e5;
+  border-left: 3px solid #7c3aed;
 }
 
 .featureLeft {
@@ -1019,7 +1020,7 @@ input:disabled + .slider {
 .featureTitle {
   font-size: 13.5px;
   font-weight: 600;
-  color: #1e1b4b;
+  color: #0f172a;
 }
 
 .featureDesc {
@@ -1089,7 +1090,7 @@ input:disabled + .slider {
 
 .inspectorMetaVal {
   font-weight: 600;
-  color: #1e1b4b;
+  color: #0f172a;
 }
 
 /* ── Security & Compliance Components ────────────────────────────────────── */
@@ -1133,7 +1134,7 @@ input:disabled + .slider {
 .frameworkName {
   font-size: 13px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
 }
 
 .frameworkDesc {
@@ -1191,7 +1192,7 @@ input:disabled + .slider {
 .modalTitle {
   font-size: 17px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0;
 }
 
@@ -1226,7 +1227,7 @@ input:disabled + .slider {
 .btnPrimary {
   padding: 9px 18px;
   border-radius: 10px;
-  background: #4f46e5;
+  background: #7c3aed;
   border: none;
   font-size: 13px;
   font-weight: 600;
@@ -1241,12 +1242,12 @@ input:disabled + .slider {
   border-radius: 10px;
   border: 1px solid #cbd5e1;
   font-size: 13.5px;
-  color: #1e1b4b;
+  color: #0f172a;
   outline: none;
 }
 
 .inputField:focus {
-  border-color: #4f46e5;
+  border-color: #7c3aed;
   box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.15);
 }
 
@@ -1289,9 +1290,9 @@ input:disabled + .slider {
 }
 
 .pageBtnActive {
-  background: #4f46e5 !important;
+  background: #7c3aed !important;
   color: #ffffff !important;
-  border-color: #4f46e5 !important;
+  border-color: #7c3aed !important;
 }
 
 .pageBtnDisabled {
@@ -1314,7 +1315,7 @@ input:disabled + .slider {
   width: 32px;
   height: 32px;
   border: 3px solid #ede9fe;
-  border-top-color: #4f46e5;
+  border-top-color: #7c3aed;
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -1327,7 +1328,7 @@ input:disabled + .slider {
   position: fixed;
   bottom: 24px;
   right: 24px;
-  background: #1e1b4b;
+  background: #0f172a;
   color: #ffffff;
   padding: 12px 20px;
   border-radius: 12px;
@@ -1387,7 +1388,7 @@ input:disabled + .slider {
   border: none;
   font-size: 11px;
   font-weight: 600;
-  color: #4f46e5;
+  color: #7c3aed;
   cursor: pointer;
   padding: 2px 6px;
   border-radius: 4px;
@@ -1423,7 +1424,7 @@ input:disabled + .slider {
 
 .eventTypeAi {
   background: #f5f3ff;
-  color: #4f46e5;
+  color: #7c3aed;
 }
 
 .eventTypeQuota {
@@ -1453,7 +1454,7 @@ input:disabled + .slider {
 
 .tableRowSelected {
   background: #f5f3ff !important;
-  border-left: 3px solid #4f46e5;
+  border-left: 3px solid #7c3aed;
 }
 
 
@@ -1493,4 +1494,117 @@ input:disabled + .slider {
 .modalContent  { max-height: 90vh; overflow-y: auto; }
 @media (max-width: 640px) {
   .donutWrapper { flex-wrap: wrap; justify-content: center; }
+}
+
+/* ── AI Usage Contrast & Mobile Polish ── */
+.navPill {
+  color: #475569 !important;
+}
+@media (max-width: 768px) {
+  .pagination button, .tableFooter button {
+    min-height: 40px !important;
+    min-width: 40px !important;
+    padding: 6px 12px !important;
+  }
+}
+@media (max-width: 640px) {
+  .kpiGrid > :last-child:nth-child(odd) {
+    grid-column: 1 / -1 !important;
+  }
+  .kpiCardHeader, .kpiHeader {
+    gap: 8px !important;
+  }
+  .kpiLabel {
+    font-size: 11.5px !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .page button, .container button { min-height: 40px !important; }
+}
+
+/* ── AI Usage Desktop & Mobile Polish (Unbiased Review Fixes) ── */
+.donutWrapper {
+  justify-content: center !important;
+  align-items: center !important;
+  flex: 1;
+}
+.chartContainer, .trendChartWrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+@media (max-width: 768px) {
+  .tabsBar, .navTabs, .tabBar {
+    -webkit-mask-image: linear-gradient(90deg, #000 84%, transparent 100%);
+    mask-image: linear-gradient(90deg, #000 84%, transparent 100%);
+    padding-right: 28px !important;
+  }
+  .kpiLabel {
+    font-size: 0.72rem !important;
+    white-space: nowrap !important;
+  }
+  .kpiCard:nth-child(5) {
+    grid-column: 1 / -1;
+  }
+  .filterPills {
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+  }
+}
+
+/* ── AI Usage Final Polish (v4 Review Fixes) ── */
+.chartBox, .trendBox, .chartWrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 220px;
+}
+.donutWrapper {
+  min-height: 210px;
+  justify-content: center !important;
+}
+@media (max-width: 768px) {
+  .navPills {
+    -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent 100%);
+    mask-image: linear-gradient(90deg, #000 88%, transparent 100%);
+    padding-right: 28px !important;
+  }
+}
+
+/* ── AI Usage v5 Polish ── */
+.chartContainer {
+  flex: 1 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: flex-start !important;
+  margin-top: 8px !important;
+}
+.chartContainer svg {
+  width: 100%;
+  height: 285px !important;
+}
+@media (max-width: 768px) {
+  .navPillBar {
+    -webkit-mask-image: linear-gradient(90deg, #000 84%, transparent 100%) !important;
+    mask-image: linear-gradient(90deg, #000 84%, transparent 100%) !important;
+    padding-right: 32px !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .kpiGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .kpiCard {
+    min-width: 0 !important;
+    overflow: hidden !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .kpiIconBadge { width: 34px !important; height: 34px !important; flex-shrink: 0 !important; }
+  .kpiValue { font-size: clamp(17px, 4.8vw, 22px) !important; line-height: 1.2 !important; overflow-wrap: anywhere !important; }
 }

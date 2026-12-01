@@ -540,20 +540,20 @@ function AnalyticsContent() {
               gap: 7,
               padding: '9px 16px',
               borderRadius: 10,
-              border: '1px solid #4f46e5',
-              background: '#4f46e5',
+              border: '1px solid #7c3aed',
+              background: '#7c3aed',
               color: '#ffffff',
               fontSize: '0.8125rem',
               fontWeight: 600,
               cursor: 'pointer',
               whiteSpace: 'nowrap',
-              boxShadow: '0 1px 3px rgba(79,70,229,0.18)',
+              boxShadow: '0 1px 3px rgba(124, 58, 237,0.18)',
             }}
           >
             <Download size={14} style={{ color: '#ffffff' }} />
             <span className={styles.desktopFullLabel}>Export Report</span>
             <span className={styles.mobileShortLabel}>Export</span>
-            <ChevronDown size={14} style={{ color: '#c7d2fe' }} />
+            <ChevronDown size={14} style={{ color: '#ddd6fe' }} />
           </button>
           {exportMenuOpen && (
             <div
@@ -1311,7 +1311,7 @@ function AnalyticsContent() {
                 whiteSpace: 'nowrap',
               }}
             >
-              <span style={{ color: isActive ? '#7c3aed' : '#94a3b8' }}>{t.icon}</span>
+              <span style={{ color: isActive ? '#7c3aed' : '#475569' }}>{t.icon}</span>
               <span>{t.label}</span>
             </button>
           );
@@ -1401,8 +1401,11 @@ function AnalyticsContent() {
                 />
                 <KpiCard
                   label="Avg. Score"
-                  value={`${fmt(overviewQuery.data.campus_avg_grade ?? outcomesOverviewQuery.data?.summary?.campus_avg_grade ?? 0)}%`}
-                  note="Weighted lab & exam mean"
+                  value={(() => {
+                    const avg = overviewQuery.data.campus_avg_grade ?? outcomesOverviewQuery.data?.summary?.campus_avg_grade;
+                    return avg != null ? `${fmt(avg)}%` : '—';
+                  })()}
+                  note={(overviewQuery.data.campus_avg_grade ?? outcomesOverviewQuery.data?.summary?.campus_avg_grade) != null ? 'Weighted lab & exam mean' : 'No graded items in window'}
                   tooltip="Mean final grade across all graded lab experiments in scope."
                   delta={comparePeriod ? {
                     value: overviewQuery.data.previous_period?.campus_avg_grade != null ? (overviewQuery.data.wow_deltas?.grade_delta ?? null) : null,
@@ -1414,9 +1417,9 @@ function AnalyticsContent() {
                   accentColor="#10b981"
                 />
                 <KpiCard
-                  label="Completion"
+                  label="Session Completion"
                   value={`${fmt(overviewQuery.data.sessions?.completion_rate_pct ?? 0)}%`}
-                  note="Completed / scheduled labs"
+                  note="Ended / scheduled sessions"
                   tooltip="Percentage of scheduled lab sessions marked completed in the selected window."
                   delta={comparePeriod ? {
                     value: overviewQuery.data.previous_period?.completion_rate_pct != null ? (overviewQuery.data.wow_deltas?.completion_delta ?? null) : null,

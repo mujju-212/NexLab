@@ -114,6 +114,10 @@ export default function BillingPage() {
     () => (plan.id || '').toLowerCase() === 'enterprise' || (plan.name || '').toLowerCase().includes('enterprise'),
     [plan.id, plan.name],
   );
+  const isPro = useMemo(
+    () => (plan.id || '').toLowerCase() === 'pro' || (plan.name || '').toLowerCase().includes('pro'),
+    [plan.id, plan.name],
+  );
 
   // Modals state
   const [showEditInfoModal, setShowEditInfoModal] = useState(false);
@@ -144,7 +148,7 @@ export default function BillingPage() {
   const invoicesSectionRef = useRef<HTMLDivElement>(null);
   const paymentMethodsSectionRef = useRef<HTMLDivElement>(null);
 
-  const showToast = (msg: string) => toast.info(msg);
+  const showToast = (msg: string, type: 'success' | 'error' | 'info' = 'success') => toast[type](msg);
 
   // Load billing data from backend — through the react-query cache. The
   // mutation handlers below call loadBillingData(true) after a write, which
@@ -179,7 +183,6 @@ export default function BillingPage() {
       console.error('Failed to load billing overview:', err);
       const msg = err?.response?.data?.error || 'Could not load billing information. Please try again.';
       setLoadError(msg);
-      showToast(msg);
     } finally {
       setLoading(false);
     }
@@ -432,6 +435,8 @@ export default function BillingPage() {
                 <div className={styles.upgradeBannerDesc}>
                   {isEnterprise
                     ? 'You have our highest tier with dedicated capacity and custom support.'
+                    : isPro
+                    ? 'Need custom seat capacity, dedicated SLA, or SSO? Explore Enterprise.'
                     : 'Unlock more power for your institution with advanced features.'}
                 </div>
               </div>
@@ -441,14 +446,14 @@ export default function BillingPage() {
               type="button"
               className={styles.upgradeBannerBtn}
               onClick={() => {
-                if (isEnterprise) {
+                if (isEnterprise || isPro) {
                   setShowContactModal(true);
                 } else if (plansSectionRef.current) {
                   plansSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }
               }}
             >
-              {isEnterprise ? 'Manage Enterprise' : 'Upgrade Plan'}
+              {isEnterprise ? 'Manage Enterprise' : isPro ? 'Explore Enterprise' : 'Upgrade Plan'}
             </button>
           </div>
         </div>
@@ -498,10 +503,15 @@ export default function BillingPage() {
                       {isEnterprise ? 'Custom' : `${plan.currency}${(plan.price || 0).toLocaleString()}`}
                       {!isEnterprise && (
                         <span className={styles.planPricePeriod}>
-                          {plan.billing_cycle === 'yearly' ? ' / mo (yearly)' : ' / month'}
+                          {plan.billing_cycle === 'yearly' ? ' / year' : ' / month'}
                         </span>
                       )}
                     </div>
+                    {!isEnterprise && plan.billing_cycle === 'yearly' && (plan.price || 0) > 0 && (
+                      <div style={{ fontSize: 12, color: '#ddd6fe', fontWeight: 500, marginTop: 2 }}>
+                        ({plan.currency}{Math.round((plan.price || 0) / 12).toLocaleString()}/mo billed annually)
+                      </div>
+                    )}
                     <div className={styles.planBillingDate}>
                       Next billing date: {formatBillingDate(plan.next_billing_date) || (plan.price === 0 ? 'No renewal (Free Tier)' : 'Not scheduled')}
                     </div>
@@ -523,19 +533,15 @@ export default function BillingPage() {
                   >
                     Manage Plan
                   </button>
-                  <button
-                    type="button"
-                    className={styles.upgradePlanActionBtn}
-                    onClick={() => {
-                      if (isEnterprise) {
-                        setShowContactModal(true);
-                      } else if (plansSectionRef.current) {
-                        plansSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                      }
-                    }}
-                  >
-                    {isEnterprise ? 'Contact Sales' : 'Upgrade Plan'}
-                  </button>
+                  {isEnterprise && (
+                    <button
+                      type="button"
+                      className={styles.upgradePlanActionBtn}
+                      onClick={() => setShowContactModal(true)}
+                    >
+                      Contact Sales
+                    </button>
+                  )}
                 </div>
 
                 <Crown size={140} className={styles.planWatermarkCrown} />
@@ -860,7 +866,7 @@ export default function BillingPage() {
                                 }
                               >
                                 <span style={{ fontSize: 9 }}>●</span>
-                                <span>{inv.status.charAt(0).toUpperCase() + inv.status.slice(1)}</span>
+                                <span>{((inv.status || 'unknown').charAt(0).toUpperCase() + (inv.status || 'unknown').slice(1))}</span>
                               </span>
                             </td>
                             <td>
@@ -915,7 +921,7 @@ export default function BillingPage() {
                       }}
                     >
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 13, fontWeight: 700, color: '#1e1b4b' }}>{item.action}</div>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>{item.action}</div>
                         {item.details && <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>{item.details}</div>}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
@@ -1058,7 +1064,7 @@ export default function BillingPage() {
                   <div className={styles.autoRenewalText}>
                     <div className={styles.autoRenewalTitle}>Auto-Renewal</div>
                     <div className={styles.autoRenewalDesc}>
-                      {plan?.next_billing_date ? `Your subscription will automatically renew on ${formatBillingDate(plan.next_billing_date)}.` : 'Your current plan has no upcoming renewal charge.'} You&apos;ll be charged {plan.currency}{plan.price.toLocaleString()}.
+                      {plan?.next_billing_date ? `Your subscription will automatically renew on ${formatBillingDate(plan.next_billing_date)}.` : 'Your current plan has no upcoming renewal charge.'} {(plan.price ?? 0) > 0 && plan.next_billing_date ? `You'll be charged ${plan.currency}${(plan.price ?? 0).toLocaleString()}.` : ''}
                     </div>
                   </div>
                 </div>
@@ -1070,7 +1076,7 @@ export default function BillingPage() {
                   }`}
                   onClick={handleToggleAutoRenewal}
                   disabled={togglingAutoRenewal}
-                >
+                 aria-label="Toggle auto-renewal">
                   <span
                     className={`${styles.toggleSlider} ${
                       plan.auto_renewal ? styles.toggleSliderOn : styles.toggleSliderOff

@@ -433,7 +433,7 @@ export default function InstitutionNotificationsPage() {
                 <div style={{ padding: '44px 18px', borderRadius: 14, border: '1px dashed #ddd6e8', background: '#faf9fc', textAlign: 'center' }}>
                   <Bell size={28} color="#a99fba" style={{ margin: '0 auto 10px' }} />
                   <p style={{ margin: '0 0 4px', color: '#494156', fontSize: 14, fontWeight: 700 }}>No notifications found</p>
-                  <p style={{ margin: 0, color: '#8b8494', fontSize: 12.5 }}>
+                  <p style={{ margin: 0, color: '#475569', fontSize: 12.5 }}>
                     {search || filter !== 'all' || typeFilter !== 'all'
                       ? 'Try clearing your active filter or search term.'
                       : 'Support replies, environment decisions, billing updates, and announcements will appear here.'}
@@ -604,7 +604,7 @@ export default function InstitutionNotificationsPage() {
               </div>
               <div className={styles.summaryRow}>
                 <span style={{ color: '#64748b' }}>Support Notices</span>
-                <strong style={{ color: '#1e1b4b' }}>{typeCounts.support || 0}</strong>
+                <strong style={{ color: '#0f172a' }}>{typeCounts.support || 0}</strong>
               </div>
               <div className={styles.summaryRow}>
                 <span style={{ color: '#64748b' }}>Active Alert Rules</span>

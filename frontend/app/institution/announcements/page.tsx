@@ -772,9 +772,15 @@ export default function AnnouncementsPage() {
               </div>
               <p className={styles.statLabel}>Total Views</p>
               <div>
-                <span className={`${styles.statBadge} ${styles.badgeSuccess}`}>
-                  ↑ {stats.open_rate_pct}% open rate
-                </span>
+                {stats.open_rate_pct === 0 || stats.students_reached === 0 ? (
+                  <span className={`${styles.statBadge} ${styles.badgeNeutral}`}>
+                    {stats.open_rate_pct}% open rate
+                  </span>
+                ) : (
+                  <span className={`${styles.statBadge} ${styles.badgeSuccess}`}>
+                    ↑ {stats.open_rate_pct}% open rate
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -1427,7 +1433,7 @@ export default function AnnouncementsPage() {
             </div>
           ) : (
           <>
-          <div className={styles.tableResponsive}>
+          <div className={styles.tableResponsive} tabIndex={0}>
             <table className={styles.announcementsTable}>
               <thead>
                 <tr>

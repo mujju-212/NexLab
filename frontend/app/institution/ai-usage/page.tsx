@@ -8,8 +8,8 @@ import {
   Calendar, Download, TrendingUp, AlertTriangle,
   Search, CheckCircle2, XCircle, ChevronRight,
   Sparkles, DollarSign, Database, Shield, Zap, Lock,
-  ChevronDown, HelpCircle, RefreshCw, Layers, Edit3, Settings,
-  Eye, Copy, Check
+  ChevronDown, ChevronUp, HelpCircle, RefreshCw, Layers, Edit3, Settings,
+  Eye, Copy, Check, Clock, AlertCircle, ArrowUpRight
 } from 'lucide-react';
 import InstitutionShell from '@/components/layout/InstitutionShell';
 import { confirmDialog } from '@/components/ui/confirm';
@@ -17,6 +17,7 @@ import { toast } from '@/components/ui/toast';
 import { SkeletonBlock, SkeletonKpiRow, SkeletonTable, ErrorRetryBanner } from '@/components/ui/Skeleton';
 import { TablePagination, usePagination } from '@/components/ui/TablePagination';
 import styles from './ai-usage.module.css';
+import { apiClient } from '@/services/api-client';
 import {
   institutionService,
   type AIOverviewResponse,
@@ -32,7 +33,55 @@ import {
   type AILogItem
 } from '@/services/institution.service';
 
-type TabKey = 'overview' | 'users' | 'quotas' | 'features' | 'safety' | 'logs';
+type TabKey = 'overview' | 'users' | 'quotas' | 'features' | 'safety' | 'logs' | 'approvals';
+
+type ApprovalStatus = 'all' | 'pending' | 'escalated' | 'executed' | 'rejected' | 'expired';
+
+interface ApprovalItem {
+  id: string;
+  action_title?: string;
+  title?: string;
+  tool_name?: string;
+  action?: string;
+  summary?: string;
+  requester_name?: string;
+  requester_email?: string;
+  requested_by?: string;
+  requester?: string | { name?: string; email?: string };
+  risk_level?: string;
+  risk?: string;
+  status: string;
+  expires_at?: string | null;
+  created_at?: string | null;
+  payload?: unknown;
+  args?: unknown;
+  tool_args?: unknown;
+  reason?: string | null;
+  rejection_reason?: string | null;
+  escalated_at?: string | null;
+}
+
+interface BudgetAlertItem {
+  id: string;
+  alert_type?: string;
+  type?: string;
+  kind?: string;
+  severity?: string;
+  threshold_pct?: number | null;
+  threshold_percent?: number | null;
+  threshold?: number | null;
+  burn_rate_multiplier?: number | null;
+  title?: string;
+  message?: string;
+  description?: string;
+  acknowledged?: boolean;
+  acknowledged_at?: string | null;
+  status?: string;
+  created_at?: string | null;
+  current_spend_usd?: number | null;
+  monthly_budget_usd?: number | null;
+  downgrade_model?: string | null;
+}
 
 export default function AIUsagePage() {
   const router = useRouter();
@@ -80,6 +129,22 @@ export default function AIUsagePage() {
   const [selectedLog, setSelectedLog] = useState<AILogItem | null>(null);
   const [hoveredLogTrendIdx, setHoveredLogTrendIdx] = useState<number | null>(null);
   const [logModalOpen, setLogModalOpen] = useState<boolean>(false);
+
+  // Pending Approvals tab states
+  const [approvalsData, setApprovalsData] = useState<ApprovalItem[] | null>(null);
+  const [approvalsLoading, setApprovalsLoading] = useState<boolean>(false);
+  const [approvalsError, setApprovalsError] = useState<string | null>(null);
+  const [approvalStatusFilter, setApprovalStatusFilter] = useState<ApprovalStatus>('all');
+  const [expandedPayloads, setExpandedPayloads] = useState<Record<string, boolean>>({});
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState<string>('');
+  const [approvalActionId, setApprovalActionId] = useState<string | null>(null);
+
+  // Cost Guardrails & Burn-Rate Alerts states
+  const [budgetAlerts, setBudgetAlerts] = useState<BudgetAlertItem[]>([]);
+  const [budgetAlertsLoading, setBudgetAlertsLoading] = useState<boolean>(false);
+  const [budgetAlertsError, setBudgetAlertsError] = useState<string | null>(null);
+  const [ackingAlertId, setAckingAlertId] = useState<string | null>(null);
 
   // Modals
   const [quotaModalUser, setQuotaModalUser] = useState<{ id: string; name: string; current_quota: number } | null>(null);
@@ -140,10 +205,7 @@ export default function AIUsagePage() {
       .filter(f => featureStatusFilter === 'all' || (featureStatusFilter === 'enabled' ? f.enabled : !f.enabled));
   }, [featuresData, featureSearch, featureCategoryFilter, featureRoleFilter, featureStatusFilter]);
 
-  const memoFilteredLogs = useMemo(
-    () => logList.filter(l => logEventTypeFilter === 'all' || l.event_type.toLowerCase() === logEventTypeFilter.toLowerCase()),
-    [logList, logEventTypeFilter]
-  );
+  const memoFilteredLogs = useMemo(() => logList, [logList]);
 
   const showToast = (msg: string) => toast.info(msg);
 
@@ -265,15 +327,21 @@ export default function AIUsagePage() {
       setLoading(true);
       setFetchError(null);
       const res = await cachedFetch(
-        ['logs', logFeatureFilter, logStatusFilter, logUserFilter, logSearch, logPage, logRowsPerPage],
-        () => institutionService.getAILogs({
-          feature: logFeatureFilter,
-          status: logStatusFilter,
-          user_id: logUserFilter !== 'all' ? logUserFilter : undefined,
-          q: logSearch,
-          page: logPage,
-          per_page: logRowsPerPage
-        }));
+        ['logs', logFeatureFilter, logStatusFilter, logEventTypeFilter, logUserFilter, logSearch, logPage, logRowsPerPage],
+        async () => {
+          const { data } = await apiClient.get<AILogsResponse>('/institution/ai/logs', {
+            params: {
+              feature: logFeatureFilter,
+              status: logStatusFilter,
+              event_type: logEventTypeFilter !== 'all' ? logEventTypeFilter : undefined,
+              user_id: logUserFilter !== 'all' ? logUserFilter : undefined,
+              q: logSearch,
+              page: logPage,
+              per_page: logRowsPerPage,
+            },
+          });
+          return data;
+        });
       setLogsData(res);
       if (res.logs && res.logs.length > 0) {
         setSelectedLog(prev => prev ? (res.logs.find(l => l.id === prev.id) || res.logs[0]) : res.logs[0]);
@@ -287,7 +355,134 @@ export default function AIUsagePage() {
     } finally {
       setLoading(false);
     }
-  }, [logFeatureFilter, logStatusFilter, logUserFilter, logSearch, logPage, logRowsPerPage, cachedFetch]);
+  }, [logFeatureFilter, logStatusFilter, logEventTypeFilter, logUserFilter, logSearch, logPage, logRowsPerPage, cachedFetch]);
+
+  // ── Pending Approvals & Budget Alerts Fetchers ──────────────────────────────
+  const fetchApprovals = useCallback(async (statusOverride?: ApprovalStatus) => {
+    const statusParam = statusOverride ?? approvalStatusFilter;
+    try {
+      setApprovalsLoading(true);
+      setApprovalsError(null);
+      const { data } = await apiClient.get('/ai/approvals', {
+        params: statusParam !== 'all' ? { status: statusParam } : undefined,
+      });
+      const list: ApprovalItem[] = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.approvals)
+          ? data.approvals
+          : Array.isArray(data?.items)
+            ? data.items
+            : Array.isArray(data?.requests)
+              ? data.requests
+              : [];
+      setApprovalsData(list);
+    } catch (err: any) {
+      const msg = err?.response?.data?.error || 'Failed to load approval requests';
+      setApprovalsError(msg);
+      showToast(msg);
+    } finally {
+      setApprovalsLoading(false);
+    }
+  }, [approvalStatusFilter]);
+
+  const fetchBudgetAlerts = useCallback(async () => {
+    try {
+      setBudgetAlertsLoading(true);
+      setBudgetAlertsError(null);
+      const { data } = await apiClient.get('/institution/ai/budget-alerts');
+      const list: BudgetAlertItem[] = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.alerts)
+          ? data.alerts
+          : Array.isArray(data?.items)
+            ? data.items
+            : [];
+      setBudgetAlerts(list);
+    } catch (err: any) {
+      const status = err?.response?.status;
+      if (status === 404) {
+        setBudgetAlerts([]);
+        setBudgetAlertsError(null);
+      } else {
+        const msg = err?.response?.data?.error || 'Failed to load cost guardrail alerts';
+        setBudgetAlertsError(msg);
+      }
+    } finally {
+      setBudgetAlertsLoading(false);
+    }
+  }, []);
+
+  const handleApproveRequest = async (item: ApprovalItem) => {
+    const actionLabel = item.action_title || item.title || item.tool_name || item.action || 'this action';
+    const ok = await confirmDialog({
+      title: 'Approve & Execute action?',
+      message: `This will immediately approve and execute "${actionLabel}".`,
+      confirmLabel: 'Approve & Execute',
+    });
+    if (!ok) return;
+    try {
+      setApprovalActionId(item.id);
+      await apiClient.post(`/ai/approvals/${item.id}/approve`);
+      toast.success('Approval executed successfully');
+      await fetchApprovals();
+    } catch (err: any) {
+      showToast(err?.response?.data?.error || 'Failed to approve request');
+    } finally {
+      setApprovalActionId(null);
+    }
+  };
+
+  const handleRejectRequest = async (item: ApprovalItem) => {
+    const trimmed = rejectReason.trim();
+    if (!trimmed) {
+      showToast('Please provide a reason for rejecting this request.');
+      return;
+    }
+    try {
+      setApprovalActionId(item.id);
+      await apiClient.post(`/ai/approvals/${item.id}/reject`, { reason: trimmed });
+      toast.success('Approval request rejected');
+      setRejectingId(null);
+      setRejectReason('');
+      await fetchApprovals();
+    } catch (err: any) {
+      showToast(err?.response?.data?.error || 'Failed to reject request');
+    } finally {
+      setApprovalActionId(null);
+    }
+  };
+
+  const handleEscalateRequest = async (item: ApprovalItem) => {
+    const ok = await confirmDialog({
+      title: 'Escalate to Platform Admin?',
+      message: 'This request will be escalated for platform-level review and cannot be executed by your institution until cleared.',
+      confirmLabel: 'Escalate',
+    });
+    if (!ok) return;
+    try {
+      setApprovalActionId(item.id);
+      await apiClient.post(`/ai/approvals/${item.id}/escalate`);
+      toast.success('Escalated to Platform Admin');
+      await fetchApprovals();
+    } catch (err: any) {
+      showToast(err?.response?.data?.error || 'Failed to escalate request');
+    } finally {
+      setApprovalActionId(null);
+    }
+  };
+
+  const handleAckBudgetAlert = async (alert: BudgetAlertItem) => {
+    try {
+      setAckingAlertId(alert.id);
+      await apiClient.post(`/institution/ai/budget-alerts/${alert.id}/ack`);
+      toast.success('Alert acknowledged');
+      setBudgetAlerts(prev => prev.map(a => a.id === alert.id ? { ...a, acknowledged: true, status: 'acknowledged' } : a));
+    } catch (err: any) {
+      showToast(err?.response?.data?.error || 'Failed to acknowledge alert');
+    } finally {
+      setAckingAlertId(null);
+    }
+  };
 
   // Mutation helpers: drop this page's cached entries so the next fetcher call
   // sees fresh server state (fetchQuery refetches when there's no cache).
@@ -296,13 +491,17 @@ export default function AIUsagePage() {
 
   // Trigger appropriate fetch
   useEffect(() => {
-    if (activeTab === 'overview') fetchOverview();
+    if (activeTab === 'overview') {
+      fetchOverview();
+      fetchBudgetAlerts();
+    }
     else if (activeTab === 'users') fetchUsers();
     else if (activeTab === 'quotas') fetchQuotas();
     else if (activeTab === 'features') fetchFeatures();
     else if (activeTab === 'safety') fetchSecurity();
     else if (activeTab === 'logs') fetchLogs();
-  }, [activeTab, days, fetchOverview, fetchUsers, fetchQuotas, fetchFeatures, fetchSecurity, fetchLogs]);
+    else if (activeTab === 'approvals') fetchApprovals();
+  }, [activeTab, days, fetchOverview, fetchBudgetAlerts, fetchUsers, fetchQuotas, fetchFeatures, fetchSecurity, fetchLogs, fetchApprovals]);
 
   // Debounced search trigger for Users
   useEffect(() => {
@@ -329,6 +528,18 @@ export default function AIUsagePage() {
     if (!overview) return;
     const currentVal = overview.governance[key];
     const updated = !currentVal;
+
+    if (key === 'ai_master_switch') {
+      const ok = await confirmDialog({
+        title: updated ? 'Enable AI for your entire institution?' : 'Disable AI for your entire institution?',
+        message: updated
+          ? 'This will re-enable AI features across all students and instructors according to your role policies.'
+          : 'This will immediately block ALL AI calls for every student, instructor, and admin in your institution.',
+        confirmLabel: updated ? 'Enable AI' : 'Disable AI',
+        danger: !updated,
+      });
+      if (!ok) return;
+    }
 
     // Optimistic UI update
     setOverview({
@@ -439,14 +650,39 @@ export default function AIUsagePage() {
     }
   };
 
-  // ── 6. Export CSV ──────────────────────────────────────────────────────────
-  const handleExportCSV = async () => {
+  // ── 6. Export CSV (scoped by dataset & active filters) ─────────────────────
+  const handleExportCSV = async (
+    exportType: 'usage_logs' | 'audit_logs' | 'policies' | 'summary' | 'all' = 'all'
+  ) => {
     try {
-      showToast('Preparing AI usage export report...');
-      await institutionService.downloadAIExport();
-      showToast('Export downloaded successfully!');
-    } catch (err: any) {
-      showToast('Failed to export AI usage report');
+      showToast(`Preparing ${exportType.replace('_', ' ')} export...`);
+      const params: Record<string, string | number> = {
+        export_type: exportType,
+        days,
+      };
+      if (exportType === 'usage_logs' || exportType === 'all') {
+        if (logFeatureFilter !== 'all') params.feature = logFeatureFilter;
+        if (logStatusFilter !== 'all') params.status = logStatusFilter;
+        if (logEventTypeFilter !== 'all') params.event_type = logEventTypeFilter;
+        if (logUserFilter !== 'all') params.user_id = logUserFilter;
+        if (logSearch.trim()) params.q = logSearch.trim();
+        if (userRoleFilter !== 'all') params.role = userRoleFilter;
+        if (userSearchQuery.trim() && !params.q) params.q = userSearchQuery.trim();
+      } else if (exportType === 'policies') {
+        if (quotaRoleFilter !== 'all') params.role = quotaRoleFilter;
+        if (quotaSearchQuery.trim()) params.q = quotaSearchQuery.trim();
+      }
+      const resp = await apiClient.get('/institution/ai/export', { params, responseType: 'blob' });
+      const blob = new Blob([resp.data], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `nexlab_ai_${exportType}_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`Exported ${exportType.replace('_', ' ')} successfully!`);
+    } catch {
+      showToast(`Failed to export ${exportType.replace('_', ' ')}`);
     }
   };
 
@@ -470,13 +706,23 @@ export default function AIUsagePage() {
           </div>
 
           <div className={styles.headerActions}>
-            <div className={styles.timeframeSelector} onClick={() => setDays(d => d === 30 ? 7 : d === 7 ? 90 : 30)}>
+            <button
+              type="button"
+              className={styles.timeframeSelector}
+              onClick={() => setDays(d => d === 30 ? 7 : d === 7 ? 90 : 30)}
+              aria-label={`Change date range, currently last ${days} days`}
+            >
               <Calendar size={14} />
               <span>Last {days} days</span>
               <ChevronDown size={13} />
-            </div>
+            </button>
 
-            <button className={styles.exportBtn} onClick={handleExportCSV}>
+            <button
+              type="button"
+              className={styles.exportBtn}
+              onClick={() => handleExportCSV('all')}
+              aria-label="Export all AI usage data as CSV"
+            >
               <Download size={14} />
               <span>Export Report</span>
             </button>
@@ -527,6 +773,13 @@ export default function AIUsagePage() {
             <FileText size={15} />
             <span>Logs</span>
           </button>
+          <button
+            className={`${styles.navPill} ${activeTab === 'approvals' ? styles.navPillActive : ''}`}
+            onClick={() => switchTab('approvals')}
+          >
+            <Clock size={15} />
+            <span>Pending Approvals</span>
+          </button>
         </div>
 
         {/* ══ ERROR STATE ══ */}
@@ -535,12 +788,16 @@ export default function AIUsagePage() {
             <ErrorRetryBanner
               message={fetchError}
               onRetry={() => {
-                if (activeTab === 'overview') void fetchOverview();
+                if (activeTab === 'overview') {
+                  void fetchOverview();
+                  void fetchBudgetAlerts();
+                }
                 else if (activeTab === 'users') void fetchUsers();
                 else if (activeTab === 'quotas') void fetchQuotas();
                 else if (activeTab === 'features') void fetchFeatures();
                 else if (activeTab === 'safety') void fetchSecurity();
                 else if (activeTab === 'logs') void fetchLogs();
+                else if (activeTab === 'approvals') void fetchApprovals();
               }}
             />
           </div>
@@ -581,7 +838,7 @@ export default function AIUsagePage() {
                 </div>
                 <div className={styles.kpiValue}>{overview.kpis.total_calls.value}</div>
                 <div className={`${styles.kpiBadge} ${styles.kpiBadgeUp}`}>
-                  <TrendingUp size={12} />
+                  {Number(String(overview.kpis.total_calls.value).replace(/[^0-9.]/g, "")) > 0 && <TrendingUp size={12} />}
                   <span>{overview.kpis.total_calls.change}</span>
                 </div>
               </div>
@@ -608,7 +865,7 @@ export default function AIUsagePage() {
                 </div>
                 <div className={styles.kpiValue}>{overview.kpis.total_tokens.value}</div>
                 <div className={`${styles.kpiBadge} ${styles.kpiBadgeUp}`}>
-                  <TrendingUp size={12} />
+                  {Number(String(overview.kpis.total_tokens.value).replace(/[^0-9.]/g, "")) > 0 && <TrendingUp size={12} />}
                   <span>{overview.kpis.total_tokens.change}</span>
                 </div>
               </div>
@@ -622,7 +879,7 @@ export default function AIUsagePage() {
                 </div>
                 <div className={styles.kpiValue}>{overview.kpis.estimated_cost.value}</div>
                 <div className={`${styles.kpiBadge} ${styles.kpiBadgeWarn}`}>
-                  <TrendingUp size={12} />
+                  {Number(String(overview.kpis.estimated_cost.value).replace(/[^0-9.]/g, "")) > 0 && <TrendingUp size={12} />}
                   <span>{overview.kpis.estimated_cost.change}</span>
                 </div>
               </div>
@@ -635,7 +892,7 @@ export default function AIUsagePage() {
                       <Shield size={18} />
                     </div>
                   ) : (
-                    <div className={styles.kpiIconBadge} style={{ background: '#ecfdf5', color: '#059669' }}>
+                    <div className={styles.kpiIconBadge} style={{ background: '#ecfdf5', color: '#047857' }}>
                       <ShieldCheck size={18} />
                     </div>
                   )}
@@ -647,7 +904,7 @@ export default function AIUsagePage() {
                     <span>{overview.kpis.blocked_requests.change}</span>
                   </div>
                 ) : (
-                  <div className={`${styles.kpiBadge} ${styles.kpiBadgeUp}`} style={{ color: '#059669' }}>
+                  <div className={`${styles.kpiBadge} ${styles.kpiBadgeUp}`} style={{ color: '#047857' }}>
                     <CheckCircle2 size={12} />
                     <span>{overview.kpis.blocked_requests.change || 'All clear'}</span>
                   </div>
@@ -655,13 +912,227 @@ export default function AIUsagePage() {
               </div>
             </div>
 
+            {/* Cost Guardrails & Burn-Rate Alerts Panel */}
+            {(() => {
+              const activeAlerts = budgetAlerts.filter(
+                a => !a.acknowledged && String(a.status || '').toLowerCase() !== 'acknowledged' && String(a.status || '').toLowerCase() !== 'resolved'
+              );
+              return (
+                <div className={styles.card} style={{ minWidth: 0, maxWidth: '100%' }}>
+                  <div
+                    className={styles.cardHeader}
+                    style={{ flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: activeAlerts.length > 0 || budgetAlertsError ? 12 : 0 }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <h2 className={styles.cardTitle}>Cost Guardrails &amp; Burn-Rate Alerts</h2>
+                      <span className={styles.cardSubtitle}>
+                        Automated monitoring for budget thresholds (50% / 80% / 100%), 3x burn-rate spikes, and economy auto-downgrades
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      {!budgetAlertsLoading && !budgetAlertsError && activeAlerts.length === 0 && (
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            padding: '6px 12px',
+                            borderRadius: 999,
+                            background: '#ecfdf5',
+                            border: '1px solid #a7f3d0',
+                            color: '#047857',
+                            fontSize: 12.5,
+                            fontWeight: 600,
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          <CheckCircle2 size={14} />
+                          All cost guardrails healthy
+                        </span>
+                      )}
+                      {activeAlerts.length > 0 && (
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            padding: '5px 10px',
+                            borderRadius: 999,
+                            background: '#fef3c7',
+                            border: '1px solid #fcd34d',
+                            color: '#b45309',
+                            fontSize: 12,
+                            fontWeight: 700,
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          <AlertTriangle size={13} />
+                          {activeAlerts.length} active alert{activeAlerts.length === 1 ? '' : 's'}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className={styles.cardAction}
+                        onClick={() => void fetchBudgetAlerts()}
+                        disabled={budgetAlertsLoading}
+                        aria-label="Refresh cost guardrail alerts"
+                      >
+                        <RefreshCw size={12} /> Refresh
+                      </button>
+                    </div>
+                  </div>
+
+                  {budgetAlertsError && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 10,
+                        padding: '10px 12px',
+                        borderRadius: 10,
+                        background: '#fef2f2',
+                        border: '1px solid #fecaca',
+                        color: '#b91c1c',
+                        fontSize: 13,
+                      }}
+                    >
+                      <span>{budgetAlertsError}</span>
+                      <button
+                        type="button"
+                        className={styles.btnSecondary}
+                        onClick={() => void fetchBudgetAlerts()}
+                        style={{ padding: '6px 12px', fontSize: 12 }}
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+
+                  {activeAlerts.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      {activeAlerts.map((alert) => {
+                        const rawType = String(alert.alert_type || alert.type || alert.kind || '').toLowerCase();
+                        const threshold = alert.threshold_pct ?? alert.threshold_percent ?? alert.threshold;
+                        const isDowngrade = rawType.includes('downgrade') || rawType.includes('economy') || Boolean(alert.downgrade_model);
+                        const isSpike = rawType.includes('spike') || rawType.includes('burn') || (alert.burn_rate_multiplier != null && alert.burn_rate_multiplier >= 2);
+                        const isCritical = String(alert.severity || '').toLowerCase() === 'critical' || threshold === 100;
+
+                        const badgeBg = isCritical ? '#fee2e2' : isDowngrade ? '#ede9fe' : isSpike ? '#ffedd5' : '#fef3c7';
+                        const badgeColor = isCritical ? '#b91c1c' : isDowngrade ? '#6d28d9' : isSpike ? '#c2410c' : '#b45309';
+                        const badgeBorder = isCritical ? '#fca5a5' : isDowngrade ? '#ddd6fe' : isSpike ? '#fdba74' : '#fcd34d';
+                        const badgeLabel = isDowngrade
+                          ? 'Economy Auto-Downgrade'
+                          : isSpike
+                            ? `${alert.burn_rate_multiplier || 3}x Burn-Rate Spike`
+                            : threshold != null
+                              ? `${threshold}% Budget Threshold`
+                              : 'Budget Alert';
+
+                        const cardTitle =
+                          alert.title ||
+                          (isDowngrade
+                            ? `Economy model auto-downgrade activated${alert.downgrade_model ? ` (${alert.downgrade_model})` : ''}`
+                            : isSpike
+                              ? `Token burn rate spiked ${alert.burn_rate_multiplier || 3}x above baseline`
+                              : threshold != null
+                                ? `Monthly AI spend reached ${threshold}% of budget`
+                                : 'AI cost guardrail triggered');
+
+                        const cardDesc =
+                          alert.message ||
+                          alert.description ||
+                          (alert.current_spend_usd != null && alert.monthly_budget_usd != null
+                            ? `Current spend $${Number(alert.current_spend_usd).toFixed(2)} of $${Number(alert.monthly_budget_usd).toFixed(2)} monthly budget.`
+                            : '');
+
+                        return (
+                          <div
+                            key={alert.id}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              flexWrap: 'wrap',
+                              gap: 12,
+                              padding: '12px 14px',
+                              borderRadius: 12,
+                              border: `1px solid ${badgeBorder}`,
+                              background: '#ffffff',
+                              minWidth: 0,
+                            }}
+                          >
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 240px', minWidth: 0 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    padding: '2px 8px',
+                                    borderRadius: 999,
+                                    background: badgeBg,
+                                    color: badgeColor,
+                                    fontSize: 11.5,
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  {isCritical ? <AlertCircle size={12} /> : <AlertTriangle size={12} />}
+                                  {badgeLabel}
+                                </span>
+                                {alert.created_at && (
+                                  <span style={{ fontSize: 11.5, color: '#64748b' }}>
+                                    {new Date(alert.created_at).toLocaleString()}
+                                  </span>
+                                )}
+                              </div>
+                              <div style={{ fontSize: 13.5, fontWeight: 600, color: '#0f172a', wordBreak: 'break-word' }}>
+                                {cardTitle}
+                              </div>
+                              {cardDesc && (
+                                <div style={{ fontSize: 12.5, color: '#475569', wordBreak: 'break-word' }}>
+                                  {cardDesc}
+                                </div>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              className={styles.btnSecondary}
+                              disabled={ackingAlertId === alert.id}
+                              onClick={() => void handleAckBudgetAlert(alert)}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                padding: '8px 14px',
+                                fontSize: 12.5,
+                                fontWeight: 600,
+                                minHeight: 36,
+                                whiteSpace: 'nowrap',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <Check size={13} />
+                              {ackingAlertId === alert.id ? 'Acknowledging...' : 'Acknowledge'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Row 2: Trend Chart, Donut Breakdown, Governance Live Toggles */}
             <div className={styles.dashboardMainRow}>
               {/* AI Usage Trend Chart */}
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
-                    <h3 className={styles.cardTitle}>AI Usage Trend</h3>
+                    <h2 className={styles.cardTitle}>AI Usage Trend</h2>
                     <span className={styles.cardSubtitle}>Daily calls and active user trajectory</span>
                   </div>
                   <div className={styles.chartControls}>
@@ -688,22 +1159,25 @@ export default function AIUsagePage() {
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
-                    <h3 className={styles.cardTitle}>Usage by Feature</h3>
+                    <h2 className={styles.cardTitle}>Usage by Feature</h2>
                     <span className={styles.cardSubtitle}>Breakdown across LLM services</span>
                   </div>
                 </div>
 
-                <div className={styles.donutWrapper}>
+                <div className={styles.donutWrapper} style={{ justifyContent: 'center', flexDirection: 'column', alignItems: 'center', flex: 1, gap: 12 }}>
                   <div className={styles.donutSvgBox}>
-                    <DonutChart data={overview.feature_breakdown} />
+                    <DonutChart data={(overview?.feature_breakdown ?? [])} />
                     <div className={styles.donutCenterText}>
                       <div className={styles.donutCenterValue}>{overview.kpis.total_calls.value}</div>
                       <div className={styles.donutCenterLabel}>Total Calls</div>
                     </div>
                   </div>
 
+                  {(overview?.feature_breakdown?.length ?? 0) === 0 && (
+                    <p style={{ margin: 0, fontSize: '0.8rem', color: '#475569', textAlign: 'center' }}>No feature usage recorded yet.</p>
+                  )}
                   <div className={styles.donutLegend}>
-                    {overview.feature_breakdown.map((item, idx) => (
+                    {(overview?.feature_breakdown ?? []).map((item, idx) => (
                       <div key={idx} className={styles.donutLegendItem}>
                         <div className={styles.donutLegendLeft}>
                           <span className={styles.legendDot} style={{ background: item.color }} />
@@ -720,7 +1194,7 @@ export default function AIUsagePage() {
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
-                    <h3 className={styles.cardTitle}>AI Governance</h3>
+                    <h2 className={styles.cardTitle}>AI Governance</h2>
                     <span className={styles.cardSubtitle}>Global institutional policies</span>
                   </div>
                   <button className={styles.cardAction} onClick={() => switchTab('features')}>
@@ -735,8 +1209,7 @@ export default function AIUsagePage() {
                       <span className={styles.govDesc}>Enable or disable all AI features globally</span>
                     </div>
                     <label className={styles.switch}>
-                      <input
-                        type="checkbox"
+                      <input type="checkbox" aria-label="Toggle AI Master Switch for entire institution"
                         checked={overview.governance.ai_master_switch}
                         onChange={() => handleGovernanceToggle('ai_master_switch')}
                       />
@@ -750,8 +1223,7 @@ export default function AIUsagePage() {
                       <span className={styles.govDesc}>Let students use AI features</span>
                     </div>
                     <label className={styles.switch}>
-                      <input
-                        type="checkbox"
+                      <input type="checkbox" aria-label="Allow AI features for students"
                         checked={overview.governance.allow_students}
                         onChange={() => handleGovernanceToggle('allow_students')}
                       />
@@ -762,11 +1234,10 @@ export default function AIUsagePage() {
                   <div className={styles.governanceItem}>
                     <div className={styles.govInfo}>
                       <span className={styles.govTitle}>Allow for Instructors</span>
-                      <span className={styles.govDesc}>Let Instructors use AI features</span>
+                      <span className={styles.govDesc}>Let instructors use AI features</span>
                     </div>
                     <label className={styles.switch}>
-                      <input
-                        type="checkbox"
+                      <input type="checkbox" aria-label="Allow AI features for instructors"
                         checked={overview.governance.allow_instructors}
                         onChange={() => handleGovernanceToggle('allow_instructors')}
                       />
@@ -780,8 +1251,7 @@ export default function AIUsagePage() {
                       <span className={styles.govDesc}>Block harmful or inappropriate content</span>
                     </div>
                     <label className={styles.switch}>
-                      <input
-                        type="checkbox"
+                      <input type="checkbox" aria-label="Toggle content safety filter"
                         checked={overview.governance.content_safety_filter}
                         onChange={() => handleGovernanceToggle('content_safety_filter')}
                       />
@@ -795,8 +1265,7 @@ export default function AIUsagePage() {
                       <span className={styles.govDesc}>Store conversation data for improvement</span>
                     </div>
                     <label className={styles.switch}>
-                      <input
-                        type="checkbox"
+                      <input type="checkbox" aria-label="Toggle AI conversation data retention"
                         checked={overview.governance.data_retention}
                         onChange={() => handleGovernanceToggle('data_retention')}
                       />
@@ -811,9 +1280,14 @@ export default function AIUsagePage() {
             <div className={styles.twoColGrid}>
               {/* Top Users Table */}
               <div className={styles.card}>
-                <div className={styles.cardHeader}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <h3 className={styles.cardTitle}>Top Users by AI Usage</h3>
+                <div className={styles.cardHeader} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, width: '100%' }}>
+                    <h2 className={styles.cardTitle}>Top Users by AI Usage</h2>
+                    <button className={styles.cardAction} onClick={() => switchTab('users')}>
+                      View All <ChevronRight size={12} />
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <div className={styles.filterPills}>
                       <button
                         className={`${styles.filterPill} ${userRoleFilter === 'all' ? styles.filterPillActive : ''}`}
@@ -836,12 +1310,10 @@ export default function AIUsagePage() {
                     </div>
                   </div>
 
-                  <button className={styles.cardAction} onClick={() => switchTab('users')}>
-                    View All <ChevronRight size={13} />
-                  </button>
+                  
                 </div>
 
-                <div className={styles.tableWrapper}>
+                <div className={styles.tableWrapper} tabIndex={0}>
                   <table className={styles.table}>
                     <thead>
                       <tr>
@@ -942,7 +1414,7 @@ export default function AIUsagePage() {
                           onClick={() => setOverviewTopUsersPage(p => Math.max(1, p - 1))}
                           disabled={overviewTopUsersPage === 1}
                           style={{
-                            padding: '4px 10px',
+                            padding: '8px 12px', minHeight: 40,
                             borderRadius: 6,
                             border: '1px solid #e2e8f0',
                             background: '#ffffff',
@@ -963,7 +1435,7 @@ export default function AIUsagePage() {
                           onClick={() => setOverviewTopUsersPage(p => Math.min(totalPages, p + 1))}
                           disabled={overviewTopUsersPage >= totalPages}
                           style={{
-                            padding: '4px 10px',
+                            padding: '8px 12px', minHeight: 40,
                             borderRadius: 6,
                             border: '1px solid #e2e8f0',
                             background: '#ffffff',
@@ -985,7 +1457,7 @@ export default function AIUsagePage() {
               {/* Quick Actions Sidebar Card */}
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
-                  <h3 className={styles.cardTitle}>Quick Actions</h3>
+                  <h2 className={styles.cardTitle}>Quick Actions</h2>
                 </div>
 
                 <div className={styles.quickActionsList}>
@@ -1022,12 +1494,12 @@ export default function AIUsagePage() {
                     <ChevronRight size={14} color="#94a3b8" />
                   </div>
 
-                  <div className={styles.quickActionItem} onClick={handleExportCSV}>
+                  <div className={styles.quickActionItem} role="button" tabIndex={0} aria-label="Export usage summary report as CSV" onClick={() => handleExportCSV('summary')} onKeyDown={e => e.key === 'Enter' && handleExportCSV('summary')}>
                     <div className={styles.quickActionLeft}>
                       <div className={styles.quickActionIcon}><Download size={16} /></div>
                       <div>
                         <div className={styles.quickActionTitle}>Export Usage Report</div>
-                        <div className={styles.quickActionSubtitle}>Download usage data (CSV)</div>
+                        <div className={styles.quickActionSubtitle}>Download summary metrics (CSV)</div>
                       </div>
                     </div>
                     <ChevronRight size={14} color="#94a3b8" />
@@ -1041,7 +1513,7 @@ export default function AIUsagePage() {
               {/* Quota Usage */}
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
-                  <h3 className={styles.cardTitle}>Quota Usage</h3>
+                  <h2 className={styles.cardTitle}>Quota Usage</h2>
                   <button className={styles.cardAction} onClick={() => switchTab('quotas')}>
                     Manage <ChevronRight size={12} />
                   </button>
@@ -1050,7 +1522,7 @@ export default function AIUsagePage() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 6 }}>
-                      <span style={{ fontWeight: 600, color: '#1e1b4b' }}>Institution Quota</span>
+                      <span style={{ fontWeight: 600, color: '#0f172a' }}>Institution Quota</span>
                       <span style={{ color: '#64748b' }}>
                         {overview.quota_usage.institution.used_formatted} / {overview.quota_usage.institution.limit_formatted}
                       </span>
@@ -1070,7 +1542,7 @@ export default function AIUsagePage() {
 
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 6 }}>
-                      <span style={{ fontWeight: 600, color: '#1e1b4b' }}>Student Quota (per user)</span>
+                      <span style={{ fontWeight: 600, color: '#0f172a' }}>Student Quota (per user)</span>
                       <span style={{ color: '#64748b' }}>
                         {overview.quota_usage.student_avg.used_formatted} / {overview.quota_usage.student_avg.limit_formatted}
                       </span>
@@ -1090,7 +1562,7 @@ export default function AIUsagePage() {
 
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 6 }}>
-                      <span style={{ fontWeight: 600, color: '#1e1b4b' }}>Instructor Quota (per user)</span>
+                      <span style={{ fontWeight: 600, color: '#0f172a' }}>Instructor Quota (per user)</span>
                       <span style={{ color: '#64748b' }}>
                         {overview.quota_usage.instructor_avg.used_formatted} / {overview.quota_usage.instructor_avg.limit_formatted}
                       </span>
@@ -1113,14 +1585,18 @@ export default function AIUsagePage() {
               {/* Usage by Department */}
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
-                  <h3 className={styles.cardTitle}>Usage by Department</h3>
+                  <h2 className={styles.cardTitle}>Usage by Department</h2>
                   <button className={styles.cardAction} onClick={() => switchTab('users')}>
                     View All <ChevronRight size={12} />
                   </button>
                 </div>
 
                 <div className={styles.deptList}>
-                  {overview.department_usage.map((d, i) => (
+                  {overview.department_usage.length === 0 ? (
+                    <div style={{ textAlign: 'center', padding: '24px 12px', color: '#475569', fontSize: '0.82rem' }}>
+                      No department usage recorded yet.
+                    </div>
+                  ) : overview.department_usage.map((d, i) => (
                     <div key={i} className={styles.deptItem}>
                       <div className={styles.deptHeader}>
                         <span>{d.name}</span>
@@ -1140,7 +1616,7 @@ export default function AIUsagePage() {
               {/* Recent AI Activity */}
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
-                  <h3 className={styles.cardTitle}>Recent AI Activity</h3>
+                  <h2 className={styles.cardTitle}>Recent AI Activity</h2>
                   <button className={styles.cardAction} onClick={() => switchTab('logs')}>
                     View All <ChevronRight size={12} />
                   </button>
@@ -1249,7 +1725,7 @@ export default function AIUsagePage() {
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
-                    <h3 className={styles.cardTitle}>Usage Trend</h3>
+                    <h2 className={styles.cardTitle}>Usage Trend</h2>
                     <span className={styles.cardSubtitle}>User calls &amp; unique activity</span>
                   </div>
                   <div className={styles.chartLegend}>
@@ -1273,12 +1749,12 @@ export default function AIUsagePage() {
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
-                    <h3 className={styles.cardTitle}>Usage by Role</h3>
+                    <h2 className={styles.cardTitle}>Usage by Role</h2>
                     <span className={styles.cardSubtitle}>Distribution across user types</span>
                   </div>
                 </div>
 
-                <div className={styles.donutWrapper}>
+                <div className={styles.donutWrapper} style={{ justifyContent: 'center', flexDirection: 'column', alignItems: 'center', flex: 1, gap: 12 }}>
                   <div className={styles.donutSvgBox}>
                     <DonutChart
                       data={((usersData as any).role_breakdown || []).map((r: any) => ({
@@ -1294,6 +1770,9 @@ export default function AIUsagePage() {
                     </div>
                   </div>
 
+                  {(overview?.feature_breakdown ?? []).length === 0 && (
+                    <p style={{ margin: 0, fontSize: '0.8rem', color: '#475569', textAlign: 'center' }}>No feature usage recorded yet.</p>
+                  )}
                   <div className={styles.donutLegend}>
                     {((usersData as any).role_breakdown || []).length === 0 ? (
                       <div style={{ fontSize: 12.5, color: '#64748b', textAlign: 'center', padding: '10px 0' }}>
@@ -1315,7 +1794,7 @@ export default function AIUsagePage() {
               {/* Top Features */}
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
-                  <h3 className={styles.cardTitle}>Top Features</h3>
+                  <h2 className={styles.cardTitle}>Top Features</h2>
                 </div>
 
                 <div className={styles.deptList}>
@@ -1368,7 +1847,7 @@ export default function AIUsagePage() {
                   </div>
                 </div>
 
-                <div className={styles.tableWrapper}>
+                <div className={styles.tableWrapper} tabIndex={0}>
                   <table className={styles.table}>
                     <thead>
                       <tr>
@@ -1428,7 +1907,7 @@ export default function AIUsagePage() {
                                     style={{ width: `${Math.min(usagePct, 100)}%` }}
                                   />
                                 </div>
-                                <span style={{ fontSize: 11.5, fontWeight: 700, color: isWarning ? '#ef4444' : '#1e1b4b' }}>
+                                <span style={{ fontSize: 11.5, fontWeight: 700, color: isWarning ? '#ef4444' : '#0f172a' }}>
                                   {usagePct}%
                                 </span>
                               </div>
@@ -1502,7 +1981,7 @@ export default function AIUsagePage() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                 <div className={styles.card}>
                   <div className={styles.cardHeader}>
-                    <h3 className={styles.cardTitle}>Quota Management</h3>
+                    <h2 className={styles.cardTitle}>Quota Management</h2>
                   </div>
                   <div className={styles.quickActionsList}>
                     <div className={styles.quickActionItem} onClick={() => switchTab('quotas')}>
@@ -1542,10 +2021,10 @@ export default function AIUsagePage() {
 
                 <div className={styles.card}>
                   <div className={styles.cardHeader}>
-                    <h3 className={styles.cardTitle}>Quick Actions</h3>
+                    <h2 className={styles.cardTitle}>Quick Actions</h2>
                   </div>
                   <div className={styles.quickActionsList}>
-                    <div className={styles.quickActionItem} onClick={handleExportCSV}>
+                    <div className={styles.quickActionItem} role="button" tabIndex={0} aria-label="Export user usage logs as CSV" onClick={() => handleExportCSV('usage_logs')} onKeyDown={e => e.key === 'Enter' && handleExportCSV('usage_logs')}>
                       <div className={styles.quickActionLeft}>
                         <div className={styles.quickActionIcon}><Download size={16} /></div>
                         <div>
@@ -1583,7 +2062,7 @@ export default function AIUsagePage() {
                 <div className={styles.card} style={{ background: '#faf5ff', borderColor: '#e9d5ff' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
                     <HelpCircle size={20} color="#7c3aed" />
-                    <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#1e1b4b' }}>Need Help?</h4>
+                    <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#0f172a' }}>Need Help?</h4>
                   </div>
                   <p style={{ margin: 0, fontSize: 12, color: '#64748b', marginBottom: 12 }}>
                     Contact our support team for quota increases or platform assistance.
@@ -1663,7 +2142,7 @@ export default function AIUsagePage() {
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
-                    <h3 className={styles.cardTitle}>Quota Usage Overview</h3>
+                    <h2 className={styles.cardTitle}>Quota Usage Overview</h2>
                     <span className={styles.cardSubtitle}>Total token usage vs allocated quota (last 30 days)</span>
                   </div>
                   <div className={styles.chartLegend}>
@@ -1683,12 +2162,12 @@ export default function AIUsagePage() {
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
-                    <h3 className={styles.cardTitle}>Quota Distribution</h3>
+                    <h2 className={styles.cardTitle}>Quota Distribution</h2>
                     <span className={styles.cardSubtitle}>Allocation by user role</span>
                   </div>
                 </div>
 
-                <div className={styles.donutWrapper}>
+                <div className={styles.donutWrapper} style={{ justifyContent: 'center', flexDirection: 'column', alignItems: 'center', flex: 1, gap: 12 }}>
                   <div className={styles.donutSvgBox}>
                     <DonutChart
                       data={quotasData.distribution.map(d => ({
@@ -1704,6 +2183,9 @@ export default function AIUsagePage() {
                     </div>
                   </div>
 
+                  {(overview?.feature_breakdown ?? []).length === 0 && (
+                    <p style={{ margin: 0, fontSize: '0.8rem', color: '#475569', textAlign: 'center' }}>No feature usage recorded yet.</p>
+                  )}
                   <div className={styles.donutLegend}>
                     {quotasData.distribution.map((d, i) => (
                       <div key={i} className={styles.donutLegendItem}>
@@ -1721,7 +2203,7 @@ export default function AIUsagePage() {
               {/* Quick Actions Card */}
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
-                  <h3 className={styles.cardTitle}>Quick Actions</h3>
+                  <h2 className={styles.cardTitle}>Quick Actions</h2>
                 </div>
 
                 <div className={styles.quickActionsList}>
@@ -1736,7 +2218,7 @@ export default function AIUsagePage() {
                     <ChevronRight size={14} color="#94a3b8" />
                   </div>
 
-                  <div className={styles.quickActionItem} onClick={handleExportCSV}>
+                  <div className={styles.quickActionItem} role="button" tabIndex={0} aria-label="Download quota policies report as CSV" onClick={() => handleExportCSV('policies')} onKeyDown={e => e.key === 'Enter' && handleExportCSV('policies')}>
                     <div className={styles.quickActionLeft}>
                       <div className={styles.quickActionIcon}><Download size={16} /></div>
                       <div>
@@ -1792,7 +2274,7 @@ export default function AIUsagePage() {
                 </div>
               </div>
 
-              <div className={styles.tableWrapper}>
+              <div className={styles.tableWrapper} tabIndex={0}>
                 <table className={styles.table}>
                   <thead>
                     <tr>
@@ -1853,7 +2335,7 @@ export default function AIUsagePage() {
                                     style={{ width: `${Math.min(usagePct, 100)}%` }}
                                   />
                                 </div>
-                                <span style={{ fontSize: 11.5, fontWeight: 700, color: isWarning ? '#ef4444' : '#1e1b4b' }}>
+                                <span style={{ fontSize: 11.5, fontWeight: 700, color: isWarning ? '#ef4444' : '#0f172a' }}>
                                   {usagePct}%
                                 </span>
                               </div>
@@ -2095,8 +2577,7 @@ export default function AIUsagePage() {
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                           <label className={styles.switch} onClick={e => e.stopPropagation()}>
-                            <input
-                              type="checkbox"
+                            <input type="checkbox" aria-label={`Toggle ${feat.name}`}
                               checked={feat.enabled}
                               onChange={() => handleFeatureToggle(feat)}
                             />
@@ -2130,7 +2611,7 @@ export default function AIUsagePage() {
                         <Sparkles size={20} />
                       </div>
                       <div>
-                        <h4 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#1e1b4b' }}>
+                        <h4 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
                           {selectedFeature.name}
                         </h4>
                         <span style={{ fontSize: 12, color: '#64748b' }}>
@@ -2140,8 +2621,7 @@ export default function AIUsagePage() {
                     </div>
 
                     <label className={styles.switch}>
-                      <input
-                        type="checkbox"
+                      <input type="checkbox" aria-label={`Toggle ${selectedFeature.name}`}
                         checked={selectedFeature.enabled}
                         onChange={() => handleFeatureToggle(selectedFeature)}
                       />
@@ -2156,7 +2636,7 @@ export default function AIUsagePage() {
                         key={t}
                         className={`${styles.filterPill} ${featureTab === t ? styles.filterPillActive : ''}`}
                         onClick={() => setFeatureTab(t)}
-                        style={{ textTransform: 'capitalize', padding: '4px 10px', fontSize: 11.5 }}
+                        style={{ textTransform: 'capitalize', padding: '8px 12px', minHeight: 40, fontSize: 11.5 }}
                       >
                         {t === 'roles' ? 'Role Access' : t === 'stats' ? 'Usage Stats' : t}
                       </button>
@@ -2354,7 +2834,7 @@ export default function AIUsagePage() {
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
-                    <h3 className={styles.cardTitle}>Security Events</h3>
+                    <h2 className={styles.cardTitle}>Security Events</h2>
                     <span className={styles.cardSubtitle}>Login attempts, policy violations, and system events (last 30 days)</span>
                   </div>
                   <div className={styles.chartLegend}>
@@ -2375,7 +2855,7 @@ export default function AIUsagePage() {
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
-                    <h3 className={styles.cardTitle}>Login Locations</h3>
+                    <h2 className={styles.cardTitle}>Login Locations</h2>
                     <span className={styles.cardSubtitle}>Active user locations (last 30 days)</span>
                   </div>
                 </div>
@@ -2404,7 +2884,7 @@ export default function AIUsagePage() {
               {/* Quick Actions Card */}
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
-                  <h3 className={styles.cardTitle}>Quick Actions</h3>
+                  <h2 className={styles.cardTitle}>Quick Actions</h2>
                 </div>
 
                 <div className={styles.quickActionsList}>
@@ -2430,7 +2910,7 @@ export default function AIUsagePage() {
                     <ChevronRight size={14} color="#94a3b8" />
                   </div>
 
-                  <div className={styles.quickActionItem} onClick={handleExportCSV}>
+                  <div className={styles.quickActionItem} role="button" tabIndex={0} aria-label="Export security audit logs as CSV" onClick={() => handleExportCSV('audit_logs')} onKeyDown={e => e.key === 'Enter' && handleExportCSV('audit_logs')}>
                     <div className={styles.quickActionLeft}>
                       <div className={styles.quickActionIcon}><Download size={16} /></div>
                       <div>
@@ -2450,7 +2930,7 @@ export default function AIUsagePage() {
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
-                    <h3 className={styles.cardTitle}>Recent Security Events</h3>
+                    <h2 className={styles.cardTitle}>Recent Security Events</h2>
                     <span className={styles.cardSubtitle}>Latest security-related activities in your institution</span>
                   </div>
                   <button className={styles.cardAction} onClick={() => switchTab('logs')}>
@@ -2458,7 +2938,7 @@ export default function AIUsagePage() {
                   </button>
                 </div>
 
-                <div className={styles.tableWrapper}>
+                <div className={styles.tableWrapper} tabIndex={0}>
                   <table className={styles.table}>
                     <thead>
                       <tr>
@@ -2514,7 +2994,7 @@ export default function AIUsagePage() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                 <div className={styles.card}>
                   <div className={styles.cardHeader}>
-                    <h3 className={styles.cardTitle}>Compliance Frameworks</h3>
+                    <h2 className={styles.cardTitle}>Compliance Frameworks</h2>
                     <button className={styles.cardAction} onClick={() => router.push('/institution/security')}>
                       Manage
                     </button>
@@ -2543,7 +3023,7 @@ export default function AIUsagePage() {
 
                 <div className={styles.card}>
                   <div className={styles.cardHeader}>
-                    <h3 className={styles.cardTitle}>Data Retention</h3>
+                    <h2 className={styles.cardTitle}>Data Retention</h2>
                     <button className={styles.cardAction} onClick={() => router.push('/institution/security')}>
                       Configure
                     </button>
@@ -2553,7 +3033,7 @@ export default function AIUsagePage() {
                     {Object.entries(securityData.data_retention).map(([k, v]) => (
                       <div key={k} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
                         <span style={{ color: '#475569', textTransform: 'capitalize' }}>{k.replace(/_/g, ' ')}</span>
-                        <span style={{ fontWeight: 700, color: '#1e1b4b' }}>{v}</span>
+                        <span style={{ fontWeight: 700, color: '#0f172a' }}>{v}</span>
                       </div>
                     ))}
                   </div>
@@ -2629,7 +3109,7 @@ export default function AIUsagePage() {
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
-                    <h3 className={styles.cardTitle}>Activity Trend</h3>
+                    <h2 className={styles.cardTitle}>Activity Trend</h2>
                     <span className={styles.cardSubtitle}>Number of AI requests over time (last 30 days)</span>
                   </div>
                   <div className={styles.chartControls}>
@@ -2660,12 +3140,12 @@ export default function AIUsagePage() {
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
-                    <h3 className={styles.cardTitle}>Logs by Event Type</h3>
+                    <h2 className={styles.cardTitle}>Logs by Event Type</h2>
                     <span className={styles.cardSubtitle}>Categorized event distribution</span>
                   </div>
                 </div>
 
-                <div className={styles.donutWrapper}>
+                <div className={styles.donutWrapper} style={{ justifyContent: 'center', flexDirection: 'column', alignItems: 'center', flex: 1, gap: 12 }}>
                   <div className={styles.donutSvgBox}>
                     <DonutChart
                       data={logEventBreakdown.map(d => ({
@@ -2680,6 +3160,9 @@ export default function AIUsagePage() {
                     </div>
                   </div>
 
+                  {(overview?.feature_breakdown ?? []).length === 0 && (
+                    <p style={{ margin: 0, fontSize: '0.8rem', color: '#475569', textAlign: 'center' }}>No feature usage recorded yet.</p>
+                  )}
                   <div className={styles.donutLegend}>
                     {logEventBreakdown.map((item, idx) => (
                       <div key={idx} className={styles.donutLegendItem}>
@@ -2704,6 +3187,7 @@ export default function AIUsagePage() {
                     <Search size={14} color="#94a3b8" />
                     <input
                       type="text"
+                      aria-label="Search AI logs"
                       placeholder="Search logs (user, feature, request ID, etc...)"
                       value={logSearch}
                       onChange={e => setLogSearch(e.target.value)}
@@ -2713,8 +3197,9 @@ export default function AIUsagePage() {
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <select
                       className={styles.chartSelect}
+                      aria-label="Filter logs by event type"
                       value={logEventTypeFilter}
-                      onChange={e => setLogEventTypeFilter(e.target.value)}
+                      onChange={e => { setLogEventTypeFilter(e.target.value); setLogPage(1); }}
                     >
                       <option value="all">All Event Types</option>
                       <option value="AI Request">AI Request</option>
@@ -2727,6 +3212,7 @@ export default function AIUsagePage() {
 
                     <select
                       className={styles.chartSelect}
+                      aria-label="Filter logs by user role"
                       value={logUserFilter}
                       onChange={e => { setLogUserFilter(e.target.value); setLogPage(1); }}
                     >
@@ -2739,6 +3225,7 @@ export default function AIUsagePage() {
 
                     <select
                       className={styles.chartSelect}
+                      aria-label="Filter logs by AI feature"
                       value={logFeatureFilter}
                       onChange={e => { setLogFeatureFilter(e.target.value); setLogPage(1); }}
                     >
@@ -2755,6 +3242,7 @@ export default function AIUsagePage() {
 
                     <select
                       className={styles.chartSelect}
+                      aria-label="Filter logs by status"
                       value={logStatusFilter}
                       onChange={e => { setLogStatusFilter(e.target.value); setLogPage(1); }}
                     >
@@ -2766,11 +3254,10 @@ export default function AIUsagePage() {
                   </div>
                 </div>
 
-                <div className={styles.tableWrapper}>
+                <div className={styles.tableWrapper} tabIndex={0}>
                   <table className={styles.table}>
                     <thead>
                       <tr>
-                        <th style={{ width: 30 }}><input type="checkbox" /></th>
                         <th>#</th>
                         <th>Timestamp ↓</th>
                         <th>User</th>
@@ -2794,9 +3281,6 @@ export default function AIUsagePage() {
                               onClick={() => setSelectedLog(log)}
                               style={{ cursor: 'pointer' }}
                             >
-                              <td onClick={e => e.stopPropagation()}>
-                                <input type="checkbox" />
-                              </td>
                               <td>{(logPage - 1) * logRowsPerPage + idx + 1}</td>
                               <td style={{ fontSize: 12, color: '#64748b' }}>
                                 {log.timestamp}
@@ -2921,7 +3405,7 @@ export default function AIUsagePage() {
                         <Sparkles size={18} />
                       </div>
                       <div>
-                        <h4 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#1e1b4b' }}>
+                        <h4 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: '#0f172a' }}>
                           {currentActiveLog.event_type}
                         </h4>
                         <span style={{ fontSize: 11.5, color: '#64748b' }}>
@@ -3064,6 +3548,425 @@ export default function AIUsagePage() {
             </div>
           </>
         )}
+
+        {/* ══════════════════════════════════════════════════════════════════════════
+            TAB 7: PENDING APPROVALS
+           ══════════════════════════════════════════════════════════════════════════ */}
+        {activeTab === 'approvals' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 18, minWidth: 0, maxWidth: '100%' }}>
+            <div className={styles.card} style={{ minWidth: 0, maxWidth: '100%' }}>
+              <div
+                className={styles.cardHeader}
+                style={{ flexWrap: 'wrap', gap: 12, alignItems: 'center', marginBottom: 14 }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <h2 className={styles.cardTitle}>Pending Approvals</h2>
+                  <span className={styles.cardSubtitle}>
+                    Review, approve, reject, or escalate high-impact AI actions requested within your institution
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  onClick={() => void fetchApprovals()}
+                  disabled={approvalsLoading}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px', fontSize: 12.5, fontWeight: 600 }}
+                >
+                  <RefreshCw size={13} />
+                  {approvalsLoading ? 'Refreshing...' : 'Refresh'}
+                </button>
+              </div>
+
+              {/* Status Filter Pills */}
+              <div className={styles.filterPills} style={{ flexWrap: 'wrap', gap: 8 }}>
+                {(['all', 'pending', 'escalated', 'executed', 'rejected', 'expired'] as ApprovalStatus[]).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    className={`${styles.filterPill} ${approvalStatusFilter === st ? styles.filterPillActive : ''}`}
+                    onClick={() => {
+                      setApprovalStatusFilter(st);
+                      setRejectingId(null);
+                      setRejectReason('');
+                    }}
+                    style={{ textTransform: 'capitalize' }}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {approvalsError && (
+              <ErrorRetryBanner
+                message={approvalsError}
+                onRetry={() => void fetchApprovals()}
+              />
+            )}
+
+            {approvalsLoading && !approvalsData && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <SkeletonBlock width="100%" height="110px" borderRadius="16px" />
+                <SkeletonBlock width="100%" height="110px" borderRadius="16px" />
+              </div>
+            )}
+
+            {!approvalsLoading && !approvalsError && (() => {
+              const allItems = approvalsData || [];
+              const filteredItems = approvalStatusFilter === 'all'
+                ? allItems
+                : allItems.filter(it => String(it.status || '').toLowerCase() === approvalStatusFilter);
+
+              if (filteredItems.length === 0) {
+                return (
+                  <div
+                    className={styles.card}
+                    style={{
+                      textAlign: 'center',
+                      padding: '44px 20px',
+                      color: '#64748b',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 10,
+                    }}
+                  >
+                    <CheckCircle2 size={32} color="#10b981" />
+                    <div style={{ fontSize: 15, fontWeight: 600, color: '#0f172a' }}>
+                      No {approvalStatusFilter === 'all' ? '' : `${approvalStatusFilter} `}approval requests
+                    </div>
+                    <div style={{ fontSize: 13, maxWidth: 420 }}>
+                      {approvalStatusFilter === 'pending'
+                        ? 'All high-impact AI actions have been reviewed.'
+                        : 'There are currently no approval requests matching this status filter.'}
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0, maxWidth: '100%' }}>
+                  {filteredItems.map((item) => {
+                    const actionTitle = item.action_title || item.title || item.tool_name || item.action || 'AI Action Request';
+                    const requesterText =
+                      typeof item.requester === 'string'
+                        ? item.requester
+                        : item.requester?.name || item.requester?.email || item.requester_name || item.requester_email || item.requested_by || 'Unknown requester';
+                    const risk = String(item.risk_level || item.risk || 'medium').toLowerCase();
+                    const statusVal = String(item.status || 'pending').toLowerCase();
+                    const payloadData = item.payload ?? item.args ?? item.tool_args;
+                    const hasPayload = payloadData !== undefined && payloadData !== null;
+                    const isExpanded = Boolean(expandedPayloads[item.id]);
+                    const isPending = statusVal === 'pending';
+                    const isBusy = approvalActionId === item.id;
+                    const isRejectOpen = rejectingId === item.id;
+
+                    const riskStyle =
+                      risk === 'critical'
+                        ? { bg: '#fee2e2', color: '#991b1b', border: '#fca5a5' }
+                        : risk === 'high'
+                          ? { bg: '#ffedd5', color: '#9a3412', border: '#fdba74' }
+                          : risk === 'low'
+                            ? { bg: '#ecfdf5', color: '#065f46', border: '#a7f3d0' }
+                            : { bg: '#fef3c7', color: '#92400e', border: '#fcd34d' };
+
+                    const statusStyle =
+                      statusVal === 'executed' || statusVal === 'approved'
+                        ? { bg: '#ecfdf5', color: '#047857' }
+                        : statusVal === 'rejected'
+                          ? { bg: '#fee2e2', color: '#b91c1c' }
+                          : statusVal === 'escalated'
+                            ? { bg: '#ede9fe', color: '#6d28d9' }
+                            : statusVal === 'expired'
+                              ? { bg: '#f1f5f9', color: '#475569' }
+                              : { bg: '#dbeafe', color: '#1d4ed8' };
+
+                    const expiryText = item.expires_at
+                      ? new Date(item.expires_at).toLocaleString()
+                      : null;
+
+                    return (
+                      <div
+                        key={item.id}
+                        className={styles.card}
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 12,
+                          minWidth: 0,
+                          maxWidth: '100%',
+                          boxSizing: 'border-box',
+                        }}
+                      >
+                        {/* Top row: Title, Risk & Status Badges */}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10 }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 220px', minWidth: 0 }}>
+                            <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a', wordBreak: 'break-word' }}>
+                              {actionTitle}
+                            </div>
+                            {item.summary && (
+                              <div style={{ fontSize: 13, color: '#475569', wordBreak: 'break-word' }}>
+                                {item.summary}
+                              </div>
+                            )}
+                            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12, fontSize: 12.5, color: '#64748b', marginTop: 2 }}>
+                              <span>
+                                <strong style={{ color: '#334155' }}>Requester:</strong> {requesterText}
+                              </span>
+                              {expiryText && (
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                  <Clock size={12} />
+                                  <span>Expires: {expiryText}</span>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                padding: '3px 10px',
+                                borderRadius: 999,
+                                background: riskStyle.bg,
+                                color: riskStyle.color,
+                                border: `1px solid ${riskStyle.border}`,
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                textTransform: 'uppercase',
+                              }}
+                            >
+                              {risk} risk
+                            </span>
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                padding: '3px 10px',
+                                borderRadius: 999,
+                                background: statusStyle.bg,
+                                color: statusStyle.color,
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                textTransform: 'capitalize',
+                              }}
+                            >
+                              {statusVal}
+                            </span>
+                          </div>
+                        </div>
+
+                        {(item.rejection_reason || item.reason) && (
+                          <div
+                            style={{
+                              padding: '8px 12px',
+                              borderRadius: 8,
+                              background: statusVal === 'rejected' ? '#fef2f2' : '#f8fafc',
+                              border: `1px solid ${statusVal === 'rejected' ? '#fecaca' : '#e2e8f0'}`,
+                              fontSize: 12.5,
+                              color: statusVal === 'rejected' ? '#991b1b' : '#334155',
+                              wordBreak: 'break-word',
+                            }}
+                          >
+                            <strong>{statusVal === 'rejected' ? 'Rejection reason:' : 'Reason:'}</strong>{' '}
+                            {item.rejection_reason || item.reason}
+                          </div>
+                        )}
+
+                        {/* Expandable Payload Preview */}
+                        {hasPayload && (
+                          <div style={{ minWidth: 0, maxWidth: '100%' }}>
+                            <button
+                              type="button"
+                              onClick={() => setExpandedPayloads(prev => ({ ...prev, [item.id]: !prev[item.id] }))}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                background: '#f8fafc',
+                                border: '1px solid #e2e8f0',
+                                borderRadius: 8,
+                                padding: '6px 12px',
+                                fontSize: 12,
+                                fontWeight: 600,
+                                color: '#334155',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                              {isExpanded ? 'Hide Payload Preview' : 'Show Payload Preview'}
+                            </button>
+
+                            {isExpanded && (
+                              <pre
+                                style={{
+                                  marginTop: 8,
+                                  padding: 12,
+                                  borderRadius: 10,
+                                  background: '#0f172a',
+                                  color: '#e2e8f0',
+                                  fontSize: 12,
+                                  lineHeight: 1.5,
+                                  overflowX: 'auto',
+                                  maxWidth: '100%',
+                                  whiteSpace: 'pre-wrap',
+                                  wordBreak: 'break-word',
+                                  boxSizing: 'border-box',
+                                }}
+                              >
+                                {typeof payloadData === 'string'
+                                  ? payloadData
+                                  : JSON.stringify(payloadData, null, 2)}
+                              </pre>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Action Buttons */}
+                        {isPending && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, borderTop: '1px solid #f1f5f9', paddingTop: 12 }}>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                              <button
+                                type="button"
+                                className={styles.btnPrimary}
+                                disabled={isBusy}
+                                onClick={() => void handleApproveRequest(item)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 6,
+                                  padding: '8px 14px',
+                                  fontSize: 12.5,
+                                  fontWeight: 600,
+                                  minHeight: 38,
+                                }}
+                              >
+                                <CheckCircle2 size={14} />
+                                {isBusy ? 'Working...' : 'Approve & Execute'}
+                              </button>
+
+                              <button
+                                type="button"
+                                className={styles.btnSecondary}
+                                disabled={isBusy}
+                                onClick={() => {
+                                  if (isRejectOpen) {
+                                    setRejectingId(null);
+                                    setRejectReason('');
+                                  } else {
+                                    setRejectingId(item.id);
+                                    setRejectReason('');
+                                  }
+                                }}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 6,
+                                  padding: '8px 14px',
+                                  fontSize: 12.5,
+                                  fontWeight: 600,
+                                  minHeight: 38,
+                                  color: '#b91c1c',
+                                  borderColor: '#fca5a5',
+                                  background: '#fef2f2',
+                                }}
+                              >
+                                <XCircle size={14} />
+                                Reject
+                              </button>
+
+                              <button
+                                type="button"
+                                className={styles.btnSecondary}
+                                disabled={isBusy}
+                                onClick={() => void handleEscalateRequest(item)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 6,
+                                  padding: '8px 14px',
+                                  fontSize: 12.5,
+                                  fontWeight: 600,
+                                  minHeight: 38,
+                                  color: '#6d28d9',
+                                  borderColor: '#c4b5fd',
+                                  background: '#f5f3ff',
+                                }}
+                              >
+                                <ArrowUpRight size={14} />
+                                Escalate to Platform Admin
+                              </button>
+                            </div>
+
+                            {isRejectOpen && (
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: 8,
+                                  padding: 12,
+                                  borderRadius: 10,
+                                  background: '#fef2f2',
+                                  border: '1px solid #fecaca',
+                                }}
+                              >
+                                <label style={{ fontSize: 12.5, fontWeight: 600, color: '#991b1b' }}>
+                                  Rejection Reason (required)
+                                </label>
+                                <textarea
+                                  className={styles.inputField}
+                                  rows={2}
+                                  placeholder="Explain why this action request is being rejected..."
+                                  value={rejectReason}
+                                  onChange={e => setRejectReason(e.target.value)}
+                                  style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical', background: '#ffffff' }}
+                                />
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy || !rejectReason.trim()}
+                                    onClick={() => void handleRejectRequest(item)}
+                                    style={{
+                                      padding: '8px 14px',
+                                      borderRadius: 8,
+                                      border: 'none',
+                                      background: '#dc2626',
+                                      color: '#ffffff',
+                                      fontSize: 12.5,
+                                      fontWeight: 600,
+                                      cursor: isBusy || !rejectReason.trim() ? 'not-allowed' : 'pointer',
+                                      opacity: isBusy || !rejectReason.trim() ? 0.6 : 1,
+                                    }}
+                                  >
+                                    Confirm Reject
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={styles.btnSecondary}
+                                    onClick={() => {
+                                      setRejectingId(null);
+                                      setRejectReason('');
+                                    }}
+                                    style={{ padding: '8px 14px', fontSize: 12.5 }}
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </div>
+        )}
       </div>
 
       {/* ══ MODAL: SET INDIVIDUAL QUOTA ══ */}
@@ -3071,7 +3974,7 @@ export default function AIUsagePage() {
         <div className={styles.modalBackdrop} onClick={() => setQuotaModalUser(null)}>
           <div className={styles.modalContent} onClick={e => e.stopPropagation()}>
             <div className={styles.modalHeader}>
-              <h3 className={styles.modalTitle}>Update Quota - {quotaModalUser.name}</h3>
+              <h2 className={styles.modalTitle}>Update Quota - {quotaModalUser.name}</h2>
               <button className={styles.iconBtn} onClick={() => setQuotaModalUser(null)}>
                 <XCircle size={18} />
               </button>
@@ -3110,7 +4013,7 @@ export default function AIUsagePage() {
         <div className={styles.modalBackdrop} onClick={() => setShowBulkQuotaModal(false)}>
           <div className={styles.modalContent} onClick={e => e.stopPropagation()}>
             <div className={styles.modalHeader}>
-              <h3 className={styles.modalTitle}>Bulk Update User Quotas</h3>
+              <h2 className={styles.modalTitle}>Bulk Update User Quotas</h2>
               <button className={styles.iconBtn} onClick={() => setShowBulkQuotaModal(false)}>
                 <XCircle size={18} />
               </button>
@@ -3160,7 +4063,7 @@ export default function AIUsagePage() {
         <div className={styles.modalBackdrop} onClick={() => setEditFeatureModal(null)}>
           <div className={styles.modalContent} onClick={e => e.stopPropagation()}>
             <div className={styles.modalHeader}>
-              <h3 className={styles.modalTitle}>Configure {editFeatureModal.name}</h3>
+              <h2 className={styles.modalTitle}>Configure {editFeatureModal.name}</h2>
               <button className={styles.iconBtn} onClick={() => setEditFeatureModal(null)}>
                 <XCircle size={18} />
               </button>
@@ -3206,7 +4109,7 @@ export default function AIUsagePage() {
           <div className={styles.modalContent} style={{ maxWidth: 720 }} onClick={e => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <div>
-                <h3 className={styles.modalTitle}>AI Request Details</h3>
+                <h2 className={styles.modalTitle}>AI Request Details</h2>
                 <span style={{ fontSize: 12, color: '#64748b', fontFamily: 'monospace' }}>
                   {currentActiveLog.request_id || currentActiveLog.id}
                 </span>
@@ -3302,8 +4205,8 @@ function TrendLineChart({
   if (!data || data.length === 0) return null;
 
   const width = 600;
-  const height = 210;
-  const padding = { top: 20, right: 40, bottom: 30, left: 40 };
+  const height = 285;
+  const padding = { top: 20, right: 40, bottom: 42, left: 44 };
 
   const rawMaxCalls = Math.max(...data.map(d => d.calls), 0);
   const callsStep = Math.max(1, Math.ceil(rawMaxCalls / 4));
@@ -3373,7 +4276,7 @@ function TrendLineChart({
               <text
                 x={padding.left - 8}
                 y={y + 4}
-                fill="#4f46e5"
+                fill="#7c3aed"
                 fontSize="11"
                 textAnchor="end"
               >
@@ -3397,7 +4300,7 @@ function TrendLineChart({
 
         {/* Lines */}
         <path d={pathUsers} fill="none" stroke="#0284c7" strokeWidth="2.5" strokeLinecap="round" strokeDasharray="5 3" />
-        <path d={pathCalls} fill="none" stroke="#4f46e5" strokeWidth="2.5" strokeLinecap="round" />
+        <path d={pathCalls} fill="none" stroke="#7c3aed" strokeWidth="2.5" strokeLinecap="round" />
 
         {/* Points & Hover targets */}
         {pointsCalls.map((p, idx) => (
@@ -3414,7 +4317,7 @@ function TrendLineChart({
               cx={p.x}
               cy={p.y}
               r={hoveredIdx === idx ? 5 : 2}
-              fill="#4f46e5"
+              fill="#7c3aed"
               stroke="#ffffff"
               strokeWidth="2"
             />
@@ -3438,7 +4341,7 @@ function TrendLineChart({
             <text
               key={i}
               x={x}
-              y={height - 8}
+              y={height - 14}
               fill="#475569"
               fontSize="11"
               textAnchor="middle"
@@ -3457,7 +4360,7 @@ function TrendLineChart({
             left: `${(pointsCalls[hoveredIdx].x / width) * 100}%`,
             top: `${(pointsCalls[hoveredIdx].y / height) * 100}%`,
             transform: 'translate(-50%, -120%)',
-            background: '#1e1b4b',
+            background: '#0f172a',
             color: '#ffffff',
             padding: '6px 12px',
             borderRadius: '8px',
@@ -3534,7 +4437,7 @@ function DonutChart({ data }: { data: { feature: string; count?: number; percent
 // ── SVG Quota Timeline Chart ─────────────────────────────────────────────────
 function QuotaTimelineChart({ data }: { data: { label: string; used_tokens: number; allocated_tokens: number }[] }) {
   const width = 600;
-  const height = 210;
+  const height = 285;
   const padding = { top: 20, right: 20, bottom: 30, left: 40 };
 
   const maxVal = Math.max(...data.map(d => Math.max(d.used_tokens, d.allocated_tokens)), 500000);
@@ -3594,7 +4497,7 @@ function QuotaTimelineChart({ data }: { data: { label: string; used_tokens: numb
 // ── SVG Security Events Chart ────────────────────────────────────────────────
 function SecurityEventsChart({ data }: { data: { label: string; successful_logins: number; failed_logins: number; policy_violations: number }[] }) {
   const width = 600;
-  const height = 210;
+  const height = 285;
   const padding = { top: 20, right: 20, bottom: 30, left: 40 };
 
   const maxVal = Math.max(...data.map(d => Math.max(d.successful_logins, d.failed_logins, d.policy_violations)), 80);
@@ -3667,7 +4570,7 @@ function ActivityTrendChart({
   if (!data || data.length === 0) return null;
 
   const width = 600;
-  const height = 210;
+  const height = 285;
   const padding = { top: 20, right: 20, bottom: 30, left: 45 };
 
   const maxRequests = Math.max(...data.map(d => Math.max(d.total_requests, d.successful, d.failed)), 100);
@@ -3836,7 +4739,7 @@ function ActivityTrendChart({
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#64748b' }}>
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#6366f1' }} /> Total requests:
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#7c3aed' }} /> Total requests:
             </span>
             <strong style={{ color: '#0f172a' }}>{data[hoveredIdx].total_requests.toLocaleString()}</strong>
           </div>

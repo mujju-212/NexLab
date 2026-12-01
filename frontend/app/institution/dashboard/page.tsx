@@ -90,8 +90,8 @@ export default function InstitutionDashboardPage() {
       growth: formatGrowth(stats?.students_growth, stats?.students_delta, stats?.students),
       delta: stats?.students_delta ?? (stats?.students === 0 ? 'No students enrolled' : '0 this month'),
       Icon: GraduationCap,
-      color: '#4f46e5',
-      bg: '#eef2ff',
+      color: '#7c3aed',
+      bg: '#f5f3ff',
       href: `/institution/users?role=student${deptParam}`,
     },
     {
@@ -123,14 +123,14 @@ export default function InstitutionDashboardPage() {
       growth: formatGrowth(stats?.subjects_growth, stats?.subjects_delta, stats?.subjects),
       delta: stats?.subjects_delta ?? (stats?.subjects === 0 ? 'No subjects yet' : '0 this month'),
       Icon: BookOpen,
-      color: '#4338ca',
-      bg: '#eef2ff',
+      color: '#6d28d9',
+      bg: '#f5f3ff',
       href: '/institution/academic?tab=subjects',
     },
     {
       id: 'sessions',
       label: 'Live & Scheduled',
-      value: stats?.live_sessions ?? 0,
+      value: stats?.active_sessions ?? ((stats?.live_sessions ?? 0) + (stats?.scheduled_sessions ?? 0)),
       isLiveBadge: true,
       liveCount: stats?.live_sessions ?? 0,
       scheduledCount: stats?.scheduled_sessions ?? Math.max(0, (stats?.active_sessions ?? 0) - (stats?.live_sessions ?? 0)),
@@ -142,12 +142,12 @@ export default function InstitutionDashboardPage() {
   ];
 
   const QUICK_ACTIONS = [
-    { label: 'Add Student', Icon: UserPlus, color: '#4f46e5', bg: '#eef2ff', href: '/institution/users?role=student' },
+    { label: 'Add Student', Icon: UserPlus, color: '#7c3aed', bg: '#f5f3ff', href: '/institution/users?role=student' },
     { label: 'Add Instructor', Icon: UserPlus, color: '#334155', bg: '#f1f5f9', href: '/institution/users?role=instructor' },
     { label: 'Create Batch', Icon: Layers, color: '#475569', bg: '#f1f5f9', href: '/institution/academic?tab=sections' },
-    { label: 'Create Subject', Icon: BookOpen, color: '#4338ca', bg: '#eef2ff', href: '/institution/academic?tab=subjects' },
+    { label: 'Create Subject', Icon: BookOpen, color: '#6d28d9', bg: '#f5f3ff', href: '/institution/academic?tab=subjects' },
     { label: 'Schedule Session', Icon: CalendarPlus, color: '#334155', bg: '#f1f5f9', href: '/institution/sessions' },
-    { label: 'Manage Enrollments', Icon: UsersRound, color: '#4f46e5', bg: '#eef2ff', href: '/institution/academic?tab=enroll' },
+    { label: 'Manage Enrollments', Icon: UsersRound, color: '#7c3aed', bg: '#f5f3ff', href: '/institution/academic?tab=enroll' },
     { label: 'View Analytics', Icon: BarChart2, color: '#475569', bg: '#f1f5f9', href: '/institution/analytics' },
     { label: 'Institution Settings', Icon: Settings, color: '#334155', bg: '#f1f5f9', href: '/institution/settings' },
   ];
@@ -182,44 +182,19 @@ export default function InstitutionDashboardPage() {
   return (
     <InstitutionShell activePage="Dashboard">
       <div className={styles.dashContainer}>
-        {/* ── TOP ROW: Hero Greeting Banner + Date Card ── */}
-        <div className={styles.topRow}>
-          <div className={styles.heroBanner}>
-            <div className={styles.heroContent}>
-              <p className={styles.heroGreeting}>
-                {greeting}, {getGreetingName(user?.full_name)}
-              </p>
-              <h1
-                className={`${styles.heroTitle} ${institutionTitle.length > 28 ? styles.heroTitleLong : ''}`}
-                title={institutionTitle}
-              >
-                {institutionTitle}
-              </h1>
-              <p className={styles.heroTagline}>
-                Manage. Monitor. Empower. Build brighter learners together.
-              </p>
-            </div>
-
-            <div className={styles.heroBuildingWrap}>
-              <Image
-                src="/institution_building_vector.png"
-                alt={`${institutionTitle} campus illustration`}
-                className={styles.heroBuildingImg}
-                width={331}
-                height={155}
-                priority
-              />
-            </div>
-          </div>
-
-          <div className={styles.dateCard}>
-            <div className={styles.dateHeader}>
-              <Calendar size={18} className={styles.dateCalendarIcon} />
-              <span>{formattedDate}</span>
-            </div>
-            <p className={styles.dateQuote}>
-              &ldquo;A well-managed institution today shapes a brighter tomorrow.&rdquo;
+        {/* ── COMPACT EXECUTIVE HEADER ── */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
+          <div style={{ minWidth: 0 }}>
+            <p style={{ margin: 0, fontSize: 12.5, fontWeight: 600, color: '#64748b' }}>
+              {greeting}, {getGreetingName(user?.full_name)}
             </p>
+            <h1 style={{ margin: '2px 0 0', fontSize: 22, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }} title={institutionTitle}>
+              {institutionTitle}
+            </h1>
+          </div>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7, padding: '6px 12px', borderRadius: 9, background: '#ffffff', border: '1px solid #e2e8f0', fontSize: 12.5, fontWeight: 600, color: '#475569' }}>
+            <Calendar size={14} style={{ color: '#7c3aed', flexShrink: 0 }} />
+            <span>{formattedDate}</span>
           </div>
         </div>
 
@@ -330,7 +305,7 @@ export default function InstitutionDashboardPage() {
             <div className={styles.cardHeader}>
               <div className={styles.cardTitleGroup}>
                 <ShieldCheck size={18} className={styles.cardTitleIcon} />
-                <h3 className={styles.cardTitle}>System Status</h3>
+                <h2 className={styles.cardTitle}>System Status</h2>
               </div>
               <button
                 type="button"
@@ -380,18 +355,20 @@ export default function InstitutionDashboardPage() {
                         <AlertCircle size={16} style={{ color: '#d97706', flexShrink: 0 }} />
                       )}
                       <div className={styles.systemStatusText}>
-                        <span>{item.name}</span>
+                        <div className={styles.systemStatusHeader}>
+                          <span>{item.name}</span>
+                          <span
+                            className={styles.systemStatusTag}
+                            style={{
+                              color: isHealthy ? '#047857' : isDisabled ? '#64748b' : '#b45309',
+                            }}
+                          >
+                            {item.status}
+                          </span>
+                        </div>
                         {item.detail && <small className={styles.systemStatusDetail}>{item.detail}</small>}
                       </div>
                     </div>
-                    <span
-                      className={styles.systemStatusTag}
-                      style={{
-                        color: isHealthy ? '#047857' : isDisabled ? '#64748b' : '#b45309',
-                      }}
-                    >
-                      {item.status}
-                    </span>
                   </div>
                 );
               })}
@@ -406,7 +383,7 @@ export default function InstitutionDashboardPage() {
             <div className={styles.cardHeader}>
               <div className={styles.cardTitleGroup}>
                 <Sparkles size={18} className={styles.cardTitleIcon} />
-                <h3 className={styles.cardTitle}>Quick Actions</h3>
+                <h2 className={styles.cardTitle}>Quick Actions</h2>
               </div>
             </div>
 
@@ -436,7 +413,7 @@ export default function InstitutionDashboardPage() {
             <div className={styles.cardHeader}>
               <div className={styles.cardTitleGroup}>
                 <Clock size={18} className={styles.cardTitleIcon} />
-                <h3 className={styles.cardTitle}>Recent Activity</h3>
+                <h2 className={styles.cardTitle}>Recent Activity</h2>
               </div>
               <button
                 type="button"
@@ -492,10 +469,12 @@ export default function InstitutionDashboardPage() {
                       )}
                     </div>
                     <div className={styles.activityContent}>
-                      <p className={styles.activityTitle}>{act.title}</p>
+                      <div className={styles.activityHeader}>
+                        <p className={styles.activityTitle}>{act.title}</p>
+                        <span className={styles.activityTime}>{act.time_ago}</span>
+                      </div>
                       <p className={styles.activityDesc}>{act.description}</p>
                     </div>
-                    <span className={styles.activityTime}>{act.time_ago}</span>
                   </div>
                 );
               })}
@@ -507,7 +486,7 @@ export default function InstitutionDashboardPage() {
             <div className={styles.cardHeader}>
               <div className={styles.cardTitleGroup}>
                 <Calendar size={18} className={styles.cardTitleIcon} />
-                <h3 className={styles.cardTitle}>Upcoming Sessions</h3>
+                <h2 className={styles.cardTitle}>Upcoming Sessions</h2>
               </div>
               <button
                 type="button"
@@ -571,7 +550,7 @@ export default function InstitutionDashboardPage() {
                 <Rocket size={20} />
               </div>
               <div>
-                <h4 className={styles.planTitle}>{data?.plan ? `${data.plan.charAt(0).toUpperCase()}${data.plan.slice(1)} Plan` : 'Your Plan'}</h4>
+                <h3 className={styles.planTitle}>{data?.plan ? `${data.plan.charAt(0).toUpperCase()}${data.plan.slice(1)} Plan` : 'Your Plan'}</h3>
                 <p className={styles.planSubtitle}>
                   Manage your institution, track growth, and unlock more possibilities with NexLab.
                 </p>
@@ -594,7 +573,7 @@ export default function InstitutionDashboardPage() {
               </div>
               <div className={styles.storageInfo}>
                 <div className={styles.storageTitleRow}>
-                  <h4 className={styles.storageTitle}>Storage &amp; Usage</h4>
+                  <h3 className={styles.storageTitle}>Storage &amp; Usage</h3>
                   <span className={styles.storagePercent}>{data.storage_usage.percent}%</span>
                 </div>
                 <div className={styles.storageBar}>

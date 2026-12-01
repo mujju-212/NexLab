@@ -198,7 +198,7 @@ export default function SecurityCompliancePage() {
               <div className={styles.kpiCard}>
                 <div className={styles.kpiHeader}>
                   <span className={styles.kpiLabel}>Compliance Status</span>
-                  <div className={styles.kpiIconBadge} style={{ background: '#dbeafe', color: '#2563eb' }}>
+                  <div className={styles.kpiIconBadge} style={{ background: '#f5f3ff', color: '#7c3aed' }}>
                     <CheckCircle2 size={18} />
                   </div>
                 </div>
@@ -212,7 +212,7 @@ export default function SecurityCompliancePage() {
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
-                    <h3 className={styles.cardTitle}>Security Events</h3>
+                    <h2 className={styles.cardTitle}>Security Events</h2>
                     <span className={styles.cardSubtitle}>Login attempts, policy violations, and system events (last 30 days)</span>
                   </div>
                   <div className={styles.chartLegend}>
@@ -236,13 +236,13 @@ export default function SecurityCompliancePage() {
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
-                    <h3 className={styles.cardTitle}>Login Locations</h3>
+                    <h2 className={styles.cardTitle}>Login Locations</h2>
                     <span className={styles.cardSubtitle}>Active user locations (last 30 days)</span>
                   </div>
                 </div>
 
                 <div className={styles.securityWorldMapBox}>
-                  {securityData.locations.length === 0 ? (
+                  {(securityData.locations ?? []).length === 0 ? (
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 160, color: '#94a3b8', fontSize: 13, textAlign: 'center', padding: '0 12px' }}>
                       No login location data recorded in the last 30 days.
                     </div>
@@ -268,7 +268,7 @@ export default function SecurityCompliancePage() {
 
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
-                  <h3 className={styles.cardTitle}>Quick Actions</h3>
+                  <h2 className={styles.cardTitle}>Quick Actions</h2>
                 </div>
 
                 <div className={styles.quickActionsList}>
@@ -313,7 +313,7 @@ export default function SecurityCompliancePage() {
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
-                    <h3 className={styles.cardTitle}>Recent Security Events</h3>
+                    <h2 className={styles.cardTitle}>Recent Security Events</h2>
                     <span className={styles.cardSubtitle}>Latest security-related activities in your institution</span>
                   </div>
                   <button className={styles.cardAction} onClick={() => router.push('/institution/audit-log')}>
@@ -321,7 +321,7 @@ export default function SecurityCompliancePage() {
                   </button>
                 </div>
 
-                <div className={styles.tableWrapper}>
+                <div className={styles.tableWrapper} tabIndex={0}>
                   <table className={styles.table}>
                     <thead>
                       <tr>
@@ -378,14 +378,14 @@ export default function SecurityCompliancePage() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                 <div className={styles.card}>
                   <div className={styles.cardHeader}>
-                    <h3 className={styles.cardTitle}>Compliance Frameworks</h3>
+                    <h2 className={styles.cardTitle}>Compliance Frameworks</h2>
                     <button className={styles.cardAction} onClick={() => router.push('/institution/ai-usage?tab=safety')}>
                       AI Governance
                     </button>
                   </div>
 
                   <div className={styles.frameworkList}>
-                    {securityData.compliance_frameworks.map((cf, i) => {
+                    {(securityData.compliance_frameworks ?? []).map((cf, i) => {
                       const isCompliant = /compliant|active|verified/i.test(cf.status || '');
                       return (
                         <div key={i} className={styles.frameworkItem}>
@@ -411,19 +411,19 @@ export default function SecurityCompliancePage() {
 
                 <div className={styles.card}>
                   <div className={styles.cardHeader}>
-                    <h3 className={styles.cardTitle}>Data Retention</h3>
+                    <h2 className={styles.cardTitle}>Data Retention</h2>
                     <button className={styles.cardAction} onClick={openRetentionModal}>
                       Configure
                     </button>
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {Object.entries(securityData.data_retention)
+                    {Object.entries(securityData.data_retention ?? {})
                       .filter(([k]) => k !== 'enabled')
                       .map(([k, v]) => (
                         <div key={k} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
                           <span style={{ color: '#475569', textTransform: 'capitalize' }}>{k.replace(/_/g, ' ')}</span>
-                          <span style={{ fontWeight: 700, color: '#1e1b4b' }}>{String(v)}</span>
+                          <span style={{ fontWeight: 700, color: '#0f172a' }}>{String(v)}</span>
                         </div>
                       ))}
                   </div>
@@ -456,7 +456,7 @@ export default function SecurityCompliancePage() {
                 Set how long your institution retains operational, AI interaction, and security audit records.
               </p>
               {Object.entries(retentionDraft).map(([key, val]) => (
-                <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, fontWeight: 600, color: '#1e1b4b' }}>
+                <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, fontWeight: 600, color: '#0f172a' }}>
                   <span style={{ textTransform: 'capitalize' }}>{key.replace(/_/g, ' ')}</span>
                   <select
                     value={val}
@@ -494,8 +494,8 @@ function SecurityEventsChart({ data }: { data: { label: string; successful_login
         <AreaChart data={data} margin={{ top: 12, right: 16, left: -12, bottom: 4 }}>
           <defs>
             <linearGradient id="secSuccessGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.2} />
-              <stop offset="95%" stopColor="#4f46e5" stopOpacity={0} />
+              <stop offset="5%" stopColor="#7c3aed" stopOpacity={0.2} />
+              <stop offset="95%" stopColor="#7c3aed" stopOpacity={0} />
             </linearGradient>
             <linearGradient id="secFailedGrad" x1="0" y1="0" x2="0" y2="1">
               <stop offset="5%" stopColor="#ef4444" stopOpacity={0.18} />
@@ -536,7 +536,7 @@ function SecurityEventsChart({ data }: { data: { label: string; successful_login
             type="monotone"
             dataKey="successful_logins"
             name="Successful logins"
-            stroke="#4f46e5"
+            stroke="#7c3aed"
             strokeWidth={2}
             fill="url(#secSuccessGrad)"
             activeDot={{ r: 4 }}

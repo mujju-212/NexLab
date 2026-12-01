@@ -39,6 +39,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import styles from './audit-log.module.css';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 // Module icon selector
 function getModuleIcon(moduleName?: string) {
@@ -54,11 +55,8 @@ function getModuleIcon(moduleName?: string) {
 }
 
 // User initials helper
-function getInitials(name?: string): string {
-  if (!name) return 'U';
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+function getInitials(name?: string | null): string {
+  return getAvatarInitials(name, 'U');
 }
 
 // Action badge class helper
@@ -532,8 +530,8 @@ export default function AuditLogPage() {
           {/* Left Chart: Activity Overview Spline */}
           <div className={styles.analyticsCard}>
             <div className={styles.cardHeader}>
-              <h3 className={styles.cardTitle}>Activity Overview</h3>
-              <select
+              <h2 className={styles.cardTitle}>Activity Overview</h2>
+              <select aria-label="Filter audit logs"
                 className={styles.selectSmall}
                 value={timeframe}
                 onChange={e => setTimeframe(e.target.value as 'Daily' | 'Weekly')}
@@ -628,7 +626,7 @@ export default function AuditLogPage() {
           {/* Right Chart: Events by Module Donut */}
           <div className={styles.analyticsCard}>
             <div className={styles.cardHeader}>
-              <h3 className={styles.cardTitle}>Events by Module</h3>
+              <h2 className={styles.cardTitle}>Events by Module</h2>
             </div>
 
             <div className={styles.donutLayout}>
@@ -683,7 +681,7 @@ export default function AuditLogPage() {
             {/* User Select */}
             <div className={styles.filterItem}>
               <UserCheck size={15} className={styles.filterIcon} />
-              <select
+              <select aria-label="Filter audit logs"
                 className={styles.filterSelect}
                 value={selectedUser}
                 onChange={e => { setSelectedUser(e.target.value); setPage(1); }}
@@ -698,7 +696,7 @@ export default function AuditLogPage() {
             {/* Module Select */}
             <div className={styles.filterItem}>
               <LayoutGrid size={15} className={styles.filterIcon} />
-              <select
+              <select aria-label="Filter audit logs"
                 className={styles.filterSelect}
                 value={selectedModule}
                 onChange={e => { setSelectedModule(e.target.value); setPage(1); }}
@@ -713,7 +711,7 @@ export default function AuditLogPage() {
             {/* Action Type Select */}
             <div className={styles.filterItem}>
               <Sparkles size={15} className={styles.filterIcon} />
-              <select
+              <select aria-label="Filter audit logs"
                 className={styles.filterSelect}
                 value={selectedAction}
                 onChange={e => { setSelectedAction(e.target.value); setPage(1); }}
@@ -728,7 +726,7 @@ export default function AuditLogPage() {
             {/* Severity Select */}
             <div className={styles.filterItem}>
               <ShieldCheck size={15} className={styles.filterIcon} />
-              <select
+              <select aria-label="Filter audit logs"
                 className={styles.filterSelect}
                 value={selectedSeverity}
                 onChange={e => { setSelectedSeverity(e.target.value); setPage(1); }}
@@ -811,7 +809,7 @@ export default function AuditLogPage() {
                     <th className={styles.th}>Details</th>
                     <th className={styles.th}>IP Address</th>
                     <th className={styles.th}>Severity ⌵</th>
-                    <th className={styles.th} style={{ width: 40, textAlign: 'center' }}></th>
+                    <th className={styles.th} style={{ width: 40, textAlign: 'center' }}><span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden' }}>Expand</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -982,7 +980,7 @@ export default function AuditLogPage() {
 
               <div className={styles.rowsPerPage}>
                 <span>Rows per page</span>
-                <select
+                <select aria-label="Filter audit logs"
                   className={styles.selectSmall}
                   value={perPage}
                   onChange={e => {
@@ -1104,7 +1102,7 @@ export default function AuditLogPage() {
                 {/* Insight 3: Peak Activity Time */}
                 <div className={styles.insightItem}>
                   <div className={styles.insightLeft}>
-                    <div className={styles.insightIconBox} style={{ background: '#e0e7ff', color: '#4338ca' }}>
+                    <div className={styles.insightIconBox} style={{ background: '#ede9fe', color: '#6d28d9' }}>
                       <Clock size={16} />
                     </div>
                     <div className={styles.insightDetails}>

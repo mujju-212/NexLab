@@ -642,7 +642,7 @@ export default function HelpFaqPage() {
                   ) : faqs.length === 0 ? (
                     <div style={{ textAlign: 'center', padding: '40px 20px', color: '#64748b' }}>
                       <AlertCircle size={32} color="#94a3b8" style={{ margin: '0 auto 10px' }} />
-                      <p style={{ fontSize: 14, fontWeight: 600, color: '#1e1b4b', margin: '0 0 4px' }}>No matching articles found</p>
+                      <p style={{ fontSize: 14, fontWeight: 600, color: '#0f172a', margin: '0 0 4px' }}>No matching articles found</p>
                       <p style={{ fontSize: 12.5, margin: '0 0 14px' }}>Try different keywords or open a support ticket with our team.</p>
                       <div style={{ display: 'flex', justifyContent: 'center', gap: 8 }}>
                         <button type="button" className={styles.popularTag} onClick={handleViewAllArticles}>Clear Filter</button>
@@ -673,7 +673,7 @@ export default function HelpFaqPage() {
                                   <button
                                     type="button"
                                     className={styles.rateBtn}
-                                    style={userRating === 'helpful' ? { borderColor: '#10b981', color: '#10b981', background: '#ecfdf5' } : {}}
+                                    style={userRating === 'helpful' ? { borderColor: '#047857', color: '#047857', background: '#ecfdf5' } : {}}
                                     onClick={() => void handleRateFaq(faq.id, true)}
                                   >
                                     <ThumbsUp size={12} />
@@ -781,7 +781,7 @@ export default function HelpFaqPage() {
                 ) : ticketsList.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '44px 20px', borderRadius: 14, border: '1px dashed #ddd6e8', background: '#faf9fc' }}>
                     <Ticket size={32} color="#94a3b8" style={{ margin: '0 auto 10px' }} />
-                    <p style={{ fontSize: 14, fontWeight: 700, color: '#1e1b4b', margin: '0 0 4px' }}>No support tickets found</p>
+                    <p style={{ fontSize: 14, fontWeight: 700, color: '#0f172a', margin: '0 0 4px' }}>No support tickets found</p>
                     <p style={{ fontSize: 12.5, color: '#64748b', margin: '0 0 14px' }}>
                       {ticketStatusFilter !== 'all' || ticketSearch ? 'Try clearing your filter or search query.' : 'Raise a ticket whenever your campus needs technical, billing, or account assistance.'}
                     </p>
@@ -818,7 +818,7 @@ export default function HelpFaqPage() {
                               {t.status.replace('_', ' ')}
                             </span>
                           </div>
-                          <div style={{ fontSize: 14, fontWeight: 700, color: '#1e1b4b' }}>{t.subject}</div>
+                          <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>{t.subject}</div>
                           <div style={{ fontSize: 12.5, color: '#64748b', lineHeight: 1.45, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                             {t.message}
                           </div>
@@ -1066,7 +1066,7 @@ export default function HelpFaqPage() {
                   </div>
                   <div>
                     <h3 className={styles.modalTitle}>NexLab Assistant</h3>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#059669' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#047857' }}>
                       <span>●</span>
                       <span>FAQ Knowledge Assistant &bull; Instant Search</span>
                     </div>
@@ -1172,7 +1172,7 @@ export default function HelpFaqPage() {
                 <>
                   <div className={styles.modalBody} style={{ maxHeight: '62vh', overflowY: 'auto' }}>
                     <div>
-                      <h4 style={{ margin: '0 0 6px', fontSize: 15.5, fontWeight: 800, color: '#1e1b4b' }}>
+                      <h4 style={{ margin: '0 0 6px', fontSize: 15.5, fontWeight: 800, color: '#0f172a' }}>
                         {activeTicket.subject}
                       </h4>
                       <div style={{ fontSize: 12, color: '#64748b', marginBottom: 12 }}>
@@ -1215,7 +1215,7 @@ export default function HelpFaqPage() {
                               }}
                             >
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5, fontSize: 12 }}>
-                                <strong style={{ color: isPlatform ? '#6d28d9' : '#1e1b4b' }}>
+                                <strong style={{ color: isPlatform ? '#6d28d9' : '#0f172a' }}>
                                   {r.sender_name} {isPlatform ? '· NexLab Support' : '· Your Team'}
                                 </strong>
                                 <span style={{ color: '#94a3b8', fontSize: 11 }}>{r.formatted_date}</span>
