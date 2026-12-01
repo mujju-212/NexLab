@@ -37,3 +37,215 @@
 .historyTitle { color: #302a41; font-weight: 700; }
 .historyMeta { color: #716b80; font-size: 12px; font-weight: 600; }
 .historyMsg { white-space: pre-wrap; margin: 8px 0 0; color: #5f596d; font-size: 13px; }
+
+/* Scoped layout classes used by announcements/page.tsx (desktop matches prior inline styles) */
+.pageContainer {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-bottom: 96px;
+}
+
+.pageHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.headerTitleRow {
+  display: contents;
+}
+
+.headerText {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.headerSubtitle {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: #475569;
+  line-height: 1.45;
+}
+
+.refreshBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.composeSection {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.composeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.formControl {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  font-size: 13px;
+  color: #0f172a;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.composeActionRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 6px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.composeMetaGroup {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.submitBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border-radius: 8px;
+  border: none;
+  background: #7c3aed;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.submitBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.historyHeader {
+  padding: 14px 18px;
+  border-bottom: 1px solid #e2e8f0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.historyEmpty {
+  padding: 44px 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .pageContainer {
+    gap: 14px;
+    padding-bottom: 104px;
+  }
+
+  .pageHeader {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'title refresh'
+      'subtitle subtitle';
+    align-items: center;
+    gap: 6px 10px;
+  }
+
+  .headerText {
+    display: contents;
+  }
+
+  .headerTitle {
+    grid-area: title;
+    font-size: 20px !important;
+  }
+
+  .headerSubtitle {
+    grid-area: subtitle;
+    margin: 0;
+    font-size: 13px;
+  }
+
+  .refreshBtn {
+    grid-area: refresh;
+    padding: 7px 11px;
+    font-size: 12.5px;
+    min-height: 36px;
+  }
+
+  .composeSection {
+    padding: 16px;
+    gap: 12px;
+  }
+
+  .composeGrid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .formControl {
+    min-height: 40px;
+    font-size: 14px;
+  }
+
+  .composeActionRow {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .composeMetaGroup {
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .submitBtn {
+    width: 100%;
+    min-height: 44px;
+    font-size: 13.5px;
+  }
+
+  .historyHeader {
+    padding: 14px 16px;
+  }
+
+  .historyEmpty {
+    padding: 32px 18px;
+  }
+}

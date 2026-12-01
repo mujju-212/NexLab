@@ -1,6 +1,9 @@
 /* NexLab Enterprise Slate/Indigo Design System — Admin Users & Shared Table Styles */
 
-/* ── Page Header ─────────────────────────────────────────────────────────── */
+/* ── Page Container & Header ─────────────────────────────────────────────── */
+.pageContainer {
+  padding-bottom: 96px;
+}
 .pageHeader {
   display: flex;
   align-items: flex-start;
@@ -293,7 +296,7 @@
   background: #f8fafc;
 }
 .table th {
-  padding: 10px 10px;
+  padding: 9px 7px;
   text-align: left;
   font-size: 11px;
   font-weight: 700;
@@ -304,7 +307,7 @@
   white-space: nowrap;
 }
 .table td {
-  padding: 11px 10px;
+  padding: 10px 7px;
   font-size: 13px;
   font-weight: 500;
   color: #334155;
@@ -367,10 +370,14 @@
   margin: 0;
 }
 .userEmail {
-  font-size: 12px;
+  font-size: 11.5px;
   color: #64748b;
   font-weight: 500;
   margin: 1px 0 0;
+  max-width: 155px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .code {
   font-family: var(--font-mono);
@@ -428,8 +435,8 @@
 }
 .actionBtn {
   height: 28px;
-  min-width: 28px;
-  padding: 0 7px;
+  min-width: 26px;
+  padding: 0 6px;
   border-radius: 7px;
   border: 1px solid #e2e8f0;
   background: #ffffff;
@@ -570,6 +577,52 @@
   box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.12);
 }
 
+/* ── Mobile User Cards (<= 640px only; Desktop table untouched) ──────────── */
+.mobileCards {
+  display: none;
+}
+.mobileCard {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 12px;
+  background: #ffffff;
+  display: grid;
+  gap: 10px;
+}
+.mobileCardHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.mobileCardIdentity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.mobileCardMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.mobileCardSub {
+  font-size: 12px;
+  color: #64748b;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.mobileCardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid #f1f5f9;
+}
+
 /* ── Responsive ──────────────────────────────────────────────────────────── */
 @media (max-width: 1100px) {
   .summaryGrid4 {
@@ -592,6 +645,15 @@
     flex-direction: column;
     align-items: stretch;
   }
+  .toolRight {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+  }
+  .select {
+    width: 100%;
+    max-width: none !important;
+  }
   .searchInput {
     width: 100%;
   }
@@ -599,4 +661,119 @@
   .btnSecondary {
     justify-content: center;
   }
+  .desktopTableWrap {
+    display: none;
+  }
+  .mobileCards {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+  }
+  .userName,
+  .userEmail {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Phase 2 Desktop 1440px Unclipped Sticky Actions Column */
+.tableWrap table th,
+.tableWrap table td {
+  padding: 9px 10px;
+}
+.tableWrap table th:last-child,
+.tableWrap table td:last-child {
+  position: sticky;
+  right: 0;
+  background: #ffffff;
+  box-shadow: -6px 0 12px -8px rgba(15, 23, 42, 0.14);
+  z-index: 2;
+  white-space: nowrap;
+}
+.tableWrap table thead th:last-child {
+  background: #f8fafc;
+  z-index: 3;
+}
+.actionBtn {
+  padding: 4px 7px !important;
+  font-size: 11.5px !important;
+  gap: 4px !important;
+  white-space: nowrap;
+}
+
+/* Clean overflow menu replacing 4 inline action buttons */
+.overflowWrap {
+  position: relative;
+  display: inline-flex;
+}
+.overflowTrigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #475569;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.overflowTrigger:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+.overflowMenu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  min-width: 164px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
+  padding: 4px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.overflowItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.overflowItem:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+.overflowItemDanger {
+  color: #dc2626;
+}
+.overflowItemDanger:hover {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+.overflowItemSuccess {
+  color: #059669;
+}
+.overflowItemSuccess:hover {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+@media (max-width: 640px) {
+  .tabs { flex-wrap: nowrap; overflow-x: auto; padding-right: 28px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+  .summaryGrid4, .summaryGrid { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; overflow-x: visible !important; gap: 10px !important; }
 }

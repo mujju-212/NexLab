@@ -20,6 +20,7 @@ import { confirmDialog } from '@/components/ui/confirm';
 import { toast } from '@/components/ui/toast';
 import { apiClient } from '@/services/api-client';
 import { adminOpsService } from '@/services/admin.service';
+import styles from './page.module.css';
 
 interface AnnouncementRow {
   id: string;
@@ -50,7 +51,7 @@ const AUDIENCE_OPTIONS = [
 
 const STATUS_PILL: Record<string, { bg: string; color: string; border: string }> = {
   sent: { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' },
-  scheduled: { bg: '#eef2ff', color: '#4338ca', border: '#c7d2fe' },
+  scheduled: { bg: '#f5f3ff', color: '#6d28d9', border: '#ddd6fe' },
   draft: { bg: '#f8fafc', color: '#475569', border: '#cbd5e1' },
   failed: { bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' },
 };
@@ -66,6 +67,13 @@ export default function PlatformAnnouncementsPage() {
   const [institutionFilter, setInstitutionFilter] = useState('');
   const [scheduledFor, setScheduledFor] = useState('');
   const [saveAsDraft, setSaveAsDraft] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'sent' | 'scheduled' | 'draft' | 'failed'>('all');
+
+  const formatRecipientLabel = (n: number) => `${n} matching recipient${n === 1 ? '' : 's'}`;
+  const localTz = typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC';
+  const tzHelper = localTz === 'UTC'
+    ? 'Scheduled in UTC'
+    : `Your local time (${localTz}) — converted to UTC on submit`;
 
   const previewQuery = useQuery<{ recipient_count: number }>({
     queryKey: ['admin-announcement-preview', audienceType, planFilter, institutionFilter],
@@ -119,12 +127,13 @@ export default function PlatformAnnouncementsPage() {
       setBody('');
       setScheduledFor('');
       setSaveAsDraft(false);
+      const sentCount = res.sent_to ?? 0;
       toast.success(
         res.status === 'draft'
           ? 'Announcement saved as draft.'
           : res.status === 'scheduled'
             ? 'Announcement scheduled.'
-            : `Announcement sent to ${res.sent_to ?? 0} recipient(s).`,
+            : `Announcement sent to ${sentCount} recipient${sentCount === 1 ? '' : 's'}.`,
       );
     },
     onError: (err: unknown) => {
@@ -144,8 +153,17 @@ export default function PlatformAnnouncementsPage() {
   });
 
   const history = historyQuery.data ?? [];
-  const pagination = usePagination(history, 10);
+  const filteredHistory = historyFilter === 'all'
+    ? history
+    : history.filter((item) => (item.status || 'sent').toLowerCase() === historyFilter);
+  const pagination = usePagination(filteredHistory, 10);
   const recipientCount = previewQuery.data?.recipient_count ?? null;
+
+  const statusCounts = history.reduce<Record<string, number>>((acc, item) => {
+    const key = (item.status || 'sent').toLowerCase();
+    acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {});
 
   const handleSubmit = async () => {
     if (!title.trim() || !body.trim()) {
@@ -155,7 +173,7 @@ export default function PlatformAnnouncementsPage() {
     if (!saveAsDraft && !scheduledFor) {
       const ok = await confirmDialog({
         title: 'Broadcast announcement now?',
-        message: `Send "${title.trim()}" to ${recipientCount ?? 0} matching recipient(s)?`,
+        message: `Send "${title.trim()}" to ${formatRecipientLabel(recipientCount ?? 0)}?`,
         confirmLabel: 'Send Broadcast',
         danger: priority === 'critical',
       });
@@ -166,40 +184,40 @@ export default function PlatformAnnouncementsPage() {
 
   return (
     <AdminShell activePage="Announcements">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 18, paddingBottom: 80 }}>
+      <div className={styles.pageContainer}>
         {/* Header */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
-          <div>
-            <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
+        <div className={styles.pageHeader}>
+          <div className={styles.headerText}>
+            <h1 className={styles.headerTitle} style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
               Platform Announcements
             </h1>
-            <p style={{ margin: '4px 0 0', fontSize: 13.5, color: '#475569' }}>
+            <p className={styles.headerSubtitle}>
               Broadcast targeted notices to institutions, roles, plans, or direct learners with optional scheduling and delivery retry.
             </p>
           </div>
           <button
             type="button"
+            className={styles.refreshBtn}
             onClick={() => { void previewQuery.refetch(); void historyQuery.refetch(); }}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 13px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
           >
             <RefreshCw size={14} /> Refresh
           </button>
         </div>
 
         {/* Compose Card */}
-        <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <section className={styles.composeSection}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Megaphone size={18} color="#4f46e5" />
+            <Megaphone size={18} color="#7c3aed" />
             <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>Compose Broadcast</h2>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+          <div className={styles.composeGrid}>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, fontWeight: 600, color: '#475569' }}>
               Target Audience
               <select
+                className={styles.formControl}
                 value={audienceType}
                 onChange={(e) => setAudienceType(e.target.value)}
-                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontSize: 13, color: '#0f172a' }}
               >
                 {AUDIENCE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -211,9 +229,9 @@ export default function PlatformAnnouncementsPage() {
               <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, fontWeight: 600, color: '#475569' }}>
                 Subscription Plan
                 <select
+                  className={styles.formControl}
                   value={planFilter}
                   onChange={(e) => setPlanFilter(e.target.value)}
-                  style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontSize: 13, color: '#0f172a' }}
                 >
                   <option value="free">Free</option>
                   <option value="starter">Starter</option>
@@ -228,10 +246,10 @@ export default function PlatformAnnouncementsPage() {
                 Institution ID
                 <input
                   type="text"
+                  className={styles.formControl}
                   value={institutionFilter}
                   onChange={(e) => setInstitutionFilter(e.target.value)}
                   placeholder="Enter institution UUID..."
-                  style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontSize: 13, color: '#0f172a' }}
                 />
               </label>
             )}
@@ -239,9 +257,9 @@ export default function PlatformAnnouncementsPage() {
             <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, fontWeight: 600, color: '#475569' }}>
               Priority
               <select
+                className={styles.formControl}
                 value={priority}
                 onChange={(e) => setPriority(e.target.value as 'info' | 'warning' | 'critical')}
-                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontSize: 13, color: '#0f172a' }}
               >
                 <option value="info">Info</option>
                 <option value="warning">Warning</option>
@@ -253,13 +271,13 @@ export default function PlatformAnnouncementsPage() {
               Schedule (optional)
               <input
                 type="datetime-local"
+                className={styles.formControl}
                 value={scheduledFor}
                 onChange={(e) => setScheduledFor(e.target.value)}
                 disabled={saveAsDraft}
-                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontSize: 13, color: '#0f172a' }}
               />
               <span style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}>
-                Your local time ({typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC'}) — converted to UTC on submit
+                {tzHelper}
               </span>
             </label>
           </div>
@@ -273,11 +291,11 @@ export default function PlatformAnnouncementsPage() {
             </span>
             <input
               type="text"
+              className={styles.formControl}
               value={title}
               maxLength={160}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Scheduled maintenance window on Saturday..."
-              style={{ padding: '9px 11px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, color: '#0f172a' }}
             />
           </label>
 
@@ -290,32 +308,36 @@ export default function PlatformAnnouncementsPage() {
             </span>
             <textarea
               rows={4}
+              className={styles.formControl}
               value={body}
               maxLength={5000}
               onChange={(e) => setBody(e.target.value)}
               placeholder="Write your announcement message..."
-              style={{ padding: '9px 11px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, color: '#0f172a', resize: 'vertical', fontFamily: 'inherit' }}
+              style={{ resize: 'vertical', fontFamily: 'inherit' }}
             />
           </label>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, paddingTop: 6, borderTop: '1px solid #f1f5f9' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+          <div className={styles.composeActionRow}>
+            <div className={styles.composeMetaGroup}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: '#475569', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 999, padding: '4px 10px' }}>
-                <Users size={13} color="#4f46e5" />
+                <Users size={13} color="#7c3aed" />
                 {previewQuery.isFetching ? 'Calculating…' : (
-                  <><strong style={{ color: '#0f172a' }}>{recipientCount ?? 0}</strong> matching recipient(s)</>
+                  <>
+                    <strong style={{ color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{recipientCount ?? 0}</strong>{' '}
+                    matching recipient{(recipientCount ?? 0) === 1 ? '' : 's'}
+                  </>
                 )}
               </span>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: '#475569', cursor: 'pointer' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: '#475569', cursor: 'pointer', minHeight: 32 }}>
                 <input type="checkbox" checked={saveAsDraft} onChange={(e) => setSaveAsDraft(e.target.checked)} />
                 Save as draft
               </label>
             </div>
             <button
               type="button"
+              className={styles.submitBtn}
               disabled={sendMutation.isPending || !title.trim() || !body.trim()}
               onClick={() => void handleSubmit()}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 16px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#ffffff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
             >
               {sendMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : scheduledFor && !saveAsDraft ? <Clock size={14} /> : <Send size={14} />}
               {saveAsDraft ? 'Save Draft' : scheduledFor ? 'Schedule Broadcast' : 'Send Broadcast'}
@@ -325,15 +347,58 @@ export default function PlatformAnnouncementsPage() {
 
         {/* History Table */}
         <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden' }}>
-          <div style={{ padding: '14px 18px', borderBottom: '1px solid #e2e8f0' }}>
+          <div className={styles.historyHeader}>
             <h2 style={{ margin: 0, fontSize: 15.5, fontWeight: 700, color: '#0f172a' }}>Announcement History</h2>
+            {history.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {([
+                  { key: 'all', label: `All (${history.length})` },
+                  { key: 'sent', label: `Sent (${statusCounts.sent || 0})` },
+                  { key: 'scheduled', label: `Scheduled (${statusCounts.scheduled || 0})` },
+                  { key: 'draft', label: `Draft (${statusCounts.draft || 0})` },
+                  { key: 'failed', label: `Failed (${statusCounts.failed || 0})` },
+                ] as const).map((tab) => {
+                  const active = historyFilter === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => { setHistoryFilter(tab.key); pagination.setPage(1); }}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: 999,
+                        border: `1px solid ${active ? '#7c3aed' : '#e2e8f0'}`,
+                        background: active ? '#7c3aed' : '#f8fafc',
+                        color: active ? '#ffffff' : '#475569',
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        fontVariantNumeric: 'tabular-nums',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {historyQuery.isLoading ? (
             <div style={{ padding: 18 }}><RouteSkeleton label="Loading announcement history…" variant="table" /></div>
-          ) : history.length === 0 ? (
-            <div style={{ padding: 40, textAlign: 'center', color: '#64748b', fontSize: 13 }}>
-              No announcements have been created yet.
+          ) : filteredHistory.length === 0 ? (
+            <div className={styles.historyEmpty}>
+              <div style={{ width: 42, height: 42, borderRadius: 12, background: '#f1f5f9', color: '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Megaphone size={20} />
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>
+                {history.length === 0 ? 'No announcements yet' : `No ${historyFilter} announcements`}
+              </div>
+              <p style={{ margin: 0, maxWidth: 380, fontSize: 12.5, color: '#64748b', lineHeight: 1.5 }}>
+                {history.length === 0
+                  ? 'Broadcasts, saved drafts, and scheduled notices sent from the composer above will appear here.'
+                  : 'Try switching status filters to view other announcements.'}
+              </p>
             </div>
           ) : (
             <>
@@ -383,7 +448,7 @@ export default function PlatformAnnouncementsPage() {
                                 type="button"
                                 disabled={retryMutation.isPending}
                                 onClick={() => retryMutation.mutate(item.id)}
-                                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', color: '#4f46e5', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', color: '#7c3aed', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
                               >
                                 <RotateCcw size={12} /> Retry Delivery
                               </button>

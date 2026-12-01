@@ -23,6 +23,7 @@ import {
   type InstitutionAIPolicy,
   type InstitutionCustomLimits,
 } from '@/services/admin-billing.service';
+import styles from './page.module.css';
 
 type Tab = 'overview' | 'profile' | 'users' | 'usage' | 'billing' | 'ai_policy' | 'enterprise' | 'onboarding' | 'danger';
 
@@ -435,33 +436,118 @@ export default function InstitutionDetailPage() {
   const campuses = campusesData?.campuses || [];
   const parentCandidates = allInstitutions.filter(item => item.id !== id);
 
-  const Trend = ({ data, color }: { data: { date: string; count: number }[] | undefined; color: string }) => {
-    if (!data || data.length === 0) return <span style={{ color: '#64748b', fontSize: 12.5 }}>No data in window</span>;
-    const max = Math.max(...data.map(d => d.count), 1);
+  const renderRoleBadge = (r: string) => {
+    const palette: Record<string, { bg: string; color: string; border: string; label: string }> = {
+      platform_admin: { bg: '#f5f3ff', color: '#6d28d9', border: '#ddd6fe', label: 'Platform Admin' },
+      institution_admin: { bg: '#f5f3ff', color: '#6d28d9', border: '#ddd6fe', label: 'Institution Admin' },
+      instructor: { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0', label: 'Instructor' },
+      student: { bg: '#fffbeb', color: '#b45309', border: '#fde68a', label: 'Student' },
+      platform_user: { bg: '#f1f5f9', color: '#475569', border: '#e2e8f0', label: 'Platform User' },
+    };
+    const item = palette[r] ?? {
+      bg: '#f1f5f9',
+      color: '#475569',
+      border: '#e2e8f0',
+      label: r.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+    };
     return (
-      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, height: 52 }}>
-        {data.map(d => (
-          <div
-            key={d.date}
-            title={`${fmtDay(d.date)}: ${d.count}`}
-            style={{
-              flex: 1, minWidth: 3, height: `${Math.max(4, (d.count / max) * 100)}%`,
-              background: d.count ? color : '#e2e8f0', borderRadius: 3,
-            }}
-          />
-        ))}
+      <span style={{
+        display: 'inline-flex', alignItems: 'center', gap: 5,
+        padding: '3px 10px', borderRadius: 999, fontSize: 11.5, fontWeight: 700,
+        background: item.bg, color: item.color, border: `1px solid ${item.border}`,
+        whiteSpace: 'nowrap',
+      }}>
+        {item.label}
+      </span>
+    );
+  };
+
+  const renderStatusBadge = (s: string) => {
+    const palette: Record<string, { bg: string; color: string; border: string; label: string }> = {
+      active: { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0', label: 'Active' },
+      inactive: { bg: '#f1f5f9', color: '#475569', border: '#e2e8f0', label: 'Inactive' },
+      suspended: { bg: '#fef2f2', color: '#b91c1c', border: '#fecaca', label: 'Suspended' },
+      pending_deletion: { bg: '#fffbeb', color: '#b45309', border: '#fde68a', label: 'Pending deletion' },
+    };
+    const item = palette[s] ?? {
+      bg: '#f1f5f9',
+      color: '#475569',
+      border: '#e2e8f0',
+      label: s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+    };
+    return (
+      <span style={{
+        display: 'inline-flex', alignItems: 'center', gap: 5,
+        padding: '3px 10px', borderRadius: 999, fontSize: 11.5, fontWeight: 700,
+        background: item.bg, color: item.color, border: `1px solid ${item.border}`,
+        whiteSpace: 'nowrap',
+      }}>
+        ● {item.label}
+      </span>
+    );
+  };
+
+  const Trend = ({ data, color, total }: { data: { date: string; count: number }[] | undefined; color: string; total?: number }) => {
+    if (!data || data.length === 0) {
+      return (
+        <div style={{
+          height: 82, display: 'flex', alignItems: 'center', justifyContent: 'center',
+          background: '#f8fafc', border: '1px dashed #cbd5e1', borderRadius: 8,
+          color: '#64748b', fontSize: 12.5, fontWeight: 500,
+        }}>
+          No activity in last 30 days
+        </div>
+      );
+    }
+    const maxRaw = Math.max(...data.map(d => d.count), 0);
+    const max = Math.max(maxRaw, 1);
+    const hasActivity = (total ?? maxRaw) > 0 && maxRaw > 0;
+    const startLabel = fmtDay(data[0].date);
+    const midIdx = Math.floor((data.length - 1) / 2);
+    const midLabel = data.length > 2 ? fmtDay(data[midIdx].date) : null;
+    const endLabel = fmtDay(data[data.length - 1].date);
+
+    return (
+      <div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, fontSize: 11, color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>
+          <span>Peak: <strong style={{ color: '#334155' }}>{maxRaw.toLocaleString()}</strong>/day</span>
+          {!hasActivity && <span style={{ color: '#64748b', fontStyle: 'italic' }}>No activity in last 30 days</span>}
+        </div>
+        <div style={{
+          position: 'relative', display: 'flex', alignItems: 'flex-end', gap: 1.5, height: 64,
+          width: '100%', overflow: 'hidden',
+          paddingTop: 4, borderBottom: '1px solid #cbd5e1', borderTop: '1px dashed #e2e8f0',
+        }}>
+          {data.map(d => (
+            <div
+              key={d.date}
+              title={`${fmtDay(d.date)}: ${d.count}`}
+              style={{
+                flex: '1 1 0', minWidth: 0, height: `${d.count > 0 ? Math.max(8, (d.count / max) * 100) : 4}%`,
+                background: d.count > 0 ? color : '#e2e8f0',
+                borderRadius: '3px 3px 0 0',
+                transition: 'height 0.15s ease',
+              }}
+            />
+          ))}
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, fontSize: 11, color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>
+          <span>{startLabel}</span>
+          {midLabel && <span>{midLabel}</span>}
+          <span>{endLabel}</span>
+        </div>
       </div>
     );
   };
 
   return (
     <AdminShell activePage="Institutions">
-      <div style={{ maxWidth: 1280, margin: '0 auto', paddingBottom: 44 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
+      <div style={{ maxWidth: 1280, margin: '0 auto', paddingBottom: 96, width: '100%', minWidth: 0 }}>
+        <div className={styles.topBar}>
           <button type="button" style={btnSecondary} onClick={() => router.push('/admin/institutions')}>
             <ArrowLeft size={14} /> All institutions
           </button>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className={styles.topBarActions}>
             <Link href={`/admin/support?institution_id=${encodeURIComponent(id)}`} style={{ ...btnSecondary, textDecoration: 'none' }}>
               <LifeBuoy size={14} /> Support Tickets
             </Link>
@@ -500,8 +586,8 @@ export default function InstitutionDetailPage() {
         <div style={{ ...cardStyle, marginBottom: 18 }}>
           <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
             <div style={{
-              width: 52, height: 52, borderRadius: 12, background: '#eef2ff',
-              color: '#4f46e5', border: '1px solid #c7d2fe',
+              width: 52, height: 52, borderRadius: 12, background: '#f5f3ff',
+              color: '#7c3aed', border: '1px solid #ddd6fe',
               display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
             }}>
               <Building2 size={24} />
@@ -509,7 +595,7 @@ export default function InstitutionDetailPage() {
             <div style={{ flex: 1, minWidth: 220 }}>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>{inst.name}</h1>
-                <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, background: '#eef2ff', color: '#4f46e5', border: '1px solid #c7d2fe', textTransform: 'capitalize' }}>
+                <span style={{ padding: '3px 10px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, background: '#f5f3ff', color: '#7c3aed', border: '1px solid #ddd6fe', textTransform: 'capitalize' }}>
                   {inst.plan || 'free'} plan
                 </span>
                 <span style={{
@@ -534,50 +620,68 @@ export default function InstitutionDetailPage() {
         </div>
 
         {/* Tabs */}
-        <div style={{ display: 'flex', gap: 4, borderBottom: '1px solid #e2e8f0', marginBottom: 18, overflowX: 'auto' }}>
-          {TABS.map(t => {
-            const active = tab === t.key;
-            return (
-              <button
-                type="button"
-                key={t.key}
-                onClick={() => setTab(t.key)}
-                style={{
-                  border: 0,
-                  borderBottom: active ? '2px solid #4f46e5' : '2px solid transparent',
-                  background: 'transparent',
-                  color: active ? '#4f46e5' : '#475569',
-                  padding: '10px 14px',
-                  fontSize: 13.5,
-                  fontWeight: active ? 700 : 600,
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {t.label}
-              </button>
-            );
-          })}
+        <div className={styles.tabsWrap}>
+          <div className={styles.tabsScroll}>
+            {TABS.map(t => {
+              const active = tab === t.key;
+              return (
+                <button
+                  type="button"
+                  key={t.key}
+                  onClick={() => setTab(t.key)}
+                  style={{
+                    border: 0,
+                    borderBottom: active ? '2px solid #7c3aed' : '2px solid transparent',
+                    background: 'transparent',
+                    color: active ? '#7c3aed' : '#475569',
+                    padding: '10px 14px',
+                    fontSize: 13.5,
+                    fontWeight: active ? 700 : 600,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
+                  }}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className={styles.tabsFade} aria-hidden="true" />
         </div>
 
         {/* ── Overview Tab ── */}
         {tab === 'overview' && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 14 }}>
+          <div className={styles.kpiGrid}>
             {[
-              { label: 'Total Users', value: people?.total_users ?? (stats.students || 0) + (stats.instructors || 0), sub: people ? Object.entries(people.role_counts).map(([r, n]) => `${n} ${r.replace(/_/g, ' ')}`).join(' · ') : `${stats.students || 0} students · ${stats.instructors || 0} instructors`, icon: UsersIcon, color: '#4f46e5', bg: '#eef2ff' },
+              {
+                label: 'Total Users',
+                value: people?.total_users ?? (stats.students || 0) + (stats.instructors || 0),
+                sub: people
+                  ? Object.entries(people.role_counts)
+                    .map(([r, n]) => {
+                      const label = r.replace(/_/g, ' ');
+                      return `${n} ${n === 1 ? label : `${label}s`}`;
+                    })
+                    .join(' · ')
+                  : `${stats.students || 0} student${(stats.students || 0) === 1 ? '' : 's'} · ${stats.instructors || 0} instructor${(stats.instructors || 0) === 1 ? '' : 's'}`,
+                icon: UsersIcon,
+                color: '#7c3aed',
+                bg: '#f5f3ff',
+              },
               { label: 'Lab Sessions', value: analytics?.sessions.total ?? stats.sessions ?? 0, sub: `${analytics?.sessions.live ?? stats.live ?? 0} live now`, icon: Activity, color: '#059669', bg: '#ecfdf5' },
-              { label: 'Active Users (30d)', value: people?.active_users_30d ?? '—', sub: `${people?.suspended_users ?? 0} suspended`, icon: Zap, color: '#d97706', bg: '#fffbeb' },
-              { label: 'Executions (30d)', value: analytics?.executions.runs_in_window ?? '—', sub: 'Code & lab runs', icon: FlaskConical, color: '#be185d', bg: '#fce7f3' },
-              { label: 'Course Solves', value: analytics?.learning.course_solves_total ?? '—', sub: 'All time', icon: Trophy, color: '#4f46e5', bg: '#eef2ff' },
-              { label: 'AI Calls (30d)', value: analytics?.ai.calls_in_window ?? '—', sub: 'Model invocations', icon: Cpu, color: '#0284c7', bg: '#e0f2fe' },
+              { label: 'Active Users (30d)', value: people?.active_users_30d ?? 0, sub: `${people?.suspended_users ?? 0} suspended`, icon: Zap, color: '#d97706', bg: '#fffbeb' },
+              { label: 'Executions (30d)', value: analytics?.executions.runs_in_window ?? 0, sub: 'Code & lab runs', icon: FlaskConical, color: '#be185d', bg: '#fce7f3' },
+              { label: 'Course Solves', value: analytics?.learning.course_solves_total ?? 0, sub: 'All time', icon: Trophy, color: '#7c3aed', bg: '#f5f3ff' },
+              { label: 'AI Calls (30d)', value: analytics?.ai.calls_in_window ?? 0, sub: 'Model invocations', icon: Cpu, color: '#0284c7', bg: '#e0f2fe' },
             ].map(k => {
               const Icon = k.icon;
               return (
-                <div key={k.label} style={{ ...cardStyle, display: 'flex', gap: 14, alignItems: 'flex-start' }}>
+                <div key={k.label} style={{ ...cardStyle, display: 'flex', gap: 14, alignItems: 'flex-start', minWidth: 0 }}>
                   <div style={{ width: 40, height: 40, borderRadius: 10, background: k.bg, color: k.color, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     <Icon size={20} />
                   </div>
-                  <div>
+                  <div className={styles.kpiCardText}>
                     <div style={{ fontSize: 12, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.03em' }}>{k.label}</div>
                     <div style={{ fontSize: 24, fontWeight: 800, color: '#0f172a', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{k.value}</div>
                     <div style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>{k.sub}</div>
@@ -624,9 +728,9 @@ export default function InstitutionDetailPage() {
         {/* ── Users Tab ── */}
         {tab === 'users' && (
           <div>
-            <div style={{ display: 'flex', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
-              <div style={{ position: 'relative', flex: '1 1 240px' }}>
-                <Search size={15} color="#94a3b8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)' }} />
+            <div className={styles.usersToolbar}>
+              <div className={styles.searchWrap}>
+                <Search size={15} color="#94a3b8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
                 <input
                   style={{ ...fieldInput, paddingLeft: 36 }}
                   placeholder="Search members by name or email…"
@@ -634,7 +738,7 @@ export default function InstitutionDetailPage() {
                   onChange={e => { setUq(e.target.value); setUPage(1); }}
                 />
               </div>
-              <select value={uRole} onChange={e => { setURole(e.target.value); setUPage(1); }} style={{ ...fieldInput, width: 180 }}>
+              <select className={styles.roleSelect} value={uRole} onChange={e => { setURole(e.target.value); setUPage(1); }} style={fieldInput}>
                 <option value="">All roles</option>
                 {['student', 'instructor', 'institution_admin'].map(r => (
                   <option key={r} value={r}>{r.replace(/_/g, ' ')}</option>
@@ -649,39 +753,38 @@ export default function InstitutionDetailPage() {
               ) : users.length === 0 ? (
                 <div style={{ padding: '2.5rem', textAlign: 'center', color: '#64748b', fontSize: 13.5 }}>No members match your filter.</div>
               ) : (
-                <div style={{ overflowX: 'auto' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13.5 }}>
-                    <thead>
-                      <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                        <th style={thStyle}>Member</th>
-                        <th style={thStyle}>Role</th>
-                        <th style={thStyle}>Status</th>
-                        <th style={thStyle}>Last active</th>
-                        <th style={thStyle} />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {users.map(u => (
-                        <tr key={u.id} style={{ borderBottom: '1px solid #f1f5f9', cursor: 'pointer' }} onClick={() => router.push(`/admin/users/${u.id}`)}>
-                          <td style={tdStyle}>
-                            <div style={{ fontWeight: 700, color: '#0f172a' }}>{u.full_name}</div>
-                            <div style={{ fontSize: 12, color: '#64748b' }}>{u.email}</div>
-                          </td>
-                          <td style={{ ...tdStyle, textTransform: 'capitalize' }}>{u.role.replace(/_/g, ' ')}</td>
-                          <td style={tdStyle}>
-                            <span style={{
-                              padding: '3px 9px', borderRadius: 999, fontSize: 11.5, fontWeight: 700,
-                              background: u.status === 'suspended' ? '#fef2f2' : '#ecfdf5',
-                              color: u.status === 'suspended' ? '#b91c1c' : '#047857',
-                            }}>{u.status}</span>
-                          </td>
-                          <td style={tdStyle}>{u.last_login ? fmtDate(u.last_login) : 'Never'}</td>
-                          <td style={{ ...tdStyle, textAlign: 'right' }}><ChevronRight size={14} color="#94a3b8" /></td>
+                <>
+                  <div className={styles.scrollHint} aria-hidden="true">
+                    <span>Swipe horizontally to view all columns →</span>
+                  </div>
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13.5 }}>
+                      <thead>
+                        <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                          <th style={thStyle}>Member</th>
+                          <th style={thStyle}>Role</th>
+                          <th style={thStyle}>Status</th>
+                          <th style={thStyle}>Last active</th>
+                          <th style={thStyle} />
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {users.map(u => (
+                          <tr key={u.id} style={{ borderBottom: '1px solid #f1f5f9', cursor: 'pointer' }} onClick={() => router.push(`/admin/users/${u.id}`)}>
+                            <td style={tdStyle}>
+                              <div style={{ fontWeight: 700, color: '#0f172a' }}>{u.full_name}</div>
+                              <div style={{ fontSize: 12, color: '#64748b' }}>{u.email}</div>
+                            </td>
+                            <td style={tdStyle}>{renderRoleBadge(u.role)}</td>
+                            <td style={tdStyle}>{renderStatusBadge(u.status)}</td>
+                            <td style={tdStyle}>{u.last_login ? fmtDate(u.last_login) : 'Never'}</td>
+                            <td style={{ ...tdStyle, textAlign: 'right' }}><ChevronRight size={14} color="#94a3b8" /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
               <TablePagination
                 page={uPage}
@@ -696,19 +799,19 @@ export default function InstitutionDetailPage() {
 
         {/* ── Usage Tab ── */}
         {tab === 'usage' && analytics && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
+          <div className={styles.usageGrid}>
             {[
               { title: 'Lab sessions (30d)', data: analytics.sessions.trend, color: '#059669', total: analytics.sessions.total },
-              { title: 'Code executions (30d)', data: analytics.executions.trend, color: '#4f46e5', total: analytics.executions.runs_in_window },
+              { title: 'Code executions (30d)', data: analytics.executions.trend, color: '#7c3aed', total: analytics.executions.runs_in_window },
               { title: 'AI calls (30d)', data: analytics.ai.trend, color: '#d97706', total: analytics.ai.calls_in_window },
               { title: 'Practice solves (30d)', data: analytics.learning.solves_trend, color: '#0284c7', total: analytics.learning.practice_solves_in_window },
             ].map(c => (
-              <div key={c.title} style={cardStyle}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14 }}>
+              <div key={c.title} className={styles.usageCard} style={cardStyle}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 12 }}>
                   <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 800, color: '#0f172a' }}>{c.title}</h3>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: '#475569' }}>{c.total.toLocaleString()} total</span>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: '#475569', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{c.total.toLocaleString()} total</span>
                 </div>
-                <Trend data={c.data} color={c.color} />
+                <Trend data={c.data} color={c.color} total={c.total} />
               </div>
             ))}
           </div>
@@ -878,7 +981,7 @@ export default function InstitutionDetailPage() {
         {tab === 'ai_policy' && (
           <section style={{ ...cardStyle, maxWidth: 820 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
-              <Cpu size={18} color="#4f46e5" />
+              <Cpu size={18} color="#7c3aed" />
               <h2 style={{ ...sectionTitle, margin: 0 }}>AI Policy Override</h2>
             </div>
             <p style={sectionSub}>Override token quotas, hard-stop behavior, role access, and AI feature flags for this tenant. Leave quota fields blank to inherit plan defaults.</p>
@@ -947,7 +1050,7 @@ export default function InstitutionDetailPage() {
           <div style={{ display: 'grid', gap: 16, maxWidth: 880 }}>
             <section style={cardStyle}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
-                <Network size={18} color="#4f46e5" />
+                <Network size={18} color="#7c3aed" />
                 <h2 style={{ ...sectionTitle, margin: 0 }}>Enterprise Custom Limits & Hierarchy</h2>
               </div>
               <p style={sectionSub}>Override default seat/subject quotas or link this institution under a parent university/group.</p>
@@ -1176,7 +1279,7 @@ export default function InstitutionDetailPage() {
                     setCopiedCredentials(true);
                     window.setTimeout(() => setCopiedCredentials(false), 1800);
                   }}
-                  style={{ border: '1px solid #c7d2fe', background: '#eef2ff', color: '#4f46e5', borderRadius: 7, padding: 7, cursor: 'pointer' }}
+                  style={{ border: '1px solid #ddd6fe', background: '#f5f3ff', color: '#7c3aed', borderRadius: 7, padding: 7, cursor: 'pointer' }}
                 >
                   {copiedCredentials ? <Check size={15} /> : <Copy size={15} />}
                 </button>
@@ -1237,8 +1340,8 @@ const btnPrimary: React.CSSProperties = {
   gap: 6,
   padding: '8px 14px',
   borderRadius: 8,
-  border: '1px solid #4f46e5',
-  background: '#4f46e5',
+  border: '1px solid #7c3aed',
+  background: '#7c3aed',
   color: '#ffffff',
   fontSize: 13,
   fontWeight: 600,
@@ -1286,6 +1389,9 @@ const modalOverlay: React.CSSProperties = {
 };
 
 const modalBox: React.CSSProperties = {
+  maxHeight: 'calc(100dvh - 32px)',
+  overflowY: 'auto',
+  boxSizing: 'border-box',
   width: 'min(480px, 100%)',
   background: '#ffffff',
   border: '1px solid #e2e8f0',

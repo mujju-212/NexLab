@@ -2,6 +2,7 @@
   display: flex;
   flex-direction: column;
   gap: 18px;
+  padding-bottom: 92px;
   color: #201b2e;
 }
 
@@ -56,6 +57,21 @@
 
 .error { border: 1px solid #fecaca; background: #fff1f2; color: #b91c1c; }
 .warning { border: 1px solid #fed7aa; background: #fff7ed; color: #9a3412; }
+.warningBody { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
+.detailsDisclosure { font-size: 12px; color: #9a3412; }
+.detailsDisclosure summary { cursor: pointer; font-weight: 700; width: fit-content; }
+.detailsCode {
+  display: block;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .75);
+  border: 1px solid #fed7aa;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #7c2d12;
+  overflow-wrap: anywhere;
+}
 
 .stats {
   display: grid;
@@ -98,6 +114,11 @@
   font-size: 11.5px;
 }
 
+.flagSyncWarn {
+  color: #b45309;
+  font-weight: 600;
+}
+
 .pill {
   display: inline-flex;
   align-items: center;
@@ -107,6 +128,8 @@
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .good { color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; }
@@ -153,6 +176,16 @@
   text-transform: uppercase;
 }
 .table td { padding: 11px 14px; border-top: 1px solid #f2eff7; color: #4b4860; font-size: 12px; }
+.groupTag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f4f2f8;
+  color: #6b657d;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
 .mono { color: #77758a; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
 
 .imageList { display: flex; flex-direction: column; }
@@ -166,9 +199,56 @@
 
 @keyframes shimmer { to { background-position: -200% 0; } }
 
+.routingCards { display: none; }
+
 @media (max-width: 900px) {
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .tableWrap { display: none; }
+  .routingCards {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px 14px;
+  }
+  .routingCard {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 11px 12px;
+    border: 1px solid #ece8f5;
+    border-radius: 12px;
+    background: #faf9fd;
+    min-width: 0;
+  }
+  .routingCardTop {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+  }
+  .routingCardTitle {
+    color: #201b2e;
+    font-size: 13px;
+    font-weight: 700;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .routingCardBottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .routingCardBottom .mono {
+    overflow-wrap: anywhere;
+    text-align: right;
+  }
 }
 @media (max-width: 520px) {
   .stats { grid-template-columns: 1fr 1fr; gap: 9px; }

@@ -1,0 +1,76 @@
+.kpiGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.desktopTableWrap {
+  background: rgba(255, 255, 255, 0.88);
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  overflow-x: auto;
+  box-shadow: 0 6px 20px rgba(20, 20, 30, 0.05);
+}
+
+.mobileCardsWrap {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .desktopTableWrap {
+    display: none;
+  }
+
+  .mobileCardsWrap {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+}
+
+@media (max-width: 640px) {
+  .kpiGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .kpiGrid > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+.instCard {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #ece8f8;
+  border-radius: 14px;
+  padding: 14px;
+  box-shadow: 0 4px 14px rgba(20, 20, 30, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.instCardHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.instCardGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #f1ecfb;
+}
+
+.instCardLabel {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #726a85;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 2px;
+}

@@ -2,11 +2,12 @@
 
 .templateGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   gap: 16px;
 }
 
 .templateCard {
+  min-width: 0;
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
@@ -90,4 +91,226 @@
   padding: 12px 18px;
   background: #f8fafc;
   border-top: 1px solid #e2e8f0;
+}
+
+.toolbarBalanced {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.searchBoxFlex {
+  flex: 1;
+  min-width: 240px;
+  max-width: 440px;
+}
+
+.emptyState {
+  padding: 3.25rem 1.5rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.emptyIcon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: #f1f5f9;
+  color: #64748b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 2px;
+}
+
+.emptyTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.emptySub {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: #64748b;
+  max-width: 420px;
+  line-height: 1.45;
+}
+
+.pageWrap {
+  padding-bottom: 44px;
+}
+
+.kpiGrid {
+  min-width: 0;
+}
+
+.modalBackdropTop {
+  z-index: 260;
+}
+
+.modalCardMobile {
+  max-height: calc(100dvh - 32px);
+  box-sizing: border-box;
+}
+
+.modalFormRow2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.modalFormRowSplit {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 10px;
+}
+
+.filterGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 768px) {
+  .pageWrap {
+    padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 640px) {
+  .kpiGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+
+  .kpiGrid > div {
+    padding: 12px !important;
+    gap: 10px !important;
+    min-width: 0;
+  }
+
+  .kpiGrid > div > div:first-child {
+    width: 34px !important;
+    height: 34px !important;
+  }
+
+  .kpiGrid p {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .toolbarBalanced {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .searchBoxFlex {
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .filterGroup {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .filterGroup select {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  .templateGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .modalBackdropTop {
+    padding: 12px;
+  }
+
+  .modalCardMobile {
+    padding: 18px;
+    max-height: calc(100dvh - 24px);
+    width: 100%;
+  }
+}
+
+@media (max-width: 480px) {
+  .modalFormRow2,
+  .modalFormRowSplit {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mobileCertCards {
+  display: none;
+}
+.desktopCertTable {
+  display: block;
+}
+@media (max-width: 768px) {
+  .desktopCertTable {
+    display: none;
+  }
+  .mobileCertCards {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+  }
+  .mobileCertCard {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+  }
+  .mobileCertTop {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .mobileCertRecipient {
+    font-size: 14px;
+    font-weight: 700;
+    color: #0f172a;
+  }
+  .mobileCertCourse {
+    font-size: 12.5px;
+    color: #475569;
+  }
+  .mobileCertMeta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    color: #64748b;
+    padding-top: 2px;
+  }
+  .mobileCertActions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 8px;
+    margin-top: 2px;
+    border-top: 1px solid #f1f5f9;
+  }
 }

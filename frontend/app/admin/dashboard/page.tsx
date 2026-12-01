@@ -12,6 +12,7 @@ import {
   Clock,
   Activity,
   Database,
+  Server,
   Radio,
   Cpu,
   AlertCircle,
@@ -182,11 +183,15 @@ export default function AdminDashboardPage() {
   const healthMap = (healthQuery.data?.health || {}) as Record<string, unknown>;
   const healthItems = useMemo(() => {
     const dbVal = healthStatusText(healthMap.database ?? healthMap.db ?? (healthQuery.isError ? 'down' : 'ok'));
+    const redisVal = healthStatusText(healthMap.redis ?? healthMap.cache ?? 'offline');
+    const execVal = healthStatusText(healthMap.execution ?? healthMap.docker_runner ?? 'disabled');
     const aiVal = healthStatusText(healthMap.ai_gateway ?? healthMap.groq ?? healthMap.ai ?? 'ok');
     const livekitVal = healthStatusText(healthMap.livekit ?? healthMap.realtime ?? 'not configured');
     const activeSessions = dash?.live_sessions?.active ?? 0;
     return [
-      { label: 'Database', value: dbVal, tone: healthTone(dbVal), Icon: Database, detail: 'PostgreSQL primary' },
+      { label: 'Database', value: dbVal, tone: healthTone(dbVal), Icon: Database, detail: 'Primary store' },
+      { label: 'Redis Cache', value: redisVal, tone: healthTone(redisVal), Icon: Server, detail: 'Queue & cache' },
+      { label: 'Execution Engine', value: execVal, tone: healthTone(execVal), Icon: Cpu, detail: 'Code runner' },
       { label: 'AI Gateway', value: aiVal, tone: healthTone(aiVal), Icon: Cpu, detail: '4-provider failover' },
       { label: 'LiveKit RTC', value: livekitVal, tone: healthTone(livekitVal), Icon: Radio, detail: 'Audio/video rooms' },
       { label: 'Active Sessions', value: `${activeSessions} live`, tone: activeSessions > 0 ? 'ok' : 'neutral', Icon: Activity, detail: `${dash?.live_sessions?.scheduled_today ?? 0} scheduled today` },
@@ -228,7 +233,7 @@ export default function AdminDashboardPage() {
               onClick={() => router.push('/admin/institutions')}
             >
               <Plus size={15} strokeWidth={2.2} />
-              <span>Add Institution</span>
+              <span>Register Institution</span>
             </button>
           </div>
         </div>
@@ -255,11 +260,18 @@ export default function AdminDashboardPage() {
             </div>
             <div className={styles.kpiValue}>
               {dash?.institutions?.active ?? 0}
-              <span className={styles.kpiDenom}> / {dash?.institutions?.total ?? 0}</span>
+              <span className={styles.kpiDenom} style={{ marginLeft: 4 }}>/ {dash?.institutions?.total ?? 0}</span>
             </div>
             <p className={styles.kpiMeta}>
-              <CheckCircle2 size={12} className={styles.metaOk} />
-              <span>{dash?.institutions?.inactive ?? Math.max(0, (dash?.institutions?.total ?? 0) - (dash?.institutions?.active ?? 0))} inactive tenants</span>
+              {(() => {
+                const n = dash?.institutions?.inactive ?? Math.max(0, (dash?.institutions?.total ?? 0) - (dash?.institutions?.active ?? 0));
+                return (
+                  <>
+                    {n > 0 ? <AlertCircle size={12} style={{ color: '#d97706', flexShrink: 0 }} /> : <CheckCircle2 size={12} className={styles.metaOk} />}
+                    <span>{n} inactive {n === 1 ? 'tenant' : 'tenants'}</span>
+                  </>
+                );
+              })()}
             </p>
           </button>
 
@@ -276,18 +288,28 @@ export default function AdminDashboardPage() {
 
           <button type="button" className={styles.kpiCard} onClick={() => router.push('/admin/billing')}>
             <div className={styles.kpiTop}>
-              <span className={styles.kpiLabel}>Assigned Plan Run Rate (Est. MRR)</span>
+              <span className={styles.kpiLabel}>Total Run Rate (Est. MRR · INR)</span>
               <span className={`${styles.kpiIcon} ${styles.iconViolet}`}><IndianRupee size={16} /></span>
             </div>
             <div className={styles.kpiValue}>
               {unitEconQuery.data
-                ? formatInr(unitEconQuery.data.assigned_plan_mrr_inr ?? unitEconQuery.data.mrr_inr)
+                ? formatInr(unitEconQuery.data.mrr_inr ?? unitEconQuery.data.assigned_plan_mrr_inr)
                 : '—'}
             </div>
             <p className={styles.kpiMeta}>
               <span>
                 {unitEconQuery.data
-                  ? `${unitEconQuery.data.billed_institutions ?? 0} assigned paid plans · ${formatInr(unitEconQuery.data.invoiced_paid_inr_window ?? 0)} invoiced (${unitEconQuery.data.window_days}d)`
+                  ? (() => {
+                      const billedCount = unitEconQuery.data.billed_institutions ?? 0;
+                      const totalMrr = Number(unitEconQuery.data.mrr_inr ?? 0);
+                      const instMrr = Number(unitEconQuery.data.assigned_plan_mrr_inr ?? totalMrr);
+                      const indivMrr = Math.max(0, totalMrr - instMrr);
+                      const totalInst = dash?.institutions?.total ?? billedCount;
+                      const breakdown = indivMrr > 0
+                        ? `${billedCount}/${totalInst} paid inst + ${formatInr(indivMrr)} indiv`
+                        : `${billedCount}/${totalInst} paid inst`;
+                      return `${breakdown} · ${formatInr(unitEconQuery.data.invoiced_paid_inr_window ?? 0)} invoiced (${unitEconQuery.data.window_days}d)`;
+                    })()
                   : 'Revenue summary unavailable'}
               </span>
             </p>
@@ -295,7 +317,7 @@ export default function AdminDashboardPage() {
 
           <button type="button" className={styles.kpiCard} onClick={() => router.push('/admin/analytics?tab=ai')}>
             <div className={styles.kpiTop}>
-              <span className={styles.kpiLabel}>30d AI Spend &amp; Calls</span>
+              <span className={styles.kpiLabel}>30d AI Spend &amp; Calls (USD)</span>
               <span className={`${styles.kpiIcon} ${styles.iconSky}`}><Brain size={16} /></span>
             </div>
             <div className={styles.kpiValue}>
@@ -408,7 +430,7 @@ export default function AdminDashboardPage() {
                 {
                   label: 'Pending Institution Onboarding',
                   count: queueCounts.pendingOnboarding,
-                  route: '/admin/institutions?status=pending',
+                  route: '/admin/institutions?onboarding_status=pending',
                   desc: 'New tenant checklists to activate',
                   Icon: Building2,
                 },

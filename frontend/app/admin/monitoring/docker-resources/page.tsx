@@ -7,8 +7,26 @@ import {
 } from 'lucide-react';
 import AdminShell from '@/components/layout/AdminShell';
 import AdminMonitoringTabs from '@/components/layout/AdminMonitoringTabs';
+import { adminService } from '@/services/admin.service';
 import { executionService, type EngineHealth } from '@/services/execution.service';
 import styles from './engine.module.css';
+
+function friendlyDaemonError(raw?: string | null): string {
+  if (!raw) {
+    return 'Check daemon connectivity, the runtime execution switch, and the configured image list below.';
+  }
+  const lower = raw.toLowerCase();
+  if (lower.includes('no such file or directory') && lower.includes('docker')) {
+    return 'The Docker CLI binary is not installed or not in PATH on the execution host. Install Docker or run with browser-only preview languages.';
+  }
+  if (lower.includes('permission denied')) {
+    return 'The execution service does not have permission to access the Docker socket. Verify socket group ownership and permissions.';
+  }
+  if (lower.includes('connection refused') || lower.includes('cannot connect to the docker daemon')) {
+    return 'The Docker daemon is unreachable. Confirm the Docker service is running and the socket is mounted.';
+  }
+  return 'The execution daemon reported a connectivity or configuration error. Review the technical details below.';
+}
 
 function StatusPill({ ok, goodLabel, badLabel }: { ok: boolean; goodLabel: string; badLabel: string }) {
   return (
@@ -21,6 +39,7 @@ function StatusPill({ ok, goodLabel, badLabel }: { ok: boolean; goodLabel: strin
 
 export default function DockerResourcesPage() {
   const [health, setHealth] = useState<EngineHealth | null>(null);
+  const [governanceFlag, setGovernanceFlag] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
@@ -28,8 +47,14 @@ export default function DockerResourcesPage() {
   const fetchHealth = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await executionService.getEngineHealth();
+      const [data, flagsRes] = await Promise.all([
+        executionService.getEngineHealth(),
+        adminService.getFeatureFlags().catch(() => null),
+      ]);
       setHealth(data);
+      if (flagsRes?.features && typeof flagsRes.features.code_execution_enabled === 'boolean') {
+        setGovernanceFlag(flagsRes.features.code_execution_enabled);
+      }
       setLastUpdated(new Date());
       setError('');
     } catch (e: unknown) {
@@ -51,6 +76,7 @@ export default function DockerResourcesPage() {
     return acc;
   }, {});
   const imageEntries = Object.entries(health?.images ?? {});
+  const flagMismatch = health !== null && governanceFlag !== null && governanceFlag !== health.enabled;
 
   return (
     <AdminShell
@@ -89,11 +115,18 @@ export default function DockerResourcesPage() {
           <>
             {!health.ready && (
               <div className={styles.warning} role="status">
-                <AlertTriangle size={16} />
-                <span>
-                  The execution service is not ready. Check daemon connectivity, the execution toggle, and the image list below.
-                  {health.daemon_error ? ` Detail: ${health.daemon_error}` : ''}
-                </span>
+                <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div className={styles.warningBody}>
+                  <span>
+                    <strong>The execution service is not ready.</strong> {friendlyDaemonError(health.daemon_error)}
+                  </span>
+                  {health.daemon_error && (
+                    <details className={styles.detailsDisclosure}>
+                      <summary>Technical details</summary>
+                      <code className={styles.detailsCode}>{health.daemon_error}</code>
+                    </details>
+                  )}
+                </div>
               </div>
             )}
 
@@ -104,7 +137,13 @@ export default function DockerResourcesPage() {
               </article>
               <article className={styles.card}>
                 <p className={styles.cardLabel}><Zap size={14} /> Execution switch</p>
-                <StatusPill ok={health.enabled} goodLabel="Enabled" badLabel="Disabled" />
+                <StatusPill ok={health.enabled} goodLabel="Runtime: Enabled" badLabel="Runtime: Disabled" />
+                {governanceFlag !== null && (
+                  <p className={`${styles.cardDetail} ${flagMismatch ? styles.flagSyncWarn : ''}`}>
+                    Governance flag: <strong>{governanceFlag ? 'Enabled' : 'Disabled'}</strong>
+                    {flagMismatch ? ' (runtime env overrides flag)' : ''}
+                  </p>
+                )}
               </article>
               <article className={styles.card}>
                 <p className={styles.cardLabel}><Container size={14} /> Containers</p>
@@ -131,21 +170,37 @@ export default function DockerResourcesPage() {
                 {Object.keys(grouped).length === 0 ? (
                   <div className={styles.empty}>No language routing data was returned.</div>
                 ) : (
-                  <div className={styles.tableWrap}>
-                    <table className={styles.table}>
-                      <thead><tr><th>Language group</th><th>Language</th><th>Version</th><th>Engine</th></tr></thead>
-                      <tbody>
-                        {Object.entries(grouped).flatMap(([group, languages]) => languages.map((language, index) => (
-                          <tr key={language.id}>
-                            <td>{index === 0 ? group : ''}</td>
-                            <td>{language.label}</td>
-                            <td className={styles.mono}>{language.version || '—'}</td>
-                            <td><span className={`${styles.pill} ${language.engine === 'docker' ? styles.neutral : styles.good}`}>{language.engine}</span></td>
-                          </tr>
-                        )))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <>
+                    <div className={styles.tableWrap}>
+                      <table className={styles.table}>
+                        <thead><tr><th>Language group</th><th>Language</th><th>Version</th><th>Engine</th></tr></thead>
+                        <tbody>
+                          {Object.entries(grouped).flatMap(([group, languages]) => languages.map((language) => (
+                            <tr key={language.id}>
+                              <td><span className={styles.groupTag}>{group}</span></td>
+                              <td>{language.label}</td>
+                              <td className={styles.mono}>{language.version || '—'}</td>
+                              <td><span className={`${styles.pill} ${language.engine === 'docker' ? styles.neutral : styles.good}`}>{language.engine}</span></td>
+                            </tr>
+                          )))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className={styles.routingCards}>
+                      {Object.entries(grouped).flatMap(([group, languages]) => languages.map((language) => (
+                        <article key={language.id} className={styles.routingCard}>
+                          <div className={styles.routingCardTop}>
+                            <span className={styles.routingCardTitle}>{language.label}</span>
+                            <span className={`${styles.pill} ${language.engine === 'docker' ? styles.neutral : styles.good}`}>{language.engine}</span>
+                          </div>
+                          <div className={styles.routingCardBottom}>
+                            <span className={styles.groupTag}>{group}</span>
+                            <span className={styles.mono}>{language.version || '—'}</span>
+                          </div>
+                        </article>
+                      )))}
+                    </div>
+                  </>
                 )}
               </section>
 

@@ -39,7 +39,7 @@ interface IssuedCertRow {
 
 const fmtDate = (iso: string | null | undefined) => {
   if (!iso) return '—';
-  const d = new Date(iso);
+  const d = new Date(iso.replace(/\+00:00Z$/i, 'Z'));
   return Number.isNaN(d.getTime())
     ? '—'
     : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -83,7 +83,7 @@ export default function CertificatesPage() {
     name: '',
     slug: '',
     issuer_name: 'NexLab',
-    accent_color: '#4f46e5',
+    accent_color: '#7c3aed',
     layout_style: 'executive_parchment' as string,
     description: '',
     signatory_name: '',
@@ -134,7 +134,7 @@ export default function CertificatesPage() {
   const templates = templatesRes?.templates ?? [];
 
   const summary = certRes?.summary;
-  const activeCount = summary?.active ?? (statusFilter === 'active' ? total : certificates.filter((c) => (c.status === 'active' || c.status === 'valid')).length);
+  const activeCount = summary?.active ?? (statusFilter === 'active' ? total : certificates.filter((c) => ['active', 'valid', 'issued'].includes(c.status)).length);
   const revokedCount = summary?.revoked ?? (statusFilter === 'revoked' ? total : certificates.filter((c) => c.status === 'revoked').length);
   const totalIssuedKpi = summary?.total ?? total;
 
@@ -184,7 +184,7 @@ export default function CertificatesPage() {
         return adminOpsService.updateCertificateTemplate(editingTpl.id, {
           name: tplForm.name.trim(),
           issuer_name: tplForm.issuer_name.trim() || 'NexLab',
-          accent_color: tplForm.accent_color || '#4f46e5',
+          accent_color: tplForm.accent_color || '#7c3aed',
           layout_style: tplForm.layout_style || 'executive_parchment',
           description: tplForm.description.trim() || null,
           signatory_name: tplForm.signatory_name.trim() || null,
@@ -197,7 +197,7 @@ export default function CertificatesPage() {
         name: tplForm.name.trim(),
         slug: tplForm.slug.trim().toLowerCase(),
         issuer_name: tplForm.issuer_name.trim() || 'NexLab',
-        accent_color: tplForm.accent_color || '#4f46e5',
+        accent_color: tplForm.accent_color || '#7c3aed',
         layout_style: tplForm.layout_style || 'executive_parchment',
         description: tplForm.description.trim() || null,
         signatory_name: tplForm.signatory_name.trim() || null,
@@ -227,7 +227,7 @@ export default function CertificatesPage() {
       name: '',
       slug: '',
       issuer_name: 'NexLab',
-      accent_color: '#4f46e5',
+      accent_color: '#7c3aed',
       layout_style: 'executive_parchment' as string,
       description: '',
       signatory_name: '',
@@ -244,7 +244,7 @@ export default function CertificatesPage() {
       name: t.name || '',
       slug: t.slug || '',
       issuer_name: t.issuer_name || 'NexLab',
-      accent_color: t.accent_color || '#4f46e5',
+      accent_color: t.accent_color || '#7c3aed',
       layout_style: t.layout_style || 'executive_parchment',
       description: t.description || '',
       signatory_name: t.signatory_name || '',
@@ -274,6 +274,7 @@ export default function CertificatesPage() {
 
   return (
     <AdminShell activePage="Certificates">
+      <div className={certStyles.pageWrap}>
       <div className={userStyles.pageHeader}>
         <div>
           <h1 className={userStyles.pageTitle}>Certificates</h1>
@@ -298,29 +299,29 @@ export default function CertificatesPage() {
       </div>
 
       {/* KPI Strip */}
-      <div className={userStyles.summaryGrid4}>
+      <div className={`${userStyles.summaryGrid4} ${certStyles.kpiGrid}`}>
         <div className={userStyles.summaryCard}>
-          <div className={userStyles.summaryIcon} style={{ background: '#eef2ff', color: '#4f46e5' }}><Award size={18} /></div>
-          <div><p className={userStyles.summaryLabel}>Total Issued</p><p className={userStyles.summaryValue}>{totalIssuedKpi.toLocaleString()}</p></div>
+          <div className={userStyles.summaryIcon} style={{ background: '#f5f3ff', color: '#7c3aed' }}><Award size={18} /></div>
+          <div><p className={userStyles.summaryLabel}>Total Issued</p><p className={userStyles.summaryValue}>{totalIssuedKpi.toLocaleString()}</p><span style={{ fontSize: 11.5, color: '#64748b' }}>All credentials</span></div>
         </div>
         <div className={userStyles.summaryCard}>
           <div className={userStyles.summaryIcon} style={{ background: '#ecfdf5', color: '#059669' }}><CheckCircle2 size={18} /></div>
-          <div><p className={userStyles.summaryLabel}>Active</p><p className={userStyles.summaryValue}>{activeCount.toLocaleString()}</p></div>
+          <div><p className={userStyles.summaryLabel}>Active</p><p className={userStyles.summaryValue}>{activeCount.toLocaleString()}</p><span style={{ fontSize: 11.5, color: '#64748b' }}>Valid &amp; verifiable</span></div>
         </div>
         <div className={userStyles.summaryCard}>
           <div className={userStyles.summaryIcon} style={{ background: '#fef2f2', color: '#dc2626' }}><ShieldAlert size={18} /></div>
-          <div><p className={userStyles.summaryLabel}>Revoked</p><p className={userStyles.summaryValue}>{revokedCount.toLocaleString()}</p></div>
+          <div><p className={userStyles.summaryLabel}>Revoked</p><p className={userStyles.summaryValue}>{revokedCount.toLocaleString()}</p><span style={{ fontSize: 11.5, color: '#64748b' }}>Invalidated</span></div>
         </div>
         <div className={userStyles.summaryCard}>
           <div className={userStyles.summaryIcon} style={{ background: '#f1f5f9', color: '#334155' }}><LayoutTemplate size={18} /></div>
-          <div><p className={userStyles.summaryLabel}>Templates</p><p className={userStyles.summaryValue}>{templates.length}</p></div>
+          <div><p className={userStyles.summaryLabel}>Templates</p><p className={userStyles.summaryValue}>{templates.length}</p><span style={{ fontSize: 11.5, color: '#64748b' }}>Reusable layouts</span></div>
         </div>
       </div>
 
       {/* Tabs */}
       <div className={userStyles.tabs} style={{ marginBottom: 16 }}>
         <button type="button" className={`${userStyles.tab} ${tab === 'registry' ? userStyles.tabActive : ''}`} onClick={() => setTab('registry')}>
-          Issued Registry
+          Issued Registry ({totalIssuedKpi.toLocaleString()})
         </button>
         <button type="button" className={`${userStyles.tab} ${tab === 'templates' ? userStyles.tabActive : ''}`} onClick={() => setTab('templates')}>
           Certificate Templates ({templates.length})
@@ -330,17 +331,17 @@ export default function CertificatesPage() {
       {/* TAB 1: Issued Registry */}
       {tab === 'registry' && (
         <>
-          <div className={userStyles.toolBar}>
-            <div className={userStyles.searchBox}>
+          <div className={`${userStyles.toolBar} ${certStyles.toolbarBalanced}`}>
+            <div className={`${userStyles.searchBox} ${certStyles.searchBoxFlex}`}>
               <Search size={15} color="#64748b" />
               <input
                 className={userStyles.searchInput}
-                placeholder="Search code, recipient, or course…"
+                placeholder="Search code, recipient, course…"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
               />
             </div>
-            <div className={userStyles.toolRight}>
+            <div className={`${userStyles.toolRight} ${certStyles.filterGroup}`}>
               <select
                 className={userStyles.select}
                 value={trackFilter}
@@ -368,11 +369,81 @@ export default function CertificatesPage() {
 
           <div className={userStyles.tableWrap}>
             {certificates.length === 0 ? (
-              <div style={{ padding: '3rem', textAlign: 'center', color: '#64748b' }}>
-                No certificates match these filters.
-              </div>
+              (() => {
+                const hasActiveFilters = Boolean(debouncedSearch || statusFilter !== 'all' || trackFilter !== 'all');
+                if (hasActiveFilters) {
+                  return (
+                    <div className={certStyles.emptyState}>
+                      <div className={certStyles.emptyIcon}><Search size={20} /></div>
+                      <p className={certStyles.emptyTitle}>No certificates match these filters.</p>
+                      <p className={certStyles.emptySub}>Try adjusting your search query, track, or status filter.</p>
+                      <button
+                        type="button"
+                        className={userStyles.btnSecondary}
+                        onClick={() => { setSearchInput(''); setDebouncedSearch(''); setTrackFilter('all'); setStatusFilter('all'); setPage(1); }}
+                      >
+                        Clear filters
+                      </button>
+                    </div>
+                  );
+                }
+                return (
+                  <div className={certStyles.emptyState}>
+                    <div className={certStyles.emptyIcon}><Award size={20} /></div>
+                    <p className={certStyles.emptyTitle}>No certificates issued yet.</p>
+                    <p className={certStyles.emptySub}>Issue a verified credential manually or wait for learners to complete eligible tracks.</p>
+                    <button type="button" className={userStyles.btnPrimary} onClick={() => setIssueOpen(true)}>
+                      <Plus size={14} /> Issue Certificate
+                    </button>
+                  </div>
+                );
+              })()
             ) : (
-              <div className={userStyles.tableScroll}>
+              <>
+              <div className={certStyles.mobileCertCards}>
+                {certificates.map((c) => (
+                  <article key={`m-${c.id}`} className={certStyles.mobileCertCard}>
+                    <div className={certStyles.mobileCertTop}>
+                      <code className={userStyles.code} style={{ whiteSpace: 'nowrap' }}>{c.certificate_code}</code>
+                      <span className={`${userStyles.pill} ${['active', 'valid', 'issued'].includes(c.status) ? userStyles.pillGreen : userStyles.pillRed}`}>
+                        ● {c.status.charAt(0).toUpperCase() + c.status.slice(1)}
+                      </span>
+                    </div>
+                    <div className={certStyles.mobileCertRecipient}>{c.recipient_name}</div>
+                    <div className={certStyles.mobileCertCourse}>{c.course_title}</div>
+                    <div className={certStyles.mobileCertMeta}>
+                      <span className={`${userStyles.pill} ${userStyles.pillGray}`}>
+                        {c.track_type.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase())}
+                      </span>
+                      <span>{fmtDate(c.issued_at)}</span>
+                    </div>
+                    <div className={certStyles.mobileCertActions}>
+                      <button type="button" className={userStyles.actionBtn} onClick={() => copyVerifyLink(c.certificate_code)}>
+                        {copiedCode === c.certificate_code ? <Check size={13} /> : <Copy size={13} />} Copy Link
+                      </button>
+                      <a
+                        href={`/verify/${encodeURIComponent(c.certificate_code)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={userStyles.actionBtn}
+                        style={{ textDecoration: 'none' }}
+                      >
+                        <ExternalLink size={13} /> Verify
+                      </a>
+                      {['active', 'valid', 'issued'].includes(c.status) && (
+                        <button
+                          type="button"
+                          className={`${userStyles.actionBtn} ${userStyles.actionBtnDanger}`}
+                          onClick={() => { setRevokeTarget(c); setRevokeReason(''); }}
+                        >
+                          <Ban size={13} /> Revoke
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+              <div className={`${userStyles.tableScroll} ${certStyles.desktopCertTable}`}>
                 <table className={userStyles.table}>
                   <thead>
                     <tr>
@@ -398,7 +469,7 @@ export default function CertificatesPage() {
                         </td>
                         <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(c.issued_at)}</td>
                         <td>
-                          <span className={`${userStyles.pill} ${(c.status === 'active' || c.status === 'valid') ? userStyles.pillGreen : userStyles.pillRed}`}>
+                          <span className={`${userStyles.pill} ${['active', 'valid', 'issued'].includes(c.status) ? userStyles.pillGreen : userStyles.pillRed}`}>
                             ● {c.status.charAt(0).toUpperCase() + c.status.slice(1)}
                           </span>
                         </td>
@@ -433,7 +504,7 @@ export default function CertificatesPage() {
                             >
                               <RotateCcw size={13} /> Reissue
                             </button>
-                            {(c.status === 'active' || c.status === 'valid') && (
+                            {['active', 'valid', 'issued'].includes(c.status) && (
                               <button
                                 type="button"
                                 className={`${userStyles.actionBtn} ${userStyles.actionBtnDanger}`}
@@ -450,6 +521,7 @@ export default function CertificatesPage() {
                   </tbody>
                 </table>
               </div>
+              </>
             )}
             <TablePagination
               page={page}
@@ -479,7 +551,7 @@ export default function CertificatesPage() {
           <div className={certStyles.templateGrid}>
             {templates.map((t) => (
               <div key={t.id} className={certStyles.templateCard}>
-                <div className={certStyles.templateBanner} style={{ background: t.accent_color || '#4f46e5' }} />
+                <div className={certStyles.templateBanner} style={{ background: t.accent_color || '#7c3aed' }} />
                 <div className={certStyles.templateBody}>
                   <div className={certStyles.templateHeader}>
                     <div>
@@ -509,7 +581,7 @@ export default function CertificatesPage() {
                   <span style={{ fontSize: 12, color: '#64748b', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                     <span>{resolveCertificateVariant(t.layout_style).label}</span>
                     <span>·</span>
-                    <code>{t.accent_color || '#4f46e5'}</code>
+                    <code>{t.accent_color || '#7c3aed'}</code>
                   </span>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button type="button" className={userStyles.actionBtn} onClick={() => openEditTemplate(t)}>
@@ -536,8 +608,8 @@ export default function CertificatesPage() {
 
       {/* Issue Certificate Modal */}
       {issueOpen && (
-        <div className={userStyles.modalBackdrop} onClick={() => !issueMutation.isPending && setIssueOpen(false)}>
-          <div className={userStyles.modalCard} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <div className={`${userStyles.modalBackdrop} ${certStyles.modalBackdropTop}`} onClick={() => !issueMutation.isPending && setIssueOpen(false)}>
+          <div className={`${userStyles.modalCard} ${certStyles.modalCardMobile}`} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
             <div className={userStyles.modalHeader}>
               <div>
                 <h2 className={userStyles.modalTitle}>Issue Certificate</h2>
@@ -554,7 +626,7 @@ export default function CertificatesPage() {
                 <label className={userStyles.fieldLabel} htmlFor="issue-title">Course / Credential Title (required)</label>
                 <input id="issue-title" className={userStyles.fieldInput} required value={issueForm.course_title} onChange={(e) => setIssueForm((f) => ({ ...f, course_title: e.target.value }))} placeholder="e.g. Data Structures & Algorithms" />
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div className={certStyles.modalFormRow2}>
                 <div>
                   <label className={userStyles.fieldLabel} htmlFor="issue-track">Track Type</label>
                   <select id="issue-track" className={userStyles.fieldInput} value={issueForm.track_type} onChange={(e) => setIssueForm((f) => ({ ...f, track_type: e.target.value }))}>
@@ -572,7 +644,7 @@ export default function CertificatesPage() {
                   </select>
                 </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div className={certStyles.modalFormRow2}>
                 <div>
                   <label className={userStyles.fieldLabel} htmlFor="issue-slug">Course Slug (optional)</label>
                   <input id="issue-slug" className={userStyles.fieldInput} value={issueForm.course_slug} onChange={(e) => setIssueForm((f) => ({ ...f, course_slug: e.target.value }))} />
@@ -599,8 +671,8 @@ export default function CertificatesPage() {
 
       {/* Revoke Modal */}
       {revokeTarget && (
-        <div className={userStyles.modalBackdrop} onClick={() => !revokeMutation.isPending && setRevokeTarget(null)}>
-          <div className={userStyles.modalCard} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <div className={`${userStyles.modalBackdrop} ${certStyles.modalBackdropTop}`} onClick={() => !revokeMutation.isPending && setRevokeTarget(null)}>
+          <div className={`${userStyles.modalCard} ${certStyles.modalCardMobile}`} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
             <div className={userStyles.modalHeader}>
               <div>
                 <h2 className={userStyles.modalTitle}>Revoke Certificate</h2>
@@ -627,8 +699,8 @@ export default function CertificatesPage() {
 
       {/* Create/Edit Template Modal */}
       {tplOpen && (
-        <div className={userStyles.modalBackdrop} onClick={() => !saveTplMutation.isPending && setTplOpen(false)}>
-          <div className={userStyles.modalCard} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <div className={`${userStyles.modalBackdrop} ${certStyles.modalBackdropTop}`} onClick={() => !saveTplMutation.isPending && setTplOpen(false)}>
+          <div className={`${userStyles.modalCard} ${certStyles.modalCardMobile}`} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
             <div className={userStyles.modalHeader}>
               <div>
                 <h2 className={userStyles.modalTitle}>{editingTpl ? 'Edit Template' : 'New Certificate Template'}</h2>
@@ -637,7 +709,7 @@ export default function CertificatesPage() {
               <button type="button" className={userStyles.actionBtn} onClick={() => setTplOpen(false)} aria-label="Close"><X size={14} /></button>
             </div>
             <form onSubmit={(e) => { e.preventDefault(); saveTplMutation.mutate(); }} style={{ display: 'grid', gap: 12 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div className={certStyles.modalFormRow2}>
                 <div>
                   <label className={userStyles.fieldLabel} htmlFor="tpl-name">Template Name</label>
                   <input id="tpl-name" className={userStyles.fieldInput} required value={tplForm.name} onChange={(e) => setTplForm((f) => ({ ...f, name: e.target.value }))} placeholder="NexLab Gold" />
@@ -647,7 +719,7 @@ export default function CertificatesPage() {
                   <input id="tpl-slug" className={userStyles.fieldInput} required disabled={Boolean(editingTpl)} value={tplForm.slug} onChange={(e) => setTplForm((f) => ({ ...f, slug: e.target.value }))} placeholder="nexlab-gold" />
                 </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 10 }}>
+              <div className={certStyles.modalFormRowSplit}>
                 <div>
                   <label className={userStyles.fieldLabel} htmlFor="tpl-issuer">Issuer Name</label>
                   <input id="tpl-issuer" className={userStyles.fieldInput} value={tplForm.issuer_name} onChange={(e) => setTplForm((f) => ({ ...f, issuer_name: e.target.value }))} />
@@ -675,8 +747,8 @@ export default function CertificatesPage() {
                           borderRadius: 10,
                           textAlign: 'left',
                           cursor: 'pointer',
-                          border: selected ? '1.5px solid #4f46e5' : '1px solid #e2e8f0',
-                          background: selected ? '#eef2ff' : '#ffffff',
+                          border: selected ? '1.5px solid #7c3aed' : '1px solid #e2e8f0',
+                          background: selected ? '#f5f3ff' : '#ffffff',
                         }}
                       >
                         <span
@@ -702,7 +774,7 @@ export default function CertificatesPage() {
                 <label className={userStyles.fieldLabel} htmlFor="tpl-desc">Subtitle / Body Description</label>
                 <textarea id="tpl-desc" className={userStyles.fieldInput} rows={2} value={tplForm.description} onChange={(e) => setTplForm((f) => ({ ...f, description: e.target.value }))} />
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div className={certStyles.modalFormRow2}>
                 <div>
                   <label className={userStyles.fieldLabel} htmlFor="tpl-sig-name">Signatory Name</label>
                   <input id="tpl-sig-name" className={userStyles.fieldInput} value={tplForm.signatory_name} onChange={(e) => setTplForm((f) => ({ ...f, signatory_name: e.target.value }))} />
@@ -731,6 +803,7 @@ export default function CertificatesPage() {
           </div>
         </div>
       )}
+      </div>
     </AdminShell>
   );
 }

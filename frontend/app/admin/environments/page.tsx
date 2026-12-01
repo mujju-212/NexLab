@@ -8,6 +8,7 @@ import RouteSkeleton from '@/components/layout/RouteSkeleton';
 import { promptDialog } from '@/components/ui/confirm';
 import { toast } from '@/components/ui/toast';
 import { adminService, type EnvironmentProfile, type EnvironmentResourcesPayload } from '@/services/admin.service';
+import styles from './page.module.css';
 
 type EnvironmentRequest = {
   id: string;
@@ -47,7 +48,7 @@ function EditResourcesModal({
         : '',
   );
   const [compileTimeoutSec, setCompileTimeoutSec] = useState(
-    String(env.compile_timeout_sec ?? 10),
+    env.compile_timeout_sec != null ? String(env.compile_timeout_sec) : '',
   );
   const [pidsLimit, setPidsLimit] = useState(env.pids_limit != null ? String(env.pids_limit) : '');
   const [error, setError] = useState<string | null>(null);
@@ -125,7 +126,7 @@ function EditResourcesModal({
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 120,
+        zIndex: 250,
         background: 'rgba(15, 23, 42, 0.45)',
         display: 'flex',
         alignItems: 'center',
@@ -141,11 +142,12 @@ function EditResourcesModal({
         style={{
           width: '100%',
           maxWidth: 520,
+          maxHeight: '90vh',
+          overflowY: 'auto',
           background: '#ffffff',
           border: '1px solid #e2e8f0',
           borderRadius: 14,
           boxShadow: '0 24px 60px rgba(15, 23, 42, 0.2)',
-          overflow: 'hidden',
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', padding: '18px 22px 14px', borderBottom: '1px solid #f1f5f9' }}>
@@ -223,6 +225,7 @@ function EditResourcesModal({
 export default function AdminEnvironmentsPage() {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
+  const [activeSection, setActiveSection] = useState<'runtimes' | 'requests'>('runtimes');
   const [editingEnv, setEditingEnv] = useState<EnvironmentProfile | null>(null);
 
   const allEnvsQuery = useQuery({
@@ -303,27 +306,91 @@ export default function AdminEnvironmentsPage() {
 
   return (
     <AdminShell activePage="Environment Profiles">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 24, paddingBottom: 80 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
-          <div>
-            <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
+      <div className={styles.pageContainer}>
+        <div className={styles.pageHeader}>
+          <div className={styles.headerText}>
+            <h1 className={styles.headerTitle} style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
               Environment Profiles
             </h1>
-            <p style={{ margin: '4px 0 0', fontSize: 13.5, color: '#475569' }}>
+            <p className={styles.headerSubtitle}>
               Configure platform default runtime limits and review custom Docker environment requests from institutions.
             </p>
           </div>
           <button
             type="button"
+            className={styles.refreshBtn}
             onClick={handleRefresh}
             disabled={envsQuery.isFetching || allEnvsQuery.isFetching}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 13px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
           >
             <RefreshCw size={14} className={envsQuery.isFetching || allEnvsQuery.isFetching ? 'animate-spin' : ''} /> Refresh
           </button>
         </div>
 
+        {/* ── Primary Section Switcher ── */}
+        <div role="tablist" aria-label="Environment Profile sections" className={styles.primaryTabs}>
+          <button
+            type="button"
+            role="tab"
+            className={styles.primaryTabBtn}
+            aria-selected={activeSection === 'runtimes'}
+            onClick={() => setActiveSection('runtimes')}
+            style={{
+              border: `1px solid ${activeSection === 'runtimes' ? '#7c3aed' : '#e2e8f0'}`,
+              background: activeSection === 'runtimes' ? '#7c3aed' : '#ffffff',
+              color: activeSection === 'runtimes' ? '#ffffff' : '#334155',
+            }}
+          >
+            <Server size={15} style={{ flexShrink: 0 }} />
+            <span>Default Runtimes</span>
+            <span style={{
+              padding: '1px 7px',
+              borderRadius: 999,
+              fontSize: 11.5,
+              fontWeight: 700,
+              fontVariantNumeric: 'tabular-nums',
+              background: activeSection === 'runtimes' ? 'rgba(255,255,255,0.22)' : '#f5f3ff',
+              color: activeSection === 'runtimes' ? '#ffffff' : '#7c3aed',
+              flexShrink: 0,
+            }}>
+              {allEnvsQuery.isLoading ? '…' : defaultRuntimes.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            className={styles.primaryTabBtn}
+            aria-selected={activeSection === 'requests'}
+            onClick={() => setActiveSection('requests')}
+            style={{
+              border: `1px solid ${activeSection === 'requests' ? '#7c3aed' : '#e2e8f0'}`,
+              background: activeSection === 'requests' ? '#7c3aed' : '#ffffff',
+              color: activeSection === 'requests' ? '#ffffff' : '#334155',
+            }}
+          >
+            <Boxes size={15} style={{ flexShrink: 0 }} />
+            <span>Custom Requests</span>
+            <span style={{
+              padding: '1px 7px',
+              borderRadius: 999,
+              fontSize: 11.5,
+              fontWeight: 700,
+              fontVariantNumeric: 'tabular-nums',
+              background: activeSection === 'requests'
+                ? 'rgba(255,255,255,0.22)'
+                : counts.pending > 0 ? '#fef3c7' : '#f1f5f9',
+              color: activeSection === 'requests'
+                ? '#ffffff'
+                : counts.pending > 0 ? '#b45309' : '#64748b',
+              flexShrink: 0,
+            }}>
+              {envsQuery.isLoading ? '…' : counts.pending}
+            </span>
+          </button>
+        </div>
+
         {/* ── Section 1: Platform Default Runtimes ── */}
+        {activeSection === 'runtimes' && (
         <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -332,7 +399,7 @@ export default function AdminEnvironmentsPage() {
                 Platform Default Runtimes
               </h2>
               <span style={{ padding: '2px 8px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, background: '#f5f3ff', color: '#7c3aed', fontVariantNumeric: 'tabular-nums' }}>
-                {defaultRuntimes.length}
+                {allEnvsQuery.isLoading ? '…' : defaultRuntimes.length}
               </span>
             </div>
             <span style={{ fontSize: 12, color: '#64748b' }}>
@@ -341,7 +408,40 @@ export default function AdminEnvironmentsPage() {
           </div>
 
           {allEnvsQuery.isLoading ? (
-            <RouteSkeleton label="Loading platform runtimes…" variant="dashboard" />
+            <div
+              role="status"
+              aria-label="Loading platform runtimes"
+              style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 310px), 1fr))', gap: 12 }}
+            >
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    background: '#ffffff',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: 12,
+                    padding: 16,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 12,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                    <div style={{ height: 16, width: '62%', borderRadius: 6, background: '#e2e8f0' }} />
+                    <div style={{ height: 18, width: 54, borderRadius: 999, background: '#e2e8f0' }} />
+                  </div>
+                  <div style={{ height: 12, width: '40%', borderRadius: 6, background: '#f1f5f9' }} />
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {[62, 86, 82, 78, 60].map((w, bIdx) => (
+                      <div key={bIdx} style={{ height: 24, width: w, borderRadius: 7, background: '#f1f5f9' }} />
+                    ))}
+                  </div>
+                  <div style={{ paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
+                    <div style={{ height: 32, width: '100%', borderRadius: 7, background: '#f1f5f9' }} />
+                  </div>
+                </div>
+              ))}
+            </div>
           ) : allEnvsQuery.isError ? (
             <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 12, padding: 16, color: '#b91c1c', fontSize: 13, fontWeight: 600 }}>
               Could not load platform default runtimes.
@@ -351,7 +451,7 @@ export default function AdminEnvironmentsPage() {
               No platform default runtimes registered.
             </div>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 310px), 1fr))', gap: 12 }}>
               {defaultRuntimes.map((env) => {
                 const badge = badgeStyle(env.build_status || 'active');
                 const timeoutVal = ('timeout_sec' in env ? env.timeout_sec : undefined) ?? ('run_timeout_sec' in env ? env.run_timeout_sec : undefined);
@@ -410,23 +510,22 @@ export default function AdminEnvironmentsPage() {
                       </span>
                     </div>
 
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'auto', paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
-                      <span style={{ fontSize: 11.5, color: '#64748b', fontFamily: 'JetBrains Mono, monospace' }}>
-                        {env.name}
-                      </span>
+                    <div style={{ marginTop: 'auto', paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
                       <button
                         type="button"
                         onClick={() => setEditingEnv(env)}
                         style={{
+                          width: '100%',
                           display: 'inline-flex',
                           alignItems: 'center',
-                          gap: 5,
-                          padding: '6px 11px',
+                          justifyContent: 'center',
+                          gap: 6,
+                          padding: '7px 12px',
                           borderRadius: 7,
                           border: '1px solid #cbd5e1',
                           background: '#ffffff',
                           color: '#0f172a',
-                          fontSize: 12,
+                          fontSize: 12.5,
                           fontWeight: 600,
                           cursor: 'pointer',
                         }}
@@ -440,9 +539,11 @@ export default function AdminEnvironmentsPage() {
             </div>
           )}
         </section>
+        )}
 
         {/* ── Section 2: Custom Institution Environment Requests ── */}
-        <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {activeSection === 'requests' && (
+        <section className={styles.sectionWrap}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Boxes size={18} color="#7c3aed" />
             <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: '#0f172a' }}>
@@ -450,7 +551,7 @@ export default function AdminEnvironmentsPage() {
             </h2>
           </div>
 
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', borderBottom: '1px solid #e2e8f0', paddingBottom: 10 }}>
+          <div className={styles.statusFilters}>
             {([
               { key: 'pending', label: `Pending (${counts.pending})` },
               { key: 'approved', label: `Approved (${counts.approved})` },
@@ -462,17 +563,12 @@ export default function AdminEnvironmentsPage() {
                 <button
                   key={t.key}
                   type="button"
+                  className={styles.statusFilterBtn}
                   onClick={() => setStatus(t.key)}
                   style={{
-                    padding: '7px 14px',
-                    borderRadius: 8,
                     border: `1px solid ${active ? '#7c3aed' : '#e2e8f0'}`,
                     background: active ? '#7c3aed' : '#ffffff',
                     color: active ? '#ffffff' : '#475569',
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    fontVariantNumeric: 'tabular-nums',
-                    cursor: 'pointer',
                   }}
                 >
                   {t.label}
@@ -489,7 +585,7 @@ export default function AdminEnvironmentsPage() {
           {envsQuery.isLoading ? (
             <RouteSkeleton label="Loading environment requests…" variant="table" />
           ) : requests.length === 0 ? (
-            <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 48, textAlign: 'center' }}>
+            <div className={styles.emptyRequestsCard}>
               <Clock3 size={28} color="#94a3b8" style={{ margin: '0 auto 10px' }} />
               <div style={{ fontSize: 14.5, fontWeight: 700, color: '#0f172a' }}>No {status === 'all' ? '' : status} requests</div>
               <p style={{ margin: '4px 0 0', fontSize: 12.5, color: '#475569' }}>Environment profile requests matching this filter will appear here.</p>
@@ -503,10 +599,10 @@ export default function AdminEnvironmentsPage() {
                   <article key={request.id} style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div style={{ width: 34, height: 34, borderRadius: 9, background: '#f5f3ff', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <div style={{ width: 34, height: 34, borderRadius: 9, background: '#f5f3ff', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                           <Boxes size={17} />
                         </div>
-                        <div>
+                        <div style={{ minWidth: 0 }}>
                           <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a' }}>{request.display_name}</div>
                           <div style={{ fontSize: 12, color: '#475569' }}>
                             {request.name} · {request.institution_name || 'Platform request'}
@@ -519,29 +615,29 @@ export default function AdminEnvironmentsPage() {
                       </span>
                     </div>
 
-                    <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: '150px 1fr', gap: '6px 12px', fontSize: 12.5, padding: '10px 12px', borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                    <dl className={styles.requestMetaGrid}>
                       <dt style={{ color: '#64748b', fontWeight: 600 }}>Image Reference</dt>
-                      <dd style={{ margin: 0, color: '#0f172a', fontFamily: 'JetBrains Mono, monospace', fontSize: 12 }}>{request.docker_image}</dd>
+                      <dd className={styles.requestMetaDd} style={{ color: '#0f172a', fontFamily: 'JetBrains Mono, monospace', fontSize: 12 }}>{request.docker_image}</dd>
                       <dt style={{ color: '#64748b', fontWeight: 600 }}>Python Packages</dt>
-                      <dd style={{ margin: 0, color: '#334155' }}>{request.pip_packages?.length ? request.pip_packages.join(', ') : 'None listed'}</dd>
+                      <dd className={styles.requestMetaDd} style={{ color: '#334155' }}>{request.pip_packages?.length ? request.pip_packages.join(', ') : 'None listed'}</dd>
                       <dt style={{ color: '#64748b', fontWeight: 600 }}>System Packages</dt>
-                      <dd style={{ margin: 0, color: '#334155' }}>{request.apt_packages?.length ? request.apt_packages.join(', ') : 'None listed'}</dd>
+                      <dd className={styles.requestMetaDd} style={{ color: '#334155' }}>{request.apt_packages?.length ? request.apt_packages.join(', ') : 'None listed'}</dd>
                       {request.created_at && (
                         <>
                           <dt style={{ color: '#64748b', fontWeight: 600 }}>Submitted</dt>
-                          <dd style={{ margin: 0, color: '#334155', fontVariantNumeric: 'tabular-nums' }}>{new Date(request.created_at).toLocaleString()}</dd>
+                          <dd className={styles.requestMetaDd} style={{ color: '#334155', fontVariantNumeric: 'tabular-nums' }}>{new Date(request.created_at).toLocaleString()}</dd>
                         </>
                       )}
                       {request.review_note && (
                         <>
                           <dt style={{ color: '#64748b', fontWeight: 600 }}>Review Note</dt>
-                          <dd style={{ margin: 0, color: '#334155' }}>{request.review_note}</dd>
+                          <dd className={styles.requestMetaDd} style={{ color: '#334155' }}>{request.review_note}</dd>
                         </>
                       )}
                     </dl>
 
                     {request.build_status === 'pending' && (
-                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                      <div className={styles.requestActionRow}>
                         <button
                           type="button"
                           disabled={busy}
@@ -566,6 +662,7 @@ export default function AdminEnvironmentsPage() {
             </div>
           )}
         </section>
+        )}
       </div>
 
       {editingEnv && (

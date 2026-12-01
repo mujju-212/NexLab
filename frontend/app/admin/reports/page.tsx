@@ -39,7 +39,7 @@ const REPORTS: {
     id: 'audit-csv',
     Icon: Shield,
     title: 'Audit Log Export (30 days)',
-    desc: 'Complete platform audit trail from the last 30 days for security and compliance review.',
+    desc: 'Platform audit trail from the last 30 days for compliance review.',
     format: 'CSV',
     mode: 'blob',
   },
@@ -47,7 +47,7 @@ const REPORTS: {
     id: 'users-csv',
     Icon: Users,
     title: 'Platform Users Export',
-    desc: 'Full user directory snapshot across all institutions and direct learner accounts.',
+    desc: 'Full user directory across institutions and direct learner accounts.',
     format: 'CSV',
     mode: 'blob',
   },
@@ -55,7 +55,7 @@ const REPORTS: {
     id: 'activity-csv',
     Icon: Activity,
     title: 'Platform Activity Export',
-    desc: 'Recent cross-tenant activity summary exported directly from the server.',
+    desc: 'Recent cross-tenant activity summary streamed from the server.',
     format: 'CSV',
     mode: 'blob',
   },
@@ -63,7 +63,7 @@ const REPORTS: {
     id: 'cross-institution',
     Icon: Users,
     title: 'Cross-Institution Analytics',
-    desc: 'Per-institution users, session counts, and sessions-per-user.',
+    desc: 'Per-institution users, session counts, and sessions per user.',
     format: 'CSV',
     mode: 'client-csv',
   },
@@ -79,7 +79,7 @@ const REPORTS: {
     id: 'groq-trend',
     Icon: Sparkles,
     title: 'AI Usage Trend (7 days)',
-    desc: 'Daily AI call counts across all institutions.',
+    desc: 'Daily AI call volume across all institutions for the past week.',
     format: 'CSV',
     mode: 'client-csv',
   },
@@ -87,7 +87,7 @@ const REPORTS: {
     id: 'groq-usage',
     Icon: BarChart3,
     title: 'AI Usage by Institution (Today)',
-    desc: "Today's per-institution AI calls and token consumption.",
+    desc: "Today's per-institution AI calls, tokens, and estimated USD cost.",
     format: 'CSV',
     mode: 'client-csv',
   },
@@ -95,7 +95,7 @@ const REPORTS: {
     id: 'overview',
     Icon: FileText,
     title: 'Platform Overview Summary (30 days)',
-    desc: 'Key/value summary of users, sessions, and active institutions.',
+    desc: 'Key metrics snapshot of users, sessions, and active institutions.',
     format: 'CSV',
     mode: 'client-csv',
   },
@@ -207,10 +207,26 @@ export default function ReportsPage() {
           <span className={styles.metaSummary}>{REPORTS.length} available exports</span>
         </div>
 
+        <div className={styles.sourceLegend} role="note" aria-label="Export source types">
+          <span className={styles.sourceLegendItem}>
+            <span className={styles.sourceDotServer} aria-hidden="true" />
+            <span>
+              <strong>Server export</strong> — generated and streamed directly by the backend ({REPORTS.filter((r) => r.mode === 'blob').length} reports)
+            </span>
+          </span>
+          <span className={styles.sourceLegendItem}>
+            <span className={styles.sourceDotSnapshot} aria-hidden="true" />
+            <span>
+              <strong>Live snapshot</strong> — compiled in-browser from live API telemetry ({REPORTS.filter((r) => r.mode === 'client-csv').length} reports)
+            </span>
+          </span>
+        </div>
+
         <div className={styles.grid}>
           {REPORTS.map((r) => {
             const Icon = r.Icon;
             const busy = generating === r.id;
+            const isServer = r.mode === 'blob';
             return (
               <div key={r.id} className={styles.card}>
                 <div className={styles.cardTop}>
@@ -224,8 +240,15 @@ export default function ReportsPage() {
                 </div>
 
                 <div className={styles.cardFooter}>
-                  <span className={styles.metaTag}>
-                    <Clock size={12} /> {r.mode === 'blob' ? 'Server export' : 'Live snapshot'} · {r.format}
+                  <span
+                    className={styles.metaTag}
+                    title={
+                      isServer
+                        ? 'Generated and streamed directly from the backend export endpoint.'
+                        : 'Built in-browser from current live API telemetry at download time.'
+                    }
+                  >
+                    <Clock size={12} /> {isServer ? 'Server export' : 'Live snapshot'} · {r.format}
                   </span>
                   <button
                     type="button"

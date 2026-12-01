@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { confirmDialog, promptDialog } from '@/components/ui/confirm';
@@ -35,6 +35,15 @@ export default function AccessApprovalsPage() {
   const currentUserId = useAuthStore(s => s.user?.id);
 
   const [tab, setTab] = useState<ApprovalTab>('plan');
+  const tabBtnRefs = useRef<Partial<Record<ApprovalTab, HTMLButtonElement | null>>>({});
+
+  useEffect(() => {
+    const el = tabBtnRefs.current[tab];
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [tab]);
+
   const [planStatus, setPlanStatus] = useState('pending');
   const [indivStatus, setIndivStatus] = useState('pending');
   const [accessStatus, setAccessStatus] = useState('pending');
@@ -306,36 +315,38 @@ export default function AccessApprovalsPage() {
         {/* Single H1 */}
         <header className={styles.header}>
           <div>
-            <h1 className={styles.pageTitle}>Approvals Center</h1>
-            <p className={styles.pageSub}>Review institution plan upgrades, direct user Pro requests, role changes, and pending onboarding.</p>
+            <h1 className={styles.pageTitle}>Access Approvals</h1>
+            <p className={styles.pageSub}>Review institution plan upgrades, direct user Pro requests, role changes, pending onboarding, and custom environments.</p>
           </div>
           <button type="button" onClick={refreshAll} className={styles.btn}>
             <RefreshCw size={14} /> Refresh
           </button>
         </header>
 
-        {/* 4 Unified Tabs */}
+        {/* 5 Unified Tabs */}
+        <div className={styles.tabBarWrap}>
         <div className={styles.tabBar} role="tablist">
-          <button type="button" role="tab" aria-selected={tab === 'plan'} className={`${styles.tabBtn} ${tab === 'plan' ? styles.tabBtnActive : ''}`} onClick={() => setTab('plan')}>
+          <button ref={el => { tabBtnRefs.current.plan = el; }} type="button" role="tab" aria-selected={tab === 'plan'} className={`${styles.tabBtn} ${tab === 'plan' ? styles.tabBtnActive : ''}`} onClick={() => setTab('plan')}>
             <CreditCard size={15} /> Institution Plan Upgrades
-            {planPendingCount > 0 && <span className={styles.countBadge}>{planPendingCount}</span>}
+            {loadingPlans ? <span className={styles.countBadgeLoading} aria-hidden="true" /> : planPendingCount > 0 && <span className={styles.countBadge}>{planPendingCount}</span>}
           </button>
-          <button type="button" role="tab" aria-selected={tab === 'individual'} className={`${styles.tabBtn} ${tab === 'individual' ? styles.tabBtnActive : ''}`} onClick={() => setTab('individual')}>
+          <button ref={el => { tabBtnRefs.current.individual = el; }} type="button" role="tab" aria-selected={tab === 'individual'} className={`${styles.tabBtn} ${tab === 'individual' ? styles.tabBtnActive : ''}`} onClick={() => setTab('individual')}>
             <UserCheck size={15} /> Direct User Pro Upgrades
-            {indivPendingCount > 0 && <span className={styles.countBadge}>{indivPendingCount}</span>}
+            {loadingIndiv ? <span className={styles.countBadgeLoading} aria-hidden="true" /> : indivPendingCount > 0 && <span className={styles.countBadge}>{indivPendingCount}</span>}
           </button>
-          <button type="button" role="tab" aria-selected={tab === 'access'} className={`${styles.tabBtn} ${tab === 'access' ? styles.tabBtnActive : ''}`} onClick={() => setTab('access')}>
+          <button ref={el => { tabBtnRefs.current.access = el; }} type="button" role="tab" aria-selected={tab === 'access'} className={`${styles.tabBtn} ${tab === 'access' ? styles.tabBtnActive : ''}`} onClick={() => setTab('access')}>
             <ShieldCheck size={15} /> User Role/Tenant Changes
-            {accessPendingCount > 0 && <span className={styles.countBadge}>{accessPendingCount}</span>}
+            {loadingAccess ? <span className={styles.countBadgeLoading} aria-hidden="true" /> : accessPendingCount > 0 && <span className={styles.countBadge}>{accessPendingCount}</span>}
           </button>
-          <button type="button" role="tab" aria-selected={tab === 'onboarding'} className={`${styles.tabBtn} ${tab === 'onboarding' ? styles.tabBtnActive : ''}`} onClick={() => setTab('onboarding')}>
+          <button ref={el => { tabBtnRefs.current.onboarding = el; }} type="button" role="tab" aria-selected={tab === 'onboarding'} className={`${styles.tabBtn} ${tab === 'onboarding' ? styles.tabBtnActive : ''}`} onClick={() => setTab('onboarding')}>
             <Building2 size={15} /> Pending Onboarding
-            {onboardingPendingCount > 0 && <span className={styles.countBadge}>{onboardingPendingCount}</span>}
+            {loadingOnboarding ? <span className={styles.countBadgeLoading} aria-hidden="true" /> : onboardingPendingCount > 0 && <span className={styles.countBadge}>{onboardingPendingCount}</span>}
           </button>
-          <button type="button" role="tab" aria-selected={tab === 'environments'} className={`${styles.tabBtn} ${tab === 'environments' ? styles.tabBtnActive : ''}`} onClick={() => setTab('environments')}>
+          <button ref={el => { tabBtnRefs.current.environments = el; }} type="button" role="tab" aria-selected={tab === 'environments'} className={`${styles.tabBtn} ${tab === 'environments' ? styles.tabBtnActive : ''}`} onClick={() => setTab('environments')}>
             <Boxes size={15} /> Custom Environments
-            {envPendingCount > 0 && <span className={styles.countBadge}>{envPendingCount}</span>}
+            {loadingEnvs ? <span className={styles.countBadgeLoading} aria-hidden="true" /> : envPendingCount > 0 && <span className={styles.countBadge}>{envPendingCount}</span>}
           </button>
+        </div>
         </div>
 
         {error && (
@@ -366,7 +377,11 @@ export default function AccessApprovalsPage() {
             {loadingPlans ? (
               <RouteSkeleton label="Loading plan requests…" variant="table" />
             ) : planRequests.length === 0 ? (
-              <div className={styles.empty}>No institution plan upgrade requests in this view.</div>
+              <div className={styles.empty}>
+                <div className={styles.emptyIcon}><CreditCard size={18} /></div>
+                <p className={styles.emptyTitle}>No institution plan upgrade requests in this view.</p>
+                <p className={styles.emptyHint}>Switch the status dropdown to view approved, rejected, or all historical requests.</p>
+              </div>
             ) : (
               <div className={styles.requestList}>
                 {planRequests.map(item => {
@@ -425,7 +440,11 @@ export default function AccessApprovalsPage() {
             {loadingIndiv ? (
               <RouteSkeleton label="Loading individual requests…" variant="table" />
             ) : indivRequests.length === 0 ? (
-              <div className={styles.empty}>No direct user upgrade requests in this view.</div>
+              <div className={styles.empty}>
+                <div className={styles.emptyIcon}><UserCheck size={18} /></div>
+                <p className={styles.emptyTitle}>No direct user upgrade requests in this view.</p>
+                <p className={styles.emptyHint}>Switch the status dropdown to review approved, rejected, or all past requests.</p>
+              </div>
             ) : (
               <div className={styles.requestList}>
                 {indivRequests.map(item => {
@@ -526,7 +545,11 @@ export default function AccessApprovalsPage() {
               {loadingAccess ? (
                 <RouteSkeleton label="Loading change requests…" variant="table" />
               ) : accessRequests.length === 0 ? (
-                <div className={styles.empty}>No role or tenant change requests in this view.</div>
+                <div className={styles.empty}>
+                  <div className={styles.emptyIcon}><ShieldCheck size={18} /></div>
+                  <p className={styles.emptyTitle}>No role or tenant change requests in this view.</p>
+                  <p className={styles.emptyHint}>Submit a request above or switch the status filter to inspect reviewed history.</p>
+                </div>
               ) : (
                 <div className={styles.requestList}>
                   {accessRequests.map(item => {
@@ -582,7 +605,11 @@ export default function AccessApprovalsPage() {
             {loadingOnboarding ? (
               <RouteSkeleton label="Loading pending onboarding…" variant="table" />
             ) : pendingInsts.length === 0 ? (
-              <div className={styles.empty}>All registered institutions have completed onboarding.</div>
+              <div className={styles.empty}>
+                <div className={styles.emptyIcon}><Building2 size={18} /></div>
+                <p className={styles.emptyTitle}>All registered institutions have completed onboarding.</p>
+                <p className={styles.emptyHint}>New institutions with incomplete setup checklists will appear here automatically.</p>
+              </div>
             ) : (
               <div className={styles.requestList}>
                 {pendingInsts.map(inst => {
@@ -626,7 +653,11 @@ export default function AccessApprovalsPage() {
             {loadingEnvs ? (
               <RouteSkeleton label="Loading environment requests…" variant="table" />
             ) : envRequests.length === 0 ? (
-              <div className={styles.empty}>No custom environment requests in this view.</div>
+              <div className={styles.empty}>
+                <div className={styles.emptyIcon}><Boxes size={18} /></div>
+                <p className={styles.emptyTitle}>No custom environment requests in this view.</p>
+                <p className={styles.emptyHint}>Switch the status dropdown to view approved, rejected, or all custom Docker requests.</p>
+              </div>
             ) : (
               <div className={styles.requestList}>
                 {envRequests.map(item => {

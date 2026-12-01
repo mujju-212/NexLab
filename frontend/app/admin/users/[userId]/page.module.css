@@ -1,0 +1,139 @@
+/* Mobile-safe layout helpers for Admin User Detail (/admin/users/[userId]) */
+
+.tabsWrap {
+  position: relative;
+  margin-bottom: 16px;
+}
+
+.userTabs {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x proximity;
+  scroll-behavior: smooth;
+}
+
+.userTabs::-webkit-scrollbar {
+  display: none;
+}
+
+.userTab {
+  scroll-snap-align: start;
+}
+
+.identityGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  font-size: 13px;
+}
+
+.uuidCard {
+  grid-column: 1 / -1;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  min-width: 0;
+}
+
+.uuidRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.uuidText {
+  background: transparent;
+  padding: 0;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+  user-select: all;
+  font-size: 12.5px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.headerIdentity {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.headerActions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.twoColGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 16px;
+}
+
+.subFieldRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.modControlRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  flex-wrap: wrap;
+}
+
+.pageBottomPad {
+  padding-bottom: 96px;
+}
+
+@media (max-width: 640px) {
+  .tabsWrap::after {
+    content: '';
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    bottom: 1px;
+    width: 32px;
+    border-radius: 0 9px 9px 0;
+    background: linear-gradient(to left, #f1f5f9 25%, rgba(241, 245, 249, 0));
+    pointer-events: none;
+  }
+
+  .identityGrid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .uuidRow {
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .uuidText {
+    flex: 1 1 100%;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+
+  .headerActions {
+    width: 100%;
+  }
+
+  .headerActions button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .subFieldRow {
+    grid-template-columns: 1fr;
+  }
+}

@@ -35,6 +35,7 @@ import AdminShell from '@/components/layout/AdminShell';
 import RouteSkeleton from '@/components/layout/RouteSkeleton';
 import { toast } from '@/components/ui/toast';
 import { confirmDialog, promptDialog } from '@/components/ui/confirm';
+import styles from './page.module.css';
 import { apiClient } from '@/services/api-client';
 import {
   adminGovernanceService,
@@ -341,7 +342,7 @@ export default function MonitoringPage() {
   const coreServices = [
     { key: 'database', label: 'Primary Database', desc: 'PostgreSQL / SQLAlchemy primary data store.', status: health?.database, Icon: Database },
     { key: 'redis', label: 'Redis Cache / Queue', desc: 'In-memory cache, rate limits, and pub/sub.', status: health?.redis, Icon: Server },
-    { key: 'execution', label: 'Execution Engine', desc: 'Sandboxed code compilation & test runner.', status: health?.execution, Icon: Code2 },
+    { key: 'execution', label: 'Execution Engine (Live Runner)', desc: 'Live Docker sandbox daemon health & container runner.', status: health?.execution, Icon: Code2 },
     { key: 'livekit', label: 'LiveKit Media', desc: 'Real-time audio/video classroom signaling.', status: health?.livekit?.status || (health?.livekit?.configured ? 'configured' : 'not_configured'), Icon: Video },
   ];
 
@@ -399,9 +400,56 @@ export default function MonitoringPage() {
             </p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            {health && (() => {
+              const dbStatus = String(health.database ?? '').toLowerCase();
+              const redisStatus = String(health.redis ?? '').toLowerCase();
+              const execStatus = String(health.execution ?? '').toLowerCase();
+              const isDown = (s: string) => ['offline', 'down', 'error', 'unhealthy', 'disconnected', 'failed'].includes(s);
+              const isDegraded = (s: string) => ['offline', 'disabled', 'down', 'error', 'unhealthy', 'degraded', 'not_configured', 'disconnected', 'failed'].includes(s);
+              const overall = isDown(dbStatus)
+                ? { label: 'Critical', bg: '#fef2f2', border: '#fecaca', color: '#b91c1c', dot: '#ef4444' }
+                : (isDegraded(redisStatus) || isDegraded(execStatus) || (latency != null && latency > 1500))
+                ? { label: 'Degraded', bg: '#fffbeb', border: '#fde68a', color: '#b45309', dot: '#f59e0b' }
+                : { label: 'Healthy', bg: '#ecfdf5', border: '#a7f3d0', color: '#047857', dot: '#10b981' };
+              return (
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 12,
+                    color: overall.color,
+                    background: overall.bg,
+                    border: `1px solid ${overall.border}`,
+                    borderRadius: 999,
+                    padding: '5px 10px',
+                    fontWeight: 700,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: overall.dot, flexShrink: 0 }} />
+                  {overall.label}
+                </span>
+              );
+            })()}
             {latency != null && (
-              <span style={{ fontSize: 12, color: '#475569', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 999, padding: '5px 10px', fontWeight: 600 }}>
-                Health API: {latency} ms
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 12,
+                  color: '#475569',
+                  background: '#f8fafc',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: 999,
+                  padding: '5px 10px',
+                  fontWeight: 600,
+                  whiteSpace: 'nowrap',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                API: {latency} ms
               </span>
             )}
             <button
@@ -415,7 +463,7 @@ export default function MonitoringPage() {
         </div>
 
         {/* Tab Bar */}
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', borderBottom: '1px solid #e2e8f0', paddingBottom: 10 }}>
+        <div className={styles.subTabsRow}>
           {tabs.map((t) => {
             const active = tab === t.id;
             const Icon = t.Icon;
@@ -424,18 +472,11 @@ export default function MonitoringPage() {
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id)}
+                className={styles.subTabBtn}
                 style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '8px 14px',
-                  borderRadius: 8,
                   border: `1px solid ${active ? '#7c3aed' : '#e2e8f0'}`,
                   background: active ? '#7c3aed' : '#ffffff',
                   color: active ? '#ffffff' : '#475569',
-                  fontSize: 12.5,
-                  fontWeight: 600,
-                  cursor: 'pointer',
                 }}
               >
                 <Icon size={14} /> {t.label}
@@ -783,7 +824,7 @@ export default function MonitoringPage() {
                   const perInstEntries = Object.entries((pool.per_institution_active ?? {}) as Record<string, number>);
                   return (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(248px, 1fr))', gap: 14 }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))', gap: 14 }}>
                         <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, color: '#0f172a' }}>
@@ -803,7 +844,7 @@ export default function MonitoringPage() {
                         <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, color: '#0f172a' }}>
-                              <Server size={15} color="#0284c7" /> Memory
+                              <Server size={15} color="#6d28d9" /> Memory
                             </span>
                             <span style={{ fontSize: 15, fontWeight: 800, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
                               {memPct.toFixed(1)}%
@@ -892,16 +933,16 @@ export default function MonitoringPage() {
                 <h2 style={{ margin: '0 0 10px', fontSize: 14, fontWeight: 700, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                   AI Providers (Configured in Backend)
                 </h2>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
                   {providerList.map((p) => {
                     const info = aiProviders[p.key];
                     const cooldownKeys = Object.keys(info?.cooldowns || {});
                     return (
-                      <div key={p.key} style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                            <Zap size={16} color="#7c3aed" />
-                            <strong style={{ fontSize: 14.5, color: '#0f172a' }}>{p.label}</strong>
+                      <div key={p.key} style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                            <Zap size={16} color="#7c3aed" style={{ flexShrink: 0 }} />
+                            <strong style={{ fontSize: 14.5, color: '#0f172a', whiteSpace: 'nowrap' }}>{p.label}</strong>
                           </div>
                           <StatusPill status={info?.status || 'not_configured'} />
                         </div>
@@ -1031,7 +1072,7 @@ export default function MonitoringPage() {
             </section>
 
             {/* Agent Runs + Top AI Users */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))', gap: 16 }}>
               <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden' }}>
                 <div style={{ padding: '14px 18px', borderBottom: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: 8 }}>
                   <Bot size={16} color="#7c3aed" />

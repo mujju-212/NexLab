@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -58,6 +58,17 @@ interface SupportListResponse {
   pages: number;
 }
 
+function safeAttachmentUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) {
+    return trimmed;
+  }
+  return null;
+}
+
 interface CannedReplyRow extends CannedReply {
   shortcut?: string | null;
 }
@@ -84,12 +95,12 @@ const PRIORITY_STYLE: Record<string, { bg: string; color: string }> = {
   low: { bg: '#f1f5f9', color: '#475569' },
 };
 
-function getSlaStatus(ticket: SupportTicketRow): { label: 'On Track' | 'At Risk' | 'Breached'; bg: string; color: string; border: string } {
+function getSlaStatus(ticket: SupportTicketRow): { label: 'On Track' | 'At Risk' | 'Breached' | 'SLA Met'; bg: string; color: string; border: string } {
   if (ticket.sla_breached) {
     return { label: 'Breached', bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' };
   }
   if (ticket.status === 'resolved' || ticket.status === 'closed') {
-    return { label: 'On Track', bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' };
+    return { label: 'SLA Met', bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' };
   }
   const now = Date.now();
   const dueRaw = !ticket.first_responded_at && ticket.sla_first_response_due
@@ -107,6 +118,13 @@ function getSlaStatus(ticket: SupportTicketRow): { label: 'On Track' | 'At Risk'
     }
   }
   return { label: 'On Track', bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' };
+}
+
+function formatCategory(category?: string | null): string {
+  if (!category) return 'General';
+  return category
+    .replace(/_/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
 function normalizePriority(p?: string | null): string {
@@ -237,6 +255,17 @@ function SupportDeskContent() {
     setResolutionNote(t.resolution_note || '');
   }, [detailQuery.data]);
 
+  const detailRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!selectedId) return;
+    if (typeof window !== 'undefined' && window.innerWidth <= 640) {
+      const id = window.setTimeout(() => {
+        detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+      return () => window.clearTimeout(id);
+    }
+  }, [selectedId]);
+
   const replyMutation = useMutation({
     mutationFn: async () => {
       if (!selectedId || !replyText.trim()) throw new Error('Reply text required');
@@ -324,7 +353,18 @@ function SupportDeskContent() {
     onError: () => toast.error('Could not delete canned reply.'),
   });
 
-  const tickets = ticketsQuery.data?.tickets ?? [];
+  const tickets = useMemo(() => {
+    const raw = ticketsQuery.data?.tickets ?? [];
+    const rank: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+    return [...raw].sort((a, b) => {
+      const pa = rank[normalizePriority(a.priority)] ?? 2;
+      const pb = rank[normalizePriority(b.priority)] ?? 2;
+      if (pa !== pb) return pa - pb;
+      const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+      const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+      return tb - ta;
+    });
+  }, [ticketsQuery.data?.tickets]);
   const totalItems = ticketsQuery.data?.total ?? tickets.length;
   const counts = ticketsQuery.data?.counts ?? {
     total: 0, open: 0, in_progress: 0, resolved: 0, closed: 0, urgent_open: 0, sla_breached: 0,
@@ -349,6 +389,96 @@ function SupportDeskContent() {
 
   return (
     <AdminShell activePage="Support Desk">
+      <style>{`
+        .sup-kpi-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+          gap: 12px;
+        }
+        .sup-kpi-card {
+          background: #ffffff;
+          border: 1px solid #e2e8f0;
+          border-radius: 12px;
+          padding: 16px 18px;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 8px;
+        }
+        .sup-kpi-val {
+          font-size: 24px;
+          font-weight: 800;
+          color: #0f172a;
+          margin-top: 2px;
+        }
+        /* world-class support mobile fade */
+        @media (max-width: 640px) { .sup-kpi-grid, .sup-role-tabs { padding-right: 24px !important; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); } }
+        .sup-role-tabs {
+          display: flex;
+          gap: 6px;
+          flex-wrap: wrap;
+          border-bottom: 1px solid #e2e8f0;
+          padding-bottom: 10px;
+        }
+        .sup-desktop-table {
+          display: block;
+          overflow-x: auto;
+        }
+        .sup-mobile-cards {
+          display: none;
+        }
+        @media (max-width: 640px) {
+          .sup-kpi-grid {
+            display: flex;
+            overflow-x: auto;
+            gap: 8px;
+            padding-bottom: 4px;
+            scrollbar-width: none;
+            -webkit-overflow-scrolling: touch;
+          }
+          .sup-kpi-grid::-webkit-scrollbar {
+            display: none;
+          }
+          .sup-kpi-card {
+            flex: 0 0 132px;
+            padding: 10px 12px;
+          }
+          .sup-kpi-val {
+            font-size: 19px;
+          }
+          .sup-kpi-card {
+            padding: 12px;
+          }
+          .sup-kpi-val {
+            font-size: 20px;
+          }
+          .sup-role-tabs {
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+          }
+          .sup-role-tabs::-webkit-scrollbar {
+            display: none;
+          }
+          .sup-role-tabs button {
+            white-space: nowrap;
+            flex-shrink: 0;
+          }
+          .sup-split-layout {
+            grid-template-columns: 1fr !important;
+          }
+          .sup-desktop-table {
+            display: none;
+          }
+          .sup-mobile-cards {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding: 12px;
+          }
+        }
+      `}</style>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 18, paddingBottom: 104 }}>
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
@@ -369,7 +499,7 @@ function SupportDeskContent() {
             <button
               type="button"
               onClick={() => setCannedModalOpen(true)}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 13px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 13px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}
             >
               <BookOpen size={14} /> Manage Canned Replies
             </button>
@@ -377,7 +507,7 @@ function SupportDeskContent() {
               type="button"
               onClick={() => void ticketsQuery.refetch()}
               disabled={ticketsQuery.isFetching}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 13px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 13px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#ffffff', color: '#0f172a', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}
             >
               <RefreshCw size={14} className={ticketsQuery.isFetching ? 'animate-spin' : ''} /> Refresh
             </button>
@@ -385,25 +515,14 @@ function SupportDeskContent() {
         </div>
 
         {/* KPI Strip */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+        <div className="sup-kpi-grid">
           {kpiCards.map((card) => (
-            <div
-              key={card.label}
-              style={{
-                background: '#ffffff',
-                border: '1px solid #e2e8f0',
-                borderRadius: 12,
-                padding: '16px 18px',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
-            >
-              <div>
-                <div style={{ fontSize: 12, color: '#475569', fontWeight: 600 }}>{card.label}</div>
-                <div style={{ fontSize: 24, fontWeight: 800, color: '#0f172a', marginTop: 2 }}>{card.value}</div>
+            <div key={card.label} className="sup-kpi-card">
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 11.5, color: '#475569', fontWeight: 600 }}>{card.label}</div>
+                <div className="sup-kpi-val">{card.value}</div>
               </div>
-              <div style={{ width: 34, height: 34, borderRadius: 10, background: card.bg, color: card.color, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <div style={{ width: 32, height: 32, flexShrink: 0, borderRadius: 10, background: card.bg, color: card.color, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 {card.icon}
               </div>
             </div>
@@ -411,7 +530,7 @@ function SupportDeskContent() {
         </div>
 
         {/* Role Filter Tabs */}
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', borderBottom: '1px solid #e2e8f0', paddingBottom: 10 }}>
+        <div className="sup-role-tabs">
           {ROLE_TABS.map((rt) => {
             const active = roleFilter === rt.id;
             return (
@@ -437,7 +556,7 @@ function SupportDeskContent() {
         </div>
 
         {/* Main Split Layout */}
-        <div style={{ display: 'grid', gridTemplateColumns: selectedId ? 'minmax(0, 1.35fr) minmax(340px, 0.9fr)' : '1fr', gap: 16, alignItems: 'start' }}>
+        <div className="sup-split-layout" style={{ display: 'grid', gridTemplateColumns: selectedId ? 'minmax(0, 1.35fr) minmax(340px, 0.9fr)' : '1fr', gap: 16, alignItems: 'start' }}>
           {/* Queue Table Card */}
           <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden' }}>
             {/* Filter bar */}
@@ -519,89 +638,158 @@ function SupportDeskContent() {
                 <p style={{ fontSize: 12.5, color: '#475569', margin: '4px 0 0' }}>Adjust your role, status, priority, or SLA filters.</p>
               </div>
             ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                  <thead>
-                    <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#475569', fontSize: 11.5, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                      <th style={{ padding: '10px 14px', fontWeight: 700 }}>Ticket</th>
-                      <th style={{ padding: '10px 12px', fontWeight: 700 }}>Requester</th>
-                      <th style={{ padding: '10px 12px', fontWeight: 700 }}>Priority</th>
-                      <th style={{ padding: '10px 12px', fontWeight: 700 }}>Status</th>
-                      <th style={{ padding: '10px 12px', fontWeight: 700 }}>SLA</th>
-                      <th style={{ padding: '10px 12px', fontWeight: 700 }}>Assignee</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {tickets.map((t) => {
-                      const st = STATUS_STYLE[t.status] || STATUS_STYLE.open;
-                      const prKey = normalizePriority(t.priority);
-                      const pr = PRIORITY_STYLE[prKey] || PRIORITY_STYLE.medium;
-                      const sla = getSlaStatus(t);
-                      const isSel = selectedId === t.id;
-                      return (
-                        <tr
-                          key={t.id}
-                          onClick={() => setSelectedId(t.id)}
-                          style={{
-                            borderBottom: '1px solid #f1f5f9',
-                            background: isSel ? '#f5f3ff' : '#ffffff',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          <td style={{ padding: '12px 14px', minWidth: 220 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-                              <span style={{ fontSize: 11.5, fontWeight: 700, color: '#7c3aed', fontFamily: 'JetBrains Mono, monospace' }}>
-                                #{t.ticket_number}
-                              </span>
-                              <span style={{ fontSize: 11, color: '#64748b' }}>· {t.reply_count ?? 0} {(t.reply_count ?? 0) === 1 ? 'reply' : 'replies'}</span>
-                            </div>
-                            <div style={{ fontWeight: 600, color: '#0f172a', lineHeight: 1.3 }}>{t.subject}</div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5, color: '#64748b', marginTop: 4 }}>
-                              <span style={{ padding: '1px 7px', borderRadius: 999, background: '#f1f5f9', border: '1px solid #e2e8f0', color: '#475569', fontSize: 10.5, fontWeight: 600, textTransform: 'capitalize' }}>
-                                {t.category}
-                              </span>
-                              <span>{t.formatted_date}</span>
-                            </div>
-                          </td>
-                          <td style={{ padding: '12px 12px', minWidth: 150 }}>
-                            <div style={{ fontWeight: 600, color: '#0f172a', fontSize: 12.5 }}>{t.requester_name}</div>
-                            <div style={{ fontSize: 11.5, color: '#475569' }}>{roleLabel(t.requester_role)}</div>
-                            {t.institution_name && (
-                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#64748b', marginTop: 2 }}>
-                                <Building2 size={11} /> {t.institution_name}
+              <>
+                <div className="sup-desktop-table">
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                    <thead>
+                      <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#475569', fontSize: 11.5, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        <th style={{ padding: '10px 14px', fontWeight: 700 }}>Ticket</th>
+                        <th style={{ padding: '10px 12px', fontWeight: 700 }}>Requester</th>
+                        <th style={{ padding: '10px 12px', fontWeight: 700 }}>Priority</th>
+                        <th style={{ padding: '10px 12px', fontWeight: 700 }}>Status</th>
+                        <th style={{ padding: '10px 12px', fontWeight: 700 }}>SLA</th>
+                        <th style={{ padding: '10px 12px', fontWeight: 700 }}>Assignee</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tickets.map((t) => {
+                        const st = STATUS_STYLE[t.status] || STATUS_STYLE.open;
+                        const prKey = normalizePriority(t.priority);
+                        const pr = PRIORITY_STYLE[prKey] || PRIORITY_STYLE.medium;
+                        const sla = getSlaStatus(t);
+                        const isSel = selectedId === t.id;
+                        return (
+                          <tr
+                            key={t.id}
+                            onClick={() => setSelectedId(t.id)}
+                            style={{
+                              borderBottom: '1px solid #f1f5f9',
+                              background: isSel ? '#f5f3ff' : '#ffffff',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <td style={{ padding: '12px 14px', minWidth: 220 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+                                <span style={{ fontSize: 11.5, fontWeight: 700, color: '#7c3aed', fontFamily: 'JetBrains Mono, monospace' }}>
+                                  #{t.ticket_number}
+                                </span>
+                                <span style={{ fontSize: 11, color: '#64748b' }}>· {t.reply_count ?? 0} {(t.reply_count ?? 0) === 1 ? 'reply' : 'replies'}</span>
                               </div>
-                            )}
-                          </td>
-                          <td style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>
-                            <span style={{ padding: '3px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', background: pr.bg, color: pr.color }}>
+                              <div style={{ fontWeight: 600, color: '#0f172a', lineHeight: 1.3 }}>{t.subject}</div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5, color: '#64748b', marginTop: 4 }}>
+                                <span style={{ padding: '1px 7px', borderRadius: 999, background: '#f1f5f9', border: '1px solid #e2e8f0', color: '#475569', fontSize: 10.5, fontWeight: 600 }}>
+                                  {formatCategory(t.category)}
+                                </span>
+                                <span>{t.formatted_date}</span>
+                              </div>
+                            </td>
+                            <td style={{ padding: '12px 12px', minWidth: 150 }}>
+                              <div style={{ fontWeight: 600, color: '#0f172a', fontSize: 12.5 }}>{t.requester_name}</div>
+                              {roleLabel(t.requester_role).toLowerCase() !== (t.requester_name || '').trim().toLowerCase() && (
+                                <div style={{ fontSize: 11.5, color: '#475569' }}>{roleLabel(t.requester_role)}</div>
+                              )}
+                              {t.institution_name && (
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                                  <Building2 size={11} /> {t.institution_name}
+                                </div>
+                              )}
+                            </td>
+                            <td style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>
+                              <span style={{ padding: '3px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, textTransform: 'uppercase', background: pr.bg, color: pr.color }}>
+                                {prKey}
+                              </span>
+                            </td>
+                            <td style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>
+                              <span style={{ padding: '3px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, textTransform: 'capitalize', background: st.bg, color: st.color, border: `1px solid ${st.border}` }}>
+                                {t.status.replace('_', ' ')}
+                              </span>
+                            </td>
+                            <td style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>
+                              <span style={{ padding: '3px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: sla.bg, color: sla.color, border: `1px solid ${sla.border}` }}>
+                                {sla.label}
+                              </span>
+                            </td>
+                            <td style={{ padding: '12px 12px', fontSize: 12, color: '#475569', whiteSpace: 'nowrap' }}>
+                              {t.assigned_to_name ? (
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#0f172a', fontWeight: 500 }}>
+                                  <UserCheck size={13} color="#7c3aed" /> {t.assigned_to_name}
+                                </span>
+                              ) : (
+                                <span style={{ color: '#94a3b8' }}>Unassigned</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="sup-mobile-cards">
+                  {tickets.map((t) => {
+                    const st = STATUS_STYLE[t.status] || STATUS_STYLE.open;
+                    const prKey = normalizePriority(t.priority);
+                    const pr = PRIORITY_STYLE[prKey] || PRIORITY_STYLE.medium;
+                    const sla = getSlaStatus(t);
+                    const isSel = selectedId === t.id;
+                    return (
+                      <div
+                        key={t.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setSelectedId(t.id)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedId(t.id); } }}
+                        style={{
+                          background: isSel ? '#f5f3ff' : '#ffffff',
+                          border: `1px solid ${isSel ? '#c4b5fd' : '#e2e8f0'}`,
+                          borderRadius: 10,
+                          padding: '12px 13px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <span style={{ fontSize: 11.5, fontWeight: 700, color: '#7c3aed', fontFamily: 'JetBrains Mono, monospace' }}>
+                            #{t.ticket_number}
+                          </span>
+                          <div style={{ display: 'inline-flex', gap: 5, flexWrap: 'wrap' }}>
+                            <span style={{ padding: '2px 7px', borderRadius: 999, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', background: pr.bg, color: pr.color }}>
                               {prKey}
                             </span>
-                          </td>
-                          <td style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>
-                            <span style={{ padding: '3px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, textTransform: 'capitalize', background: st.bg, color: st.color, border: `1px solid ${st.border}` }}>
+                            <span style={{ padding: '2px 7px', borderRadius: 999, fontSize: 10.5, fontWeight: 700, textTransform: 'capitalize', background: st.bg, color: st.color, border: `1px solid ${st.border}` }}>
                               {t.status.replace('_', ' ')}
                             </span>
-                          </td>
-                          <td style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>
-                            <span style={{ padding: '3px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: sla.bg, color: sla.color, border: `1px solid ${sla.border}` }}>
-                              {sla.label}
+                          </div>
+                        </div>
+                        <div style={{ fontWeight: 700, fontSize: 13.5, color: '#0f172a', lineHeight: 1.35 }}>
+                          {t.subject}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5, color: '#475569' }}>
+                          <span style={{ fontWeight: 600, color: '#0f172a' }}>{t.requester_name}</span>
+                          {t.institution_name && (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: '#64748b' }}>
+                              <Building2 size={11} /> {t.institution_name}
                             </span>
-                          </td>
-                          <td style={{ padding: '12px 12px', fontSize: 12, color: '#475569', whiteSpace: 'nowrap' }}>
-                            {t.assigned_to_name ? (
-                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#0f172a', fontWeight: 500 }}>
-                                <UserCheck size={13} color="#7c3aed" /> {t.assigned_to_name}
-                              </span>
-                            ) : (
-                              <span style={{ color: '#94a3b8' }}>Unassigned</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                          )}
+                          <span style={{ padding: '1px 7px', borderRadius: 999, background: '#f1f5f9', border: '1px solid #e2e8f0', color: '#475569', fontSize: 10.5, fontWeight: 600 }}>
+                            {formatCategory(t.category)}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 6, borderTop: '1px solid #f1f5f9', fontSize: 11, color: '#64748b' }}>
+                          <span style={{ padding: '2px 7px', borderRadius: 999, fontSize: 10.5, fontWeight: 700, background: sla.bg, color: sla.color, border: `1px solid ${sla.border}` }}>
+                            {sla.label}
+                          </span>
+                          <span>
+                            {t.formatted_date} · {t.reply_count ?? 0} {(t.reply_count ?? 0) === 1 ? 'reply' : 'replies'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
             )}
 
             <TablePagination
@@ -616,7 +804,7 @@ function SupportDeskContent() {
 
           {/* Detail Pane */}
           {selectedId && (
-            <aside style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <aside ref={detailRef} style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 18, display: 'flex', flexDirection: 'column', gap: 14, scrollMarginTop: 16 }}>
               {detailQuery.isLoading ? (
                 <div style={{ padding: 36, textAlign: 'center', color: '#7c3aed' }}>
                   <Loader2 size={22} className="animate-spin" style={{ margin: '0 auto 8px' }} />
@@ -678,7 +866,7 @@ function SupportDeskContent() {
                         {selected.attachments.map((att, idx) => {
                           const isStr = typeof att === 'string';
                           const label = isStr ? att : (att.name || att.filename || att.url || `Attachment ${idx + 1}`);
-                          const url = isStr ? (att.startsWith('http') || att.startsWith('/') ? att : null) : (att.url || null);
+                          const url = safeAttachmentUrl(isStr ? att : att?.url);
                           return url ? (
                             <a
                               key={idx}
@@ -889,7 +1077,7 @@ function SupportDeskContent() {
 
             {/* Form */}
             <div style={{ padding: 14, borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 180px', gap: 8 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))', gap: 8 }}>
                 <input
                   type="text"
                   value={cannedTitle}

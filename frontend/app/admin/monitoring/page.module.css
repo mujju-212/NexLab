@@ -56,3 +56,45 @@
   .cardLabel { font-size: 14.5px; }
   .logsTitle { font-size: 17px; }
 }
+
+.subTabsRow {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #e2e8f0;
+  padding-bottom: 10px;
+}
+
+.subTabBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .subTabsRow {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 8px;
+  }
+  .subTabsRow::-webkit-scrollbar {
+    display: none;
+  }
+  .subTabBtn {
+    flex-shrink: 0;
+    padding: 7px 12px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 640px) {
+  .tabs, .tabBar { flex-wrap: nowrap; overflow-x: auto; padding-right: 28px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+}

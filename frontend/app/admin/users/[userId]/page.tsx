@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -20,6 +20,8 @@ import {
 } from '@/services/admin.service';
 import { apiClient } from '@/services/api-client';
 import styles from '../page.module.css';
+import localStyles from './page.module.css';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 type Tab = 'overview' | 'subscription' | 'learning' | 'moderation';
 const TABS: { key: Tab; label: string }[] = [
@@ -113,10 +115,31 @@ export default function User360Page() {
   const [certTitle, setCertTitle] = useState('');
   const [certTrack, setCertTrack] = useState<'course' | 'study_plan' | 'contest' | 'manual'>('manual');
 
+  const tabRefs = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
+  const [slowLoad, setSlowLoad] = useState(false);
+
   const { data, isLoading, isError, refetch } = useQuery<EnrichedUser360>({
     queryKey: ['admin-user-360', userId],
     queryFn: async () => (await adminUsersService.getUser360(userId)) as EnrichedUser360,
+    enabled: Boolean(userId),
+    retry: 1,
   });
+
+  useEffect(() => {
+    if (!isLoading) {
+      setSlowLoad(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowLoad(true), 10000);
+    return () => window.clearTimeout(timer);
+  }, [isLoading]);
+
+  useEffect(() => {
+    const el = tabRefs.current[tab];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [tab]);
 
   useEffect(() => {
     const sub = data?.subscription;
@@ -311,6 +334,16 @@ export default function User360Page() {
   if (isLoading) {
     return (
       <AdminShell activePage="Users">
+        {slowLoad && (
+          <div className={styles.card} style={{ marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 13, color: '#475569', fontWeight: 500 }}>
+              This profile is taking longer than usual to load.
+            </span>
+            <button type="button" className={styles.btnSecondary} onClick={() => void refetch()}>
+              <RefreshCw size={14} /> Retry
+            </button>
+          </div>
+        )}
         <RouteSkeleton label="Loading user profile…" variant="detail" />
       </AdminShell>
     );
@@ -334,16 +367,17 @@ export default function User360Page() {
   const sub = data.subscription;
   const lp = data.learner_progress;
   const ai = data.ai_usage_summary;
-  const initials = (u.full_name || u.email || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  const initials = getAvatarInitials(u?.full_name || u?.email, 'U');
 
   return (
     <AdminShell activePage="Users">
+      <div className={localStyles.pageBottomPad}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
         <button type="button" className={styles.btnSecondary} onClick={() => router.push('/admin/users')}>
           <ArrowLeft size={14} /> Back to Users
         </button>
         {impersonateSession && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px', borderRadius: 10, background: '#fffbeb', border: '1px solid #fde68a', fontSize: 12.5, fontWeight: 600, color: '#92400e' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px', borderRadius: 10, background: '#fffbeb', border: '1px solid #fde68a', fontSize: 12.5, fontWeight: 600, color: '#92400e', flexWrap: 'wrap' }}>
             <span>Audited read-only session active ({impersonateSession.expires_in_minutes}m)</span>
             <button
               type="button"
@@ -360,12 +394,12 @@ export default function User360Page() {
       {/* Identity Header Card */}
       <div className={styles.card} style={{ marginBottom: 18 }}>
         <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          <div style={{ width: 60, height: 60, borderRadius: 14, background: '#eef2ff', border: '1px solid #c7d2fe', color: '#4f46e5', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20, fontWeight: 800, flexShrink: 0 }}>
+          <div style={{ width: 60, height: 60, borderRadius: 14, background: '#f5f3ff', border: '1px solid #ddd6fe', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20, fontWeight: 800, flexShrink: 0 }}>
             {initials}
           </div>
-          <div style={{ flex: 1, minWidth: 240 }}>
+          <div className={localStyles.headerIdentity}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a' }}>{u.full_name}</h1>
+              <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a', wordBreak: 'break-word' }}>{u.full_name}</h1>
               <span className={`${styles.pill} ${styles.pillIndigo}`}>{u.role.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase())}</span>
               <span className={`${styles.pill} ${u.status === 'suspended' ? styles.pillRed : styles.pillGreen}`}>
                 ● {capitalize(u.status)}
@@ -379,7 +413,7 @@ export default function User360Page() {
                 <span className={`${styles.pill} ${styles.pillGray}`}>{u.institution_name || 'Institution'}</span>
               )}
             </div>
-            <p style={{ margin: '4px 0 8px', fontSize: 13.5, color: '#475569' }}>{u.email}</p>
+            <p style={{ margin: '4px 0 8px', fontSize: 13.5, color: '#475569', wordBreak: 'break-all' }}>{u.email}</p>
             <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 12.5, color: '#64748b', fontWeight: 500 }}>
               <span>Joined {fmtDate(u.created_at)}</span>
               <span>Last login {fmtDate(u.last_login)}</span>
@@ -392,7 +426,7 @@ export default function User360Page() {
             )}
           </div>
 
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className={localStyles.headerActions}>
             {u.status === 'suspended' ? (
               <button type="button" className={styles.btnSecondary} onClick={() => activateMutation.mutate()} disabled={activateMutation.isPending}>
                 <ShieldCheck size={14} /> Activate
@@ -465,7 +499,7 @@ export default function User360Page() {
         {tempPassword && (
           <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 10, background: '#fffbeb', border: '1px dashed #f59e0b' }}>
             <span style={{ fontSize: 12.5, fontWeight: 700, color: '#92400e' }}>Temp password (shown once):</span>
-            <code style={{ fontSize: 14, fontWeight: 700, color: '#4f46e5' }}>{tempPassword}</code>
+            <code style={{ fontSize: 14, fontWeight: 700, color: '#7c3aed' }}>{tempPassword}</code>
             <button
               type="button"
               className={styles.actionBtn}
@@ -497,7 +531,7 @@ export default function User360Page() {
           </div>
         </div>
         <div className={styles.summaryCard}>
-          <div className={styles.summaryIcon} style={{ background: '#eef2ff', color: '#4f46e5' }}><Sparkles size={18} /></div>
+          <div className={styles.summaryIcon} style={{ background: '#f5f3ff', color: '#7c3aed' }}><Sparkles size={18} /></div>
           <div>
             <p className={styles.summaryLabel}>AI Usage (30d)</p>
             <p className={styles.summaryValue}>{(ai?.tokens ?? 0).toLocaleString()}</p>
@@ -509,35 +543,40 @@ export default function User360Page() {
           <div>
             <p className={styles.summaryLabel}>Certificates</p>
             <p className={styles.summaryValue}>{data.certificates_count ?? 0}</p>
-            <span style={{ fontSize: 12, color: '#64748b' }}>{s.grades} grades · {s.exam_attempts} exams</span>
+            <span style={{ fontSize: 12, color: '#64748b' }}>{(data.certificates_count ?? 0) === 1 ? '1 credential issued' : `${data.certificates_count ?? 0} credentials issued`}</span>
           </div>
         </div>
       </div>
 
       {/* Tabs */}
-      <div className={styles.tabs} style={{ marginBottom: 16 }}>
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            className={`${styles.tab} ${tab === t.key ? styles.tabActive : ''}`}
-            onClick={() => setTab(t.key)}
-          >
-            {t.label}
-          </button>
-        ))}
+      <div className={localStyles.tabsWrap}>
+        <div className={`${styles.tabs} ${localStyles.userTabs}`}>
+          {TABS.map((t) => (
+            <button
+              key={t.key}
+              ref={(el) => { tabRefs.current[t.key] = el; }}
+              type="button"
+              className={`${styles.tab} ${localStyles.userTab} ${tab === t.key ? styles.tabActive : ''}`}
+              onClick={() => setTab(t.key)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* TAB 1: Overview & Profile */}
       {tab === 'overview' && (
         <div style={{ display: 'grid', gap: 16 }}>
           <div className={styles.card}>
-            <h2 style={{ margin: '0 0 12px', fontSize: 15, fontWeight: 700, color: '#0f172a' }}>Identity Summary</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14, fontSize: 13 }}>
-              <div>
-                <span className={styles.fieldLabel}>User ID</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap', maxWidth: '100%' }}>
-                  <code className={styles.code} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{u.id}</code>
+            <h2 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 700, color: '#0f172a' }}>Identity Summary</h2>
+            <div className={localStyles.identityGrid}>
+              <div className={localStyles.uuidCard}>
+                <span className={styles.fieldLabel} style={{ marginBottom: 4 }}>User ID</span>
+                <div className={localStyles.uuidRow}>
+                  <code className={`${styles.code} ${localStyles.uuidText}`}>
+                    {u.id}
+                  </code>
                   <button
                     type="button"
                     className={styles.actionBtn}
@@ -549,17 +588,36 @@ export default function User360Page() {
                     }}
                     title="Copy User ID"
                     aria-label="Copy User ID"
-                    style={{ padding: '4px 6px' }}
+                    style={{ padding: '5px 10px', flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 5 }}
                   >
-                    {copiedId ? <Check size={12} /> : <Copy size={12} />}
+                    {copiedId ? <><Check size={12} /> Copied</> : <><Copy size={12} /> Copy</>}
                   </button>
                 </div>
               </div>
-              <div><span className={styles.fieldLabel}>Account Type</span><strong style={{ color: '#0f172a' }}>{u.account_type === 'direct' ? 'Direct Learner' : 'Institution Account'}</strong></div>
-              <div><span className={styles.fieldLabel}>Current Plan</span><strong style={{ color: '#4f46e5' }}>{formatPlanKey(sub?.plan_key)}</strong></div>
-              <div><span className={styles.fieldLabel}>Public Profile</span><strong style={{ color: '#0f172a' }}>{lp?.profile_public ? 'Public' : 'Hidden'}</strong></div>
-              <div><span className={styles.fieldLabel}>Shared Playgrounds</span><strong style={{ color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{lp?.shared_playgrounds_count ?? 0}</strong></div>
-              <div><span className={styles.fieldLabel}>Study Plans</span><strong style={{ color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{lp?.study_plans_completed ?? 0} / {lp?.study_plans_enrolled ?? 0} completed</strong></div>
+              <div>
+                <span className={styles.fieldLabel}>Account Type</span>
+                <strong style={{ color: '#0f172a' }}>{u.account_type === 'direct' ? 'Direct Learner' : 'Institution Account'}</strong>
+              </div>
+              <div>
+                <span className={styles.fieldLabel}>Current Plan</span>
+                <strong style={{ color: '#7c3aed' }}>{formatPlanKey(sub?.plan_key)}</strong>
+              </div>
+              <div>
+                <span className={styles.fieldLabel}>Public Profile</span>
+                <strong style={{ color: '#0f172a' }}>{lp?.profile_public ? 'Public' : 'Hidden'}</strong>
+              </div>
+              <div>
+                <span className={styles.fieldLabel}>Joined</span>
+                <strong style={{ color: '#0f172a' }}>{fmtDate(u.created_at)}</strong>
+              </div>
+              <div>
+                <span className={styles.fieldLabel}>Shared Playgrounds</span>
+                <strong style={{ color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{lp?.shared_playgrounds_count ?? 0}</strong>
+              </div>
+              <div>
+                <span className={styles.fieldLabel}>Study Plans</span>
+                <strong style={{ color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{lp?.study_plans_completed ?? 0} / {lp?.study_plans_enrolled ?? 0} completed</strong>
+              </div>
             </div>
           </div>
 
@@ -600,10 +658,10 @@ export default function User360Page() {
 
       {/* TAB 2: Subscription & Plan */}
       {tab === 'subscription' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
+        <div className={localStyles.twoColGrid}>
           <div className={styles.card}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
-              <CreditCard size={18} color="#4f46e5" />
+              <CreditCard size={18} color="#7c3aed" />
               <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>Current Subscription</h2>
             </div>
             <div style={{ display: 'grid', gap: 10, fontSize: 13.5 }}>
@@ -648,7 +706,7 @@ export default function User360Page() {
                   <option value="institution_managed">Institution Managed</option>
                 </select>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div className={localStyles.subFieldRow}>
                 <div>
                   <label className={styles.fieldLabel} htmlFor="sub-status">Status</label>
                   <select id="sub-status" className={styles.fieldInput} value={subStatus} onChange={(e) => setSubStatus(e.target.value)}>
@@ -706,88 +764,94 @@ export default function User360Page() {
             <div style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0', fontWeight: 700, fontSize: 14, color: '#0f172a' }}>
               Course Progress
             </div>
-            <table className={styles.table}>
-              <thead><tr><th>Course</th><th>Completion</th><th>XP</th><th>Cert Eligible</th></tr></thead>
-              <tbody>
-                {!progress && <tr><td colSpan={4} style={{ textAlign: 'center', color: '#64748b' }}>Loading courses…</td></tr>}
-                {progress && progress.courses.courses.length === 0 && (
-                  <tr><td colSpan={4} style={{ textAlign: 'center', color: '#64748b' }}>No course enrollments yet.</td></tr>
-                )}
-                {progress?.courses.courses.map((c) => (
-                  <tr key={c.id}>
-                    <td style={{ fontWeight: 700, color: '#0f172a' }}>{c.title}</td>
-                    <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <div style={{ width: 100, height: 6, borderRadius: 99, background: '#e2e8f0', overflow: 'hidden' }}>
-                          <div style={{ width: `${Math.min(100, c.completion_pct)}%`, height: '100%', background: '#4f46e5' }} />
+            <div className={styles.tableScroll}>
+              <table className={styles.table}>
+                <thead><tr><th>Course</th><th>Completion</th><th>XP</th><th>Cert Eligible</th></tr></thead>
+                <tbody>
+                  {!progress && <tr><td colSpan={4} style={{ textAlign: 'center', color: '#64748b' }}>Loading courses…</td></tr>}
+                  {progress && progress.courses.courses.length === 0 && (
+                    <tr><td colSpan={4} style={{ textAlign: 'center', color: '#64748b' }}>No course enrollments yet.</td></tr>
+                  )}
+                  {progress?.courses.courses.map((c) => (
+                    <tr key={c.id}>
+                      <td style={{ fontWeight: 700, color: '#0f172a' }}>{c.title}</td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <div style={{ width: 100, height: 6, borderRadius: 99, background: '#e2e8f0', overflow: 'hidden' }}>
+                            <div style={{ width: `${Math.min(100, c.completion_pct)}%`, height: '100%', background: '#7c3aed' }} />
+                          </div>
+                          <span style={{ fontSize: 12.5, fontWeight: 600 }}>{c.completion_pct}%</span>
                         </div>
-                        <span style={{ fontSize: 12.5, fontWeight: 600 }}>{c.completion_pct}%</span>
-                      </div>
-                    </td>
-                    <td>{c.xp_earned}</td>
-                    <td>{c.cert_eligible ? <span className={`${styles.pill} ${styles.pillGreen}`}>Eligible</span> : '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                      </td>
+                      <td>{c.xp_earned}</td>
+                      <td>{c.cert_eligible ? <span className={`${styles.pill} ${styles.pillGreen}`}>Eligible</span> : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           <div className={styles.tableWrap}>
             <div style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0', fontWeight: 700, fontSize: 14, color: '#0f172a' }}>
               Recent Practice Submissions
             </div>
-            <table className={styles.table}>
-              <thead><tr><th>Problem</th><th>Language</th><th>Status</th><th>Cases</th><th>When</th></tr></thead>
-              <tbody>
-                {!attempts && <tr><td colSpan={5} style={{ textAlign: 'center', color: '#64748b' }}>Loading submissions…</td></tr>}
-                {attempts && attempts.practice_submissions.items.length === 0 && (
-                  <tr><td colSpan={5} style={{ textAlign: 'center', color: '#64748b' }}>No practice submissions yet.</td></tr>
-                )}
-                {attempts?.practice_submissions.items.map((a) => (
-                  <tr key={a.id}>
-                    <td style={{ fontWeight: 600, color: '#0f172a' }}>{a.problem_title || 'Problem'}</td>
-                    <td><code className={styles.code}>{a.language}</code></td>
-                    <td><span className={`${styles.pill} ${a.status === 'Accepted' ? styles.pillGreen : a.status === 'Wrong Answer' ? styles.pillAmber : styles.pillRed}`}>{a.status}</span></td>
-                    <td>{a.passed ?? '—'}/{a.total_cases ?? '—'}</td>
-                    <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(a.submitted_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className={styles.tableScroll}>
+              <table className={styles.table}>
+                <thead><tr><th>Problem</th><th>Language</th><th>Status</th><th>Cases</th><th>When</th></tr></thead>
+                <tbody>
+                  {!attempts && <tr><td colSpan={5} style={{ textAlign: 'center', color: '#64748b' }}>Loading submissions…</td></tr>}
+                  {attempts && attempts.practice_submissions.items.length === 0 && (
+                    <tr><td colSpan={5} style={{ textAlign: 'center', color: '#64748b' }}>No practice submissions yet.</td></tr>
+                  )}
+                  {attempts?.practice_submissions.items.map((a) => (
+                    <tr key={a.id}>
+                      <td style={{ fontWeight: 600, color: '#0f172a' }}>{a.problem_title || 'Problem'}</td>
+                      <td><code className={styles.code}>{a.language}</code></td>
+                      <td><span className={`${styles.pill} ${a.status === 'Accepted' ? styles.pillGreen : a.status === 'Wrong Answer' ? styles.pillAmber : styles.pillRed}`}>{a.status}</span></td>
+                      <td>{a.passed ?? '—'}/{a.total_cases ?? '—'}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(a.submitted_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           <div className={styles.tableWrap}>
             <div style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0', fontWeight: 700, fontSize: 14, color: '#0f172a' }}>
               Certificates
             </div>
-            <table className={styles.table}>
-              <thead><tr><th>Course</th><th>Certificate ID</th></tr></thead>
-              <tbody>
-                {!grades && <tr><td colSpan={2} style={{ textAlign: 'center', color: '#64748b' }}>Loading certificates…</td></tr>}
-                {grades && grades.certificates.length === 0 && (
-                  <tr><td colSpan={2} style={{ textAlign: 'center', color: '#64748b' }}>No certificates issued yet.</td></tr>
-                )}
-                {grades?.certificates.map((c) => (
-                  <tr key={c.course_id}>
-                    <td style={{ fontWeight: 700, color: '#0f172a' }}>{c.course_title || c.course_id}</td>
-                    <td>
-                      {c.certificate_id ? (
-                        <Link href={`/verify/${encodeURIComponent(c.certificate_id)}`} style={{ color: '#4f46e5', fontWeight: 600, fontSize: 12.5 }}>
-                          {c.certificate_id}
-                        </Link>
-                      ) : '—'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className={styles.tableScroll}>
+              <table className={styles.table}>
+                <thead><tr><th>Course</th><th>Certificate ID</th></tr></thead>
+                <tbody>
+                  {!grades && <tr><td colSpan={2} style={{ textAlign: 'center', color: '#64748b' }}>Loading certificates…</td></tr>}
+                  {grades && grades.certificates.length === 0 && (
+                    <tr><td colSpan={2} style={{ textAlign: 'center', color: '#64748b' }}>No certificates issued yet.</td></tr>
+                  )}
+                  {grades?.certificates.map((c) => (
+                    <tr key={c.course_id}>
+                      <td style={{ fontWeight: 700, color: '#0f172a' }}>{c.course_title || c.course_id}</td>
+                      <td>
+                        {c.certificate_id ? (
+                          <Link href={`/verify/${encodeURIComponent(c.certificate_id)}`} style={{ color: '#7c3aed', fontWeight: 600, fontSize: 12.5 }}>
+                            {c.certificate_id}
+                          </Link>
+                        ) : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
       {/* TAB 4: Gamification & Moderation */}
       {tab === 'moderation' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
+        <div className={localStyles.twoColGrid}>
           {/* Adjust XP */}
           <div className={styles.card}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
@@ -822,7 +886,7 @@ export default function User360Page() {
           {/* Grant / Revoke Badge */}
           <div className={styles.card}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-              <Trophy size={17} color="#4f46e5" />
+              <Trophy size={17} color="#7c3aed" />
               <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>Grant / Revoke Badge</h2>
             </div>
             <div style={{ display: 'grid', gap: 10 }}>
@@ -834,7 +898,7 @@ export default function User360Page() {
                 <label className={styles.fieldLabel} htmlFor="badge-reason">Reason</label>
                 <input id="badge-reason" className={styles.fieldInput} value={badgeReason} onChange={(e) => setBadgeReason(e.target.value)} placeholder="Optional audit note" />
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className={styles.btnPrimary}
@@ -872,7 +936,7 @@ export default function User360Page() {
               <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>Moderation Controls</h2>
             </div>
             <div style={{ display: 'grid', gap: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 12px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
+              <div className={localStyles.modControlRow}>
                 <div>
                   <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a' }}>Public Leaderboard / Showcase</div>
                   <div style={{ fontSize: 12, color: '#64748b' }}>Currently {lp?.profile_public ? 'visible' : 'hidden'}</div>
@@ -886,7 +950,7 @@ export default function User360Page() {
                   {lp?.profile_public ? 'Hide profile' : 'Make public'}
                 </button>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 12px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
+              <div className={localStyles.modControlRow}>
                 <div>
                   <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a' }}>Shared Playgrounds</div>
                   <div style={{ fontSize: 12, color: '#64748b' }}>{lp?.shared_playgrounds_count ?? 0} publicly shared</div>
@@ -986,6 +1050,7 @@ export default function User360Page() {
           </div>
         </div>
       )}
+      </div>
     </AdminShell>
   );
 }

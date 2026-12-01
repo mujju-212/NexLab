@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import AdminShell from '@/components/layout/AdminShell';
 import RouteSkeleton from '@/components/layout/RouteSkeleton';
@@ -16,6 +16,7 @@ import {
   type AdminPlatformCourse, type AdminPlatformExercise, type AdminProblemBankRow,
 } from '@/services/admin.service';
 import styles from '../users/page.module.css';
+import localStyles from './page.module.css';
 
 type Tab = 'courses' | 'study_plans' | 'problems' | 'gamification' | 'contests';
 
@@ -89,6 +90,14 @@ interface ContestItem {
 export default function ContentLibraryPage() {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<Tab>('courses');
+  const tabRefs = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
+
+  useEffect(() => {
+    const el = tabRefs.current[tab];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [tab]);
 
   // ── Courses state ──
   const [courseSearch, setCourseSearch] = useState('');
@@ -142,6 +151,9 @@ export default function ContentLibraryPage() {
   // ── Problems & Daily Challenge state ──
   const [pFilter, setPFilter] = useState('all');
   const [pPage, setPPage] = useState(1);
+  const [pSearch, setPSearch] = useState('');
+  const [pDifficulty, setPDifficulty] = useState('all');
+  const [pTopic, setPTopic] = useState('all');
   const [dailyForm, setDailyForm] = useState({ date: new Date().toISOString().slice(0, 10), problem_id: '' });
   const [problemModalOpen, setProblemModalOpen] = useState(false);
   const [editingProblemId, setEditingProblemId] = useState<string | null>(null);
@@ -196,6 +208,27 @@ export default function ContentLibraryPage() {
     enabled: tab === 'problems',
     placeholderData: (prev) => prev,
   });
+
+  const problemTopics = useMemo(() => {
+    const set = new Set<string>();
+    (problemsData?.problems ?? []).forEach((p) => {
+      if (p.nexlab_topic) set.add(p.nexlab_topic);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [problemsData?.problems]);
+
+  const filteredProblems = useMemo(() => {
+    const q = pSearch.trim().toLowerCase();
+    return (problemsData?.problems ?? []).filter((p) => {
+      if (pDifficulty !== 'all' && p.difficulty !== pDifficulty) return false;
+      if (pTopic !== 'all' && p.nexlab_topic !== pTopic) return false;
+      if (q) {
+        const hay = `${p.title ?? ''} ${p.slug ?? ''} ${p.nexlab_topic ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [problemsData?.problems, pSearch, pDifficulty, pTopic]);
 
   const { data: dailyData } = useQuery({
     queryKey: ['admin-content-daily-schedule'],
@@ -737,29 +770,56 @@ export default function ContentLibraryPage() {
       </div>
 
       {/* 5 Tabs */}
-      <div className={styles.tabs} style={{ marginBottom: 16 }}>
-        <button type="button" className={`${styles.tab} ${tab === 'courses' ? styles.tabActive : ''}`} onClick={() => setTab('courses')}>
-          <BookOpen size={13} style={{ marginRight: 5, verticalAlign: -2 }} /> Courses
-        </button>
-        <button type="button" className={`${styles.tab} ${tab === 'study_plans' ? styles.tabActive : ''}`} onClick={() => setTab('study_plans')}>
-          <Flame size={13} style={{ marginRight: 5, verticalAlign: -2 }} /> Study Plans
-        </button>
-        <button type="button" className={`${styles.tab} ${tab === 'problems' ? styles.tabActive : ''}`} onClick={() => setTab('problems')}>
-          <Calendar size={13} style={{ marginRight: 5, verticalAlign: -2 }} /> Problem Bank & Daily
-        </button>
-        <button type="button" className={`${styles.tab} ${tab === 'gamification' ? styles.tabActive : ''}`} onClick={() => setTab('gamification')}>
-          <Award size={13} style={{ marginRight: 5, verticalAlign: -2 }} /> Quests & Badges
-        </button>
-        <button type="button" className={`${styles.tab} ${tab === 'contests' ? styles.tabActive : ''}`} onClick={() => setTab('contests')}>
-          <Trophy size={13} style={{ marginRight: 5, verticalAlign: -2 }} /> Contests
-        </button>
+      <div className={localStyles.tabsWrap}>
+        <div className={`${styles.tabs} ${localStyles.contentTabs}`}>
+          <button
+            ref={(el) => { tabRefs.current.courses = el; }}
+            type="button"
+            className={`${styles.tab} ${localStyles.contentTab} ${tab === 'courses' ? styles.tabActive : ''}`}
+            onClick={() => setTab('courses')}
+          >
+            <BookOpen size={13} style={{ marginRight: 5, verticalAlign: -2 }} /> Courses
+          </button>
+          <button
+            ref={(el) => { tabRefs.current.study_plans = el; }}
+            type="button"
+            className={`${styles.tab} ${localStyles.contentTab} ${tab === 'study_plans' ? styles.tabActive : ''}`}
+            onClick={() => setTab('study_plans')}
+          >
+            <Flame size={13} style={{ marginRight: 5, verticalAlign: -2 }} /> Study Plans
+          </button>
+          <button
+            ref={(el) => { tabRefs.current.problems = el; }}
+            type="button"
+            className={`${styles.tab} ${localStyles.contentTab} ${tab === 'problems' ? styles.tabActive : ''}`}
+            onClick={() => setTab('problems')}
+          >
+            <Calendar size={13} style={{ marginRight: 5, verticalAlign: -2 }} /> Problem Bank & Daily
+          </button>
+          <button
+            ref={(el) => { tabRefs.current.gamification = el; }}
+            type="button"
+            className={`${styles.tab} ${localStyles.contentTab} ${tab === 'gamification' ? styles.tabActive : ''}`}
+            onClick={() => setTab('gamification')}
+          >
+            <Award size={13} style={{ marginRight: 5, verticalAlign: -2 }} /> Quests & Badges
+          </button>
+          <button
+            ref={(el) => { tabRefs.current.contests = el; }}
+            type="button"
+            className={`${styles.tab} ${localStyles.contentTab} ${tab === 'contests' ? styles.tabActive : ''}`}
+            onClick={() => setTab('contests')}
+          >
+            <Trophy size={13} style={{ marginRight: 5, verticalAlign: -2 }} /> Contests
+          </button>
+        </div>
       </div>
 
       {/* ═══ TAB 1: COURSES ═══ */}
       {tab === 'courses' && (
-        <>
+        <div className={localStyles.tabSection}>
           <div className={styles.toolBar}>
-            <div className={styles.searchBox}>
+            <div className={`${styles.searchBox} ${localStyles.courseSearchBox}`}>
               <Search size={15} color="#64748b" />
               <input className={styles.searchInput} placeholder="Search courses…" value={courseSearch} onChange={(e) => setCourseSearch(e.target.value)} />
             </div>
@@ -769,7 +829,8 @@ export default function ContentLibraryPage() {
             {courses.length === 0 ? (
               <div style={{ padding: '3rem', textAlign: 'center', color: '#64748b' }}>No courses found.</div>
             ) : (
-              <div className={styles.tableScroll}>
+              <>
+              <div className={`${styles.tableScroll} ${localStyles.desktopTable}`}>
                 <table className={styles.table}>
                   <thead>
                     <tr>
@@ -996,9 +1057,219 @@ export default function ContentLibraryPage() {
                   </tbody>
                 </table>
               </div>
+
+              <div className={localStyles.mobileCardList}>
+                {courses.map((c) => {
+                  const isExpanded = expandedCourseId === c.id;
+                  return (
+                    <div key={`m-${c.id}`} className={localStyles.mobileCard}>
+                      <div className={localStyles.mobileCardHeader}>
+                        <button
+                          type="button"
+                          className={localStyles.mobileCardTitleBtn}
+                          onClick={() => setExpandedCourseId(isExpanded ? null : c.id)}
+                          aria-expanded={isExpanded}
+                        >
+                          <ChevronRight
+                            size={15}
+                            color="#64748b"
+                            style={{
+                              marginTop: 2,
+                              flexShrink: 0,
+                              transform: isExpanded ? 'rotate(90deg)' : 'none',
+                              transition: 'transform 0.15s',
+                            }}
+                          />
+                          <div className={localStyles.mobileCardTitleWrap}>
+                            <div className={localStyles.mobileCardTitle}>{c.title}</div>
+                            <div className={localStyles.mobileCardSlug}>{c.slug}</div>
+                          </div>
+                        </button>
+                        <span className={`${styles.pill} ${c.is_published ? styles.pillGreen : styles.pillGray}`} style={{ flexShrink: 0 }}>
+                          {c.is_published ? 'Published' : 'Draft'}
+                        </span>
+                      </div>
+
+                      <div className={localStyles.mobileCardMeta}>
+                        <span style={{ textTransform: 'capitalize', fontWeight: 600 }}>{c.difficulty}</span>
+                        <span>·</span>
+                        <code className={styles.code}>{c.language}</code>
+                        <span>·</span>
+                        <span>{c.exercise_count} lessons</span>
+                        <span>·</span>
+                        <span>{c.solves_count} solves</span>
+                      </div>
+
+                      <div className={localStyles.mobileCardActions}>
+                        <button
+                          type="button"
+                          className={styles.actionBtn}
+                          onClick={() => toggleCoursePublishMutation.mutate(c)}
+                          title={c.is_published ? 'Unpublish' : 'Publish'}
+                        >
+                          {c.is_published ? <GlobeLock size={13} /> : <Globe size={13} />}
+                          {c.is_published ? 'Unpublish' : 'Publish'}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.actionBtn}
+                          onClick={() => {
+                            setEditingCourse(c);
+                            const existingPreview = (c as AdminPlatformCourse & { free_preview_count?: number | null }).free_preview_count;
+                            const existingThumb = (c as AdminPlatformCourse & { thumbnail_url?: string | null }).thumbnail_url;
+                            setCourseForm({
+                              title: c.title,
+                              slug: c.slug,
+                              difficulty: c.difficulty,
+                              language: c.language,
+                              description: c.description || '',
+                              free_preview_count: existingPreview != null ? String(existingPreview) : '',
+                              tags: (c.tags ?? []).join(', '),
+                              order_index: String(c.order_index ?? 0),
+                              thumbnail_url: existingThumb || '',
+                            });
+                            setCourseModalOpen(true);
+                          }}
+                          title="Edit course"
+                          aria-label={`Edit ${c.title}`}
+                        >
+                          <Pencil size={13} /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.actionBtn} ${styles.actionBtnDanger}`}
+                          onClick={async () => {
+                            if (await confirmDialog({ title: 'Delete course?', message: `Delete "${c.title}"?`, confirmLabel: 'Delete', danger: true })) {
+                              deleteCourseMutation.mutate(c.id);
+                            }
+                          }}
+                          title="Delete course"
+                          aria-label={`Delete ${c.title}`}
+                        >
+                          <Trash2 size={13} /> Delete
+                        </button>
+                      </div>
+
+                      {isExpanded && (
+                        <div className={localStyles.mobileExpandedPanel}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+                            <strong style={{ fontSize: 13, color: '#0f172a' }}>Lessons / Exercises</strong>
+                            <button
+                              type="button"
+                              className={styles.btnPrimary}
+                              style={{ padding: '6px 12px', fontSize: 12.5 }}
+                              onClick={() => {
+                                setEditingExercise(null);
+                                const nextOrder = (expandedExercises?.exercises ?? []).length;
+                                setLessonForm({
+                                  title: '',
+                                  exercise_type: 'reading',
+                                  difficulty: 'easy',
+                                  xp_reward: 10,
+                                  order_index: nextOrder,
+                                  description: '',
+                                  hint_text: '',
+                                  tags: '',
+                                  allowed_languages: 'python,cpp,java,javascript',
+                                  starter_code: '',
+                                  test_cases: DEFAULT_LESSON_TEST_CASES,
+                                  mcq_options: ['', '', '', ''],
+                                  mcq_answer: 'A',
+                                  mcq_explanation: '',
+                                  simulation_path: '',
+                                  is_published: false,
+                                });
+                                setLessonCourseId(c.id);
+                              }}
+                            >
+                              <Plus size={13} /> Add Lesson
+                            </button>
+                          </div>
+                          {exercisesLoading ? (
+                            <div style={{ fontSize: 13, color: '#64748b' }}>Loading lessons…</div>
+                          ) : (expandedExercises?.exercises ?? []).length === 0 ? (
+                            <div style={{ fontSize: 13, color: '#64748b' }}>No lessons added yet.</div>
+                          ) : (
+                            <div style={{ display: 'grid', gap: 8 }}>
+                              {(expandedExercises?.exercises ?? []).map((ex) => (
+                                <div key={`m-ex-${ex.id}`} style={{ display: 'grid', gap: 8, padding: '10px 12px', background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 10 }}>
+                                  <div>
+                                    <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                      <span>{ex.title}</span>
+                                      <span className={`${styles.pill} ${ex.is_published ? styles.pillGreen : styles.pillGray}`} style={{ fontSize: 11, padding: '2px 8px' }}>
+                                        {ex.is_published ? 'Published' : 'Draft'}
+                                      </span>
+                                    </div>
+                                    <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+                                      #{ex.order_index ?? 0} · {ex.exercise_type} · {ex.difficulty} · {ex.xp_reward} XP
+                                    </div>
+                                  </div>
+                                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                    <button
+                                      type="button"
+                                      className={styles.actionBtn}
+                                      disabled={toggleLessonPublishMutation.isPending}
+                                      onClick={() => toggleLessonPublishMutation.mutate(ex)}
+                                      style={ex.is_published ? undefined : { background: '#f5f3ff', borderColor: '#ddd6fe', color: '#6d28d9' }}
+                                    >
+                                      {ex.is_published ? <GlobeLock size={12} /> : <Globe size={12} />}
+                                      {ex.is_published ? 'Unpublish' : 'Publish'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={styles.actionBtn}
+                                      onClick={() => {
+                                        setEditingExercise(ex);
+                                        const opts = ex.mcq_options ?? [];
+                                        setLessonForm({
+                                          title: ex.title,
+                                          exercise_type: ex.exercise_type,
+                                          difficulty: ex.difficulty,
+                                          xp_reward: ex.xp_reward,
+                                          order_index: ex.order_index ?? 0,
+                                          description: ex.description || '',
+                                          hint_text: ex.hint_text || '',
+                                          tags: (ex.tags ?? []).join(', '),
+                                          allowed_languages: (ex.allowed_languages ?? ['python', 'cpp', 'java', 'javascript']).join(', '),
+                                          starter_code: ex.starter_code && Object.keys(ex.starter_code).length > 0 ? JSON.stringify(ex.starter_code, null, 2) : '',
+                                          test_cases: Array.isArray(ex.test_cases) && ex.test_cases.length > 0 ? JSON.stringify(ex.test_cases, null, 2) : DEFAULT_LESSON_TEST_CASES,
+                                          mcq_options: [opts[0] || '', opts[1] || '', opts[2] || '', opts[3] || ''],
+                                          mcq_answer: (ex.mcq_answer || 'A').toUpperCase(),
+                                          mcq_explanation: ex.mcq_explanation || '',
+                                          simulation_path: ex.simulation_path || '',
+                                          is_published: Boolean(ex.is_published),
+                                        });
+                                        setLessonCourseId(c.id);
+                                      }}
+                                    >
+                                      <Pencil size={12} /> Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={`${styles.actionBtn} ${styles.actionBtnDanger}`}
+                                      onClick={async () => {
+                                        if (await confirmDialog({ title: 'Delete lesson?', message: `Delete "${ex.title}"?`, confirmLabel: 'Delete', danger: true })) {
+                                          deleteLessonMutation.mutate(ex.id);
+                                        }
+                                      }}
+                                    >
+                                      <Trash2 size={12} /> Delete
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              </>
             )}
           </div>
-        </>
+        </div>
       )}
 
       {/* ═══ TAB 2: STUDY PLANS ═══ */}
@@ -1090,7 +1361,7 @@ export default function ContentLibraryPage() {
 
       {/* ═══ TAB 3: PROBLEM BANK & DAILY CHALLENGE ═══ */}
       {tab === 'problems' && (
-        <div style={{ display: 'grid', gap: 16 }}>
+        <div style={{ display: 'grid', gap: 16, paddingBottom: 96 }}>
           {/* Daily Challenge Scheduler */}
           <div className={styles.card}>
             <h2 style={{ margin: '0 0 10px', fontSize: 15, fontWeight: 700, color: '#0f172a' }}>Daily Challenge Scheduler</h2>
@@ -1125,31 +1396,98 @@ export default function ContentLibraryPage() {
             )}
           </div>
 
-          {/* Filter Pills */}
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {PROBLEM_FILTERS.map((f) => (
-              <button
-                key={f.key}
-                type="button"
-                onClick={() => { setPFilter(f.key); setPPage(1); }}
-                className={pFilter === f.key ? styles.btnPrimary : styles.btnSecondary}
-                style={{ padding: '7px 14px', fontSize: 12.5, borderRadius: 999 }}
+          {/* Filter Pills & Search/Dropdown Filter Bar */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {PROBLEM_FILTERS.map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => { setPFilter(f.key); setPPage(1); }}
+                  className={pFilter === f.key ? styles.btnPrimary : styles.btnSecondary}
+                  style={{ padding: '7px 14px', fontSize: 12.5, borderRadius: 999 }}
+                >
+                  {f.label}
+                  {f.key === 'no_tests' && problemsData?.summary ? ` (${problemsData.summary.no_test_cases})` : ''}
+                  {f.key === 'disabled' && problemsData?.summary ? ` (${problemsData.summary.disabled})` : ''}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <div style={{ position: 'relative', flex: '1 1 260px', minWidth: 200 }}>
+                <Search
+                  size={14}
+                  style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8', pointerEvents: 'none' }}
+                />
+                <input
+                  className={styles.searchInput}
+                  style={{ width: '100%', paddingLeft: 32, paddingRight: pSearch ? 30 : 12 }}
+                  placeholder="Search problems by title or slug…"
+                  value={pSearch}
+                  onChange={(e) => setPSearch(e.target.value)}
+                  aria-label="Search problems"
+                />
+                {pSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setPSearch('')}
+                    aria-label="Clear problem search"
+                    style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', padding: 2, display: 'flex' }}
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+              <select
+                className={`${styles.fieldInput} ${localStyles.problemFilterSelect}`}
+                style={{ width: 'auto', minWidth: 150, height: 38 }}
+                value={pDifficulty}
+                onChange={(e) => setPDifficulty(e.target.value)}
+                aria-label="Filter by difficulty"
               >
-                {f.label}
-                {f.key === 'no_tests' && problemsData?.summary ? ` (${problemsData.summary.no_test_cases})` : ''}
-                {f.key === 'disabled' && problemsData?.summary ? ` (${problemsData.summary.disabled})` : ''}
-              </button>
-            ))}
+                <option value="all">All Difficulties</option>
+                <option value="Easy">Easy</option>
+                <option value="Medium">Medium</option>
+                <option value="Hard">Hard</option>
+              </select>
+              <select
+                className={`${styles.fieldInput} ${localStyles.problemFilterSelect}`}
+                style={{ width: 'auto', minWidth: 150, height: 38 }}
+                value={pTopic}
+                onChange={(e) => setPTopic(e.target.value)}
+                aria-label="Filter by topic"
+              >
+                <option value="all">All Topics</option>
+                {problemTopics.map((topic) => (
+                  <option key={topic} value={topic}>{topic}</option>
+                ))}
+              </select>
+              {(pSearch || pDifficulty !== 'all' || pTopic !== 'all') && (
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  style={{ padding: '7px 12px', fontSize: 12.5 }}
+                  onClick={() => { setPSearch(''); setPDifficulty('all'); setPTopic('all'); }}
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Problems Table */}
           <div className={styles.tableWrap}>
             {problemsLoading ? (
               <div style={{ padding: '2.5rem', textAlign: 'center', color: '#64748b' }}>Loading problems…</div>
-            ) : (problemsData?.problems ?? []).length === 0 ? (
-              <div style={{ padding: '2.5rem', textAlign: 'center', color: '#64748b' }}>No problems in this view.</div>
+            ) : filteredProblems.length === 0 ? (
+              <div style={{ padding: '2.5rem', textAlign: 'center', color: '#64748b' }}>
+                {pSearch || pDifficulty !== 'all' || pTopic !== 'all'
+                  ? 'No problems match your current search or filters on this page.'
+                  : 'No problems in this view.'}
+              </div>
             ) : (
-              <div className={styles.tableScroll}>
+              <>
+              <div className={`${styles.tableScroll} ${localStyles.desktopTable}`}>
                 <table className={styles.table}>
                   <thead>
                     <tr>
@@ -1162,7 +1500,7 @@ export default function ContentLibraryPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {(problemsData?.problems ?? []).map((p) => (
+                    {filteredProblems.map((p) => (
                       <tr key={p.id}>
                         <td>
                           <div style={{ fontWeight: 700, color: '#0f172a' }}>{p.title}</div>
@@ -1196,6 +1534,50 @@ export default function ContentLibraryPage() {
                   </tbody>
                 </table>
               </div>
+
+              <div className={localStyles.mobileCardList}>
+                {filteredProblems.map((p) => (
+                  <div key={`m-prob-${p.id}`} className={localStyles.mobileCard}>
+                    <div className={localStyles.mobileCardHeader}>
+                      <div className={localStyles.mobileCardTitleWrap}>
+                        <div className={localStyles.mobileCardTitle}>{p.title}</div>
+                        <div className={localStyles.mobileCardSlug}>{p.slug}</div>
+                      </div>
+                      <span className={`${styles.pill} ${p.is_active ? styles.pillGreen : styles.pillRed}`} style={{ flexShrink: 0 }}>
+                        ● {p.is_active ? 'Live' : 'Disabled'}
+                      </span>
+                    </div>
+
+                    <div className={localStyles.mobileCardMeta}>
+                      <span className={`${styles.pill} ${p.difficulty === 'Easy' ? styles.pillGreen : p.difficulty === 'Hard' ? styles.pillRed : styles.pillAmber}`}>
+                        {p.difficulty}
+                      </span>
+                      <span>{p.nexlab_topic}</span>
+                      <span>·</span>
+                      <span>{p.acceptance != null ? `${Math.round(p.acceptance * 100)}% acc.` : '—'}</span>
+                    </div>
+
+                    <div className={localStyles.mobileCardActions}>
+                      <button
+                        type="button"
+                        className={styles.actionBtn}
+                        onClick={() => void openEditProblem(p)}
+                        title="Edit problem"
+                      >
+                        <Pencil size={12} /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.actionBtn}
+                        onClick={() => toggleProblemMutation.mutate(p)}
+                      >
+                        {p.is_active ? 'Disable' : 'Enable'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              </>
             )}
             <TablePagination
               page={pPage}
@@ -1210,7 +1592,7 @@ export default function ContentLibraryPage() {
 
       {/* ═══ TAB 4: QUESTS & BADGES ═══ */}
       {tab === 'gamification' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 16 }}>
+        <div className={localStyles.twoColGrid}>
           {/* Quests */}
           <div className={styles.card}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
@@ -1344,7 +1726,43 @@ export default function ContentLibraryPage() {
           {contestsLoading ? (
             <div style={{ padding: '2.5rem', textAlign: 'center', color: '#64748b' }}>Loading contests…</div>
           ) : contests.length === 0 ? (
-            <div style={{ padding: '2.5rem', textAlign: 'center', color: '#64748b' }}>No coding contests scheduled yet.</div>
+            <div style={{ padding: '3.5rem 2rem', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: 12 }}>
+              <div
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: 14,
+                  background: '#f5f3ff',
+                  border: '1px solid #ddd6fe',
+                  color: '#6d28d9',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Trophy size={22} />
+              </div>
+              <div>
+                <h3 style={{ margin: '0 0 4px', fontSize: 15, fontWeight: 700, color: '#0f172a' }}>
+                  No coding contests scheduled yet
+                </h3>
+                <p style={{ margin: 0, fontSize: 13, color: '#64748b', maxWidth: 420 }}>
+                  Create a timed coding contest with curated problems to engage learners across the platform.
+                </p>
+              </div>
+              <button
+                type="button"
+                className={styles.btnPrimary}
+                style={{ marginTop: 4 }}
+                onClick={() => {
+                  setEditingContest(null);
+                  setContestForm({ title: '', description: '', starts_at: '', ends_at: '', problem_ids: '' });
+                  setContestModalOpen(true);
+                }}
+              >
+                <Plus size={14} /> New Contest
+              </button>
+            </div>
           ) : (
             <div className={styles.tableScroll}>
               <table className={styles.table}>
@@ -1519,7 +1937,7 @@ export default function ContentLibraryPage() {
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            style={{ maxWidth: 680, maxHeight: '90vh', overflowY: 'auto' }}
+            style={{ maxWidth: 680, maxHeight: 'calc(100dvh - 32px)', overflowY: 'auto' }}
           >
             <div className={styles.modalHeader}>
               <h2 className={styles.modalTitle}>{editingExercise ? 'Edit Lesson' : 'Add Lesson'}</h2>
@@ -1702,7 +2120,7 @@ export default function ContentLibraryPage() {
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            style={{ maxWidth: 680, maxHeight: '90vh', overflowY: 'auto' }}
+            style={{ maxWidth: 680, maxHeight: 'calc(100dvh - 32px)', overflowY: 'auto' }}
           >
             <div className={styles.modalHeader}>
               <h2 className={styles.modalTitle}>{editingProblemId ? 'Edit Practice Problem' : 'New Practice Problem'}</h2>

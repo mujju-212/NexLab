@@ -1,0 +1,156 @@
+/* Mobile-safe layout helpers for Admin Content Library (/admin/content) */
+
+.tabsWrap {
+  position: relative;
+  margin-bottom: 16px;
+}
+
+.contentTabs {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x proximity;
+  scroll-behavior: smooth;
+}
+
+.contentTabs::-webkit-scrollbar {
+  display: none;
+}
+
+.contentTab {
+  scroll-snap-align: start;
+}
+
+.tabSection {
+  padding-bottom: 96px;
+}
+
+.twoColGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 16px;
+}
+
+/* Desktop table visible above 640px; mobile card list visible at <= 640px */
+.desktopTable {
+  display: block;
+}
+
+.mobileCardList {
+  display: none;
+}
+
+.mobileCard {
+  padding: 14px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #ffffff;
+  display: grid;
+  gap: 10px;
+}
+
+.mobileCard:last-child {
+  border-bottom: none;
+}
+
+.mobileCardHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mobileCardTitleBtn {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  border: none;
+  background: none;
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+  min-width: 0;
+  flex: 1;
+}
+
+.mobileCardTitleWrap {
+  min-width: 0;
+  flex: 1;
+}
+
+.mobileCardTitle {
+  font-weight: 700;
+  font-size: 14px;
+  color: #0f172a;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.mobileCardSlug {
+  font-size: 11.5px;
+  color: #64748b;
+  font-family: var(--font-mono);
+  word-break: break-all;
+  margin-top: 2px;
+}
+
+.mobileCardMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.mobileCardActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.mobileExpandedPanel {
+  margin-top: 4px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+@media (max-width: 640px) {
+  .tabsWrap::after {
+    content: '';
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    bottom: 1px;
+    width: 34px;
+    border-radius: 0 9px 9px 0;
+    background: linear-gradient(to left, #f1f5f9 28%, rgba(241, 245, 249, 0));
+    pointer-events: none;
+  }
+
+  .desktopTable {
+    display: none;
+  }
+
+  .mobileCardList {
+    display: block;
+  }
+
+  .courseSearchBox {
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .courseSearchBox input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .problemFilterSelect {
+    flex: 1 1 140px;
+    min-width: 0 !important;
+  }
+}

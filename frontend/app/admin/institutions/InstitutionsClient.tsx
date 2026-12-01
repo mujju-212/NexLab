@@ -23,6 +23,7 @@ import styles from './institutions.module.css';
 const PLAN_META: Record<string, { label: string; color: string; bg: string; border: string; icon: typeof Shield }> = {
   free:       { label: 'Free',       color: '#475569', bg: '#f1f5f9', border: '#cbd5e1', icon: Shield },
   starter:    { label: 'Starter',    color: '#0f766e', bg: '#f0fdfa', border: '#99f6e4', icon: Layers },
+  standard:   { label: 'Standard',   color: '#6d28d9', bg: '#f5f3ff', border: '#ddd6fe', icon: Layers },
   pro:        { label: 'Pro',        color: '#7c3aed', bg: '#f5f3ff', border: '#ddd6fe', icon: Zap },
   enterprise: { label: 'Enterprise', color: '#b45309', bg: '#fffbeb', border: '#fde68a', icon: Crown },
 };
@@ -103,6 +104,7 @@ function CreateModal({ onClose, onCreated }: {
                   <select className={styles.input} value={form.plan} onChange={handle('plan')}>
                     <option value="free">Free (100 students, 50 AI/day)</option>
                     <option value="starter">Starter (250 students, 100 AI/day)</option>
+                    <option value="standard">Standard (350 students, 150 AI/day)</option>
                     <option value="pro">Pro (500 students, 200 AI/day)</option>
                     <option value="enterprise">Enterprise (Custom / Unlimited)</option>
                   </select>
@@ -146,7 +148,7 @@ function CreateModal({ onClose, onCreated }: {
           <div className={styles.modalActions}>
             <button type="button" className={styles.btnCancel} onClick={onClose}>Cancel</button>
             <button type="submit" className={styles.btnCreate} disabled={createMutation.isPending}>
-              {createMutation.isPending ? <><RefreshCw size={14} className={styles.spin} /> Creating…</> : <><Plus size={14} /> Create Institution</>}
+              {createMutation.isPending ? <><RefreshCw size={14} className={styles.spin} /> Registering…</> : <><Plus size={14} /> Register Institution</>}
             </button>
           </div>
         </form>
@@ -503,7 +505,7 @@ export default function InstitutionsClient() {
   const total = institutions.length;
   const activeCount = institutions.filter(i => i.is_active).length;
   const byPlan = useMemo(() => {
-    const counts = { free: 0, starter: 0, pro: 0, enterprise: 0 };
+    const counts = { free: 0, starter: 0, standard: 0, pro: 0, enterprise: 0 };
     institutions.forEach(i => {
       if (i.plan in counts) counts[i.plan as keyof typeof counts] += 1;
     });
@@ -608,6 +610,7 @@ export default function InstitutionsClient() {
             { label: 'Inactive',   value: total - activeCount,   color: '#dc2626', onClick: () => setStatusFilter(s => s === 'inactive' ? '' : 'inactive'), active: statusFilter === 'inactive' },
             { label: 'Free',       value: byPlan.free,           color: '#475569', onClick: () => setPlanFilter(p => p === 'free' ? '' : 'free'), active: planFilter === 'free' },
             { label: 'Starter',    value: byPlan.starter,        color: '#0f766e', onClick: () => setPlanFilter(p => p === 'starter' ? '' : 'starter'), active: planFilter === 'starter' },
+            { label: 'Standard',   value: byPlan.standard,       color: '#6d28d9', onClick: () => setPlanFilter(p => p === 'standard' ? '' : 'standard'), active: planFilter === 'standard' },
             { label: 'Pro',        value: byPlan.pro,            color: '#7c3aed', onClick: () => setPlanFilter(p => p === 'pro' ? '' : 'pro'), active: planFilter === 'pro' },
             { label: 'Enterprise', value: byPlan.enterprise,     color: '#b45309', onClick: () => setPlanFilter(p => p === 'enterprise' ? '' : 'enterprise'), active: planFilter === 'enterprise' },
           ].map(s => (
@@ -617,7 +620,9 @@ export default function InstitutionsClient() {
               className={`${styles.statPill} ${s.active ? styles.statPillActive : ''}`}
               onClick={s.onClick}
             >
-              <span className={styles.statPillVal} style={{ color: s.color }}>{s.value}</span>
+              <span className={styles.statPillVal} style={{ color: s.color }}>
+                {isLoading ? <span className={styles.statSkeleton} aria-hidden="true" /> : s.value}
+              </span>
               <span className={styles.statPillLbl}>{s.label}</span>
             </button>
           ))}
@@ -638,6 +643,7 @@ export default function InstitutionsClient() {
             <option value="">All Plans</option>
             <option value="free">Free</option>
             <option value="starter">Starter</option>
+            <option value="standard">Standard</option>
             <option value="pro">Pro</option>
             <option value="enterprise">Enterprise</option>
           </select>
@@ -728,12 +734,12 @@ export default function InstitutionsClient() {
                       />
                     </th>
                     <th>Institution</th>
-                    <th className={styles.colHideS}>Code</th>
+                    <th className={styles.colHideS} style={{ paddingLeft: 8, paddingRight: 8 }}>Code</th>
                     <th>Plan</th>
-                    <th className={styles.colHideS}>Admin Email</th>
+                    <th className={styles.colHideS} style={{ minWidth: 230 }}>Admin Email</th>
                     <th>Status</th>
                     <th className={styles.colHideS}>Onboarding</th>
-                    <th className={styles.colHideS}>Checklist</th>
+                    <th className={styles.colHideS} style={{ paddingLeft: 8, paddingRight: 8 }}>Checklist</th>
                     <th />
                   </tr>
                 </thead>
@@ -759,7 +765,7 @@ export default function InstitutionsClient() {
                         <td>
                           <div className={styles.instName} onClick={() => router.push(`/admin/institutions/${inst.id}`)}>
                             <div className={styles.instAvatar}>
-                              {inst.name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()}
+                              {inst.name.trim().split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2).toUpperCase() || '?'}
                             </div>
                             <div>
                               <p className={styles.nameText}>{inst.name}</p>
@@ -769,13 +775,13 @@ export default function InstitutionsClient() {
                             </div>
                           </div>
                         </td>
-                        <td className={styles.colHideS}><span className={styles.codePill}>{inst.code}</span></td>
+                        <td className={styles.colHideS} style={{ paddingLeft: 8, paddingRight: 8 }}><span className={styles.codePill}>{inst.code}</span></td>
                         <td>
                           <span className={styles.planBadge} style={{ color: plan.color, background: plan.bg, borderColor: plan.border }}>
                             <PlanIcon size={11} /> {plan.label}
                           </span>
                         </td>
-                        <td className={`${styles.emailCell} ${styles.colHideS}`}>{inst.contact_email || '—'}</td>
+                        <td className={`${styles.emailCell} ${styles.colHideS}`} style={{ minWidth: 230, maxWidth: 'none', whiteSpace: 'nowrap' }}>{inst.contact_email || '—'}</td>
                         <td>
                           {inst.is_active
                             ? <span className={styles.statusActive}><CheckCircle2 size={12} /> Active</span>
@@ -797,7 +803,7 @@ export default function InstitutionsClient() {
                             );
                           })()}
                         </td>
-                        <td className={styles.colHideS}>
+                        <td className={styles.colHideS} style={{ paddingLeft: 8, paddingRight: 8 }}>
                           <div className={styles.checkRow}>
                             <Users size={12} aria-label="Users" className={checklist.has_users ? styles.checkOk : styles.checkNo} />
                             <FlaskConical size={12} aria-label="Experiments" className={checklist.has_experiments ? styles.checkOk : styles.checkNo} />

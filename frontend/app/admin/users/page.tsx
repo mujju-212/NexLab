@@ -10,7 +10,7 @@ import { toast } from '@/components/ui/toast';
 import { confirmDialog } from '@/components/ui/confirm';
 import {
   Search, Users as UsersIcon, ShieldCheck, ShieldOff, KeyRound, LogOut,
-  Loader2, RefreshCw, X, Copy, Check, Plus, Download, Eye,
+  Loader2, RefreshCw, X, Copy, Check, Plus, Download, Eye, MoreHorizontal,
 } from 'lucide-react';
 import {
   adminService, adminUsersService, downloadAdminBlob,
@@ -79,6 +79,7 @@ export default function UserManagementPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
   const [modal, setModal] = useState<Modal>(null);
   const [suspendReason, setSuspendReason] = useState('');
@@ -390,6 +391,7 @@ export default function UserManagementPage() {
 
   return (
     <AdminShell activePage="Users">
+      <div className={styles.pageContainer}>
       <div className={styles.pageHeader}>
         <div>
           <h1 className={styles.pageTitle}>Users</h1>
@@ -535,6 +537,7 @@ export default function UserManagementPage() {
           </div>
         ) : (
           <>
+            <div className={styles.desktopTableWrap}>
             <div className={styles.scrollHint} aria-hidden="true">
               <span>Swipe horizontally to view all columns &amp; actions →</span>
             </div>
@@ -590,7 +593,7 @@ export default function UserManagementPage() {
                         {u.account_type === 'direct' ? (
                           <span className={`${styles.pill} ${styles.pillIndigo}`}>Direct</span>
                         ) : (
-                          <span title={u.institution_name || 'Institution'} style={{ fontSize: 12.5, color: '#334155', fontWeight: 600, display: 'inline-block', maxWidth: 165, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', verticalAlign: 'middle' }}>{u.institution_name || 'Institution'}</span>
+                          <span title={u.institution_name || 'Institution'} style={{ fontSize: 12.5, color: '#334155', fontWeight: 600, display: 'inline-block', maxWidth: 210, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', verticalAlign: 'middle' }}>{u.institution_name || 'Institution'}</span>
                         )}
                       </td>
                       <td>
@@ -613,46 +616,57 @@ export default function UserManagementPage() {
                             <Eye size={13} /> 360°
                           </button>
                           {u.role !== 'platform_admin' && (
-                            <>
-                              {u.status === 'suspended' || u.status === 'inactive' ? (
-                                <button
-                                  type="button"
-                                  className={`${styles.actionBtn} ${styles.actionBtnSuccess}`}
-                                  onClick={() => activateMutation.mutate(u.id)}
-                                  disabled={activateMutation.isPending}
-                                  title="Activate user"
-                                >
-                                  <ShieldCheck size={13} /> Activate
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className={`${styles.actionBtn} ${styles.actionBtnDanger}`}
-                                  onClick={() => { setSuspendReason(''); setSuspendUntil(''); setModal({ kind: 'suspend', user: u }); }}
-                                  title="Suspend user"
-                                >
-                                  <ShieldOff size={13} /> Suspend
-                                </button>
+                            <div className={styles.overflowWrap}>
+                              <button
+                                type="button"
+                                className={styles.overflowTrigger}
+                                onClick={() => setOpenMenuId(prev => prev === u.id ? null : u.id)}
+                                aria-label={`More actions for ${u.full_name || u.email}`}
+                                aria-expanded={openMenuId === u.id}
+                              >
+                                <MoreHorizontal size={15} />
+                              </button>
+                              {openMenuId === u.id && (
+                                <div className={styles.overflowMenu} role="menu">
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className={styles.overflowItem}
+                                    onClick={() => { setOpenMenuId(null); setModal({ kind: 'reset', user: u }); }}
+                                  >
+                                    <KeyRound size={13} /> Reset Password
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className={styles.overflowItem}
+                                    onClick={() => { setOpenMenuId(null); setModal({ kind: 'force-logout', user: u }); }}
+                                  >
+                                    <LogOut size={13} /> Force Logout
+                                  </button>
+                                  {u.status === 'suspended' || u.status === 'inactive' ? (
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      className={`${styles.overflowItem} ${styles.overflowItemSuccess}`}
+                                      onClick={() => { setOpenMenuId(null); activateMutation.mutate(u.id); }}
+                                      disabled={activateMutation.isPending}
+                                    >
+                                      <ShieldCheck size={13} /> Activate User
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      className={`${styles.overflowItem} ${styles.overflowItemDanger}`}
+                                      onClick={() => { setOpenMenuId(null); setSuspendReason(''); setSuspendUntil(''); setModal({ kind: 'suspend', user: u }); }}
+                                    >
+                                      <ShieldOff size={13} /> Suspend User
+                                    </button>
+                                  )}
+                                </div>
                               )}
-                              <button
-                                type="button"
-                                className={styles.actionBtn}
-                                onClick={() => setModal({ kind: 'reset', user: u })}
-                                title="Reset password"
-                                aria-label={`Reset password for ${u.full_name}`}
-                              >
-                                <KeyRound size={13} />
-                              </button>
-                              <button
-                                type="button"
-                                className={styles.actionBtn}
-                                onClick={() => setModal({ kind: 'force-logout', user: u })}
-                                title="Force logout"
-                                aria-label={`Force logout ${u.full_name}`}
-                              >
-                                <LogOut size={13} />
-                              </button>
-                            </>
+                            </div>
                           )}
                         </div>
                       </td>
@@ -661,6 +675,110 @@ export default function UserManagementPage() {
                 })}
               </tbody>
             </table>
+          </div>
+          </div>
+          <div className={styles.mobileCards} aria-label="Users list">
+            {users.map((u) => {
+              const plan = getPlanBadge(u as AdminDirectoryUser & { plan_key?: string | null; plan?: string | null });
+              return (
+                <article
+                  key={`m-${u.id}`}
+                  className={styles.mobileCard}
+                  onClick={() => router.push(`/admin/users/${u.id}`)}
+                >
+                  <div className={styles.mobileCardHead}>
+                    <div className={styles.mobileCardIdentity}>
+                      <div className={styles.avatar}>{getInitials(u.full_name, u.email)}</div>
+                      <div style={{ minWidth: 0 }}>
+                        <p className={styles.userName}>{u.full_name || '—'}</p>
+                        <p className={styles.userEmail}>{u.email}</p>
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(u.id)}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={() => toggleSelectOne(u.id)}
+                      aria-label={`Select ${u.full_name || u.email}`}
+                      style={{ flexShrink: 0, marginTop: 4 }}
+                    />
+                  </div>
+                  <div className={styles.mobileCardMeta}>
+                    {roleChip(u.role)}
+                    {statusPill(u.status)}
+                    {plan && <span className={`${styles.pill} ${plan.cls}`}>{plan.label}</span>}
+                  </div>
+                  <div className={styles.mobileCardSub}>
+                    <span>
+                      {u.account_type === 'direct' ? 'Direct Platform' : (u.institution_name || 'Institution')}
+                    </span>
+                    <span>Joined {fmtDate(u.created_at)}</span>
+                  </div>
+                  <div className={styles.mobileCardActions} onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      className={styles.actionBtn}
+                      onClick={() => router.push(`/admin/users/${u.id}`)}
+                    >
+                      <Eye size={13} /> 360°
+                    </button>
+                    {u.role !== 'platform_admin' && (
+                      <div className={styles.overflowWrap}>
+                        <button
+                          type="button"
+                          className={styles.overflowTrigger}
+                          onClick={() => setOpenMenuId(prev => prev === `m-${u.id}` ? null : `m-${u.id}`)}
+                          aria-label={`More actions for ${u.full_name || u.email}`}
+                          aria-expanded={openMenuId === `m-${u.id}`}
+                        >
+                          <MoreHorizontal size={15} />
+                        </button>
+                        {openMenuId === `m-${u.id}` && (
+                          <div className={styles.overflowMenu} role="menu">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className={styles.overflowItem}
+                              onClick={() => { setOpenMenuId(null); setModal({ kind: 'reset', user: u }); }}
+                            >
+                              <KeyRound size={13} /> Reset Password
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className={styles.overflowItem}
+                              onClick={() => { setOpenMenuId(null); setModal({ kind: 'force-logout', user: u }); }}
+                            >
+                              <LogOut size={13} /> Force Logout
+                            </button>
+                            {u.status === 'suspended' || u.status === 'inactive' ? (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className={`${styles.overflowItem} ${styles.overflowItemSuccess}`}
+                                onClick={() => { setOpenMenuId(null); activateMutation.mutate(u.id); }}
+                                disabled={activateMutation.isPending}
+                              >
+                                <ShieldCheck size={13} /> Activate User
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className={`${styles.overflowItem} ${styles.overflowItemDanger}`}
+                                onClick={() => { setOpenMenuId(null); setSuspendReason(''); setSuspendUntil(''); setModal({ kind: 'suspend', user: u }); }}
+                              >
+                                <ShieldOff size={13} /> Suspend User
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
           </div>
           </>
         )}
@@ -769,7 +887,7 @@ export default function UserManagementPage() {
                   <button type="button" className={styles.actionBtn} onClick={() => setModal(null)} aria-label="Close"><X size={14} /></button>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 14px', borderRadius: 10, background: '#f8fafc', border: '1px dashed #cbd5e1' }}>
-                  <code style={{ flex: 1, fontSize: 15, fontWeight: 700, color: '#4f46e5', wordBreak: 'break-all' }}>{modal.temp}</code>
+                  <code style={{ flex: 1, fontSize: 15, fontWeight: 700, color: '#7c3aed', wordBreak: 'break-all' }}>{modal.temp}</code>
                   <button
                     type="button"
                     className={styles.actionBtn}
@@ -926,7 +1044,7 @@ export default function UserManagementPage() {
               <div>
                 <span className={styles.fieldLabel} style={{ marginBottom: 2 }}>One-time password</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <code style={{ flex: 1, fontSize: 14, fontWeight: 700, color: '#4f46e5', wordBreak: 'break-all' }}>{createdCredentials.temp_password}</code>
+                  <code style={{ flex: 1, fontSize: 14, fontWeight: 700, color: '#7c3aed', wordBreak: 'break-all' }}>{createdCredentials.temp_password}</code>
                   <button
                     type="button"
                     className={styles.actionBtn}
@@ -947,6 +1065,7 @@ export default function UserManagementPage() {
           </section>
         </div>
       )}
+      </div>
     </AdminShell>
   );
 }

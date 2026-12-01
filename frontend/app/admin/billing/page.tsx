@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import AdminShell from '@/components/layout/AdminShell';
 import RouteSkeleton from '@/components/layout/RouteSkeleton';
-import { confirmDialog } from '@/components/ui/confirm';
+import { confirmDialog, promptDialog } from '@/components/ui/confirm';
 import { TablePagination } from '@/components/ui/TablePagination';
 import {
   adminBillingService,
@@ -22,7 +22,7 @@ import {
 import { adminOpsService, type UserSubscriptionRow } from '@/services/admin.service';
 import {
   IndianRupee, TrendingUp, CheckCircle2, Clock, AlertTriangle, CalendarClock,
-  Plus, Pencil, Trash2, RefreshCw, CreditCard, Receipt, ShieldCheck, Layers,
+  Plus, Pencil, Trash2, RefreshCw, CreditCard, FileText, ShieldCheck, Layers,
   Check, X, Search, CalendarPlus, Info, Users,
 } from 'lucide-react';
 import styles from './page.module.css';
@@ -32,7 +32,7 @@ type BillingTab = 'catalog' | 'users' | 'requests' | 'invoices' | 'gateways';
 const fmtINR = (val: number | null | undefined, currency = 'INR') => {
   if (val == null) return 'Custom';
   const sym = currency === 'INR' || currency === '₹' ? '₹' : currency === 'USD' ? '$' : `${currency} `;
-  return `${sym}${Number(val).toLocaleString('en-IN')}`;
+  return `${sym}${Math.round(Number(val)).toLocaleString('en-IN')}`;
 };
 
 const fmtDate = (iso: string | null | undefined) => {
@@ -136,7 +136,7 @@ function PlanModal({
           </div>
           <button type="button" onClick={onClose} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: '#64748b' }}><X size={18} /></button>
         </div>
-        <form onSubmit={submit}>
+        <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
           <div className={styles.modalBody}>
             <div className={styles.formGrid}>
               <label className={styles.label}>Plan Name *
@@ -480,6 +480,12 @@ export default function AdminBillingPage() {
     }
   }, []);
 
+  const tabBarRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const activeBtn = tabBarRef.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
+    activeBtn?.scrollIntoView({ inline: 'center', behavior: 'smooth', block: 'nearest' });
+  }, [tab]);
+
   // Trial extend modal (quick action from Invoices & Trials tab)
   const [showTrialModal, setShowTrialModal] = useState(false);
   const [trialInstId, setTrialInstId] = useState('');
@@ -718,8 +724,8 @@ export default function AdminBillingPage() {
         {/* 6 Revenue & Billing KPI Cards */}
         <div className={styles.kpiGrid}>
           {[
-            { label: 'MRR', value: summaryLoading ? '…' : fmtINR((summary?.mrr ?? 0) + Number((summary as any)?.individual_mrr ?? 0), summary?.currency), sub: `${summary?.total_institutions ?? 0} inst · ${fmtINR(Number((summary as any)?.individual_mrr ?? 0), summary?.currency)} indiv`, icon: IndianRupee, color: '#7c3aed', bg: '#f5f3ff' },
-            { label: 'ARR', value: summaryLoading ? '…' : fmtINR(summary?.arr ?? 0, summary?.currency), sub: 'Annualized run rate', icon: TrendingUp, color: '#059669', bg: '#ecfdf5' },
+            { label: 'MRR', value: summaryLoading ? '…' : fmtINR((summary?.mrr ?? 0) + Number((summary as any)?.individual_mrr ?? 0), summary?.currency), sub: `${(summary as any)?.billed_institutions ?? (summary as any)?.active_institutions ?? summary?.total_institutions ?? 0}/${summary?.total_institutions ?? 0} paid inst · ${fmtINR(Number((summary as any)?.individual_mrr ?? 0), summary?.currency)} indiv`, icon: IndianRupee, color: '#7c3aed', bg: '#f5f3ff' },
+            { label: 'ARR', value: summaryLoading ? '…' : fmtINR(Math.round((summary?.mrr ?? 0) + Number((summary as any)?.individual_mrr ?? 0)) * 12, summary?.currency), sub: 'Annualized run rate', icon: TrendingUp, color: '#059669', bg: '#ecfdf5' },
             { label: 'Collected', value: summaryLoading ? '…' : fmtINR(summary?.collected_total ?? 0, summary?.currency), sub: 'Paid invoices', icon: CheckCircle2, color: '#059669', bg: '#ecfdf5' },
             { label: 'Pending', value: summaryLoading ? '…' : fmtINR(summary?.pending_total ?? 0, summary?.currency), sub: 'Awaiting settlement', icon: Clock, color: '#d97706', bg: '#fffbeb' },
             { label: 'Overdue', value: summaryLoading ? '…' : fmtINR(summary?.overdue_total ?? 0, summary?.currency), sub: `${summary?.overdue_count ?? 0} overdue invoices`, icon: AlertTriangle, color: '#dc2626', bg: '#fef2f2' },
@@ -740,7 +746,7 @@ export default function AdminBillingPage() {
         </div>
 
         {/* Workspace Tabs */}
-        <div className={styles.tabBar} role="tablist">
+        <div ref={tabBarRef} className={styles.tabBar} role="tablist">
           <button type="button" role="tab" aria-selected={tab === 'catalog'} className={`${styles.tabBtn} ${tab === 'catalog' ? styles.tabBtnActive : ''}`} onClick={() => setTab('catalog')}>
             <Layers size={15} /> Plan Catalog
           </button>
@@ -752,7 +758,7 @@ export default function AdminBillingPage() {
             {totalPendingReqs > 0 && <span className={styles.countBadge}>{totalPendingReqs}</span>}
           </button>
           <button type="button" role="tab" aria-selected={tab === 'invoices'} className={`${styles.tabBtn} ${tab === 'invoices' ? styles.tabBtnActive : ''}`} onClick={() => setTab('invoices')}>
-            <Receipt size={15} /> Global Invoices &amp; Trials
+            <FileText size={15} /> Global Invoices &amp; Trials
           </button>
           <button type="button" role="tab" aria-selected={tab === 'gateways'} className={`${styles.tabBtn} ${tab === 'gateways' ? styles.tabBtnActive : ''}`} onClick={() => setTab('gateways')}>
             <CreditCard size={15} /> Payment Gateways
@@ -799,10 +805,14 @@ export default function AdminBillingPage() {
                     <div>
                       <div className={styles.planPrice}>
                         {plan.price_label || fmtINR(plan.price_monthly, plan.currency)}
-                        {!plan.price_label && plan.price_monthly != null && <span className={styles.planPriceSub}> /mo</span>}
+                        {!plan.price_label && plan.price_monthly != null && <span className={styles.planPriceSub}>/mo</span>}
                       </div>
-                      {plan.price_yearly != null && (
-                        <div className={styles.planPriceSub}>Yearly: {fmtINR(plan.price_yearly, plan.currency)} /mo</div>
+                      {plan.price_yearly != null && plan.price_yearly > 0 && (
+                        <div className={styles.planPriceSub}>
+                          {plan.price_monthly != null && plan.price_monthly > 0 && plan.price_yearly <= plan.price_monthly
+                            ? `Yearly: ${fmtINR(plan.price_yearly, plan.currency)}/mo (billed annually)`
+                            : `Yearly: ${fmtINR(plan.price_yearly, plan.currency)}/yr`}
+                        </div>
                       )}
                     </div>
 
@@ -840,10 +850,14 @@ export default function AdminBillingPage() {
                         type="button"
                         className={styles.btnDanger}
                         disabled={deletePlanMut.isPending}
-                        onClick={() => {
-                          if (window.confirm(`Delete plan "${plan.name}" (${plan.key})? This fails if institutions are currently assigned.`)) {
-                            deletePlanMut.mutate(plan.id);
-                          }
+                        onClick={async () => {
+                          const ok = await confirmDialog({
+                            title: `Delete plan "${plan.name}"?`,
+                            message: `Delete plan "${plan.name}" (${plan.key})? This fails if institutions are currently assigned.`,
+                            confirmLabel: 'Delete Plan',
+                            danger: true,
+                          });
+                          if (ok) deletePlanMut.mutate(plan.id);
                         }}
                       >
                         <Trash2 size={13} /> Delete
@@ -907,7 +921,8 @@ export default function AdminBillingPage() {
             ) : (userSubsData?.subscriptions || []).length === 0 ? (
               <div className={styles.empty}>No user subscriptions match these filters.</div>
             ) : (
-              <div className={styles.tableWrap}>
+              <div className={styles.card}>
+                <div className={styles.desktopTable}>
                 <table className={styles.table}>
                   <thead>
                     <tr>
@@ -937,7 +952,9 @@ export default function AdminBillingPage() {
                             {row.plan_key}
                           </span>
                         </td>
-                        <td style={{ textTransform: 'capitalize', fontSize: 13 }}>{row.billing_cycle || 'monthly'}</td>
+                        <td style={{ textTransform: 'capitalize', fontSize: 13 }}>
+                          {row.plan_key === 'basic' || row.plan_key === 'free' ? 'Free' : (row.billing_cycle || 'monthly')}
+                        </td>
                         <td>
                           <span className={`${styles.pill} ${row.status === 'active' || row.status === 'trialing' ? styles.pillEmerald : styles.pillRose}`} style={{ textTransform: 'capitalize' }}>
                             {row.status}
@@ -966,6 +983,55 @@ export default function AdminBillingPage() {
                     ))}
                   </tbody>
                 </table>
+                </div>
+
+                <div className={styles.mobileCardList}>
+                  {(userSubsData?.subscriptions || []).map((row) => (
+                    <div key={row.user_id} className={styles.mobileSubCard}>
+                      <div className={styles.mobileCardTop}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: 13.5, color: '#0f172a', wordBreak: 'break-word' }}>{row.full_name}</div>
+                          <div style={{ fontSize: 12, color: '#64748b', wordBreak: 'break-all' }}>{row.email}</div>
+                        </div>
+                        <span className={`${styles.pill} ${row.status === 'active' || row.status === 'trialing' ? styles.pillEmerald : styles.pillRose}`} style={{ textTransform: 'capitalize', flexShrink: 0 }}>
+                          {row.status}
+                        </span>
+                      </div>
+                      <div className={styles.mobileCardMeta}>
+                        <span className={`${styles.pill} ${row.account_type === 'direct' ? styles.pillIndigo : styles.pillSlate}`}>
+                          {row.account_type === 'direct' ? 'Direct User' : (row.institution_name || 'Institutional')}
+                        </span>
+                        <span className={`${styles.pill} ${row.plan_key === 'ultimate' ? styles.pillAmber : row.plan_key === 'pro' ? styles.pillIndigo : styles.pillSlate}`} style={{ textTransform: 'capitalize' }}>
+                          {row.plan_key}
+                        </span>
+                        <span style={{ textTransform: 'capitalize' }}>
+                          {row.plan_key === 'basic' || row.plan_key === 'free' ? 'Free' : (row.billing_cycle || 'monthly')}
+                        </span>
+                      </div>
+                      <div className={styles.mobileCardFooter}>
+                        <span style={{ fontSize: 11.5, color: '#64748b' }}>
+                          Expires: <strong style={{ color: '#334155' }}>{fmtDate(row.expires_at)}</strong>
+                        </span>
+                        <button
+                          type="button"
+                          className={styles.btnSecondary}
+                          onClick={() => {
+                            setEditingUserSub(row);
+                            setEditSubForm({
+                              plan_key: row.plan_key || 'basic',
+                              status: row.status || 'active',
+                              billing_cycle: row.billing_cycle || 'monthly',
+                              expires_at: row.expires_at ? row.expires_at.slice(0, 10) : '',
+                              billing_notes: row.billing_notes || '',
+                            });
+                          }}
+                        >
+                          <Pencil size={13} /> Manage
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
                 <TablePagination
                   page={userSubPage}
                   pageSize={20}
@@ -982,7 +1048,7 @@ export default function AdminBillingPage() {
 
         {/* Edit User Subscription Modal */}
         {editingUserSub && (
-          <div className={styles.modalBackdrop} onClick={() => !saveUserSubMut.isPending && setEditingUserSub(null)}>
+          <div className={styles.overlay} onClick={() => !saveUserSubMut.isPending && setEditingUserSub(null)}>
             <div className={styles.modal} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
               <div className={styles.modalHeader}>
                 <div>
@@ -1091,8 +1157,13 @@ export default function AdminBillingPage() {
                               type="button"
                               className={styles.btnDanger}
                               disabled={rejectInstReqMut.isPending}
-                              onClick={() => {
-                                const note = window.prompt(`Rejection note for ${item.institution_name} (optional):`, '');
+                              onClick={async () => {
+                                const note = await promptDialog({
+                                  title: `Reject ${item.institution_name}`,
+                                  message: 'Optional rejection note:',
+                                  confirmLabel: 'Reject',
+                                  danger: true,
+                                });
                                 if (note !== null) rejectInstReqMut.mutate({ id: item.id, note });
                               }}
                             >
@@ -1181,10 +1252,14 @@ export default function AdminBillingPage() {
             {invoicesLoading ? (
               <RouteSkeleton label="Loading invoices…" variant="table" />
             ) : (invoicesData?.invoices || []).length === 0 ? (
-              <div className={styles.empty}>No invoices match your filters.</div>
+              <div className={styles.empty}>
+                {invSearchRaw.trim() || invScope !== 'all' || invStatus !== 'all' || invOverdueOnly
+                  ? 'No invoices match your filters.'
+                  : 'No invoices generated yet.'}
+              </div>
             ) : (
               <div className={styles.card}>
-                <div className={styles.tableScroll}>
+                <div className={`${styles.tableScroll} ${styles.desktopTable}`}>
                   <table className={styles.table}>
                     <thead>
                       <tr>
@@ -1256,6 +1331,71 @@ export default function AdminBillingPage() {
                       })}
                     </tbody>
                   </table>
+                </div>
+
+                <div className={styles.mobileCardList}>
+                  {(invoicesData?.invoices || []).map(rawInv => {
+                    const inv = rawInv as typeof rawInv & { user_name?: string | null; user_email?: string | null; billing_scope?: string | null; user_id?: string | null };
+                    const isIndividual = inv.billing_scope === 'individual' || (!inv.institution_id && Boolean(inv.user_id || inv.user_email || inv.user_name));
+                    const customerLabel = isIndividual
+                      ? (inv.user_name || inv.user_email || 'Individual User')
+                      : (inv.institution_name || '—');
+                    const cls = inv.status === 'paid' ? styles.pillEmerald : inv.is_overdue ? styles.pillRose : inv.status === 'pending' ? styles.pillAmber : styles.pillSlate;
+                    return (
+                      <div key={inv.id} className={styles.mobileSubCard}>
+                        <div className={styles.mobileCardTop}>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontFamily: 'ui-monospace, monospace', fontSize: 12, fontWeight: 700, color: '#0f172a' }}>{inv.invoice_number}</div>
+                            <div style={{ fontWeight: 600, fontSize: 13.5, color: '#0f172a', wordBreak: 'break-word' }}>{customerLabel}</div>
+                            {isIndividual && (
+                              <div style={{ fontSize: 11.5, color: '#64748b', wordBreak: 'break-all' }}>
+                                Individual{inv.user_email && inv.user_name ? ` · ${inv.user_email}` : ''}
+                              </div>
+                            )}
+                          </div>
+                          <span className={`${styles.pill} ${cls}`} style={{ flexShrink: 0 }}>
+                            {inv.is_overdue ? 'Overdue' : inv.status}
+                          </span>
+                        </div>
+                        <div className={styles.mobileCardMeta}>
+                          <strong style={{ color: '#0f172a', fontSize: 13 }}>{fmtINR(inv.amount, inv.currency)}</strong>
+                          <span>·</span>
+                          <span>{inv.plan || '—'} ({inv.billing_cycle || 'monthly'})</span>
+                          <span>·</span>
+                          <span>Due {fmtDate(inv.due_date)}</span>
+                        </div>
+                        {(inv.status === 'pending' || inv.status !== 'void') && (
+                          <div className={styles.mobileCardFooter}>
+                            <div className={styles.mobileCardActions}>
+                              {inv.status === 'pending' && (
+                                <button type="button" className={styles.btnSecondary} disabled={invStatusMut.isPending} onClick={() => invStatusMut.mutate({ id: inv.id, status: 'paid' })}>
+                                  Mark Paid
+                                </button>
+                              )}
+                              {inv.status !== 'void' && (
+                                <button
+                                  type="button"
+                                  className={styles.btnDanger}
+                                  disabled={invStatusMut.isPending}
+                                  onClick={async () => {
+                                    const ok = await confirmDialog({
+                                      title: `Void invoice ${inv.invoice_number}?`,
+                                      message: `This will mark the invoice for ${customerLabel} (${fmtINR(inv.amount, inv.currency)}) as void. This cannot be easily undone.`,
+                                      confirmLabel: 'Void Invoice',
+                                      danger: true,
+                                    });
+                                    if (ok) invStatusMut.mutate({ id: inv.id, status: 'void' });
+                                  }}
+                                >
+                                  Void
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
                 <TablePagination
                   page={invoicesData?.page || invPage}

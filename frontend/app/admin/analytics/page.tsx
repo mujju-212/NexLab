@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -55,7 +55,7 @@ const PERIODS: { days: PeriodDays; label: string }[] = [
   { days: 90, label: '90d' },
 ];
 
-const PIE_COLORS = ['#4f46e5', '#10b981', '#0ea5e9', '#f59e0b', '#7c3aed', '#64748b'];
+const PIE_COLORS = ['#7c3aed', '#10b981', '#a78bfa', '#f59e0b', '#5b21b6', '#64748b'];
 
 function formatInr(n: number): string {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
@@ -70,6 +70,9 @@ function formatUsd(n: number): string {
   }).format(n);
 }
 
+const fmtNum = (v: number | null | undefined, d = 1, fallback = '—') =>
+  v == null || !Number.isFinite(Number(v)) ? fallback : Number(v).toFixed(d);
+
 function shortDate(d: string): string {
   if (!d) return '';
   const dt = new Date(d);
@@ -77,13 +80,20 @@ function shortDate(d: string): string {
   return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-export default function AdminAnalyticsPage() {
+function AdminAnalyticsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialTab = (searchParams.get('tab') as TabId) || 'growth';
   const [activeTab, setActiveTab] = useState<TabId>(
     ['growth', 'revenue', 'benchmark', 'ai'].includes(initialTab) ? initialTab : 'growth',
   );
+  const tabBarRef = useRef<HTMLElement | null>(null);
+  const tabBtnRefs = useRef<Record<TabId, HTMLButtonElement | null>>({
+    growth: null,
+    revenue: null,
+    benchmark: null,
+    ai: null,
+  });
   const [days, setDays] = useState<PeriodDays>(30);
   const [exporting, setExporting] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -95,6 +105,23 @@ export default function AdminAnalyticsPage() {
     queryFn: () => adminService.getAnalyticsOverview(days),
     staleTime: 60_000,
   });
+
+  const hasLoaded = Boolean(overviewQuery.data) || !overviewQuery.isLoading;
+
+  useEffect(() => {
+    if (!hasLoaded) return;
+    const frame = window.requestAnimationFrame(() => {
+      const container = tabBarRef.current;
+      const el = tabBtnRefs.current[activeTab];
+      if (!container || !el) return;
+      const cRect = container.getBoundingClientRect();
+      const eRect = el.getBoundingClientRect();
+      const targetLeft =
+        container.scrollLeft + (eRect.left - cRect.left) - (cRect.width - eRect.width) / 2;
+      container.scrollLeft = Math.max(0, targetLeft);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeTab, hasLoaded]);
 
   const sessionsTrendQuery = useQuery({
     queryKey: ['admin', 'analytics', 'sessions-trend', days],
@@ -111,18 +138,21 @@ export default function AdminAnalyticsPage() {
   const platformUsersQuery = useQuery({
     queryKey: ['admin', 'analytics', 'platform-users', days],
     queryFn: () => adminGrowthService.getPlatformUsers(days),
+    enabled: activeTab === 'growth',
     staleTime: 60_000,
   });
 
   const funnelQuery = useQuery({
     queryKey: ['admin', 'analytics', 'funnel', days],
     queryFn: () => adminGrowthService.getFunnel(Math.max(days, 30)),
+    enabled: activeTab === 'growth',
     staleTime: 60_000,
   });
 
   const cohortsQuery = useQuery({
     queryKey: ['admin', 'analytics', 'cohorts', 8],
     queryFn: () => adminGrowthService.getCohorts(8),
+    enabled: activeTab === 'growth',
     staleTime: 60_000,
   });
 
@@ -135,18 +165,21 @@ export default function AdminAnalyticsPage() {
   const benchmarkQuery = useQuery({
     queryKey: ['admin', 'analytics', 'benchmark', days],
     queryFn: () => adminOpsService.getInstitutionBenchmark({ days }),
+    enabled: activeTab === 'benchmark',
     staleTime: 60_000,
   });
 
   const aiCrossQuery = useQuery({
     queryKey: ['admin', 'analytics', 'ai-cross', days],
     queryFn: () => adminService.getAiUsageCrossInstitution(days),
+    enabled: activeTab === 'ai',
     staleTime: 60_000,
   });
 
   const aiUsersQuery = useQuery({
     queryKey: ['admin', 'analytics', 'ai-users', days],
     queryFn: () => adminOpsService.getAIUsageByUsers({ days, limit: 12 }),
+    enabled: activeTab === 'ai',
     staleTime: 60_000,
   });
 
@@ -254,6 +287,9 @@ export default function AdminAnalyticsPage() {
     rows.sort((a, b) => {
       const av = a[sortKey];
       const bv = b[sortKey];
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
       return sortAsc ? av - bv : bv - av;
     });
     return rows;
@@ -309,19 +345,7 @@ export default function AdminAnalyticsPage() {
   }
 
   return (
-    <AdminShell
-      activePage="Platform Analytics"
-      activeSubPage={activeTab}
-      activeSubPageLabel={
-        activeTab === 'growth'
-          ? 'Growth & Engagement'
-          : activeTab === 'revenue'
-            ? 'Revenue & Unit Economics'
-            : activeTab === 'benchmark'
-              ? 'Institution Benchmarking'
-              : 'AI & Execution Telemetry'
-      }
-    >
+    <AdminShell activePage="Platform Analytics">
       <div className={styles.page}>
         {/* ── Header & Toolbar ── */}
         <div className={styles.headerRow}>
@@ -350,24 +374,26 @@ export default function AdminAnalyticsPage() {
               <RefreshCw size={14} className={isRefreshing ? styles.spin : ''} />
               <span>Refresh</span>
             </button>
-            <button
-              type="button"
-              className={styles.btnSecondary}
-              onClick={() => handleExport('users')}
-              disabled={exporting !== null}
-            >
-              <Download size={14} />
-              <span>{exporting === 'users' ? 'Exporting…' : 'Users CSV'}</span>
-            </button>
-            <button
-              type="button"
-              className={styles.btnSecondary}
-              onClick={() => handleExport('activity')}
-              disabled={exporting !== null}
-            >
-              <Download size={14} />
-              <span>{exporting === 'activity' ? 'Exporting…' : 'Activity CSV'}</span>
-            </button>
+            <div className={styles.exportGroup}>
+              <button
+                type="button"
+                className={styles.btnSecondary}
+                onClick={() => handleExport('users')}
+                disabled={exporting !== null}
+              >
+                <Download size={14} />
+                <span>{exporting === 'users' ? 'Exporting…' : 'Users CSV'}</span>
+              </button>
+              <button
+                type="button"
+                className={styles.btnSecondary}
+                onClick={() => handleExport('activity')}
+                disabled={exporting !== null}
+              >
+                <Download size={14} />
+                <span>{exporting === 'activity' ? 'Exporting…' : 'Activity CSV'}</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -384,24 +410,29 @@ export default function AdminAnalyticsPage() {
         )}
 
         {/* ── 4 Tabs ── */}
-        <nav className={styles.tabBar} aria-label="Analytics tabs">
-          {[
-            { id: 'growth' as TabId, label: 'Growth & Engagement', Icon: TrendingUp },
-            { id: 'revenue' as TabId, label: 'Revenue & Unit Economics', Icon: IndianRupee },
-            { id: 'benchmark' as TabId, label: 'Institution Benchmarking', Icon: Building2 },
-            { id: 'ai' as TabId, label: 'AI & Execution Telemetry', Icon: Brain },
-          ].map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              className={`${styles.tabBtn} ${activeTab === id ? styles.tabBtnActive : ''}`}
-              onClick={() => handleTabChange(id)}
-            >
-              <Icon size={15} />
-              <span>{label}</span>
-            </button>
-          ))}
-        </nav>
+        <div className={styles.tabBarWrap}>
+          <nav ref={tabBarRef} className={styles.tabBar} aria-label="Analytics tabs">
+            {[
+              { id: 'growth' as TabId, label: 'Growth & Engagement', Icon: TrendingUp },
+              { id: 'revenue' as TabId, label: 'Revenue & Unit Economics', Icon: IndianRupee },
+              { id: 'benchmark' as TabId, label: 'Institution Benchmarking', Icon: Building2 },
+              { id: 'ai' as TabId, label: 'AI & Execution Telemetry', Icon: Brain },
+            ].map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                ref={(el) => {
+                  tabBtnRefs.current[id] = el;
+                }}
+                type="button"
+                className={`${styles.tabBtn} ${activeTab === id ? styles.tabBtnActive : ''}`}
+                onClick={() => handleTabChange(id)}
+              >
+                <Icon size={15} />
+                <span>{label}</span>
+              </button>
+            ))}
+          </nav>
+        </div>
 
         {/* ══ TAB 1: Growth & Engagement ══ */}
         {activeTab === 'growth' && (
@@ -447,10 +478,29 @@ export default function AdminAnalyticsPage() {
                   {dauGrowthSeries.length === 0 || dauGrowthSeries.every((pt) => pt.dau === 0 && pt.signups === 0) ? (
                     <div className={styles.emptyStateBox}>
                       <Activity size={24} color="#94a3b8" />
-                      <p className={styles.emptyStateTitle}>No activity recorded in this window</p>
-                      <p className={styles.emptyStateDesc}>
-                        No daily lab sessions or direct learner signups were recorded over the selected {days}-day period.
-                      </p>
+                      {(overviewQuery.data?.sessions_in_period ?? 0) > 0 ||
+                      (overviewQuery.data?.new_users ?? 0) > 0 ||
+                      (platformUsersQuery.data?.active ?? 0) > 0 ? (
+                        <>
+                          <p className={styles.emptyStateTitle}>No daily direct-learner activity yet</p>
+                          <p className={styles.emptyStateDesc}>
+                            This {days}-day series tracks daily direct-learner activity and signups. Platform totals still show{' '}
+                            {overviewQuery.data?.sessions_in_period ?? 0}{' '}
+                            {(overviewQuery.data?.sessions_in_period ?? 0) === 1 ? 'lab session' : 'lab sessions'},{' '}
+                            {overviewQuery.data?.new_users ?? 0} new{' '}
+                            {(overviewQuery.data?.new_users ?? 0) === 1 ? 'user' : 'users'}, and{' '}
+                            {platformUsersQuery.data?.active ?? 0} active direct{' '}
+                            {(platformUsersQuery.data?.active ?? 0) === 1 ? 'learner' : 'learners'} in the window.
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <p className={styles.emptyStateTitle}>No activity recorded in this window</p>
+                          <p className={styles.emptyStateDesc}>
+                            No daily direct-learner activity or new signups were recorded over the selected {days}-day period.
+                          </p>
+                        </>
+                      )}
                     </div>
                   ) : (
                     <ResponsiveContainer width="100%" height={260}>
@@ -460,7 +510,7 @@ export default function AdminAnalyticsPage() {
                         <YAxis tick={{ fontSize: 11, fill: '#64748b' }} allowDecimals={false} />
                         <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 }} />
                         <Legend wrapperStyle={{ fontSize: 12 }} />
-                        <Area type="monotone" dataKey="dau" name="DAU" stroke="#4f46e5" fill="#eef2ff" strokeWidth={2} />
+                        <Area type="monotone" dataKey="dau" name="DAU" stroke="#7c3aed" fill="#f5f3ff" strokeWidth={2} />
                         <Line type="monotone" dataKey="signups" name="New Signups" stroke="#059669" strokeWidth={2} dot={false} />
                       </ComposedChart>
                     </ResponsiveContainer>
@@ -554,7 +604,7 @@ export default function AdminAnalyticsPage() {
                         <XAxis type="number" tick={{ fontSize: 11, fill: '#64748b' }} />
                         <YAxis type="category" dataKey="label" width={110} tick={{ fontSize: 11, fill: '#334155' }} />
                         <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 }} />
-                        <Bar dataKey="count" name="Users" fill="#4f46e5" radius={[0, 6, 6, 0]} />
+                        <Bar dataKey="count" name="Users" fill="#7c3aed" radius={[0, 6, 6, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   )}
@@ -608,15 +658,15 @@ export default function AdminAnalyticsPage() {
                               pct == null
                                 ? '#f8fafc'
                                 : pct >= 60
-                                  ? '#4f46e5'
+                                  ? '#7c3aed'
                                   : pct >= 35
-                                    ? '#818cf8'
+                                    ? '#a78bfa'
                                     : pct >= 15
-                                      ? '#c7d2fe'
+                                      ? '#ddd6fe'
                                       : pct > 0
-                                        ? '#eef2ff'
+                                        ? '#f5f3ff'
                                         : '#f1f5f9';
-                            const color = pct != null && pct >= 35 ? '#ffffff' : pct != null && pct > 0 ? '#3730a3' : '#64748b';
+                            const color = pct != null && pct >= 35 ? '#ffffff' : pct != null && pct > 0 ? '#5b21b6' : '#64748b';
                             return (
                               <td key={wk} style={{ padding: '6px 6px' }}>
                                 <div
@@ -652,7 +702,7 @@ export default function AdminAnalyticsPage() {
                 </span>
                 <span className={styles.kpiMeta}>
                   {unitEconQuery.data
-                    ? `${unitEconQuery.data.billed_institutions ?? 0} assigned paid plans · ${formatUsd(unitEconQuery.data.mrr_usd)}`
+                    ? `${unitEconQuery.data.billed_institutions ?? 0} assigned paid ${(unitEconQuery.data.billed_institutions ?? 0) === 1 ? 'plan' : 'plans'} · ${formatUsd(unitEconQuery.data.mrr_usd)} USD eq.`
                     : 'USD eq.'}
                 </span>
               </div>
@@ -665,26 +715,28 @@ export default function AdminAnalyticsPage() {
                 </span>
                 <span className={styles.kpiMeta}>
                   {unitEconQuery.data
-                    ? `Est. ARR ${formatInr(unitEconQuery.data.assigned_plan_arr_inr ?? unitEconQuery.data.arr_inr)}`
-                    : 'Annualized run rate'}
+                    ? `Est. ARR ${formatInr(unitEconQuery.data.assigned_plan_arr_inr ?? unitEconQuery.data.arr_inr)} INR`
+                    : 'Annualized run rate (INR)'}
                 </span>
               </div>
               <div className={styles.kpiCard}>
-                <span className={styles.kpiLabel}>AI Cost Run Rate / mo</span>
+                <span className={styles.kpiLabel}>AI Cost Run Rate / mo (USD)</span>
                 <span className={styles.kpiValue}>
                   {unitEconQuery.data ? formatUsd(unitEconQuery.data.ai_cost_usd_monthly_run_rate) : '—'}
                 </span>
                 <span className={styles.kpiMeta}>
-                  {unitEconQuery.data ? `${formatUsd(unitEconQuery.data.ai_cost_usd_window)} in ${days}d` : 'Based on usage ledger'}
+                  {unitEconQuery.data ? `${formatUsd(unitEconQuery.data.ai_cost_usd_window)} USD in ${days}d` : 'Based on usage ledger (USD)'}
                 </span>
               </div>
               <div className={styles.kpiCard}>
                 <span className={styles.kpiLabel}>Est. Run-Rate Less AI Cost</span>
                 <span className={styles.kpiValue}>
-                  {unitEconQuery.data ? `${unitEconQuery.data.estimated_gross_margin_pct.toFixed(1)}%` : '—'}
+                  {unitEconQuery.data?.estimated_gross_margin_pct != null && Number.isFinite(Number(unitEconQuery.data.estimated_gross_margin_pct))
+                    ? `${fmtNum(unitEconQuery.data.estimated_gross_margin_pct, 1)}%`
+                    : '—'}
                 </span>
                 <span className={styles.kpiMeta}>
-                  {unitEconQuery.data ? formatUsd(unitEconQuery.data.estimated_gross_margin_usd) : 'Run rate minus AI cost'}
+                  {unitEconQuery.data ? `${formatUsd(unitEconQuery.data.estimated_gross_margin_usd)} USD net / mo` : 'Run rate minus AI cost (USD)'}
                 </span>
               </div>
             </div>
@@ -730,7 +782,9 @@ export default function AdminAnalyticsPage() {
                         <span className={styles.donutTotal}>
                           {planMixSeries.reduce((sum, d) => sum + d.value, 0).toLocaleString()}
                         </span>
-                        <span className={styles.donutLabel}>Tenants</span>
+                        <span className={styles.donutLabel}>
+                          {planMixSeries.reduce((sum, d) => sum + d.value, 0) === 1 ? 'Tenant' : 'Tenants'}
+                        </span>
                       </div>
                     </div>
                   )}
@@ -741,7 +795,7 @@ export default function AdminAnalyticsPage() {
                 <div className={styles.cardHeader}>
                   <div>
                     <h2 className={styles.cardTitle}>AI Cost vs. Revenue Margin (USD)</h2>
-                    <p className={styles.cardSub}>Monthly run-rate comparison for platform sustainability</p>
+                    <p className={styles.cardSub}>Monthly run-rate comparison converted to USD for platform sustainability</p>
                   </div>
                 </div>
                 <div className={styles.chartWrap}>
@@ -758,7 +812,7 @@ export default function AdminAnalyticsPage() {
                           contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 }}
                         />
                         <Bar dataKey="amount" name="USD" radius={[6, 6, 0, 0]}>
-                          <Cell fill="#4f46e5" />
+                          <Cell fill="#7c3aed" />
                           <Cell fill="#e11d48" />
                           <Cell fill="#059669" />
                         </Bar>
@@ -781,7 +835,9 @@ export default function AdminAnalyticsPage() {
                   Click any column header to sort. Health Score (0–100) factors seats, sessions, AI adoption, and open tickets.
                 </p>
               </div>
-              <span className={styles.pillCount}>{sortedBenchmarks.length} tenants</span>
+              <span className={styles.pillCount}>
+                {sortedBenchmarks.length} {sortedBenchmarks.length === 1 ? 'tenant' : 'tenants'}
+              </span>
             </div>
 
             <div className={styles.tableWrap}>
@@ -839,12 +895,12 @@ export default function AdminAnalyticsPage() {
                           <span className={styles.planTag}>{row.plan}</span>
                         </td>
                         <td>
-                          {row.seats_pct.toFixed(0)}%{' '}
+                          {row.seats_pct != null && Number.isFinite(Number(row.seats_pct)) ? `${fmtNum(row.seats_pct, 0)}%` : '—'}{' '}
                           <span className={styles.mutedSmall}>
                             ({row.students}/{row.seat_limit})
                           </span>
                         </td>
-                        <td>{row.ai_quota_pct.toFixed(0)}%</td>
+                        <td>{row.ai_quota_pct != null && Number.isFinite(Number(row.ai_quota_pct)) ? `${fmtNum(row.ai_quota_pct, 0)}%` : '—'}</td>
                         <td>{row.active_sessions}</td>
                         <td>
                           <span className={row.open_tickets > 0 ? styles.warnNum : ''}>{row.open_tickets}</span>
@@ -904,7 +960,13 @@ export default function AdminAnalyticsPage() {
                 </div>
                 <div className={styles.chartWrap}>
                   {groqSeries.length === 0 ? (
-                    <p className={styles.emptyChart}>No AI call volume recorded in this window.</p>
+                    <div className={styles.emptyStateBox}>
+                      <Brain size={24} color="#94a3b8" />
+                      <p className={styles.emptyStateTitle}>No AI call volume recorded</p>
+                      <p className={styles.emptyStateDesc}>
+                        Daily gateway requests will appear here once institutions or direct learners invoke AI features over the selected {days}-day window.
+                      </p>
+                    </div>
                   ) : (
                     <ResponsiveContainer width="100%" height={240}>
                       <BarChart data={groqSeries}>
@@ -912,7 +974,7 @@ export default function AdminAnalyticsPage() {
                         <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} />
                         <YAxis tick={{ fontSize: 11, fill: '#64748b' }} allowDecimals={false} />
                         <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 }} />
-                        <Bar dataKey="calls" name="AI Calls" fill="#4f46e5" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="calls" name="AI Calls" fill="#7c3aed" radius={[4, 4, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   )}
@@ -928,7 +990,13 @@ export default function AdminAnalyticsPage() {
                 </div>
                 <div className={styles.chartWrap}>
                   {aiFeatureSeries.length === 0 ? (
-                    <p className={styles.emptyChart}>No feature breakdown available yet.</p>
+                    <div className={styles.emptyStateBox}>
+                      <Cpu size={24} color="#94a3b8" />
+                      <p className={styles.emptyStateTitle}>No feature breakdown yet</p>
+                      <p className={styles.emptyStateDesc}>
+                        Token consumption by AI capability (e.g., tutoring, grading, code review) populates automatically as calls are logged.
+                      </p>
+                    </div>
                   ) : (
                     <ResponsiveContainer width="100%" height={240}>
                       <BarChart data={aiFeatureSeries} layout="vertical" margin={{ left: 20 }}>
@@ -936,7 +1004,7 @@ export default function AdminAnalyticsPage() {
                         <XAxis type="number" tick={{ fontSize: 11, fill: '#64748b' }} />
                         <YAxis type="category" dataKey="feature" width={110} tick={{ fontSize: 11, fill: '#334155' }} />
                         <Tooltip contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 }} />
-                        <Bar dataKey="calls" name="Calls" fill="#0ea5e9" radius={[0, 6, 6, 0]} />
+                        <Bar dataKey="calls" name="Calls" fill="#7c3aed" radius={[0, 6, 6, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   )}
@@ -983,7 +1051,7 @@ export default function AdminAnalyticsPage() {
                             </td>
                             <td>{inst.calls.toLocaleString()}</td>
                             <td>{inst.avg_latency_ms ? `${Math.round(inst.avg_latency_ms)} ms` : '—'}</td>
-                            <td>{inst.failure_rate_pct != null ? `${inst.failure_rate_pct.toFixed(1)}%` : '—'}</td>
+                            <td>{inst.failure_rate_pct != null && Number.isFinite(Number(inst.failure_rate_pct)) ? `${fmtNum(inst.failure_rate_pct, 1)}%` : '—'}</td>
                             <td>{formatUsd(inst.cost_usd)}</td>
                           </tr>
                         ))
@@ -1047,7 +1115,7 @@ export default function AdminAnalyticsPage() {
               <div className={styles.cardHeader}>
                 <div>
                   <h2 className={styles.cardTitle}>
-                    <Cpu size={15} style={{ verticalAlign: 'middle', marginRight: 6, color: '#4f46e5' }} />
+                    <Cpu size={15} style={{ verticalAlign: 'middle', marginRight: 6, color: '#7c3aed' }} />
                     Provider &amp; Model Pricing Ledger
                   </h2>
                   <p className={styles.cardSub}>Active unit rates used to compute estimated AI spend</p>
@@ -1074,8 +1142,8 @@ export default function AdminAnalyticsPage() {
                         <tr key={p.id}>
                           <td style={{ fontWeight: 600, textTransform: 'capitalize' }}>{p.provider}</td>
                           <td style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{p.model}</td>
-                          <td>${p.input_cost_per_1m_usd.toFixed(3)}</td>
-                          <td>${p.output_cost_per_1m_usd.toFixed(3)}</td>
+                          <td>{p.input_cost_per_1m_usd != null && Number.isFinite(Number(p.input_cost_per_1m_usd)) ? `$${fmtNum(p.input_cost_per_1m_usd, 3)}` : '—'}</td>
+                          <td>{p.output_cost_per_1m_usd != null && Number.isFinite(Number(p.output_cost_per_1m_usd)) ? `$${fmtNum(p.output_cost_per_1m_usd, 3)}` : '—'}</td>
                           <td>
                             <span className={`${styles.riskPill} ${p.is_active !== false ? styles.risk_low : styles.risk_medium}`}>
                               {p.is_active !== false ? 'Active' : 'Inactive'}
@@ -1092,5 +1160,14 @@ export default function AdminAnalyticsPage() {
         )}
       </div>
     </AdminShell>
+  );
+}
+
+
+export default function AdminAnalyticsPage() {
+  return (
+    <Suspense fallback={<div style={{ padding: 32, color: '#64748b' }}>Loading platform analytics…</div>}>
+      <AdminAnalyticsContent />
+    </Suspense>
   );
 }
