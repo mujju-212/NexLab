@@ -11,7 +11,7 @@ export const MAX_ANNOUNCEMENT_FILE_MB = 15;
 export const safeAnnouncementUrl = (value?: string | null): string => {
   const url = (value || '').trim();
   if (!url) return '';
-  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) return url;
+  if (url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\') && !url.split('/').includes('..')) return url;
   return /^https?:\/\//i.test(url) ? url : '';
 };
 
@@ -101,6 +101,7 @@ export default function AttachmentPreview({ name, url, size, compact = false }: 
         <iframe
           src={resolvedUrl}
           title={name}
+          referrerPolicy="no-referrer"
           style={{
             width: '100%',
             height: 360,
@@ -132,7 +133,7 @@ export default function AttachmentPreview({ name, url, size, compact = false }: 
           }}
         >
           <Icon size={14} color="#7c3aed" style={{ flexShrink: 0 }} />
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 260 }}>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 260, minWidth: 0 }}>
             {name}
           </span>
           {size && <span style={{ color: '#9ca3af', fontSize: 11, flexShrink: 0 }}>({size})</span>}

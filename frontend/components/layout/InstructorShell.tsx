@@ -7,9 +7,11 @@ import {
   ClipboardCheck, BarChart3, Code2,
   LogOut, Settings, Menu,
   FileText, HeartHandshake, Star, ShieldCheck, Megaphone, User,
-  MoreHorizontal, X
+  MoreHorizontal, X,
+  Bot,
 } from 'lucide-react';
-import Image from 'next/image';
+import { getAvatarInitials } from '@/lib/name-utils';
+import { NexLabLogo } from '@/components/shared/NexLabLogo';
 import styles from './InstructorShell.module.css';
 import { ShellNotifications, ShellSearchBox, ShellProfileMenu, type SearchHit } from './shell-widgets';
 import AgentChatPanel from './AgentChatPanel';
@@ -25,7 +27,7 @@ const NAV_MAIN = [
   { id: 'Sessions',        label: 'Sessions',        Icon: PlayCircle,      route: '/instructor/sessions' },
   { id: 'Compiler',        label: 'Compiler',        Icon: Code2,           route: '/instructor/compiler' },
   { id: 'Live Conductor',  label: 'Live Conductor',  Icon: Radio,           route: '/instructor/live-lab' },
-  { id: 'Grading',         label: 'Grading & Hub',   Icon: ClipboardCheck,  route: '/instructor/grading' },
+  { id: 'Grading',         label: 'Grading Hub',     Icon: ClipboardCheck,  route: '/instructor/grading' },
   { id: 'Analytics',       label: 'Analytics Pulse', Icon: BarChart3,       route: '/instructor/analytics' },
 ];
 
@@ -128,7 +130,7 @@ export default function InstructorShell({ activePage, children, title, subtitle,
   [activePage]);
 
   const initials = useMemo(
-    () => user?.full_name?.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() ?? '',
+    () => getAvatarInitials(user?.full_name, ''),
     [user?.full_name],
   );
   const fullName = user?.full_name || '';
@@ -139,11 +141,7 @@ export default function InstructorShell({ activePage, children, title, subtitle,
   }
 
   return (
-    <div className={styles.stage}>
-      <div className={`${styles.blob} ${styles.blob1}`} />
-      <div className={`${styles.blob} ${styles.blob2}`} />
-      <div className={`${styles.blob} ${styles.blob3}`} />
-      <div className={styles.sheen} />
+    <div className={styles.stage} data-instructor-shell="true">
 
       <div className={styles.appPanel}>
 
@@ -151,7 +149,7 @@ export default function InstructorShell({ activePage, children, title, subtitle,
         <aside className={`${styles.sidebar} ${collapsed ? styles.sidebarCollapsed : ''} ${drawerOpen ? styles.sidebarDrawerOpen : ''}`}>
           <div className={styles.sidebarTop}>
             <div className={styles.brandRow} onClick={() => router.push('/instructor/dashboard')}>
-              <Image src="/logo.png" alt="NexLab" width={collapsed ? 42 : 88} height={collapsed ? 28 : 56} style={{ objectFit: 'contain' }} priority />
+              <NexLabLogo collapsed={collapsed} size="md" />
               {!collapsed && <span className={styles.roleBadge}>Instructor</span>}
             </div>
             <button type="button" className={styles.collapseBtn} onClick={() => setCollapsed(p => !p)} title="Toggle Sidebar" aria-label="Toggle Sidebar">
@@ -159,7 +157,7 @@ export default function InstructorShell({ activePage, children, title, subtitle,
             </button>
           </div>
 
-          <nav className={styles.navGroup}>
+          <nav className={styles.navGroup} aria-label="Teaching workspace navigation">
             <span className={styles.navLabel}>TEACHING WORKSPACE</span>
             <ul>
               {NAV_MAIN.map(({ id, label, Icon, route }) => (
@@ -171,7 +169,7 @@ export default function InstructorShell({ activePage, children, title, subtitle,
             </ul>
           </nav>
 
-          <nav className={styles.navGroup}>
+          <nav className={styles.navGroup} aria-label="Class & insights navigation">
             <span className={styles.navLabel}>CLASS & INSIGHTS</span>
             <ul>
               {NAV_TEACHING.map(({ id, label, Icon, route }) => (
@@ -183,7 +181,7 @@ export default function InstructorShell({ activePage, children, title, subtitle,
             </ul>
           </nav>
 
-          <nav className={styles.navGroup}>
+          <nav className={styles.navGroup} aria-label="Account navigation">
             <span className={styles.navLabel}>ACCOUNT</span>
             <ul>
               {NAV_MORE.map(({ id, label, Icon, route }) => (
@@ -206,63 +204,6 @@ export default function InstructorShell({ activePage, children, title, subtitle,
             </ul>
           </nav>
 
-          {/* Verified Faculty Account Footer Card (replaces consumer NexLab Pro card) */}
-          {!collapsed && (
-            <div
-              style={{
-                marginTop: 'auto',
-                marginInline: 12,
-                marginBottom: 12,
-                padding: '12px 14px',
-                borderRadius: 14,
-                background: 'linear-gradient(135deg, rgba(124,58,237,0.08), rgba(79,70,229,0.05))',
-                border: '1px solid rgba(124,58,237,0.16)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                <div style={{
-                  width: 34, height: 34, borderRadius: 10,
-                  background: '#ede9fe', color: '#7c3aed',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-                }}>
-                  <ShieldCheck size={17} />
-                </div>
-                <div style={{ minWidth: 0 }}>
-                  <p style={{ margin: 0, fontSize: 12.5, fontWeight: 700, color: '#1e1b4b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {fullName}
-                  </p>
-                  <p style={{ margin: 0, fontSize: 11, color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    Institution Faculty
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => go('Logout', '/login')}
-                title="Sign Out"
-                aria-label="Sign Out"
-                style={{
-                  border: '1px solid rgba(220,38,38,0.2)',
-                  background: '#fef2f2',
-                  color: '#dc2626',
-                  width: 30,
-                  height: 30,
-                  borderRadius: 8,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                  flexShrink: 0,
-                }}
-              >
-                <LogOut size={14} />
-              </button>
-            </div>
-          )}
         </aside>
 
         {/* mobile drawer backdrop */}
@@ -278,9 +219,18 @@ export default function InstructorShell({ activePage, children, title, subtitle,
             </button>
             <div className={styles.mobileBarTitleWrap}>
               <span className={styles.mobileBarTitle}>{title || activePage}</span>
-              <span className={styles.mobileRoleBadge}>Faculty</span>
+              <span className={styles.mobileRoleBadge}>Instructor</span>
             </div>
             <div className={styles.mobileBarActions}>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                onClick={() => window.dispatchEvent(new CustomEvent('nexlab:toggle-copilot'))}
+                aria-label="Ask AI Copilot"
+                title="Ask AI Copilot"
+              >
+                <Bot size={18} strokeWidth={2.1} style={{ color: '#7c3aed' }} />
+              </button>
               <ShellNotifications buttonClass={styles.iconBtn} dotClass={styles.notifDot} role="instructor" />
               <ShellProfileMenu
                 name={fullName}
@@ -291,7 +241,7 @@ export default function InstructorShell({ activePage, children, title, subtitle,
                 settingsHref="/instructor/settings"
                 buttonClass={`${styles.profileChip} ${styles.mobileAvatarOnly}`}
                 avatarClass={styles.avatarLg}
-                avatarStyle={{ background: '#7c3aed', width: 34, height: 34, fontSize: 12 }}
+                avatarStyle={{ background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)', color: '#5b21b6', border: '1.5px solid #ddd6fe', width: 34, height: 34, fontSize: 12 }}
                 onSignOut={() => go('Logout', '/login')}
               />
             </div>
@@ -324,6 +274,31 @@ export default function InstructorShell({ activePage, children, title, subtitle,
 
             {/* Header Right Actions */}
             <div className={styles.headerRight}>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('nexlab:toggle-copilot'))}
+                title="Ask AI Copilot — Ctrl+/"
+                aria-label="Ask AI Copilot"
+                style={{
+                  height: 36,
+                  padding: '0 12px',
+                  borderRadius: 10,
+                  border: '1px solid #e2e8f0',
+                  background: '#ffffff',
+                  color: '#334155',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                }}
+              >
+                <Bot size={15} style={{ color: '#7c3aed' }} />
+                <span>Ask AI</span>
+              </button>
               <ShellNotifications buttonClass={styles.iconBtn} dotClass={styles.notifDot} role="instructor" />
               
               <ShellProfileMenu
@@ -335,6 +310,7 @@ export default function InstructorShell({ activePage, children, title, subtitle,
                 settingsHref="/instructor/settings"
                 buttonClass={styles.profileChip}
                 avatarClass={styles.avatarLg}
+                avatarStyle={{ background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)', color: '#5b21b6', border: '1.5px solid #ddd6fe' }}
                 onSignOut={() => go('Logout', '/login')}
               />
             </div>
@@ -352,7 +328,7 @@ export default function InstructorShell({ activePage, children, title, subtitle,
       </div>
 
       {/* ══ MOBILE BOTTOM TAB BAR (fixed at bottom on phones) ══ */}
-      <nav className={styles.bottomTabBar} aria-label="Instructor Primary Navigation">
+      <nav className={styles.bottomTabBar} aria-label="Mobile Instructor Navigation">
         {BOTTOM_TABS.map(({ id, label, Icon, route }) => {
           const active = id !== 'More' && isItemActive(id);
           return (
@@ -440,7 +416,7 @@ export default function InstructorShell({ activePage, children, title, subtitle,
       )}
 
       <AppToaster />
-      <AgentChatPanel roleOverride="instructor" pageContext={{ page_title: title || activePage }} />
+      <AgentChatPanel roleOverride="instructor" hideLauncher pageContext={{ page_title: title || activePage }} />
     </div>
   );
 }

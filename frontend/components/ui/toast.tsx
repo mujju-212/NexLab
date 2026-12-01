@@ -69,18 +69,19 @@ export function AppToaster() {
     <div
       role="status"
       aria-live="polite"
+      className="nexlab-toaster"
       style={{
         position: 'fixed',
-        top: 76,
+        bottom: 24,
         right: 24,
-        zIndex: 1100,
+        zIndex: 30000,
         display: 'flex',
         flexDirection: 'column',
         gap: 8,
         maxWidth: 'min(360px, calc(100vw - 32px))',
       }}
     >
-      <style>{`@keyframes toastIn{from{opacity:0;transform:translateY(-8px) scale(.97)}to{opacity:1;transform:none}}`}</style>
+      <style>{`@keyframes toastIn{from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:none}}@media(max-width:768px){.nexlab-toaster{bottom:84px!important;right:14px!important;left:14px!important;max-width:none!important;}}`}</style>
       {stack.map(t => {
         const s = KIND_STYLE[t.kind];
         return (

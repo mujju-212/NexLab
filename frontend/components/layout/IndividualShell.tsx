@@ -8,9 +8,10 @@ import {
   LayoutDashboard, GraduationCap, Terminal, TrendingUp,
   User, LogOut, LogIn, Sparkles,
   ChevronRight, Menu, Library, Zap, Flame, BookMarked,
-  PanelLeftClose, PanelLeftOpen, Bot, PenTool, LifeBuoy
+  PanelLeftClose, PanelLeftOpen, Bot, PenTool, LifeBuoy, ArrowLeft, X
 } from 'lucide-react';
-import Image from 'next/image';
+import { getAvatarInitials } from '@/lib/name-utils';
+import { NexLabLogo } from '@/components/shared/NexLabLogo';
 import styles from './IndividualShell.module.css';
 import { ShellNotifications, ShellSearchBox, ShellProfileMenu, type SearchHit } from './shell-widgets';
 import AgentChatPanel from './AgentChatPanel';
@@ -153,6 +154,17 @@ export default function IndividualShell({
     });
   }, []);
 
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [drawerOpen]);
+
   const startResize = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     if (collapsed) return;
@@ -194,9 +206,7 @@ export default function IndividualShell({
     window.dispatchEvent(new CustomEvent('nexlab:toggle-copilot'));
   };
 
-  const initials = (mounted && user?.full_name)
-    ? user.full_name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase()
-    : 'ME';
+  const initials = mounted ? getAvatarInitials(user?.full_name, 'ME') : 'ME';
   const displayName = (mounted && user?.full_name) ? user.full_name : 'Learner';
   const displayEmail = (mounted && user?.email) ? user.email : undefined;
   const roleLabel = (mounted && user?.role === 'student') ? 'Student · Platform' : 'Learner';
@@ -223,27 +233,7 @@ export default function IndividualShell({
         >
           <div className={styles.sidebarTop}>
             <Link href={user ? '/practice/dashboard' : '/practice'} className={styles.logo} aria-label="NexLab Home">
-              {collapsed ? (
-                <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-                  <defs>
-                    <linearGradient id="nlSideGrad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-                      <stop stopColor="#7c3aed" />
-                      <stop offset="1" stopColor="#9333ea" />
-                    </linearGradient>
-                  </defs>
-                  <rect width="32" height="32" rx="9" fill="url(#nlSideGrad)" />
-                  <path d="M9.5 22V10h2.8l7.2 8.4V10h2.8v12h-2.8l-7.2-8.4V22H9.5z" fill="#ffffff" />
-                </svg>
-              ) : (
-                <Image
-                  src="/logo.png"
-                  alt="NexLab"
-                  width={90}
-                  height={60}
-                  style={{ objectFit: 'contain' }}
-                  priority
-                />
-              )}
+              <NexLabLogo collapsed={collapsed} size="md" />
             </Link>
             <button
               type="button"
@@ -254,9 +244,44 @@ export default function IndividualShell({
             >
               {collapsed ? <PanelLeftOpen size={16} strokeWidth={2} /> : <PanelLeftClose size={16} strokeWidth={2} />}
             </button>
+            {drawerOpen && (
+              <button
+                type="button"
+                className={styles.drawerCloseBtn}
+                onClick={() => setDrawerOpen(false)}
+                aria-label="Close menu"
+              >
+                <X size={18} strokeWidth={2} />
+              </button>
+            )}
           </div>
 
           <div className={styles.navScroll}>
+            {mounted && user?.role === 'student' && (
+              <nav className={styles.navGroup} aria-label="Student Portal return navigation">
+                <ul>
+                  <li>
+                    <Link
+                      href="/student/dashboard"
+                      prefetch={true}
+                      className={styles.navItem}
+                      title={collapsed ? 'Back to Student Portal' : undefined}
+                      onClick={() => setDrawerOpen(false)}
+                      style={{
+                        color: '#6d28d9',
+                        background: '#f5f3ff',
+                        border: '1px solid #ddd6fe',
+                        marginBottom: '6px',
+                      }}
+                    >
+                      <ArrowLeft size={17} strokeWidth={2.1} className={styles.navIcon} />
+                      <span className={styles.label}>Back to Student Portal</span>
+                    </Link>
+                  </li>
+                </ul>
+              </nav>
+            )}
+
             <nav className={styles.navGroup} aria-label="Workspace navigation">
               <span className={styles.navLabel}>Workspace</span>
               <ul>
@@ -301,8 +326,43 @@ export default function IndividualShell({
           </div>
 
           <div className={styles.sidebarFooter}>
-            <ul className={styles.footerList} suppressHydrationWarning>
-              {mounted && user ? (
+            <Link href="/practice/library/study-plans" className={styles.promoBanner} onClick={() => setDrawerOpen(false)}>
+              <div className={styles.promoIcon}><Sparkles size={15} strokeWidth={2} /></div>
+              <div className={styles.promoText}>
+                <p className={styles.promoTitle}>Structured Tracks</p>
+                <span className={styles.promoLink}>Plans &amp; certificates</span>
+              </div>
+              <ChevronRight size={14} className={styles.promoArrow} />
+            </Link>
+            <ul className={styles.footerList} suppressHydrationWarning style={{ marginTop: 8 }}>
+              {!mounted ? (
+                <li>
+                  <div
+                    className={styles.navItem}
+                    aria-hidden="true"
+                    style={{ opacity: 0.55, pointerEvents: 'none' }}
+                  >
+                    <span
+                      style={{
+                        width: 17,
+                        height: 17,
+                        borderRadius: 6,
+                        background: '#e2e8f0',
+                        flexShrink: 0,
+                      }}
+                    />
+                    <span
+                      className={styles.label}
+                      style={{
+                        height: 12,
+                        width: 68,
+                        borderRadius: 6,
+                        background: '#e2e8f0',
+                      }}
+                    />
+                  </div>
+                </li>
+              ) : user ? (
                 <li>
                   <button
                     type="button"
@@ -323,14 +383,6 @@ export default function IndividualShell({
                 </li>
               )}
             </ul>
-            <Link href="/practice/library/study-plans" className={styles.promoBanner} onClick={() => setDrawerOpen(false)}>
-              <div className={styles.promoIcon}><Sparkles size={15} strokeWidth={2} /></div>
-              <div className={styles.promoText}>
-                <p className={styles.promoTitle}>Structured Tracks</p>
-                <span className={styles.promoLink}>Plans &amp; certificates</span>
-              </div>
-              <ChevronRight size={14} className={styles.promoArrow} />
-            </Link>
           </div>
 
           {/* Drag-to-resize handle (desktop only, when expanded) */}
@@ -390,7 +442,7 @@ export default function IndividualShell({
             <div className={styles.headerRight}>
               <ShellSearchBox
                 className={styles.searchBar}
-                placeholder="Search NexLab…"
+                placeholder="Search…"
                
                 fetcher={async (q) => {
                   const needle = q.trim().toLowerCase();
@@ -437,24 +489,46 @@ export default function IndividualShell({
                 className={styles.askAiBtn}
                 onClick={toggleAiCoach}
                 title="Open NexLab AI Coding Coach"
-                aria-label="Open NexLab AI Coding Coach"
+                aria-label="AI Coach — open NexLab AI Coding Coach"
               >
                 <Bot size={15} strokeWidth={2.2} />
                 <span>AI Coach</span>
               </button>
               <ShellNotifications buttonClass={styles.iconBtn} dotClass={styles.notifDot} role="platform_user" />
-              <ShellProfileMenu
-                name={displayName}
-                email={displayEmail}
-                initials={initials}
-                roleLabel={roleLabel}
-                profileHref="/practice/profile"
-                settingsHref="/practice/profile?tab=billing"
-                buttonClass={styles.profileChip}
-                avatarClass={styles.avatarLg}
-                avatarStyle={{ background: '#7c3aed' }}
-                onSignOut={handleLogout}
-              />
+              {!mounted ? (
+                <div
+                  className={styles.profileChip}
+                  aria-hidden="true"
+                  style={{ opacity: 0.65, pointerEvents: 'none', gap: 8 }}
+                >
+                  <span
+                    className={styles.avatarLg}
+                    style={{ background: '#e2e8f0' }}
+                  />
+                  <span
+                    style={{
+                      display: 'inline-block',
+                      width: 84,
+                      height: 12,
+                      borderRadius: 6,
+                      background: '#e2e8f0',
+                    }}
+                  />
+                </div>
+              ) : (
+                <ShellProfileMenu
+                  name={displayName}
+                  email={displayEmail}
+                  initials={initials}
+                  roleLabel={roleLabel}
+                  profileHref="/practice/profile"
+                  settingsHref="/practice/profile?tab=billing"
+                  buttonClass={styles.profileChip}
+                  avatarClass={styles.avatarLg}
+                  avatarStyle={{ background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)', color: '#5b21b6', border: '1.5px solid #ddd6fe' }}
+                  onSignOut={handleLogout}
+                />
+              )}
             </div>
           </header>
 

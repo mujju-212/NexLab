@@ -170,7 +170,7 @@ export default function TwoFactorSetupModal({
                 fontSize: 13.5,
                 fontWeight: 700,
                 letterSpacing: '0.12em',
-                color: '#1e1b4b',
+                color: '#5b21b6',
                 wordBreak: 'break-all',
                 userSelect: 'all',
               }}

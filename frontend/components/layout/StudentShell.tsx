@@ -7,9 +7,11 @@ import {
   LayoutDashboard, BookOpen,
   Terminal, Upload, TrendingUp, Trophy, Clock,
   ShieldCheck, LogOut, ChevronRight, ChevronDown, User, Menu, GraduationCap, Code2,
-  Library, Zap, Flame, BookMarked, FileClock, Megaphone, Search, X
+  Library, Zap, Flame, BookMarked, FileClock, Megaphone, Search, X, Bot
 } from 'lucide-react';
 import Image from 'next/image';
+import { getAvatarInitials } from '@/lib/name-utils';
+import { NexLabLogo } from '@/components/shared/NexLabLogo';
 import styles from './StudentShell.module.css';
 import ImpersonationBanner from '@/components/shared/ImpersonationBanner';
 import { ShellNotifications, ShellSearchBox, ShellProfileMenu, type SearchHit } from './shell-widgets';
@@ -68,6 +70,32 @@ export default function StudentShell({ activePage, children, title, subtitle, ch
   const [collapsed, setCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
+
+  // Track mobile breakpoint so aria-hidden only applies to the slide-over drawer
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 860px)');
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  // Dismiss mobile drawer with Escape and lock body scroll while open
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDrawerOpen(false);
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [drawerOpen]);
 
   // Background idle warming — prefetch primary student routes so transitions are instant
   useEffect(() => {
@@ -121,9 +149,18 @@ export default function StudentShell({ activePage, children, title, subtitle, ch
       isLogout ? styles.navItemLogout : ''
     ].filter(Boolean).join(' ');
 
-  const initials = user?.full_name
-    ? user.full_name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()
-    : 'TS';
+  const initials = getAvatarInitials(user?.full_name, 'ST');
+
+  const MORE_ROUTES = [
+    '/student/more',
+    '/student/announcements',
+    '/student/compiler',
+    '/student/live-lab',
+    '/student/analytics',
+    '/student/rankings',
+    '/student/certificates',
+    '/student/profile',
+  ];
 
   // Check which mobile bottom tab is active
   const isMobileTabActive = (tab: typeof MOBILE_BOTTOM_TABS[0]) => {
@@ -132,7 +169,7 @@ export default function StudentShell({ activePage, children, title, subtitle, ch
     if (tab.id === 'Subjects' && (activePage === 'My Subjects' || activePage === 'Subjects')) return true;
     if (tab.id === 'Practice' && (activePage === 'Practice Library' || activePage === 'Practice' || pathname?.includes('/student/practice'))) return true;
     if (tab.id === 'Exams' && (activePage === 'Exams' || activePage === 'My Exams' || pathname?.includes('/student/exams'))) return true;
-    if (tab.id === 'More' && (activePage === 'More' || pathname?.includes('/student/more'))) return true;
+    if (tab.id === 'More' && (activePage === 'More' || MORE_ROUTES.some((r) => pathname?.startsWith(r)))) return true;
     return false;
   };
 
@@ -142,12 +179,8 @@ export default function StudentShell({ activePage, children, title, subtitle, ch
   }
 
   return (
-    <div className={styles.stage}>
+    <div className={styles.stage} data-student-shell="true">
       <ImpersonationBanner />
-      <div className={`${styles.blob} ${styles.blob1}`} />
-      <div className={`${styles.blob} ${styles.blob2}`} />
-      <div className={`${styles.blob} ${styles.blob3}`} />
-      <div className={styles.sheen} />
 
       <div className={chrome ? styles.appPanel : styles.appPanelImmersive}>
 
@@ -156,17 +189,11 @@ export default function StudentShell({ activePage, children, title, subtitle, ch
           <aside
             className={`${styles.sidebar} ${collapsed ? styles.sidebarCollapsed : ''} ${drawerOpen ? styles.sidebarDrawerOpen : ''}`}
             aria-label="Student Navigation"
+            aria-hidden={isMobile ? !drawerOpen : undefined}
           >
             <div className={styles.sidebarTop}>
               <Link href="/student/dashboard" prefetch={true} className={styles.logo} onClick={() => setDrawerOpen(false)}>
-                <Image
-                  src="/logo.png"
-                  alt="NexLab"
-                  width={collapsed ? 48 : 100}
-                  height={collapsed ? 34 : 64}
-                  style={{ objectFit: 'contain' }}
-                  priority
-                />
+                <NexLabLogo collapsed={collapsed} size="md" />
               </Link>
               <div className={styles.sidebarTopActions}>
                 <button
@@ -191,7 +218,7 @@ export default function StudentShell({ activePage, children, title, subtitle, ch
             </div>
 
             {/* Section: STUDENT */}
-            <nav className={styles.navGroup}>
+            <nav className={styles.navGroup} aria-label="Student sections">
               <span className={styles.navLabel}>Student</span>
               <ul>
                 {NAV_STUDENT.map(({ id, label, Icon, route }) => (
@@ -213,7 +240,7 @@ export default function StudentShell({ activePage, children, title, subtitle, ch
             </nav>
 
             {/* Section: PRACTICE */}
-            <nav className={styles.navGroup}>
+            <nav className={styles.navGroup} aria-label="Practice navigation">
               <span className={styles.navLabel}>Practice</span>
               <ul>
                 {NAV_PRACTICE.map(({ id, label, Icon, route }) => (
@@ -235,7 +262,7 @@ export default function StudentShell({ activePage, children, title, subtitle, ch
             </nav>
 
             {/* Section: MORE */}
-            <nav className={styles.navGroup}>
+            <nav className={styles.navGroup} aria-label="More navigation">
               <span className={styles.navLabel}>More</span>
               <ul>
                 {NAV_MORE.map(({ id, label, Icon, route }) => (
@@ -273,24 +300,28 @@ export default function StudentShell({ activePage, children, title, subtitle, ch
                   </Link>
                 </li>
                 <li>
-                  <div
+                  <button
+                    type="button"
                     className={navCls('Logout', true)}
                     title="Logout"
                     onClick={handleLogout}
-                    role="button"
-                    tabIndex={0}
                   >
                     <LogOut size={17} strokeWidth={1.9} className={styles.navIcon} />
                     <span className={styles.label}>Logout</span>
-                  </div>
+                  </button>
                 </li>
               </ul>
             </div>
 
             {/* Promo Card: Keep Learning Go Further */}
-            <div className={styles.promoBanner} onClick={() => router.push('/student/practice')}>
+            <Link
+              href="/student/practice"
+              prefetch={true}
+              className={styles.promoBanner}
+              onClick={() => setDrawerOpen(false)}
+            >
               <div className={styles.promoCube}>
-                <Image src="/icon_cube_3d.jpg" alt="Learn" width={38} height={38} className={styles.promoCubeImg} />
+                <Image src="/icon_cube_3d.jpg" alt="Learn" width={38} height={38} unoptimized className={styles.promoCubeImg} />
               </div>
               <div className={styles.promoText}>
                 <p className={styles.promoTitle}>Keep Learning</p>
@@ -300,7 +331,7 @@ export default function StudentShell({ activePage, children, title, subtitle, ch
               <div className={styles.promoArrowBtn}>
                 <ChevronRight size={14} strokeWidth={2.5} />
               </div>
-            </div>
+            </Link>
           </aside>
         )}
 
@@ -321,7 +352,7 @@ export default function StudentShell({ activePage, children, title, subtitle, ch
                   <Menu size={18} strokeWidth={2.2} />
                 </button>
                 <Link href="/student/dashboard" className={styles.mobileBrandLogo}>
-                  <Image src="/logo.png" alt="NexLab" width={76} height={28} style={{ objectFit: 'contain' }} priority />
+                  <NexLabLogo size="sm" />
                 </Link>
               </div>
 
@@ -337,6 +368,20 @@ export default function StudentShell({ activePage, children, title, subtitle, ch
 
               {/* Header Right Actions */}
               <div className={styles.headerRight}>
+                {/* Mobile Ask AI Trigger (replaces floating FAB on mobile) */}
+                {!hideAgent && !(pathname?.includes('/student/exams/') && pathname?.endsWith('/take')) && (
+                  <button
+                    type="button"
+                    className={styles.mobileAskAiBtn}
+                    onClick={() => window.dispatchEvent(new CustomEvent('nexlab:toggle-copilot'))}
+                    aria-label="Ask AI Copilot"
+                    title="Ask AI Copilot"
+                  >
+                    <Bot size={16} strokeWidth={2.2} style={{ color: '#7c3aed' }} />
+                    <span>Ask AI</span>
+                  </button>
+                )}
+
                 {/* Mobile Search Trigger Icon */}
                 <button
                   type="button"
@@ -358,6 +403,7 @@ export default function StudentShell({ activePage, children, title, subtitle, ch
                   profileHref="/student/profile"
                   buttonClass={styles.profileChip}
                   avatarClass={styles.avatarLg}
+                  avatarStyle={{ background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)', color: '#5b21b6', border: '1.5px solid #ddd6fe' }}
                   onSignOut={handleLogout}
                 />
               </div>
@@ -419,7 +465,7 @@ export default function StudentShell({ activePage, children, title, subtitle, ch
 
       <AppToaster />
       {chrome && !hideAgent && !(pathname?.includes('/student/exams/') && pathname?.endsWith('/take')) && (
-        <AgentChatPanel roleOverride="student" pageContext={{ page_title: title || activePage }} />
+        <AgentChatPanel roleOverride="student" hideLauncher={true} pageContext={{ page_title: title || activePage }} />
       )}
     </div>
   );

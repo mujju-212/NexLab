@@ -15,11 +15,8 @@ const ROLE_HOME: Record<string, string> = {
   platform_user: '/practice/dashboard',
 };
 
-function getStoredToken(): string | null {
-  return (
-    Cookies.get('access_token') ||
-    (typeof window !== 'undefined' ? localStorage.getItem('access_token') : null)
-  );
+function hasSessionHint(): boolean {
+  return Boolean(Cookies.get('csrf_access_token'));
 }
 
 interface PortalAuthGuardProps {
@@ -37,29 +34,35 @@ export default function PortalAuthGuard({
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [hydrationTimedOut, setHydrationTimedOut] = useState(false);
 
   useEffect(() => {
     setMounted(true);
+    const timer = window.setTimeout(() => {
+      setHydrationTimedOut(true);
+    }, 1500);
+    return () => window.clearTimeout(timer);
   }, []);
 
-  const isReady = mounted && hasHydrated;
+  const isReady = mounted && (hasHydrated || hydrationTimedOut);
 
   useEffect(() => {
     if (!isReady) return;
 
-    const token = getStoredToken();
-    if (!token && !isAuthenticated) {
+    const hasCookieHint = hasSessionHint();
+    if (!hasCookieHint && !isAuthenticated) {
       router.replace('/login');
       return;
     }
 
-    if (token && (!isAuthenticated || !user)) {
+    if (!isAuthenticated || !user) {
       let active = true;
       setChecking(true);
       authService
         .getMe()
         .then((u) => {
           if (!active) return;
+          setChecking(false);
           setUser(u);
           if (u.role !== requiredRole) {
             router.replace(ROLE_HOME[u.role] ?? '/login');
@@ -67,8 +70,7 @@ export default function PortalAuthGuard({
         })
         .catch(() => {
           if (!active) return;
-          Cookies.remove('access_token', { path: '/' });
-          if (typeof window !== 'undefined') localStorage.removeItem('access_token');
+          setChecking(false);
           clearAuth();
           router.replace('/login');
         })
@@ -85,7 +87,7 @@ export default function PortalAuthGuard({
     }
   }, [isReady, isAuthenticated, user, requiredRole, router, setUser, clearAuth]);
 
-  if (!isReady || checking) {
+  if (!isReady || (checking && (!isAuthenticated || !user))) {
     return <RouteSkeleton label={loadingLabel} />;
   }
   if (!isAuthenticated || !user || user.role !== requiredRole) {

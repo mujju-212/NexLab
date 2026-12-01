@@ -2,78 +2,30 @@
 .stage {
   position: relative;
   min-height: 100vh;
-  background: linear-gradient(150deg, #f8f6fc 0%, #f4f2fa 45%, #f6f3fc 75%, #ffffff 100%);
+  background: #f1f5f9;
   overflow: clip;
-  padding: 24px;
+  padding: 12px;
   font-family: var(--font-sans);
-}
-
-.blob {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(80px);
-  pointer-events: none;
-}
-
-.blob1 {
-  width: 560px;
-  height: 560px;
-  top: -240px;
-  left: 260px;
-  background: radial-gradient(circle at 30% 30%, #ede9fe, #ddd6fe 70%);
-  opacity: 0.45;
-}
-
-.blob2 {
-  width: 460px;
-  height: 460px;
-  bottom: -200px;
-  left: -160px;
-  background: radial-gradient(circle at 40% 40%, #f5f3ff, #ede9fe 70%);
-  opacity: 0.4;
-}
-
-.blob3 {
-  width: 400px;
-  height: 400px;
-  top: 40px;
-  right: -140px;
-  background: radial-gradient(circle at 50% 50%, #faf5ff, #f3e8ff 70%);
-  opacity: 0.35;
-}
-
-.sheen {
-  position: absolute;
-  top: -60px;
-  left: 180px;
-  width: 680px;
-  height: 240px;
-  background: linear-gradient(120deg, rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0) 60%);
-  filter: blur(35px);
-  transform: rotate(-8deg);
-  pointer-events: none;
 }
 
 /* ── App panel ───────────────────────────────────────────────────────────── */
 .appPanel {
   position: relative;
   display: flex;
-  height: calc(100vh - 48px);
-  background: rgba(255, 255, 255, 0.65);
-  backdrop-filter: blur(34px) saturate(170%);
-  -webkit-backdrop-filter: blur(34px) saturate(170%);
-  border: 1px solid rgba(255, 255, 255, 0.85);
-  border-radius: 24px;
-  box-shadow: 0 25px 70px -20px rgba(76, 29, 149, 0.08), 0 4px 20px rgba(0, 0, 0, 0.02);
+  height: calc(100vh - 24px);
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.08);
   overflow: hidden;
 }
 
 /* ── Sidebar ─────────────────────────────────────────────────────────────── */
 .sidebar {
-  width: 250px;
+  width: 252px;
   flex-shrink: 0;
-  background: rgba(255, 255, 255, 0.45);
-  border-right: 1px solid rgba(238, 234, 248, 0.85);
+  background: #ffffff;
+  border-right: 1px solid #e2e8f0;
   display: flex;
   flex-direction: column;
   padding: 14px 14px 12px;
@@ -143,7 +95,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .collapseBtn:hover {
@@ -157,7 +109,7 @@
   font-weight: 700;
   letter-spacing: 0.07em;
   text-transform: uppercase;
-  color: #5c5373;
+  color: #475569;
   margin: 14px 10px 6px;
 }
 
@@ -180,20 +132,20 @@
   cursor: pointer;
   font-size: 13.5px;
   font-weight: 600;
-  color: #524b64;
-  transition: all 0.15s ease;
+  color: #475569;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
   user-select: none;
 }
 
 .navIcon {
-  color: #938ba5;
+  color: #64748b;
   flex-shrink: 0;
   transition: color 0.15s ease;
 }
 
 .navItem:hover {
   background: rgba(243, 232, 255, 0.5);
-  color: #1f1b2b;
+  color: #0f172a;
 }
 
 .navItem:hover .navIcon {
@@ -272,7 +224,7 @@
   margin: 0;
   font-size: 12.5px;
   font-weight: 700;
-  color: #1f1b2b;
+  color: #0f172a;
 }
 
 .proSub {
@@ -309,7 +261,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   padding: 16px 22px 28px;
-  background: rgba(255, 255, 255, 0.35);
+  background: #f8fafc;
 }
 
 .contentHeader {
@@ -330,11 +282,11 @@
   align-items: center;
   gap: 10px;
   background: #ffffff;
-  border: 1px solid #e9e5f3;
+  border: 1px solid #e2e8f0;
   border-radius: 12px;
   padding: 9px 14px;
   width: 100%;
-  color: #8a829c;
+  color: #475569;
   font-size: 13.5px;
   font-weight: 500;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.02);
@@ -346,6 +298,12 @@
   box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.1);
 }
 
+.searchBar :global(.searchKbd) {
+  color: #475569;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
 .headerRight {
   display: flex;
   align-items: center;
@@ -353,22 +311,22 @@
 }
 
 .iconBtn {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  border: 1px solid #ede8f5;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
   background: #ffffff;
-  color: #57506a;
+  color: #475569;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   position: relative;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .iconBtn:hover {
-  background: #f8f6fc;
+  background: #f1f5f9;
   border-color: #ddd6fe;
 }
 
@@ -388,16 +346,16 @@
   align-items: center;
   gap: 10px;
   padding: 5px 12px 5px 6px;
-  border: 1px solid #ede8f5;
+  border: 1px solid #e2e8f0;
   background: #ffffff;
   border-radius: 999px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
 }
 
 .profileChip:hover {
-  background: #f8f6fc;
+  background: #f1f5f9;
   border-color: #ddd6fe;
 }
 
@@ -424,14 +382,14 @@
 .userName {
   font-size: 13px;
   font-weight: 700;
-  color: #1f1b2b;
+  color: #0f172a;
   line-height: 1.2;
 }
 
 .userRole {
   font-size: 11px;
   font-weight: 500;
-  color: #8a829c;
+  color: #475569;
   line-height: 1.2;
 }
 
@@ -444,13 +402,13 @@
   margin: 0 0 4px;
   font-size: 22px;
   font-weight: 700;
-  color: #1f1b2b;
+  color: #0f172a;
 }
 
 .pageSubtitle {
   margin: 0;
   font-size: 13.5px;
-  color: #8a829c;
+  color: #475569;
   font-weight: 500;
 }
 
@@ -460,9 +418,9 @@
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  border: 1px solid #ede8f5;
+  border: 1px solid #e2e8f0;
   background: #fff;
-  color: #57506a;
+  color: #475569;
   align-items: center;
   justify-content: center;
   cursor: pointer;
@@ -506,7 +464,7 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .mobileBarBtn:hover {
@@ -525,7 +483,7 @@
   font-family: var(--font-display);
   font-size: 15.5px;
   font-weight: 800;
-  color: #1f1b2b;
+  color: #0f172a;
   letter-spacing: -0.02em;
   white-space: nowrap;
   overflow: hidden;
@@ -565,7 +523,7 @@
   border: none;
   background: transparent;
   cursor: pointer;
-  color: #8a829c;
+  color: #475569;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.01em;
@@ -618,7 +576,7 @@
   font-family: var(--font-display);
   font-size: 15px;
   font-weight: 800;
-  color: #1f1b2b;
+  color: #0f172a;
   max-width: 65vw;
   white-space: nowrap;
   overflow: hidden;
@@ -645,7 +603,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .moreSheetClose:hover {
@@ -663,7 +621,7 @@
   font-weight: 800;
   letter-spacing: 0.09em;
   text-transform: uppercase;
-  color: #5c5373;
+  color: #475569;
 }
 
 .moreSheetItem {
@@ -677,7 +635,7 @@
   background: transparent;
   font-size: 13.5px;
   font-weight: 600;
-  color: #4a435a;
+  color: #475569;
   text-align: left;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
@@ -699,7 +657,7 @@
 }
 
 .moreSheetIcon {
-  color: #938ba5;
+  color: #64748b;
   flex-shrink: 0;
 }
 
@@ -740,7 +698,7 @@
     flex-direction: column;
     box-shadow: none;
     /* iOS-style grouped-list surface — white cards pop on the tinted canvas */
-    background: #f5f4fa;
+    background: #f8fafc;
   }
 
   /* iOS large title treatment in the scrolling content */
@@ -881,7 +839,7 @@
     width: 42px;
     height: 5px;
     border-radius: 999px;
-    background: #ded9ec;
+    background: #e2e8f0;
     margin: 9px auto 0;
     flex-shrink: 0;
   }
@@ -901,13 +859,14 @@
     width: 284px !important;
     background: #ffffff;
     border-radius: 0 24px 24px 0;
-    box-shadow: 20px 0 50px rgba(76, 29, 149, 0.15);
+    box-shadow: none;
     transform: translateX(-105%);
     transition: transform 0.3s cubic-bezier(0.32, 0.72, 0, 1);
   }
 
   .sidebarDrawerOpen {
     transform: translateX(0);
+    box-shadow: 20px 0 50px rgba(76, 29, 149, 0.15);
   }
 
   .sidebarCollapsed .label,
@@ -953,3 +912,152 @@
     font-size: 14.5px;
   }
 }
+
+/* ── Mobile App Ergonomics Polish (Step 0) ── */
+@media (max-width: 768px) {
+  .searchBar :global(.searchKbd) {
+    display: none !important;
+  }
+  .iconBtn,
+  .mobileMenuBtn,
+  .mobileAvatarOnly {
+    min-width: 44px !important;
+    min-height: 44px !important;
+    width: 44px !important;
+    height: 44px !important;
+  }
+  .mobileBottomNav {
+    background: rgba(255, 255, 255, 0.98) !important;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid #e2e8f0 !important;
+  }
+  .mobileBottomNav button,
+  .mobileBottomNav a {
+    min-height: 48px !important;
+  }
+  .contentArea {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}
+
+/* ── Reviewer Fixes: Opaque Mobile Bars + 44px Search & Menu + Clearance ── */
+@media (max-width: 768px) {
+  .mobileAppBar {
+    background: #ffffff !important;
+    border-bottom: 1px solid #e2e8f0 !important;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05) !important;
+    z-index: 60 !important;
+  }
+  .mobileBarBtn {
+    min-width: 44px !important;
+    min-height: 44px !important;
+    width: 44px !important;
+    height: 44px !important;
+  }
+  .mobileSearchRow .searchBar {
+    min-height: 44px !important;
+    height: 44px !important;
+  }
+  .bottomTabBar {
+    background: #ffffff !important;
+    border-top: 1px solid #e2e8f0 !important;
+    box-shadow: 0 -2px 10px rgba(15, 23, 42, 0.06) !important;
+    z-index: 60 !important;
+  }
+  .bottomTab {
+    min-height: 48px !important;
+  }
+  .content {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}
+@media (max-width: 420px) {
+  .mobileRoleBadge {
+    display: none !important;
+  }
+  .mobileBarActions {
+    gap: 4px !important;
+  }
+}
+
+/* ── Flush Full-Bleed Sticky Mobile App Bar (zero top/side scroll bleed) ── */
+@media (max-width: 768px) {
+  .content {
+    padding-top: 0 !important;
+  }
+  .mobileAppBar {
+    top: 0 !important;
+    margin-left: -14px !important;
+    margin-right: -14px !important;
+    width: calc(100% + 28px) !important;
+    border-radius: 0 !important;
+    padding: 8px 14px !important;
+    padding-top: calc(10px + env(safe-area-inset-top)) !important;
+  }
+}
+@media (max-width: 480px) {
+  .content {
+    padding-top: 0 !important;
+  }
+  .mobileAppBar {
+    margin-left: -10px !important;
+    margin-right: -10px !important;
+    width: calc(100% + 20px) !important;
+    padding: 8px 12px !important;
+    padding-top: calc(10px + env(safe-area-inset-top)) !important;
+  }
+}
+
+/* ── Docked Copilot Sidebar Reflow (desktop icon rail + compact header) ── */
+@media (min-width: 861px) {
+  :global(html[data-copilot-docked="true"]) .sidebar {
+    width: 72px;
+    padding: 16px 8px;
+  }
+  :global(html[data-copilot-docked="true"]) .sidebar .label,
+  :global(html[data-copilot-docked="true"]) .sidebar .navLabel,
+  :global(html[data-copilot-docked="true"]) .sidebar .roleBadge,
+  :global(html[data-copilot-docked="true"]) .sidebar .nexlabProCard {
+    display: none;
+  }
+  :global(html[data-copilot-docked="true"]) .sidebar .navItem {
+    justify-content: center;
+    padding: 10px;
+  }
+  :global(html[data-copilot-docked="true"]) .sidebar .sidebarTop {
+    flex-direction: column;
+    gap: 12px;
+  }
+  :global(html[data-copilot-docked="true"]) .content {
+    padding: 16px 16px 28px;
+  }
+  :global(html[data-copilot-docked="true"]) .contentHeader {
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  :global(html[data-copilot-docked="true"]) .headerSearchWrap {
+    min-width: 0;
+    max-width: 360px;
+  }
+  :global(html[data-copilot-docked="true"]) .searchBar {
+    padding: 8px 12px;
+    gap: 8px;
+    min-width: 0;
+  }
+  :global(html[data-copilot-docked="true"]) .headerRight {
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  :global(html[data-copilot-docked="true"]) .profileChip {
+    max-width: 170px;
+    padding: 4px 10px 4px 5px;
+    gap: 7px;
+  }
+  :global(html[data-copilot-docked="true"]) .profileChip span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+

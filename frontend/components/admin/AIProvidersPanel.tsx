@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
+  AlertTriangle,
   CheckCircle2,
   Cpu,
   KeyRound,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { apiClient as api } from '@/services/api-client';
 import { toast } from '@/components/ui/toast';
+import { confirmDialog } from '@/components/ui/confirm';
 
 export interface AIProviderRecord {
   id: string;
@@ -98,6 +100,9 @@ export default function AIProvidersPanel() {
       queryClient.invalidateQueries({ queryKey: ['admin-ai-providers'] });
       toast.success('Provider updated.');
     },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || 'Failed to update provider.');
+    },
   });
 
   const deleteMutation = useMutation({
@@ -108,7 +113,21 @@ export default function AIProvidersPanel() {
       queryClient.invalidateQueries({ queryKey: ['admin-ai-providers'] });
       toast.success('Provider removed.');
     },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || 'Failed to delete provider.');
+    },
   });
+
+  const handleDelete = async (p: AIProviderRecord) => {
+    const ok = await confirmDialog({
+      title: `Delete "${p.name}"?`,
+      message: `This will permanently remove the ${p.provider_type.toUpperCase()} provider and its encrypted API key.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    deleteMutation.mutate(p.id);
+  };
 
   const handleTest = async (id: string) => {
     setTestingId(id);
@@ -164,7 +183,7 @@ export default function AIProvidersPanel() {
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Cpu size={18} color="#4f46e5" />
+          <Cpu size={18} color="#7c3aed" />
           <div>
             <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
               AI Harness LLM Providers &amp; Encrypted API Keys
@@ -184,7 +203,7 @@ export default function AIProvidersPanel() {
             padding: '8px 14px',
             borderRadius: 8,
             border: 'none',
-            background: '#4f46e5',
+            background: '#7c3aed',
             color: '#ffffff',
             fontSize: 13,
             fontWeight: 600,
@@ -302,7 +321,7 @@ export default function AIProvidersPanel() {
                 padding: '8px 16px',
                 borderRadius: 8,
                 border: 'none',
-                background: '#0f172a',
+                background: '#7c3aed',
                 color: '#fff',
                 fontSize: 13,
                 fontWeight: 600,
@@ -319,6 +338,48 @@ export default function AIProvidersPanel() {
 
       {providersQuery.isLoading ? (
         <div style={{ fontSize: 13, color: '#64748b' }}>Loading configured LLM providers…</div>
+      ) : providersQuery.isError ? (
+        <div
+          role="alert"
+          style={{
+            padding: 16,
+            borderRadius: 10,
+            background: '#fef2f2',
+            border: '1px solid #fecaca',
+            fontSize: 13,
+            color: '#991b1b',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+            <span>Failed to load configured LLM providers. Please retry before making changes.</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void providersQuery.refetch()}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              padding: '6px 12px',
+              borderRadius: 7,
+              border: '1px solid #fca5a5',
+              background: '#ffffff',
+              color: '#991b1b',
+              fontSize: 12.5,
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            <RefreshCw size={13} />
+            Retry
+          </button>
+        </div>
       ) : providers.length === 0 ? (
         <div style={{ padding: 16, borderRadius: 10, background: '#f8fafc', border: '1px dashed #cbd5e1', fontSize: 13, color: '#475569' }}>
           No custom LLM provider keys saved in DB yet. The harness automatically falls back to configured server environment variables (OpenAI, Anthropic, Gemini, or Groq) until you add a provider here.
@@ -343,7 +404,7 @@ export default function AIProvidersPanel() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span style={{ fontWeight: 700, fontSize: 14, color: '#0f172a' }}>{p.name}</span>
-                  <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 7px', borderRadius: 999, background: '#eef2ff', color: '#4338ca', textTransform: 'uppercase' }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 7px', borderRadius: 999, background: '#f5f3ff', color: '#6d28d9', textTransform: 'uppercase' }}>
                     {p.provider_type}
                   </span>
                   <span style={{ fontSize: 11, fontWeight: 600, color: '#64748b' }}>Priority #{p.priority}</span>
@@ -414,6 +475,7 @@ export default function AIProvidersPanel() {
                 )}
                 <button
                   type="button"
+                  disabled={toggleMutation.isPending || deleteMutation.isPending}
                   onClick={() => toggleMutation.mutate({ id: p.id, is_enabled: !p.is_enabled })}
                   style={{
                     padding: '6px 10px',
@@ -423,14 +485,16 @@ export default function AIProvidersPanel() {
                     color: p.is_enabled ? '#047857' : '#475569',
                     fontSize: 12,
                     fontWeight: 600,
-                    cursor: 'pointer',
+                    cursor: toggleMutation.isPending || deleteMutation.isPending ? 'not-allowed' : 'pointer',
+                    opacity: toggleMutation.isPending || deleteMutation.isPending ? 0.6 : 1,
                   }}
                 >
                   {p.is_enabled ? 'Enabled' : 'Disabled'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => deleteMutation.mutate(p.id)}
+                  disabled={deleteMutation.isPending || toggleMutation.isPending}
+                  onClick={() => void handleDelete(p)}
                   title="Delete provider"
                   style={{
                     padding: 6,
@@ -438,7 +502,8 @@ export default function AIProvidersPanel() {
                     border: '1px solid #fecaca',
                     background: '#fff',
                     color: '#dc2626',
-                    cursor: 'pointer',
+                    cursor: deleteMutation.isPending || toggleMutation.isPending ? 'not-allowed' : 'pointer',
+                    opacity: deleteMutation.isPending || toggleMutation.isPending ? 0.6 : 1,
                   }}
                 >
                   <Trash2 size={14} />

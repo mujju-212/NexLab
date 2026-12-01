@@ -1,4 +1,6 @@
 'use client';
+import { getAvatarInitials } from '@/lib/name-utils';
+import { NexLabLogo } from '@/components/shared/NexLabLogo';
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -52,13 +54,7 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
   const matchesConfirm = confirm.length > 0 && next === confirm;
   const canSubmit = !busy && current.length > 0 && allRulesOk && differsFromCurrent && matchesConfirm;
 
-  const initials = (user?.full_name || 'U')
-    .split(' ')
-    .filter(Boolean)
-    .map((w) => w[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
+  const initials = getAvatarInitials(user?.full_name, 'U');
 
   const handleSignOut = async () => {
     await authService.logout();
@@ -106,8 +102,7 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
           <div className={styles.dotGrid} aria-hidden="true" />
           <div className={styles.railTop}>
             <div className={styles.brandRow}>
-              <span className={styles.brandMark}>N</span>
-              <span className={styles.brandName}>NexLab</span>
+              <NexLabLogo size="sm" />
             </div>
 
             <div className={styles.accountCard}>
@@ -148,8 +143,7 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
         <form onSubmit={submit} className={styles.formPane} noValidate>
           <div className={styles.mobileBrand}>
             <div className={styles.brandRow}>
-              <span className={styles.brandMark}>N</span>
-              <span className={styles.brandName}>NexLab</span>
+              <NexLabLogo size="sm" />
             </div>
             <button
               type="button"

@@ -13,12 +13,15 @@ export interface CertificateCanvasProps {
   signatoryName?: string | null;
   signatoryTitle?: string | null;
   compact?: boolean;
+  revoked?: boolean;
+  hideMonogram?: boolean;
 }
 
 export function formatCertificateDate(raw?: string | null): string {
   if (!raw) return 'Verified';
   try {
-    const d = new Date(raw);
+    const normalized = raw.replace(/\+00:00Z$/i, 'Z');
+    const d = new Date(normalized);
     if (Number.isNaN(d.getTime())) return raw;
     return d.toLocaleDateString('en-US', {
       year: 'numeric',
@@ -41,6 +44,8 @@ export default function CertificateCanvas({
   signatoryName = 'NexLab Academic Team',
   signatoryTitle = 'Director of Curriculum',
   compact = false,
+  revoked = false,
+  hideMonogram = false,
 }: CertificateCanvasProps) {
   const theme = resolveCertificateVariant(variant);
   const formattedDate = formatCertificateDate(issuedAt);
@@ -51,19 +56,51 @@ export default function CertificateCanvas({
     <div
       style={{
         background: theme.sheetBg,
-        border: `2px solid ${theme.outerBorder}`,
-        borderRadius: 10,
-        padding: compact ? 8 : 11,
+        border: `1px solid ${theme.isDark ? theme.outerBorder : 'rgba(15, 23, 42, 0.14)'}`,
+        borderRadius: 12,
+        padding: compact ? 6 : 8,
         boxShadow: theme.isDark
-          ? '0 18px 44px rgba(2, 6, 23, 0.45)'
-          : '0 12px 32px rgba(15, 23, 42, 0.10)',
+          ? '0 14px 36px rgba(2, 6, 23, 0.36)'
+          : '0 8px 24px rgba(15, 23, 42, 0.06)',
       }}
     >
+      <style>{`
+        .nex-cert-pill,
+        .nex-cert-code {
+          white-space: nowrap;
+        }
+        @media (max-width: 600px) {
+          .nex-cert-inner {
+            padding: 16px 14px 14px !important;
+          }
+          /* world-class cert mobile divider */
+        .nex-cert-footer { border-top: none !important; padding-top: 8px !important; }
+        .nex-cert-footer {
+            flex-direction: column !important;
+            align-items: center !important;
+            text-align: center !important;
+            gap: 10px !important;
+            padding-top: 12px !important;
+          }
+          .nex-cert-footer-col {
+            text-align: center !important;
+            width: 100%;
+          }
+        }
+        @media (max-width: 420px) {
+          .nex-cert-pill {
+            padding: 3px 8px !important;
+            letter-spacing: 0.06em !important;
+            font-size: 8.5px !important;
+          }
+        }
+      `}</style>
       <div
+        className="nex-cert-inner"
         style={{
           border: `1.5px solid ${theme.innerBorder}`,
           borderRadius: 6,
-          padding: compact ? '20px 24px' : '30px 38px 26px',
+          padding: compact ? '16px 20px' : '20px 28px 18px',
           background: theme.innerBg,
           textAlign: 'center',
           position: 'relative',
@@ -74,6 +111,7 @@ export default function CertificateCanvas({
         <div
           style={{
             display: 'flex',
+            flexWrap: 'wrap',
             justifyContent: 'space-between',
             alignItems: 'center',
             marginBottom: compact ? 14 : 22,
@@ -81,22 +119,19 @@ export default function CertificateCanvas({
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-            <div
-              style={{
-                width: compact ? 24 : 30,
-                height: compact ? 24 : 30,
-                borderRadius: 7,
-                background: theme.isDark ? theme.gold : theme.accent,
-                color: theme.isDark ? '#0f172a' : '#ffffff',
-                fontWeight: 800,
-                fontSize: compact ? 12 : 14,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              N
-            </div>
+            {!hideMonogram && (
+              <img
+                src="/logo-mark.png"
+                alt="NexLab"
+                style={{
+                  width: compact ? 24 : 30,
+                  height: compact ? 24 : 30,
+                  objectFit: 'contain',
+                  flexShrink: 0,
+                  display: 'block',
+                }}
+              />
+            )}
             <span
               style={{
                 fontWeight: 800,
@@ -109,18 +144,20 @@ export default function CertificateCanvas({
             </span>
           </div>
           <span
+            className="nex-cert-pill"
             style={{
               fontSize: compact ? 9 : 10,
               fontWeight: 700,
               letterSpacing: '0.1em',
               padding: '4px 10px',
               borderRadius: 999,
-              border: `1px solid ${theme.badgeBorder}`,
-              background: theme.badgeBg,
-              color: theme.badgeText,
+              border: revoked ? '1px solid #fca5a5' : `1px solid ${theme.badgeBorder}`,
+              background: revoked ? '#fef2f2' : theme.badgeBg,
+              color: revoked ? '#b91c1c' : theme.badgeText,
+              whiteSpace: 'nowrap',
             }}
           >
-            VERIFIED CREDENTIAL
+            {revoked ? 'REVOKED' : 'VERIFIED CREDENTIAL'}
           </span>
         </div>
 
@@ -164,7 +201,7 @@ export default function CertificateCanvas({
             borderBottom: `1.5px solid ${theme.gold}`,
             display: 'inline-block',
             padding: '2px 26px 6px',
-            marginBottom: compact ? 10 : 14,
+            marginBottom: compact ? 14 : 16,
           }}
         >
           {recipientName || 'Learner'}
@@ -187,6 +224,7 @@ export default function CertificateCanvas({
 
         {/* Footer: Signatory, Official Seal, Credential ID */}
         <div
+          className="nex-cert-footer"
           style={{
             display: 'flex',
             justifyContent: 'space-between',
@@ -196,7 +234,7 @@ export default function CertificateCanvas({
             gap: 12,
           }}
         >
-          <div style={{ textAlign: 'left', flex: 1 }}>
+          <div className="nex-cert-footer-col" style={{ textAlign: 'left', flex: 1 }}>
             <div
               style={{
                 fontFamily: isSwiss ? "'Space Grotesk', 'Inter', -apple-system, sans-serif" : 'Georgia, "Times New Roman", serif',
@@ -217,28 +255,39 @@ export default function CertificateCanvas({
 
           <div
             style={{
-              width: compact ? 48 : 62,
-              height: compact ? 48 : 62,
+              width: compact ? 48 : 58,
+              height: compact ? 48 : 58,
               borderRadius: '50%',
-              border: `2px solid ${theme.sealBorder}`,
-              background: theme.sealBg,
+              border: revoked ? '2px solid #dc2626' : `2px solid ${theme.sealBorder}`,
+              background: revoked ? '#fef2f2' : theme.sealBg,
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              fontSize: compact ? 7.5 : 8.5,
+              fontSize: compact ? 6.5 : 7.5,
+              lineHeight: 1.08,
               fontWeight: 800,
-              letterSpacing: '0.07em',
-              color: theme.sealText,
+              letterSpacing: '0.05em',
+              color: revoked ? '#b91c1c' : theme.sealText,
               flexShrink: 0,
             }}
           >
-            <span>OFFICIAL</span>
-            <span style={{ fontSize: compact ? 11 : 13, lineHeight: 1.1 }}>✓</span>
-            <span>VERIFIED</span>
+            {revoked ? (
+              <>
+                <span>OFFICIAL</span>
+                <span style={{ fontSize: compact ? 11 : 13, lineHeight: 1.1 }}>✕</span>
+                <span>REVOKED</span>
+              </>
+            ) : (
+              <>
+                <span>OFFICIAL</span>
+                <span style={{ fontSize: compact ? 11 : 13, lineHeight: 1.1 }}>✓</span>
+                <span>VERIFIED</span>
+              </>
+            )}
           </div>
 
-          <div style={{ textAlign: 'right', flex: 1 }}>
+          <div className="nex-cert-footer-col" style={{ textAlign: 'right', flex: 1 }}>
             <div
               style={{
                 fontSize: compact ? 8.5 : 9.5,
@@ -250,11 +299,13 @@ export default function CertificateCanvas({
               CREDENTIAL ID
             </div>
             <div
+              className="nex-cert-code"
               style={{
                 fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
                 fontSize: compact ? 10 : 11.5,
                 fontWeight: 700,
                 color: theme.textPrimary,
+                whiteSpace: 'nowrap',
               }}
             >
               {certificateCode}

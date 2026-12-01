@@ -1,8 +1,12 @@
 'use client';
+import Cookies from 'js-cookie';
+
 const safeUrl = (value: string): string => {
   const url = (value || '').trim();
   if (!url) return '';
-  if (url.startsWith('/') && !url.startsWith('//') && !url.split('/').includes('..')) return url;
+  const lower = url.toLowerCase();
+  if (lower.includes('%2e%2e') || lower.includes('%5c')) return '';
+  if (url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\') && !url.split('/').includes('..')) return url;
   return /^https?:\/\//i.test(url) ? url : '';
 };
 
@@ -34,6 +38,7 @@ import {
   Check,
   CheckCircle2,
   AlertCircle,
+  Shield,
   Loader2,
   Trash2,
   Calendar,
@@ -56,17 +61,26 @@ import {
   Lock,
   MessageSquare,
   Zap,
+  Brain,
+  ThumbsUp,
+  ThumbsDown,
+  Image as ImageIcon,
+  PlayCircle,
 } from 'lucide-react';
 import {
   aiService,
   type HarnessChatSession,
   type HarnessChatMessage,
   type HarnessDocument,
+  type HarnessMemory,
+  type HarnessNudge,
+  type HarnessAsyncJob,
   type HarnessGeneratedDoc,
 } from '@/services/ai.service';
 import { useAuthStore } from '@/store/auth-store';
 import { apiClient } from '@/services/api-client';
 import styles from './copilot.module.css';
+import { AgentRichMessage, PendingActionBody, SourceCitationPills } from './AgentRichBlocks';
 
 /* ── Rich Action Configuration Map ── */
 interface ActionMeta {
@@ -91,6 +105,31 @@ const ACTION_CONFIG: Record<string, ActionMeta> = {
     badge: 'Governance',
     icon: <ShieldCheck size={15} color="#d97706" />,
   },
+  institution_bulk_import_users_confirmed: {
+    label: 'Bulk Import Cleaned Users',
+    badge: 'Bulk Import',
+    icon: <UserPlus size={15} color="#7c3aed" />,
+  },
+  platform_admin_safe_tenant_lifecycle: {
+    label: 'Tenant Lifecycle Action',
+    badge: 'Platform Ops',
+    icon: <Shield size={15} color="#dc2626" />,
+  },
+  platform_admin_targeted_announcement: {
+    label: 'Targeted Platform Announcement',
+    badge: 'Broadcast',
+    icon: <Sparkles size={15} color="#7c3aed" />,
+  },
+  platform_admin_billing_and_subscriptions: {
+    label: 'Plan Upgrade Decision',
+    badge: 'Billing',
+    icon: <CheckCircle2 size={15} color="#059669" />,
+  },
+  platform_admin_manage_docker_envs: {
+    label: 'Docker Environment Approval',
+    badge: 'Runtime',
+    icon: <Zap size={15} color="#7c3aed" />,
+  },
   reschedule_or_cancel_session: {
     label: 'Reschedule / Cancel Lab Session',
     badge: 'Timetable',
@@ -104,12 +143,12 @@ const ACTION_CONFIG: Record<string, ActionMeta> = {
   create_user: {
     label: 'Create User Account',
     badge: 'Identity',
-    icon: <UserPlus size={15} color="#2563eb" />,
+    icon: <UserPlus size={15} color="#7c3aed" />,
   },
   update_user_status: {
     label: 'Update User Status / Role',
     badge: 'Identity',
-    icon: <Users size={15} color="#4f46e5" />,
+    icon: <Users size={15} color="#6d28d9" />,
   },
   create_academic_department: {
     label: 'Create Academic Department',
@@ -144,7 +183,7 @@ const ACTION_CONFIG: Record<string, ActionMeta> = {
   instructor_create_quiz_module: {
     label: 'Create Pre-Lab Quiz Module',
     badge: 'Assessment',
-    icon: <BookOpen size={15} color="#2563eb" />,
+    icon: <BookOpen size={15} color="#7c3aed" />,
   },
   instructor_create_checkpoints: {
     label: 'Configure SPARK Checkpoints',
@@ -179,7 +218,7 @@ const ACTION_CONFIG: Record<string, ActionMeta> = {
   admin_create_batch: {
     label: 'Create Student Batch',
     badge: 'Academic Setup',
-    icon: <Users size={15} color="#2563eb" />,
+    icon: <Users size={15} color="#7c3aed" />,
   },
   admin_create_subject: {
     label: 'Create Curriculum Subject',
@@ -189,7 +228,7 @@ const ACTION_CONFIG: Record<string, ActionMeta> = {
   admin_bulk_enroll_students: {
     label: 'Bulk Enroll Students into Section',
     badge: 'Enrollment',
-    icon: <UserPlus size={15} color="#4f46e5" />,
+    icon: <UserPlus size={15} color="#6d28d9" />,
   },
   admin_force_logout: {
     label: 'Force Revoke Active JWT Sessions',
@@ -385,6 +424,7 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
 
   const [open, setOpen] = useState(false);
   const [aiQuota, setAiQuota] = useState<{
+    plan_key?: string;
     tier_label: string;
     has_pro: boolean;
     ai_calls_used_today: number;
@@ -432,6 +472,27 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
   const [streamingText, setStreamingText] = useState('');
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const abortCtrlRef = useRef<AbortController | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const attachedImagesRef = useRef<Array<{ filename: string; mime_type: string; data_url: string }>>([]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        abortCtrlRef.current?.abort();
+      } catch {
+        /* ignore */
+      }
+      if (pollTimerRef.current) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+      if (resizeCleanupRef.current) {
+        resizeCleanupRef.current();
+        resizeCleanupRef.current = null;
+      }
+    };
+  }, []);
 
   // Sync docked sidebar width CSS custom property so the main app shifts smoothly like VS Code
   useEffect(() => {
@@ -473,6 +534,9 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
   // 4px left-edge drag resize handler for Docked mode
   const startResize = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
+    if (resizeCleanupRef.current) {
+      resizeCleanupRef.current();
+    }
     setIsResizing(true);
     const onMove = (ev: MouseEvent) => {
       const nextW = window.innerWidth - ev.clientX;
@@ -482,9 +546,11 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
       setIsResizing(false);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      resizeCleanupRef.current = null;
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    resizeCleanupRef.current = onUp;
   }, []);
 
   const stopGeneration = useCallback(() => {
@@ -493,12 +559,12 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
     } catch {
       /* ignore */
     }
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
     if (activeRunId) {
-      const tok = typeof window !== 'undefined' ? localStorage.getItem('nexlab_token') || localStorage.getItem('access_token') : null;
-      fetch(`/api/ai/harness/runs/${activeRunId}/cancel`, {
-        method: 'POST',
-        headers: { ...(tok ? { Authorization: `Bearer ${tok}` } : {}) },
-      }).catch(() => {});
+      aiService.cancelHarnessRun(activeRunId).catch(() => {});
     }
     setBusy(false);
   }, [activeRunId]);
@@ -524,11 +590,192 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
 
   // Actions Execution & File Download
   const [executingActionId, setExecutingActionId] = useState<string | null>(null);
+  const [queueingActionId, setQueueingActionId] = useState<string | null>(null);
+  const [queuedApprovals, setQueuedApprovals] = useState<
+    Record<string, { id: string; reference?: string; expires_at?: string | null; status?: string }>
+  >({});
   const [downloadingDocId, setDownloadingDocId] = useState<string | null>(null);
+  const [isMobileViewport, setIsMobileViewport] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncViewport = () => setIsMobileViewport(window.innerWidth < 768);
+    syncViewport();
+    window.addEventListener('resize', syncViewport);
+    return () => window.removeEventListener('resize', syncViewport);
+  }, []);
 
   // Rename state
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
+
+  // ── v4 Harness State: Editable Confirmations, Nudges, Memory, Images, Async Jobs, Feedback ──
+  const [editedPayloads, setEditedPayloads] = useState<Record<string, Record<string, any>>>({});
+  const [nudges, setNudges] = useState<HarnessNudge[]>([]);
+  const [dismissedNudges, setDismissedNudges] = useState<Record<string, boolean>>({});
+  const [showMemoryModal, setShowMemoryModal] = useState(false);
+  const [memories, setMemories] = useState<HarnessMemory[]>([]);
+  const [loadingMemories, setLoadingMemories] = useState(false);
+  const [newMemoryText, setNewMemoryText] = useState('');
+  const [newMemoryCat, setNewMemoryCat] = useState<'preference' | 'goal' | 'learning_style' | 'workflow' | 'context'>('preference');
+  const [attachedImages, setAttachedImages] = useState<Array<{ filename: string; mime_type: string; data_url: string }>>([]);
+  useEffect(() => {
+    attachedImagesRef.current = attachedImages;
+  }, [attachedImages]);
+  const [activeAsyncJob, setActiveAsyncJob] = useState<HarnessAsyncJob | null>(null);
+  const [feedbackBusyId, setFeedbackBusyId] = useState<string | null>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+
+  // v4: Load proactive nudges when panel opens
+  useEffect(() => {
+    if (!open) return;
+    aiService.getHarnessNudges().then(setNudges).catch(() => {});
+  }, [open, effectiveRole]);
+
+  const loadMemories = useCallback(async () => {
+    setLoadingMemories(true);
+    try {
+      const list = await aiService.listHarnessMemories();
+      setMemories(list);
+    } catch {
+      // ignore
+    } finally {
+      setLoadingMemories(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (showMemoryModal) loadMemories();
+  }, [showMemoryModal, loadMemories]);
+
+  // v4: Poll active background job until completed/failed
+  useEffect(() => {
+    if (!activeAsyncJob || activeAsyncJob.status === 'completed' || activeAsyncJob.status === 'failed') return;
+    const timer = window.setInterval(async () => {
+      try {
+        const updated = await aiService.getHarnessAsyncJob(activeAsyncJob.id);
+        setActiveAsyncJob(updated);
+        if (updated.status === 'completed') {
+          toast.success(`Background job completed: ${updated.title}`);
+        } else if (updated.status === 'failed') {
+          toast.error(updated.error_message || 'Background job failed.');
+        }
+      } catch {
+        // ignore transient poll error
+      }
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [activeAsyncJob]);
+
+  const handleAddMemory = async () => {
+    const clean = newMemoryText.trim();
+    if (!clean) return;
+    try {
+      const created = await aiService.createHarnessMemory({ content: clean, category: newMemoryCat });
+      setMemories(prev => [created, ...prev]);
+      setNewMemoryText('');
+      toast.success('Saved to your AI long-term memory.');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || 'Could not save memory.');
+    }
+  };
+
+  const handleToggleMemory = async (mem: HarnessMemory) => {
+    try {
+      const updated = await aiService.updateHarnessMemory(mem.id, { is_active: !mem.is_active });
+      setMemories(prev => prev.map(m => (m.id === mem.id ? updated : m)));
+    } catch {
+      toast.error('Could not update memory.');
+    }
+  };
+
+  const handleDeleteMemory = async (memId: string) => {
+    try {
+      await aiService.deleteHarnessMemory(memId);
+      setMemories(prev => prev.filter(m => m.id !== memId));
+      toast.success('Memory removed.');
+    } catch {
+      toast.error('Could not delete memory.');
+    }
+  };
+
+  const handleAttachImageFile = (file: File) => {
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      toast.error('Please select a PNG, JPEG, or WEBP image.');
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      toast.error('Image must be 4 MB or smaller.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      setAttachedImages(prev => [
+        ...prev.slice(0, 3),
+        { filename: file.name || 'pasted-image.png', mime_type: file.type, data_url: dataUrl },
+      ]);
+      toast.success(`Attached image: ${file.name || 'clipboard image'}`);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.startsWith('image/')) {
+        const f = items[i].getAsFile();
+        if (f) {
+          e.preventDefault();
+          handleAttachImageFile(f);
+          return;
+        }
+      }
+    }
+  };
+
+  const handleFeedback = async (msg: HarnessChatMessage, rating: 'up' | 'down') => {
+    if (feedbackBusyId === msg.id) return;
+    const nextRating = msg.feedback_rating === rating ? null : rating;
+    setFeedbackBusyId(msg.id);
+    try {
+      const updated = await aiService.submitMessageFeedback(msg.id, nextRating);
+      setMessages(prev =>
+        prev.map(m =>
+          m.id === msg.id
+            ? { ...m, feedback_rating: updated.feedback_rating, feedback_at: updated.feedback_at }
+            : m
+        )
+      );
+      if (nextRating) {
+        toast.success(nextRating === 'up' ? 'Feedback recorded — thanks!' : 'Feedback recorded for Trace Inspector.');
+      }
+    } catch {
+      toast.error('Could not save feedback.');
+    } finally {
+      setFeedbackBusyId(null);
+    }
+  };
+
+  const handleLaunchBackgroundJob = async () => {
+    const jobType =
+      effectiveRole === 'instructor'
+        ? 'bulk_autograde'
+        : 'report_export';
+    const title =
+      effectiveRole === 'instructor'
+        ? 'Background Bulk Autograde Scan'
+        : 'Background Executive Analytics Report';
+    try {
+      const job = await aiService.createHarnessAsyncJob({ job_type: jobType, title });
+      setActiveAsyncJob(job);
+      toast.success(`Started background job: ${title}`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || 'Could not start background job.');
+    }
+  };
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -580,6 +827,8 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
       if (e.key === 'Escape' && open) {
         if (renamingId) {
           setRenamingId(null);
+        } else if (showMemoryModal) {
+          setShowMemoryModal(false);
         } else if (showDocsModal) {
           setShowDocsModal(false);
         } else if (showHistorySidebar) {
@@ -591,7 +840,7 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [open, renamingId, showDocsModal, showHistorySidebar]);
+  }, [open, renamingId, showMemoryModal, showDocsModal, showHistorySidebar]);
 
   // Detect if any modal or drawer overlay is active in the page to prevent obstructing modal actions
   const [hasActiveOverlay, setHasActiveOverlay] = useState(false);
@@ -628,9 +877,6 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
     const observer = new MutationObserver(throttledCheck);
     observer.observe(document.body, {
       childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['class', 'style'],
     });
 
     window.addEventListener('animationend', throttledCheck, { passive: true });
@@ -796,7 +1042,7 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
     const file = e.target.files?.[0];
     if (!file) return;
     const lower = file.name.toLowerCase();
-    const allowed = ['.pdf', '.docx', '.xlsx', '.csv', '.md', '.txt'];
+    const allowed = ['.pdf', '.docx', '.xlsx', '.csv', '.md', '.txt', '.png', '.jpg', '.jpeg', '.webp'];
     if (!allowed.some(ext => lower.endsWith(ext))) {
       toast.error(`Supported document formats: ${allowed.join(', ')}`);
       return;
@@ -843,15 +1089,23 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
 
   const sendMessage = useCallback(
     async (customPrompt?: string) => {
+      const imagesToSend = customPrompt !== undefined ? [] : [...attachedImagesRef.current];
       const text = (customPrompt ?? input).trim();
-      if (!text || busy) return;
+      if ((!text && imagesToSend.length === 0) || busy) return;
 
-      setInput('');
+      const hadCustomPrompt = customPrompt !== undefined;
+      const previousDraft = hadCustomPrompt ? '' : input;
+      if (!hadCustomPrompt) setInput('');
+      if (pollTimerRef.current) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+
       const tempUserMsg: HarnessChatMessage = {
         id: `tmp-${Date.now()}`,
         session_id: activeSessionId || 'pending',
         role: 'user',
-        content: text,
+        content: text || `[Attached ${imagesToSend.length} image${imagesToSend.length > 1 ? 's' : ''}]`,
         mode,
         created_at: new Date().toISOString(),
       };
@@ -865,9 +1119,10 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
       setActiveRunId(null);
       const ctrl = new AbortController();
       abortCtrlRef.current = ctrl;
+      let acceptedByServer = false;
 
       try {
-        const token = typeof window !== 'undefined' ? (localStorage.getItem('nexlab_token') || localStorage.getItem('access_token')) : null;
+        const csrfToken = Cookies.get('csrf_access_token');
         const payload = {
           prompt: text,
           mode: roleCfg.supportsAgentMode ? mode : 'chat',
@@ -876,14 +1131,16 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
           web_search: webSearch,
           page_context: livePageContext,
           stream: true,
+          ...(imagesToSend.length > 0 ? { attached_images: imagesToSend } : {}),
         };
 
         const rawResp = await fetch('/api/ai/harness/message', {
           method: 'POST',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
             Accept: 'text/event-stream',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...(csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {}),
           },
           body: JSON.stringify(payload),
           signal: ctrl.signal,
@@ -896,69 +1153,107 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
           throw errObj;
         }
 
+        acceptedByServer = true;
+        if (imagesToSend.length > 0) {
+          setAttachedImages([]);
+          attachedImagesRef.current = [];
+        }
+
         const ctype = rawResp.headers.get('content-type') || '';
         let finalData: any = null;
+        let accText = '';
         let touchedAuthoring = false;
 
         if (ctype.includes('text/event-stream') && rawResp.body) {
           const reader = rawResp.body.getReader();
           const decoder = new TextDecoder();
           let buffer = '';
-          let accText = '';
 
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const blocks = buffer.split('\n\n');
-            buffer = blocks.pop() || '';
-            for (const block of blocks) {
-              if (!block.trim()) continue;
-              let evName = 'message';
-              let dataStr = '';
-              for (const ln of block.split('\n')) {
-                if (ln.startsWith('event:')) evName = ln.slice(6).trim();
-                else if (ln.startsWith('data:')) dataStr += ln.slice(5).trim();
+          const processSseBlock = (rawBlock: string) => {
+            if (!rawBlock.trim()) return;
+            let evName = 'message';
+            const dataLines: string[] = [];
+            for (const rawLine of rawBlock.split('\n')) {
+              const ln = rawLine.replace(/\r$/, '');
+              if (!ln || ln.startsWith(':')) continue;
+              if (ln.startsWith('event:')) evName = ln.slice(6).trim();
+              else if (ln.startsWith('data:')) {
+                const value = ln.slice(5);
+                dataLines.push(value.startsWith(' ') ? value.slice(1) : value);
               }
-              if (!dataStr) continue;
-              let evData: any = {};
-              try { evData = JSON.parse(dataStr); } catch { continue; }
+            }
+            const dataStr = dataLines.join('\n').trim();
+            if (!dataStr) return;
+            let evData: any = {};
+            try {
+              evData = JSON.parse(dataStr);
+            } catch {
+              return;
+            }
 
-              if (evName === 'run_start') {
-                if (evData.run_id) setActiveRunId(evData.run_id);
-                if (evData.session_id) {
-                  activeSessionIdRef.current = evData.session_id;
-                  setActiveSessionId(evData.session_id);
-                  activeSessionByMode.current[mode] = evData.session_id;
-                }
-              } else if (evName === 'plan_update' && Array.isArray(evData.plan_steps || evData.steps)) {
-                setLivePlanSteps(evData.plan_steps || evData.steps);
-              } else if (evName === 'tool_start') {
-                const tName = String(evData.tool || '');
-                const stepId = String(evData.step_id || evData.id || `${Date.now()}-${Math.random()}`);
-                if (tName.includes('experiment') || tName.includes('content') || tName.includes('test_case') || tName.includes('exam')) {
-                  touchedAuthoring = true;
-                }
-                setLiveTools(prev => [...prev, { id: stepId, tool: tName, label: evData.label || tName.replace(/_/g, ' '), status: 'running' }]);
-              } else if (evName === 'tool_result') {
-                const stepId = String(evData.step_id || evData.id || '');
-                setLiveTools(prev =>
-                  prev.map(t =>
-                    (stepId && t.id === stepId) || (!stepId && t.tool === evData.tool && t.status === 'running')
-                      ? { ...t, status: evData.ok ? 'done' : 'error', summary: evData.summary, duration_ms: evData.duration_ms }
-                      : t
-                  )
-                );
-              } else if (evName === 'token' && typeof (evData.delta ?? evData.text) === 'string') {
-                accText += String(evData.delta ?? evData.text);
-                setStreamingText(accText);
-              } else if (evName === 'done') {
-                finalData = evData;
-              } else if (evName === 'error') {
-                const errObj: any = new Error(evData.error || 'Harness stream error');
-                errObj.response = { status: 500, data: evData };
-                throw errObj;
+            if (evName === 'run_start') {
+              if (evData.run_id) setActiveRunId(evData.run_id);
+              if (evData.session_id) {
+                activeSessionIdRef.current = evData.session_id;
+                setActiveSessionId(evData.session_id);
+                activeSessionByMode.current[mode] = evData.session_id;
               }
+            } else if (evName === 'plan_update' && Array.isArray(evData.plan_steps || evData.steps)) {
+              setLivePlanSteps(evData.plan_steps || evData.steps);
+            } else if (evName === 'tool_start') {
+              const tName = String(evData.tool || '');
+              const stepId = String(evData.step_id || evData.id || `${Date.now()}-${Math.random()}`);
+              if (tName.includes('experiment') || tName.includes('content') || tName.includes('test_case') || tName.includes('exam')) {
+                touchedAuthoring = true;
+              }
+              setLiveTools(prev => [...prev, { id: stepId, tool: tName, label: evData.label || tName.replace(/_/g, ' '), status: 'running' }]);
+            } else if (evName === 'tool_result') {
+              const stepId = String(evData.step_id || evData.id || '');
+              setLiveTools(prev =>
+                prev.map(t =>
+                  (stepId && t.id === stepId) || (!stepId && t.tool === evData.tool && t.status === 'running')
+                    ? { ...t, status: evData.ok ? 'done' : 'error', summary: evData.summary, duration_ms: evData.duration_ms }
+                    : t
+                )
+              );
+            } else if (evName === 'token' && typeof (evData.delta ?? evData.text) === 'string') {
+              accText += String(evData.delta ?? evData.text);
+              setStreamingText(accText);
+            } else if (evName === 'done') {
+              finalData = evData;
+            } else if (evName === 'error') {
+              const errObj: any = new Error(evData.error || 'Harness stream error');
+              errObj.response = { status: 500, data: evData };
+              throw errObj;
+            }
+          };
+
+          try {
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+              const blocks = buffer.split('\n\n');
+              buffer = blocks.pop() || '';
+              for (const block of blocks) {
+                processSseBlock(block);
+              }
+            }
+            // Flush decoder and any trailing SSE block without a final blank line
+            buffer += decoder.decode().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+            if (buffer.trim()) {
+              processSseBlock(buffer);
+            }
+          } finally {
+            try {
+              await reader.cancel();
+            } catch {
+              /* ignore */
+            }
+            try {
+              reader.releaseLock();
+            } catch {
+              /* ignore */
             }
           }
         } else {
@@ -967,6 +1262,12 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
 
         const res = finalData;
         if (res) {
+          if (res.success === false || res.error) {
+            const errObj: any = new Error(res.error || 'Action execution returned an error.');
+            errObj.response = { status: 500, data: { error: res.error || 'Action execution returned an error.' } };
+            throw errObj;
+          }
+
           const targetSessionId = res.session_id || activeSessionIdRef.current;
           if (targetSessionId) {
             activeSessionIdRef.current = targetSessionId;
@@ -997,9 +1298,41 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
           if (touchedAuthoring) {
             triggerStudioRefresh();
           }
+        } else if (accText.trim()) {
+          const partialMsg: HarnessChatMessage = {
+            id: `partial-${Date.now()}`,
+            session_id: activeSessionIdRef.current || activeSessionId || '',
+            role: 'assistant',
+            content: `${accText}\n\n*(Response stream ended before completion.)*`,
+            mode,
+            created_at: new Date().toISOString(),
+          };
+          setMessages(prev => [...prev.filter(m => m.id !== tempUserMsg.id), tempUserMsg, partialMsg]);
         }
         setStreamingText('');
       } catch (err: any) {
+        const isAborted = err?.name === 'AbortError' || ctrl.signal.aborted;
+        if (isAborted) {
+          setStreamingText('');
+          setMessages(prev => [
+            ...prev.filter(m => m.id !== tempUserMsg.id),
+            tempUserMsg,
+            {
+              id: `stopped-${Date.now()}`,
+              session_id: activeSessionIdRef.current || activeSessionId || '',
+              role: 'system',
+              content: 'Generation stopped.',
+              mode,
+              created_at: new Date().toISOString(),
+            },
+          ]);
+          return;
+        }
+
+        if (!acceptedByServer && !hadCustomPrompt) {
+          setInput(curr => (curr ? curr : previousDraft));
+        }
+
         const isTimeout = err?.code === 'ECONNABORTED' || err?.message?.toLowerCase().includes('timeout');
         const errorMsg =
           err?.response?.status === 403
@@ -1045,8 +1378,9 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
               if (foundSessionId) {
                 const data = await aiService.getHarnessSession(foundSessionId);
                 const lastAssistant = [...(data.messages || [])].reverse().find(m => m.role === 'assistant');
-                if (lastAssistant && (lastAssistant as any).created_at && (lastAssistant as any).created_at >= sentAt) {
+                if (lastAssistant && (lastAssistant as any).created_at && new Date((lastAssistant as any).created_at).getTime() >= new Date(sentAt).getTime()) {
                   renderAssistant(lastAssistant, foundSessionId);
+                  pollTimerRef.current = null;
                   return true;
                 }
               } else {
@@ -1060,8 +1394,9 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                   const data = await aiService.getHarnessSession(fresh.id);
                   const lastAssistant = [...(data.messages || [])].reverse().find(m => m.role === 'assistant');
                   const matchUser = (data.messages || []).some(m => m.role === 'user' && m.content === text);
-                  if (lastAssistant && matchUser && (lastAssistant as any).created_at && (lastAssistant as any).created_at >= sentAt) {
+                  if (lastAssistant && matchUser && (lastAssistant as any).created_at && new Date((lastAssistant as any).created_at).getTime() >= new Date(sentAt).getTime()) {
                     renderAssistant(lastAssistant, fresh.id);
+                    pollTimerRef.current = null;
                     return true;
                   }
                 }
@@ -1070,13 +1405,18 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
               /* keep polling */
             }
             if (Date.now() - startedAt < 240_000) {
-              setTimeout(poll, 15_000);
+              pollTimerRef.current = setTimeout(poll, 15_000);
+            } else {
+              pollTimerRef.current = null;
             }
             return false;
           };
-          setTimeout(poll, 5_000);
+          pollTimerRef.current = setTimeout(poll, 5_000);
         }
       } finally {
+        if (abortCtrlRef.current === ctrl) {
+          abortCtrlRef.current = null;
+        }
         setBusy(false);
       }
     },
@@ -1084,24 +1424,38 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
   );
 
   const confirmAction = async (msg: HarnessChatMessage) => {
-    if (!msg.pending_action) return;
+    if (!msg.pending_action || executingActionId === msg.id) return;
     setExecutingActionId(msg.id);
 
     try {
-      const runId = (msg as any).run_id || (msg.pending_action as any)?.run_id;
+      const effectiveAction = editedPayloads[msg.id] || msg.pending_action;
+      const runId = (msg as any).run_id || (effectiveAction as any)?.run_id;
+      const previewDigest =
+        (msg.pending_action as any)?.preview_digest ||
+        (effectiveAction as any)?.preview_digest ||
+        (msg as any)?.preview_digest;
       let res: any;
       if (runId) {
-        const tok = typeof window !== 'undefined' ? (localStorage.getItem('nexlab_token') || localStorage.getItem('access_token')) : null;
-        const r = await fetch(`/api/ai/harness/runs/${runId}/resume`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: `Bearer ${tok}` } : {}) },
-          body: JSON.stringify({ args: (msg.pending_action as any)?.args || {} }),
+        const sanitizedFallbackArgs = (() => {
+          const raw = { ...(effectiveAction || {}) } as Record<string, any>;
+          delete raw.action;
+          delete raw.requires_confirmation;
+          delete raw.run_id;
+          delete raw.preview_digest;
+          delete raw.draft;
+          return raw;
+        })();
+        res = await aiService.resumeHarnessRun(String(runId), {
+          args: (effectiveAction as any)?.args || sanitizedFallbackArgs,
+          approved: true,
+          ...(previewDigest ? { preview_digest: String(previewDigest) } : {}),
         });
-        res = await r.json();
-        if (!r.ok) throw { response: { data: res } };
+        if (res?.success === false || res?.error) {
+          throw { response: { data: res } };
+        }
       } else {
         res = await aiService.executeHarnessAction({
-          action_payload: msg.pending_action,
+          action_payload: effectiveAction,
           message_id: msg.id,
         });
       }
@@ -1155,18 +1509,89 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
     }
   };
 
-  const cancelAction = (msgId: string) => {
-    setMessages(prev =>
-      prev.map(m =>
-        m.id === msgId
-          ? {
-              ...m,
-              pending_action: null,
-              content: `${m.content}\n\n*(Action proposal dismissed)*`,
-            }
-          : m
-      )
-    );
+  const cancelAction = async (msg: HarnessChatMessage) => {
+    if (executingActionId === msg.id) return;
+    setExecutingActionId(msg.id);
+    try {
+      const runId = (msg as any).run_id || (msg.pending_action as any)?.run_id;
+      if (runId) {
+        try {
+          await aiService.cancelHarnessRun(String(runId), msg.id);
+        } catch {
+          // Still dismiss locally if run already expired/cancelled
+        }
+      }
+      setMessages(prev =>
+        prev.map(m =>
+          m.id === msg.id
+            ? {
+                ...m,
+                pending_action: null,
+                content: `${m.content}\n\n*(Action proposal dismissed)*`,
+              }
+            : m
+        )
+      );
+    } finally {
+      setExecutingActionId(null);
+    }
+  };
+
+  const canQueueForApproval =
+    effectiveRole === 'institution_admin' ||
+    effectiveRole === 'instructor' ||
+    effectiveRole === 'admin' ||
+    effectiveRole === 'platform_admin';
+
+  const queueActionForApproval = async (msg: HarnessChatMessage, actionTitle: string) => {
+    if (!msg.pending_action || queueingActionId === msg.id || queuedApprovals[msg.id]) return;
+    setQueueingActionId(msg.id);
+    try {
+      const effectiveAction = (editedPayloads[msg.id] || msg.pending_action) as Record<string, any>;
+      const sanitizedArgs = (() => {
+        const raw = { ...(effectiveAction || {}) } as Record<string, any>;
+        delete raw.action;
+        delete raw.requires_confirmation;
+        delete raw.run_id;
+        delete raw.preview_digest;
+        delete raw.draft;
+        return raw;
+      })();
+      const previewDigest =
+        (msg.pending_action as any)?.preview_digest ||
+        effectiveAction?.preview_digest ||
+        (msg as any)?.preview_digest;
+      const runId = (msg as any).run_id || effectiveAction?.run_id;
+      const created = await aiService.createApprovalRequest({
+        action: String(effectiveAction?.action || (msg.pending_action as any)?.action || 'proposed_action'),
+        title: String(effectiveAction?.title || actionTitle || 'Proposed Action'),
+        summary: String(
+          effectiveAction?.summary ||
+            (msg.pending_action as any)?.summary ||
+            (msg.content ? msg.content.slice(0, 280) : actionTitle)
+        ),
+        args: effectiveAction?.args && typeof effectiveAction.args === 'object' ? effectiveAction.args : sanitizedArgs,
+        payload: effectiveAction,
+        ...(previewDigest ? { preview_digest: String(previewDigest) } : {}),
+        ...(msg.session_id || activeSessionId ? { session_id: msg.session_id || activeSessionId || undefined } : {}),
+        ...(runId ? { run_id: String(runId) } : {}),
+      });
+      const shortRef = created?.reference || String(created?.id || '').slice(0, 8) || 'pending';
+      setQueuedApprovals(prev => ({
+        ...prev,
+        [msg.id]: {
+          id: String(created?.id || shortRef),
+          reference: shortRef,
+          expires_at: created?.expires_at || null,
+          status: created?.status || 'pending',
+        },
+      }));
+      toast.success(`Queued for Approval (#${shortRef})`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || 'Could not queue action for approval.');
+    } finally {
+      setQueueingActionId(null);
+    }
   };
 
   const sortedSessions = useMemo(() => {
@@ -1185,9 +1610,8 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
   const activeSuggestions =
     mode === 'agent' && roleCfg.supportsAgentMode ? roleCfg.agentSuggestions : roleCfg.chatSuggestions;
 
-  const isLearnerPortal = effectiveRole === 'platform_user' || effectiveRole === 'student';
   useEffect(() => {
-    if (!open || !isLearnerPortal) return;
+    if (!open) return;
     let cancelled = false;
     apiClient
       .get('/ai/harness/quota')
@@ -1198,7 +1622,7 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
       })
       .catch(() => { /* silent — quota badge is progressive enhancement */ });
     return () => { cancelled = true; };
-  }, [open, isLearnerPortal, messages.length]);
+  }, [open, messages.length]);
 
   const isDockedDesktop = open && displayMode === 'docked' && !isExpanded;
   const screenSeeingLabel =
@@ -1212,7 +1636,7 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
 
   return (
     <div
-      className={`${styles.copilotContainer} ${open ? styles.copilotContainerOpen : ''} ${isDockedDesktop ? styles.copilotDockedContainer : ''}`}
+      className={`${styles.copilotContainer} ${open ? styles.copilotContainerOpen : ''} ${isDockedDesktop ? styles.copilotDockedContainer : ''} ${open && isMobileViewport ? 'inset-0 h-[100dvh] max-h-[100dvh]' : ''}`}
       data-display-mode={displayMode}
     >
       {/* ── Floating Launcher (avatar-style) ── */}
@@ -1220,7 +1644,7 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
         <button
           onClick={() => setOpen(true)}
           className={styles.launcherBtn}
-          aria-label={`Open ${roleCfg.launcherLabel}`}
+          aria-label={`Ask AI — ${roleCfg.launcherLabel}`}
           title={`${roleCfg.launcherLabel} — Ctrl+/`}
         >
           <Bot size={15} strokeWidth={2.2} />
@@ -1231,18 +1655,33 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
       {/* ── Main Copilot / Harness Window ── */}
       {open && (
         <div
-          className={`${styles.panelWindow} ${
-            isExpanded
+          className={`${styles.panelWindow} flex flex-col overflow-hidden ${
+            isMobileViewport
+              ? 'fixed inset-0 h-[100dvh] max-h-[100dvh] w-full max-w-full'
+              : isExpanded
               ? styles.expandedWindow
               : displayMode === 'docked'
-              ? styles.dockedWindow
+              ? `${styles.dockedWindow} h-[100dvh] max-h-[100dvh]`
               : displayMode === 'hover'
               ? styles.hoverWindow
               : styles.compactWindow
           }`}
-          style={!isExpanded && displayMode === 'docked' ? { width: `${sidebarWidth}px` } : undefined}
+          style={
+            isMobileViewport
+              ? {
+                  inset: 0,
+                  width: '100%',
+                  maxWidth: '100vw',
+                  height: '100dvh',
+                  maxHeight: '100dvh',
+                  borderRadius: 0,
+                }
+              : !isExpanded && displayMode === 'docked'
+              ? { width: `${sidebarWidth}px`, height: '100dvh', maxHeight: '100dvh' }
+              : undefined
+          }
         >
-          {!isExpanded && displayMode === 'docked' && (
+          {!isExpanded && !isMobileViewport && displayMode === 'docked' && (
             <div
               className={`${styles.resizeHandle} ${isResizing ? styles.resizeHandleActive : ''}`}
               onMouseDown={startResize}
@@ -1252,7 +1691,7 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
             />
           )}
           {/* Header */}
-          <div className={styles.header}>
+          <div className={`${styles.header} shrink-0`} style={{ flexShrink: 0 }}>
             <div className={styles.headerTop}>
               <div className={styles.brandIcon}>
                 <Bot size={19} strokeWidth={2.2} />
@@ -1286,6 +1725,15 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                   aria-label="RAG Document Library"
                 >
                   <FileText size={16} />
+                </button>
+                <button
+                  onClick={() => setShowMemoryModal(v => !v)}
+                  className={`${styles.iconBtn} ${showMemoryModal ? styles.activeIconBtn : ''}`}
+                  title="Manage AI Long-Term Memory"
+                  aria-label="Manage AI Memory"
+                  data-testid="open-ai-memory-btn"
+                >
+                  <Brain size={16} />
                 </button>
                 <button
                   onClick={() => {
@@ -1358,10 +1806,10 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                   {String(livePageContext.language).toUpperCase()}
                 </span>
               )}
-              {isLearnerPortal && aiQuota && (
+              {aiQuota && (
                 <span
                   data-testid="copilot-quota-badge"
-                  title={`${aiQuota.tier_label}: ${aiQuota.ai_calls_used_today} of ${aiQuota.ai_calls_daily_limit} daily AI Coach messages used`}
+                  title={`${aiQuota.tier_label || 'Plan'}: ${aiQuota.ai_calls_used_today} of ${aiQuota.ai_calls_daily_limit} daily AI messages used`}
                   style={{
                     marginLeft: 'auto',
                     fontSize: 10.5,
@@ -1369,19 +1817,19 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                     padding: '2px 7px',
                     borderRadius: 999,
                     whiteSpace: 'nowrap',
-                    background: aiQuota.ai_calls_remaining_today <= 2 ? '#fef2f2' : '#f1f5f9',
-                    color: aiQuota.ai_calls_remaining_today <= 2 ? '#b91c1c' : '#475569',
-                    border: `1px solid ${aiQuota.ai_calls_remaining_today <= 2 ? '#fecaca' : '#e2e8f0'}`,
+                    background: aiQuota.ai_calls_remaining_today <= 2 ? '#fef2f2' : '#f5f3ff',
+                    color: aiQuota.ai_calls_remaining_today <= 2 ? '#b91c1c' : '#5b21b6',
+                    border: `1px solid ${aiQuota.ai_calls_remaining_today <= 2 ? '#fecaca' : '#ddd6fe'}`,
                   }}
                 >
-                  {aiQuota.ai_calls_used_today}/{aiQuota.ai_calls_daily_limit} today · {aiQuota.has_pro ? 'Pro' : 'Free'}
+                  {aiQuota.plan_key === 'platform_admin' ? `${aiQuota.ai_calls_used_today} today · Platform Admin` : `${aiQuota.ai_calls_used_today}/${aiQuota.ai_calls_daily_limit} today · ${aiQuota.tier_label ? aiQuota.tier_label.replace(' Plan', '') : (aiQuota.has_pro ? 'Pro' : 'Free')}`}
                 </span>
               )}
             </div>
           </div>
 
           {/* Body Container */}
-          <div className={styles.bodyContainer}>
+          <div className={`${styles.bodyContainer} flex flex-1 min-h-0 overflow-hidden`} style={{ minHeight: 0 }}>
             {/* History Sidebar */}
             {showHistorySidebar && (
               <>
@@ -1572,7 +2020,7 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                     type="file"
                     ref={fileInputRef}
                     onChange={handleFileUpload}
-                    accept=".pdf,.docx,.xlsx,.csv,.md,.txt"
+                    accept=".pdf,.docx,.xlsx,.csv,.md,.txt,.png,.jpg,.jpeg,.webp"
                     style={{ display: 'none' }}
                   />
                   <button
@@ -1647,8 +2095,204 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
             )}
 
             {/* Chat Canvas */}
-            <div className={styles.chatCanvas}>
-              <div ref={scrollRef} className={styles.messageStream}>
+            <div className={`${styles.chatCanvas} flex flex-1 min-h-0 flex-col overflow-hidden`} style={{ minHeight: 0 }}>
+              {/* v4 Structured Long-Term Memory Drawer */}
+              {showMemoryModal && (
+                <div
+                  data-testid="ai-memory-drawer"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="AI Long-Term Memory"
+                  style={{
+                    margin: '8px 14px 4px',
+                    padding: '12px 14px',
+                    borderRadius: 12,
+                    border: '1px solid #ddd6fe',
+                    background: '#faf5ff',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    maxHeight: 240,
+                    overflowY: 'auto',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 800, color: '#5b21b6' }}>
+                      <Brain size={14} /> AI Long-Term Memory ({memories.filter(m => m.is_active).length} active)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowMemoryModal(false)}
+                      aria-label="Close AI Long-Term Memory"
+                      style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#64748b' }}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <select
+                      value={newMemoryCat}
+                      onChange={e => setNewMemoryCat(e.target.value as any)}
+                      style={{ fontSize: 11, padding: '5px 6px', borderRadius: 7, border: '1px solid #c4b5fd', background: '#fff' }}
+                    >
+                      <option value="preference">Preference</option>
+                      <option value="goal">Goal</option>
+                      <option value="learning_style">Learning Style</option>
+                      <option value="workflow">Workflow</option>
+                    </select>
+                    <input
+                      value={newMemoryText}
+                      onChange={e => setNewMemoryText(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleAddMemory(); } }}
+                      placeholder="e.g. Prefer Python 3 examples with Big-O notes..."
+                      data-testid="ai-memory-input"
+                      style={{ flex: 1, fontSize: 12, padding: '5px 8px', borderRadius: 7, border: '1px solid #c4b5fd', background: '#fff' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddMemory}
+                      data-testid="ai-memory-add-btn"
+                      style={{ padding: '5px 10px', borderRadius: 7, border: 'none', background: '#7c3aed', color: '#fff', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      Save
+                    </button>
+                  </div>
+                  {loadingMemories ? (
+                    <div style={{ fontSize: 11.5, color: '#64748b' }}>Loading saved memories…</div>
+                  ) : memories.length === 0 ? (
+                    <div style={{ fontSize: 11.5, color: '#64748b' }}>No saved memories yet. Add a preference or goal above so the AI remembers it across chats.</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                      {memories.map(mem => (
+                        <div
+                          key={mem.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            padding: '6px 8px',
+                            borderRadius: 8,
+                            background: '#fff',
+                            border: '1px solid #e9d5ff',
+                            opacity: mem.is_active ? 1 : 0.55,
+                          }}
+                        >
+                          <div style={{ fontSize: 11.5, color: '#1e293b', flex: 1 }}>
+                            <span style={{ fontSize: 10, fontWeight: 700, color: '#7c3aed', textTransform: 'uppercase', marginRight: 5 }}>
+                              [{mem.category}]
+                            </span>
+                            {mem.content}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleMemory(mem)}
+                              style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 6px', borderRadius: 5, border: '1px solid #ddd6fe', background: mem.is_active ? '#f5f3ff' : '#f1f5f9', color: '#6d28d9', cursor: 'pointer' }}
+                            >
+                              {mem.is_active ? 'Active' : 'Paused'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteMemory(mem.id)}
+                              aria-label="Delete memory"
+                              style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', padding: 2 }}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* v4 Proactive Event-Driven Nudges Strip */}
+              {nudges.filter(n => !dismissedNudges[n.id]).length > 0 && (
+                <div
+                  data-testid="ai-proactive-nudges"
+                  className={styles.nudgeStrip}
+                >
+                  {nudges.filter(n => !dismissedNudges[n.id]).slice(0, 3).map(n => (
+                    <div
+                      key={n.id}
+                      className={styles.nudgePill}
+                      style={{
+                        border: n.severity === 'warning' ? '1px solid #fde68a' : '1px solid #ddd6fe',
+                        background: n.severity === 'warning' ? '#fffbeb' : '#f5f3ff',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => sendMessage(n.prompt)}
+                        title={n.description}
+                        className={styles.nudgeBtn}
+                        style={{
+                          color: n.severity === 'warning' ? '#92400e' : '#5b21b6',
+                        }}
+                      >
+                        <Zap size={11} style={{ flexShrink: 0 }} />
+                        <span style={{ flexShrink: 0 }}>{n.badge}:</span>
+                        <span className={styles.nudgeTitle}>{n.title}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDismissedNudges(prev => ({ ...prev, [n.id]: true }))}
+                        aria-label="Dismiss nudge"
+                        className={styles.nudgeDismissBtn}
+                      >
+                        <X size={10} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* v4 Async Background Job Live Progress Card */}
+              {activeAsyncJob && (
+                <div
+                  data-testid="ai-async-job-card"
+                  style={{
+                    margin: '6px 14px 2px',
+                    padding: '9px 12px',
+                    borderRadius: 10,
+                    border: '1px solid #c4b5fd',
+                    background: '#f5f3ff',
+                    fontSize: 12,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                    <span style={{ fontWeight: 700, color: '#4c1d95', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      {activeAsyncJob.status === 'completed' ? <CheckCircle2 size={13} color="#059669" /> : <Loader2 size={13} className="animate-spin" color="#7c3aed" />}
+                      {activeAsyncJob.title}
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: '#6d28d9' }}>{activeAsyncJob.progress_pct}%</span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveAsyncJob(null)}
+                        style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#94a3b8' }}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ height: 5, borderRadius: 99, background: '#ddd6fe', overflow: 'hidden', marginBottom: 4 }}>
+                    <div
+                      style={{
+                        height: '100%',
+                        width: `${activeAsyncJob.progress_pct}%`,
+                        background: activeAsyncJob.status === 'failed' ? '#ef4444' : activeAsyncJob.status === 'completed' ? '#10b981' : '#7c3aed',
+                        transition: 'width 0.3s ease',
+                      }}
+                    />
+                  </div>
+                  <div style={{ fontSize: 11, color: '#475569' }}>{activeAsyncJob.step_message}</div>
+                </div>
+              )}
+
+              <div ref={scrollRef} className={`${styles.messageStream} flex-1 min-h-0 overflow-y-auto`} style={{ minHeight: 0 }}>
                 {loadingMessages && (
                   <div
                     style={{
@@ -1716,7 +2360,7 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                         {m.tool_calls.map((tc, tcIdx) => (
                           <div key={tcIdx} className={styles.toolBadge}>
                             <Zap size={11} color="#eab308" />
-                            <span>{String(tc.tool || '').replace(/_/g, ' ').replace(/\w/g, (c) => c.toUpperCase())}</span>
+                            <span>{String(tc.tool || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}</span>
                           </div>
                         ))}
                       </div>
@@ -1733,9 +2377,7 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                       }
                     >
                       {m.role === 'assistant' ? (
-                        <div className={styles.markdownBody}>
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
-                        </div>
+                        <AgentRichMessage content={m.content} onSelectFollowup={(q) => sendMessage(q)} />
                       ) : (
                         <div style={{ whiteSpace: 'pre-wrap' }}>{m.content}</div>
                       )}
@@ -1814,28 +2456,75 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                                 <span className={styles.actionBadgeType}>{actionMeta.badge}</span>
                               </div>
 
-                              <div className={styles.actionCardBody}>
-                                {entries.map(([k, v]) => {
-                                  let displayVal = String(v ?? 'None');
-                                  if (typeof v === 'boolean') {
-                                    displayVal = v ? 'Enabled' : 'Disabled';
-                                  }
-                                  return (
-                                    <div key={k} className={styles.actionKeyVal}>
-                                      <span className={styles.actionKey}>{k.replace(/_/g, ' ')}:</span>
-                                      <span className={styles.actionVal}>{displayVal}</span>
-                                    </div>
-                                  );
-                                })}
-                              </div>
+                              <PendingActionBody
+                                payload={payload}
+                                editable={true}
+                                onChangePayload={updated => setEditedPayloads(prev => ({ ...prev, [m.id]: updated }))}
+                              />
 
-                              <div className={styles.actionFooter}>
-                                <button onClick={() => cancelAction(m.id)} className={styles.cancelBtn}>
+                              <div className={styles.actionFooter} style={{ flexWrap: 'wrap' }}>
+                                {queuedApprovals[m.id] ? (
+                                  <span
+                                    data-testid="queued-for-approval-badge"
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 5,
+                                      fontSize: 11.5,
+                                      fontWeight: 700,
+                                      color: '#5b21b6',
+                                      background: '#f5f3ff',
+                                      border: '1px solid #c4b5fd',
+                                      padding: '5px 10px',
+                                      borderRadius: 8,
+                                      marginRight: 'auto',
+                                    }}
+                                  >
+                                    <Clock size={12} />
+                                    Queued for Approval (#{queuedApprovals[m.id].reference || queuedApprovals[m.id].id.slice(0, 8)})
+                                    {queuedApprovals[m.id].expires_at && (
+                                      <span style={{ fontWeight: 500, color: '#6d28d9' }}>
+                                        · Expires {new Date(queuedApprovals[m.id].expires_at!).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                      </span>
+                                    )}
+                                  </span>
+                                ) : (
+                                  canQueueForApproval && (
+                                    <button
+                                      type="button"
+                                      onClick={() => queueActionForApproval(m, actionMeta.label)}
+                                      disabled={executingActionId === m.id || queueingActionId === m.id}
+                                      className={styles.cancelBtn}
+                                      data-testid="queue-for-approval-btn"
+                                      style={{
+                                        borderColor: '#c4b5fd',
+                                        color: '#6d28d9',
+                                        background: '#faf5ff',
+                                        marginRight: 'auto',
+                                      }}
+                                    >
+                                      {queueingActionId === m.id ? (
+                                        <>
+                                          <Loader2 size={13} className="animate-spin" /> Queueing...
+                                        </>
+                                      ) : (
+                                        <>
+                                          <ShieldCheck size={13} /> Send to Approval Queue
+                                        </>
+                                      )}
+                                    </button>
+                                  )
+                                )}
+                                <button
+                                  onClick={() => cancelAction(m)}
+                                  disabled={executingActionId === m.id || queueingActionId === m.id}
+                                  className={styles.cancelBtn}
+                                >
                                   <X size={13} /> Dismiss
                                 </button>
                                 <button
                                   onClick={() => confirmAction(m)}
-                                  disabled={executingActionId === m.id}
+                                  disabled={executingActionId === m.id || queueingActionId === m.id || Boolean(queuedApprovals[m.id])}
                                   className={styles.confirmBtn}
                                 >
                                   {executingActionId === m.id ? (
@@ -1862,40 +2551,68 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                         </div>
                       )}
 
+                      {/* v4 Assistant Feedback Loop (Thumbs Up / Down -> Trace Inspector) */}
+                      {m.role === 'assistant' && m.id && !String(m.id).startsWith('temp-') && !String(m.id).startsWith('local-') && (
+                        <div
+                          data-testid="message-feedback-bar"
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            marginTop: 8,
+                            paddingTop: 6,
+                            borderTop: '1px solid rgba(124,58,237,0.08)',
+                          }}
+                        >
+                          <span style={{ fontSize: 10.5, color: '#94a3b8' }}>Helpful?</span>
+                          <button
+                            type="button"
+                            onClick={() => handleFeedback(m, 'up')}
+                            disabled={feedbackBusyId === m.id}
+                            aria-label="Thumbs up"
+                            data-testid="feedback-thumbs-up"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 3,
+                              padding: '2px 7px',
+                              borderRadius: 6,
+                              border: m.feedback_rating === 'up' ? '1px solid #10b981' : '1px solid #e2e8f0',
+                              background: m.feedback_rating === 'up' ? '#ecfdf5' : 'transparent',
+                              color: m.feedback_rating === 'up' ? '#059669' : '#64748b',
+                              fontSize: 11,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <ThumbsUp size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleFeedback(m, 'down')}
+                            disabled={feedbackBusyId === m.id}
+                            aria-label="Thumbs down"
+                            data-testid="feedback-thumbs-down"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 3,
+                              padding: '2px 7px',
+                              borderRadius: 6,
+                              border: m.feedback_rating === 'down' ? '1px solid #f43f5e' : '1px solid #e2e8f0',
+                              background: m.feedback_rating === 'down' ? '#fff1f2' : 'transparent',
+                              color: m.feedback_rating === 'down' ? '#e11d48' : '#64748b',
+                              fontSize: 11,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <ThumbsDown size={11} />
+                          </button>
+                        </div>
+                      )}
+
                       {/* Sources / Citations Drawer */}
                       {m.sources && m.sources.length > 0 && (
-                        <div className={styles.sourcesContainer}>
-                          <div className={styles.sourcesTitle}>
-                            <FileText size={12} />
-                            <span>Sources &amp; References ({m.sources.length})</span>
-                          </div>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                            {m.sources.map((src, sIdx) => (
-                              <React.Fragment key={sIdx}>
-                                {src.type === 'document' ? (
-                                  <div className={styles.sourcePill} title={src.text}>
-                                    <FileText size={11} color="#7c3aed" />
-                                    <span>
-                                      {src.filename} (p. {src.page})
-                                    </span>
-                                  </div>
-                                ) : (
-                                  <a
-                                    href={safeUrl(src.url || '') || undefined}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className={styles.sourcePill}
-                                    title={src.snippet}
-                                  >
-                                    <Globe size={11} color="#2563eb" />
-                                    <span>{src.title || src.url}</span>
-                                    <ExternalLink size={10} />
-                                  </a>
-                                )}
-                              </React.Fragment>
-                            ))}
-                          </div>
-                        </div>
+                        <SourceCitationPills sources={m.sources} />
                       )}
                     </div>
                   </div>
@@ -1978,7 +2695,10 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
               </div>
 
               {/* Composer */}
-              <div className={styles.composerArea}>
+              <div
+                className={`${styles.composerArea} shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]`}
+                style={{ flexShrink: 0, paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+              >
                 <div className={styles.composerTopBar}>
                   <div className={styles.pillToggleGroup}>
                     <button
@@ -2005,19 +2725,87 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                       <button
                         onClick={() => setShowDocsModal(true)}
                         className={styles.pillToggle}
-                        title="Attach Document for RAG (.pdf, .docx, .xlsx, .csv, .md)"
+                        title="Attach Document for RAG (.pdf, .docx, .xlsx, .csv, .md, .png, .jpg)"
                       >
                         <FileText size={12} />
                         <span>Attach Doc</span>
                       </button>
                     )}
+
+                    <input
+                      ref={imageInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      style={{ display: 'none' }}
+                      onChange={e => {
+                        const f = e.target.files?.[0];
+                        if (f) handleAttachImageFile(f);
+                        e.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => imageInputRef.current?.click()}
+                      className={`${styles.pillToggle} ${attachedImages.length > 0 ? styles.pillToggleActive : ''}`}
+                      title="Attach or paste image screenshot/diagram (PNG, JPEG, WEBP)"
+                      data-testid="attach-image-btn"
+                    >
+                      <ImageIcon size={12} />
+                      <span>{attachedImages.length > 0 ? `Image (${attachedImages.length})` : 'Image'}</span>
+                    </button>
+
+                    {roleCfg.supportsAgentMode && (
+                      <button
+                        type="button"
+                        onClick={handleLaunchBackgroundJob}
+                        className={styles.pillToggle}
+                        title="Run heavy workflow as an async background job with live progress"
+                        data-testid="launch-async-job-btn"
+                      >
+                        <PlayCircle size={12} />
+                        <span>Async Job</span>
+                      </button>
+                    )}
                   </div>
 
-                  <div style={{ fontSize: 11, color: '#9ca3af' }}>
+                  <div className={styles.composerHint}>
                     Press <strong>Enter</strong> to send
                   </div>
                 </div>
 
+                  {attachedImages.length > 0 && (
+                    <div
+                      data-testid="attached-images-strip"
+                      style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6, width: '100%' }}
+                    >
+                      {attachedImages.map((img, i) => (
+                        <div
+                          key={i}
+                          style={{
+                            position: 'relative',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            padding: '3px 7px',
+                            borderRadius: 8,
+                            border: '1px solid #ddd6fe',
+                            background: '#f5f3ff',
+                            fontSize: 11,
+                          }}
+                        >
+                          <img src={img.data_url} alt={img.filename} style={{ width: 24, height: 24, borderRadius: 4, objectFit: 'cover' }} />
+                          <span style={{ maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{img.filename}</span>
+                          <button
+                            type="button"
+                            onClick={() => setAttachedImages(prev => prev.filter((_, idx) => idx !== i))}
+                            style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0, color: '#64748b' }}
+                          >
+                            <X size={11} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 <form
                   onSubmit={e => {
                     e.preventDefault();
@@ -2028,14 +2816,15 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                   <textarea
                     value={input}
                     onChange={e => setInput(e.target.value)}
+                    onPaste={handleComposerPaste}
                     onKeyDown={e => {
+                      if (e.nativeEvent.isComposing || (e as any).keyCode === 229) return;
                       if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
                         sendMessage();
                       }
                     }}
                     placeholder={mode === 'chat' ? roleCfg.chatPlaceholder : roleCfg.agentPlaceholder}
-                    disabled={busy}
                     rows={1}
                     className={styles.composerTextarea}
                   />
@@ -2072,7 +2861,7 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                   ) : (
                     <button
                       type="submit"
-                      disabled={!input.trim()}
+                      disabled={!input.trim() && attachedImages.length === 0}
                       className={styles.sendBtn}
                       aria-label="Send"
                     >

@@ -169,7 +169,12 @@ export function ShellNotifications({
       if (type === 'announcement') return '/institution/notifications';
       if (type === 'security') return '/institution/settings';
     }
-    if (role === 'platform_user' || role === 'student') {
+    if (role === 'student') {
+      if (type === 'announcement') return '/student/announcements';
+      if (type === 'billing' || type === 'security') return '/student/profile';
+      if (type === 'support') return '/student/profile';
+    }
+    if (role === 'platform_user') {
       if (type === 'support') return '/practice/support';
       if (type === 'billing') return '/practice/profile';
       if (type === 'announcement') return '/practice/dashboard';
@@ -285,21 +290,21 @@ export function ShellNotifications({
           style={{
             position: 'absolute', right: 0, top: 'calc(100% + 10px)', zIndex: 200,
             width: 'min(380px, calc(100vw - 24px))', background: '#fff', borderRadius: 14,
-            border: '1px solid #d8cff8', boxShadow: '0 18px 44px -12px rgba(30,20,60,.3)', overflow: 'hidden',
+            border: '1px solid #e2e8f0', boxShadow: '0 18px 44px -12px rgba(15,23,42,.18)', overflow: 'hidden',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', borderBottom: '1px solid #f1ecfb', gap: 8 }}>
-            <span style={{ fontSize: 13, fontWeight: 800, color: '#201b2e' }}>Notifications</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', borderBottom: '1px solid #f1f5f9', gap: 8 }}>
+            <span style={{ fontSize: 13, fontWeight: 800, color: '#0f172a' }}>Notifications</span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               {unread > 0 && <button type="button" onClick={markAllRead} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#7c3aed', fontSize: 11.5, fontWeight: 700, padding: 0 }}>Mark all read</button>}
-              {hasRead && <button type="button" onClick={clearRead} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', fontSize: 11.5, fontWeight: 600, padding: 0 }}>Clear Read</button>}
-              <button type="button" onClick={() => setOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#9891a6', padding: 2 }} aria-label="Close notifications"><X size={14} /></button>
+              {hasRead && <button type="button" onClick={clearRead} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#475569', fontSize: 11.5, fontWeight: 600, padding: 0 }}>Clear Read</button>}
+              <button type="button" onClick={() => setOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', padding: 2 }} aria-label="Close notifications"><X size={14} /></button>
             </div>
           </div>
           {actionError && <p role="alert" style={{ margin: 0, padding: '8px 16px', color: '#b91c1c', fontSize: 11.5, background: '#fef2f2' }}>{actionError}</p>}
           <div style={{ maxHeight: 380, overflowY: 'auto' }}>
             {loading ? (
-              <p style={{ padding: 20, textAlign: 'center', fontSize: 12.5, color: '#9891a6' }}>Loading…</p>
+              <p style={{ padding: 20, textAlign: 'center', fontSize: 12.5, color: '#64748b' }}>Loading…</p>
             ) : loadError ? (
               <div style={{ padding: '24px 16px', textAlign: 'center' }}>
                 <p role="alert" style={{ margin: '0 0 10px', fontSize: 12.5, color: '#b91c1c' }}>{loadError}</p>
@@ -310,8 +315,8 @@ export function ShellNotifications({
                 <div style={{ width: 42, height: 42, borderRadius: 12, background: 'rgba(124,58,237,0.08)', color: '#7c3aed', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: 10 }}>
                   <Bell size={20} />
                 </div>
-                <p style={{ margin: '0 0 2px', fontSize: 13, fontWeight: 700, color: '#201b2e' }}>You&apos;re all caught up</p>
-                <p style={{ margin: 0, fontSize: 11.5, color: '#9891a6' }}>New announcements and alerts will appear here.</p>
+                <p style={{ margin: '0 0 2px', fontSize: 13, fontWeight: 700, color: '#0f172a' }}>You&apos;re all caught up</p>
+                <p style={{ margin: 0, fontSize: 11.5, color: '#64748b' }}>New announcements and alerts will appear here.</p>
               </div>
             ) : (
               rows.map(n => {
@@ -321,7 +326,7 @@ export function ShellNotifications({
                     key={n.id}
                     style={{
                       display: 'flex', alignItems: 'flex-start', width: '100%', gap: 10, padding: '11px 12px 11px 16px',
-                      borderBottom: '1px solid #f5f3ff',
+                      borderBottom: '1px solid #f1f5f9',
                       background: n.is_read ? '#fff' : 'rgba(124,58,237,.045)',
                     }}
                   >
@@ -337,10 +342,10 @@ export function ShellNotifications({
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           {!n.is_read && <span style={{ width: 6, height: 6, borderRadius: 3, background: '#7c3aed', flexShrink: 0 }} />}
-                          <span style={{ fontSize: 13, fontWeight: 700, color: '#201b2e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n.title}</span>
+                          <span style={{ fontSize: 13, fontWeight: 700, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n.title}</span>
                         </span>
-                        <span style={{ display: 'block', fontSize: 12, color: '#726a85', marginTop: 2, whiteSpace: 'pre-wrap' }}>{n.message}</span>
-                        <span style={{ display: 'block', fontSize: 10.5, color: '#b3accc', marginTop: 4 }}>{timeAgo(n.created_at)}</span>
+                        <span style={{ display: 'block', fontSize: 12, color: '#475569', marginTop: 2, whiteSpace: 'pre-wrap' }}>{n.message}</span>
+                        <span style={{ display: 'block', fontSize: 10.5, color: '#64748b', marginTop: 4 }}>{timeAgo(n.created_at)}</span>
                       </span>
                     </button>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
@@ -350,7 +355,7 @@ export function ShellNotifications({
                         title={n.is_read ? 'Mark as unread' : 'Mark as read'}
                         aria-label={n.is_read ? 'Mark as unread' : 'Mark as read'}
                         style={{
-                          border: 0, background: 'transparent', color: n.is_read ? '#9891a6' : '#7c3aed',
+                          border: 0, background: 'transparent', color: n.is_read ? '#64748b' : '#7c3aed',
                           width: 26, height: 26, borderRadius: 6, display: 'inline-flex',
                           alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
                         }}
@@ -363,7 +368,7 @@ export function ShellNotifications({
                         title="Delete notification"
                         aria-label="Delete notification"
                         style={{
-                          border: 0, background: 'transparent', color: '#9891a6',
+                          border: 0, background: 'transparent', color: '#64748b',
                           width: 26, height: 26, borderRadius: 6, display: 'inline-flex',
                           alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
                         }}
@@ -421,21 +426,21 @@ export function ShellProfileMenu({
   const go = (href: string) => { setOpen(false); router.push(href); };
   return (
     <div ref={wrapRef} style={{ position: 'relative' }}>
-      <button type="button" className={buttonClass} onClick={() => setOpen(v => !v)} aria-expanded={open} aria-haspopup="menu" aria-label="Open profile menu" style={{ font: 'inherit', color: 'inherit' }}>
-        <div className={avatarClass} style={avatarStyle}>{initials || 'U'}</div>
+      <button type="button" className={buttonClass} onClick={() => setOpen(v => !v)} aria-label={`${name || 'Account'} menu`} aria-expanded={open} aria-haspopup="menu" style={{ font: 'inherit', color: 'inherit' }}>
+        <div className={avatarClass} style={avatarStyle} aria-hidden="true">{initials || 'U'}</div>
         <span className="shellProfileName" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>{name || 'Account'}</span>
         <ChevronDown size={14} aria-hidden="true" />
       </button>
       {open && (
-        <div role="menu" style={{ position: 'absolute', right: 0, top: 'calc(100% + 8px)', zIndex: 220, width: 240, background: '#fff', border: '1px solid #d8cff8', borderRadius: 14, boxShadow: '0 18px 44px -12px rgba(30,20,60,.28)', overflow: 'hidden' }}>
-          <div style={{ padding: '13px 15px', borderBottom: '1px solid #f1ecfb' }}>
-            <p style={{ margin: 0, fontSize: 13, fontWeight: 800, color: '#201b2e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name || 'Account'}</p>
-            <p style={{ margin: '3px 0 0', fontSize: 11.5, color: '#7b728b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{email || roleLabel}</p>
-            <p style={{ margin: '4px 0 0', fontSize: 10.5, color: '#8b5cf6', fontWeight: 700 }}>{roleLabel}</p>
+        <div role="menu" style={{ position: 'absolute', right: 0, top: 'calc(100% + 8px)', zIndex: 220, width: 240, background: '#fff', border: '1px solid #e2e8f0', borderRadius: 14, boxShadow: '0 18px 44px -12px rgba(15,23,42,.18)', overflow: 'hidden' }}>
+          <div style={{ padding: '13px 15px', borderBottom: '1px solid #f1f5f9' }}>
+            <p style={{ margin: 0, fontSize: 13, fontWeight: 800, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name || 'Account'}</p>
+            <p style={{ margin: '3px 0 0', fontSize: 11.5, color: '#475569', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{email || roleLabel}</p>
+            <p style={{ margin: '4px 0 0', fontSize: 10.5, color: '#7c3aed', fontWeight: 700 }}>{roleLabel}</p>
           </div>
-          <button type="button" role="menuitem" onClick={() => go(profileHref)} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', border: 0, background: '#fff', padding: '10px 15px', textAlign: 'left', cursor: 'pointer', color: '#201b2e', fontSize: 12.5 }}><User size={14} color="#7c3aed" /> My Profile</button>
-          {settingsHref && <button type="button" role="menuitem" onClick={() => go(settingsHref)} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', border: 0, background: '#fff', padding: '10px 15px', textAlign: 'left', cursor: 'pointer', color: '#201b2e', fontSize: 12.5 }}><Settings size={14} color="#7c3aed" /> Settings</button>}
-          <div style={{ height: 1, background: '#f1ecfb' }} />
+          <button type="button" role="menuitem" onClick={() => go(profileHref)} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', border: 0, background: '#fff', padding: '10px 15px', textAlign: 'left', cursor: 'pointer', color: '#0f172a', fontSize: 12.5 }}><User size={14} color="#7c3aed" /> My Profile</button>
+          {settingsHref && <button type="button" role="menuitem" onClick={() => go(settingsHref)} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', border: 0, background: '#fff', padding: '10px 15px', textAlign: 'left', cursor: 'pointer', color: '#0f172a', fontSize: 12.5 }}><Settings size={14} color="#7c3aed" /> Settings</button>}
+          <div style={{ height: 1, background: '#f1f5f9' }} />
           <button type="button" role="menuitem" onClick={() => { setOpen(false); onSignOut(); }} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', border: 0, background: '#fff', padding: '10px 15px', textAlign: 'left', cursor: 'pointer', color: '#b91c1c', fontSize: 12.5 }}><LogOut size={14} /> Sign Out</button>
         </div>
       )}
@@ -546,7 +551,6 @@ export function ShellSearchBox({
         type="button"
         className={className}
         onClick={openModal}
-        aria-label="Open quick search"
         style={{
           cursor: 'pointer',
           textAlign: 'left',

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import Image from 'next/image';
+import { NexLabLogo } from '@/components/shared/NexLabLogo';
 import {
   LayoutDashboard, Users, BookOpen, GraduationCap,
   BarChart3, Megaphone, ShieldCheck, Settings,
@@ -64,7 +64,7 @@ const NAV_MANAGEMENT = [
   { id: 'Notifications',         Icon: Bell,        route: '/institution/notifications' },
   { id: 'Audit Log',             Icon: ShieldCheck, route: '/institution/audit-log' },
   { id: 'Billing & Plan',        Icon: CreditCard,  route: '/institution/billing' },
-  { id: 'Environment Requests',  Icon: Layers,      route: '/institution/environments' },
+  { id: 'Environments',          Icon: Layers,      route: '/institution/environments' },
   { id: 'Institution Settings',  Icon: Settings,    route: '/institution/settings' },
 ];
 
@@ -350,19 +350,15 @@ export default function InstitutionShell({
 
   return (
     <div className={styles.stage}>
-      <div className={`${styles.blob} ${styles.blob1}`} />
-      <div className={`${styles.blob} ${styles.blob2}`} />
-      <div className={`${styles.blob} ${styles.blob3}`} />
-      <div className={styles.sheen} />
 
       <div className={styles.appPanel}>
         {/* Mobile overlay */}
         <div className={`${styles.mobileOverlay} ${mobileOpen ? styles.show : ''}`} onClick={() => setMobileOpen(false)} />
         {/* ══ SIDEBAR ══ */}
-        <aside className={`${styles.sidebar} ${collapsed ? styles.sidebarCollapsed : ''} ${mobileOpen ? styles.sidebarOpen : ''}`}>
+        <aside aria-label="Institution sidebar navigation" className={`${styles.sidebar} ${collapsed ? styles.sidebarCollapsed : ''} ${mobileOpen ? styles.sidebarOpen : ''}`}>
           <div className={styles.sidebarTop}>
             <div className={styles.logo} onClick={() => router.push('/institution/dashboard')}>
-              <Image src="/logo.png" alt="NexLab" width={collapsed ? 54 : 105} height={collapsed ? 36 : 70} style={{ objectFit:'contain' }} priority />
+              <NexLabLogo collapsed={collapsed} size="md" />
             </div>
             <button className={styles.collapseBtn} onClick={() => setCollapsed(p => !p)} title="Collapse">
               <Menu size={16} strokeWidth={2} />
@@ -378,7 +374,8 @@ export default function InstitutionShell({
             </div>
           )}
 
-          <nav className={styles.navGroup}>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', paddingRight: 2 }}>
+          <nav className={styles.navGroup} aria-label="Main navigation">
             <span className={styles.navLabel}>Main</span>
             <ul>
               {NAV_MAIN.map(({ id, Icon, route, hasChevron }) => {
@@ -578,7 +575,7 @@ export default function InstitutionShell({
             </ul>
           </nav>
 
-          <nav className={styles.navGroup}>
+          <nav className={styles.navGroup} aria-label="Management navigation">
             <span className={styles.navLabel}>Management</span>
             <ul>
               {NAV_MANAGEMENT.map(({ id, Icon, route }) => (
@@ -590,7 +587,7 @@ export default function InstitutionShell({
             </ul>
           </nav>
 
-          <nav className={styles.navGroup}>
+          <nav className={styles.navGroup} aria-label="AI & Tools navigation">
             <span className={styles.navLabel}>AI & Tools</span>
             <ul>
               {NAV_AI_TOOLS.map(({ id, Icon, route }) => (
@@ -602,7 +599,8 @@ export default function InstitutionShell({
             </ul>
           </nav>
 
-          <nav className={styles.navGroup}>
+          </div>
+          <nav className={styles.navGroup} aria-label="Account navigation" style={{ borderTop: '1px solid #e2e8f0', paddingTop: 6, marginTop: 4, flexShrink: 0 }}>
             <span className={styles.navLabel}>Account</span>
             <ul>
               {NAV_ACCOUNT.map(({ id, Icon, route, isLogout }) => (
@@ -648,6 +646,16 @@ export default function InstitutionShell({
               <button
                 type="button"
                 className={styles.iconBtn}
+                onClick={() => window.dispatchEvent(new CustomEvent('nexlab:toggle-copilot'))}
+                aria-label="Ask AI Assistant"
+                title="Ask AI Assistant"
+                style={{ color: '#7c3aed' }}
+              >
+                <Cpu size={17} strokeWidth={2.1} />
+              </button>
+              <button
+                type="button"
+                className={styles.iconBtn}
                 onClick={() => setMobileSearchOpen(v => !v)}
                 aria-label="Toggle search"
                 style={mobileSearchOpen ? { background: '#f3e8ff', color: '#7c3aed', borderColor: '#ddd6fe' } : undefined}
@@ -666,7 +674,7 @@ export default function InstitutionShell({
                     settingsHref="/institution/settings"
                     buttonClass={styles.profileChip}
                     avatarClass={styles.avatarLg}
-                    avatarStyle={{ background: '#7c3aed', width: 32, height: 32, fontSize: 12 }}
+                    avatarStyle={{ background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)', color: '#5b21b6', border: '1.5px solid #ddd6fe', width: 32, height: 32, fontSize: 12 }}
                     onSignOut={() => go('Logout', '/login')}
                   />
                 </>
@@ -677,7 +685,7 @@ export default function InstitutionShell({
 
           <div className={styles.contentHeader}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <button className={styles.mobileMenuBtn} onClick={() => setMobileOpen(true)}>
+              <button type="button" aria-label="Open navigation menu" className={styles.mobileMenuBtn} onClick={() => setMobileOpen(true)}>
                 <Menu size={18} strokeWidth={2} />
               </button>
               <div className={styles.breadcrumb}>
@@ -723,6 +731,7 @@ export default function InstitutionShell({
                     type="button"
                     onClick={() => window.dispatchEvent(new CustomEvent('nexlab:toggle-copilot'))}
                     title="Ask AI Assistant — Ctrl+/"
+                    aria-label="Ask AI Assistant"
                     style={{
                       height: 36,
                       padding: '0 12px',
@@ -753,7 +762,7 @@ export default function InstitutionShell({
                     settingsHref="/institution/settings"
                     buttonClass={styles.profileChip}
                     avatarClass={styles.avatarLg}
-                    avatarStyle={{ background: '#7c3aed', width: 32, height: 32, fontSize: 12 }}
+                    avatarStyle={{ background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)', color: '#5b21b6', border: '1.5px solid #ddd6fe', width: 32, height: 32, fontSize: 12 }}
                     onSignOut={() => go('Logout', '/login')}
                   />
                 </>
@@ -774,7 +783,8 @@ export default function InstitutionShell({
       {/* ══ MOBILE BOTTOM TAB BAR (app-style; hidden on desktop) ══ */}
       <nav className={styles.bottomTabBar} aria-label="Primary">
         {BOTTOM_TABS.map(({ id, label, Icon, route }) => {
-          const active = id !== 'More' && activePage === id;
+          const isPrimaryTab = ['Dashboard', 'Users', 'Sessions', 'Analytics'].includes(activePage);
+          const active = id === 'More' ? !isPrimaryTab : activePage === id;
           return (
             <button
               key={id}
@@ -847,7 +857,7 @@ export default function InstitutionShell({
       )}
 
       <AppToaster />
-      <AgentChatPanel hideLauncher pageContext={{ page_title: title || activePage }} />
+      <AgentChatPanel roleOverride="institution_admin" hideLauncher={true} pageContext={{ page_title: title || activePage }} />
     </div>
   );
 }

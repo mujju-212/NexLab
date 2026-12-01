@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import Image from 'next/image';
+import { NexLabLogo } from '@/components/shared/NexLabLogo';
 import dynamic from 'next/dynamic';
 import {
   LayoutDashboard,
@@ -29,6 +29,7 @@ import {
   Globe,
   X,
   CornerDownLeft,
+  Sparkles,
 } from 'lucide-react';
 import styles from './AdminShell.module.css';
 import { ShellNotifications, ShellProfileMenu } from './shell-widgets';
@@ -76,7 +77,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: 'Operations & AI',
     items: [
-      { id: 'System Monitoring', label: 'System Monitoring', group: 'Operations & AI', route: '/admin/monitoring', keywords: 'health latency runner livekit database jobs live sessions', Icon: Activity },
+      { id: 'System Monitoring', label: 'Monitoring', group: 'Operations & AI', route: '/admin/monitoring', keywords: 'health latency runner livekit database jobs live sessions', Icon: Activity },
       { id: 'Environment Profiles', label: 'Environment Profiles', group: 'Operations & AI', route: '/admin/environments', keywords: 'docker images sandboxes packages runtime', Icon: Boxes },
       { id: 'Reports & Exports', label: 'Reports & Exports', group: 'Operations & AI', route: '/admin/reports', keywords: 'csv gdpr exports scheduled reports audit download', Icon: FileText },
     ],
@@ -145,6 +146,20 @@ export default function AdminShell({
   const [quickQuery, setQuickQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const quickInputRef = useRef<HTMLInputElement>(null);
+  const navScrollRef = useRef<HTMLDivElement>(null);
+  const [navHasOverflow, setNavHasOverflow] = useState(false);
+
+  const checkNavOverflow = useCallback(() => {
+    const el = navScrollRef.current;
+    if (!el) return;
+    setNavHasOverflow(el.scrollHeight - el.scrollTop - el.clientHeight > 4);
+  }, []);
+
+  useEffect(() => {
+    checkNavOverflow();
+    window.addEventListener('resize', checkNavOverflow);
+    return () => window.removeEventListener('resize', checkNavOverflow);
+  }, [checkNavOverflow, collapsed]);
 
   const normalizedActivePage = ACTIVE_PAGE_ALIASES[activePage] || activePage;
   const activeNavItem = useMemo(
@@ -256,14 +271,7 @@ export default function AdminShell({
               className={styles.logo}
               onClick={() => router.push('/admin/dashboard')}
             >
-              <Image
-                src="/logo.png"
-                alt="NexLab"
-                width={collapsed ? 42 : 90}
-                height={collapsed ? 28 : 60}
-                style={{ objectFit: 'contain' }}
-                priority
-              />
+              <NexLabLogo collapsed={collapsed} size="md" />
             </button>
             <button
               type="button"
@@ -273,6 +281,15 @@ export default function AdminShell({
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             >
               <Menu size={16} strokeWidth={2} />
+            </button>
+            <button
+              type="button"
+              className={styles.mobileDrawerCloseBtn}
+              onClick={() => setDrawerOpen(false)}
+              title="Close navigation menu"
+              aria-label="Close navigation menu"
+            >
+              <X size={18} strokeWidth={2} />
             </button>
           </div>
 
@@ -285,31 +302,40 @@ export default function AdminShell({
             </div>
           )}
 
-          <div className={styles.navScroll}>
-            {NAV_GROUPS.map((group) => (
-              <nav key={group.label} className={styles.navGroup} aria-label={group.label}>
-                <span className={styles.navLabel}>{group.label}</span>
-                <ul>
-                  {group.items.map(({ id, label, route, Icon }) => {
-                    const isActive = id === normalizedActivePage;
-                    return (
-                      <li key={id}>
-                        <button
-                          type="button"
-                          className={navCls(id)}
-                          title={label}
-                          aria-current={isActive ? 'page' : undefined}
-                          onClick={() => go(id, route)}
-                        >
-                          <Icon size={17} strokeWidth={isActive ? 2.2 : 1.9} className={styles.navIcon} />
-                          <span className={styles.label}>{label}</span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </nav>
-            ))}
+          <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+            <div
+              ref={navScrollRef}
+              onScroll={checkNavOverflow}
+              className={styles.navScroll}
+              style={{ maskImage: 'none', WebkitMaskImage: 'none', paddingBottom: 6 }}
+            >
+              {NAV_GROUPS.map((group, gi) => (
+                <nav key={group.label} className={styles.navGroup} aria-label={group.label} style={{ marginBottom: 0 }}>
+                  <span className={styles.navLabel} style={{ marginTop: gi === 0 ? 1 : 4, marginBottom: 1 }}>{group.label}</span>
+                  <ul>
+                    {group.items.map(({ id, label, route, Icon }) => {
+                      const isActive = id === normalizedActivePage;
+                      return (
+                        <li key={id}>
+                          <button
+                            type="button"
+                            className={navCls(id)}
+                            title={label}
+                            aria-current={isActive ? 'page' : undefined}
+                            onClick={() => go(id, route)}
+                            style={collapsed ? undefined : { paddingTop: 3.5, paddingBottom: 3.5, minHeight: 30, lineHeight: 1.2 }}
+                          >
+                            <Icon size={16} strokeWidth={isActive ? 2.2 : 1.9} className={styles.navIcon} />
+                            <span className={styles.label}>{label}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </nav>
+              ))}
+            </div>
+
           </div>
 
           <div className={styles.bottomGroup}>
@@ -408,11 +434,21 @@ export default function AdminShell({
                 type="button"
                 className={styles.searchTrigger}
                 onClick={() => setQuickJumpOpen(true)}
-                aria-label="Quick jump to workspace"
               >
                 <Search size={14} strokeWidth={2} className={styles.searchIcon} />
                 <span className={styles.searchPlaceholder}>Jump to workspace…</span>
                 <kbd className={styles.searchKbd}>Ctrl K</kbd>
+              </button>
+
+              <button
+                type="button"
+                className={styles.askAiBtn}
+                onClick={() => window.dispatchEvent(new CustomEvent('nexlab:toggle-copilot'))}
+                aria-label="Ask AI"
+                title="Ask AI"
+              >
+                <Sparkles size={14} strokeWidth={2.2} />
+                <span>Ask AI</span>
               </button>
 
               <ShellNotifications
@@ -430,7 +466,7 @@ export default function AdminShell({
                 settingsHref="/admin/settings"
                 buttonClass={styles.profileChip}
                 avatarClass={styles.avatarLg}
-                avatarStyle={{ background: '#7c3aed' }}
+                avatarStyle={{ background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)', color: '#5b21b6', border: '1.5px solid #ddd6fe' }}
                 onSignOut={() => go('Logout', '/login')}
               />
             </div>
@@ -535,7 +571,7 @@ export default function AdminShell({
       )}
 
       <AppToaster />
-      <AgentChatPanel roleOverride="admin" pageContext={{ page_title: title || normalizedActivePage }} />
+      <AgentChatPanel roleOverride="admin" pageContext={{ page_title: title || normalizedActivePage }} hideLauncher />
     </div>
   );
 }

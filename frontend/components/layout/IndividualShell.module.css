@@ -13,10 +13,10 @@
   position: relative;
   display: flex;
   height: calc(100vh - 20px);
-  background: #ffffff;
+  background: #f8fafc;
   border: 1px solid #e2e8f0;
-  border-radius: 18px;
-  box-shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.08);
+  border-radius: 16px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.08);
   overflow: hidden;
 }
 
@@ -151,7 +151,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 .collapseBtn:hover {
   background: #f5f3ff;
@@ -169,7 +169,7 @@
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #94a3b8;
+  color: #475569;
   margin: 14px 10px 6px;
 }
 .navGroup ul {
@@ -303,6 +303,8 @@
   scroll-behavior: smooth;
   -webkit-overflow-scrolling: touch;
   background: #ffffff;
+  container-type: inline-size;
+  container-name: student-app;
 }
 .contentCompact {
   padding: 12px 16px 16px;
@@ -355,12 +357,12 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  background: #f8fafc;
+  background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
   padding: 7px 12px;
   width: 220px;
-  color: #64748b;
+  color: #475569;
   font-size: 13px;
   font-weight: 500;
 }
@@ -379,7 +381,7 @@
   font-weight: 700;
   font-family: inherit;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
   white-space: nowrap;
 }
 .askAiBtn:hover {
@@ -404,7 +406,7 @@
   justify-content: center;
   cursor: pointer;
   position: relative;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 .iconBtn:hover { background: #eef2f6; color: #0f172a; }
 .notifDot {
@@ -427,7 +429,7 @@
   background: #f8fafc;
   border-radius: 999px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 .profileChip:hover { background: #eef2f6; border-color: #cbd5e1; }
 .profileChip span { font-size: 13px; font-weight: 600; color: #0f172a; font-family: var(--font-display); }
@@ -483,6 +485,27 @@
   cursor: pointer;
   flex-shrink: 0;
 }
+.drawerCloseBtn {
+  display: none;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #334155;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.drawerCloseBtn:hover {
+  background: #eef2f6;
+  color: #0f172a;
+}
+.drawerCloseBtn:focus-visible {
+  outline: 2px solid #7c3aed;
+  outline-offset: 2px;
+}
 .drawerBackdrop { display: none; }
 .mobileTabBar { display: none; }
 
@@ -522,11 +545,14 @@
     border-right: 1px solid #e2e8f0;
     box-shadow: 24px 0 60px rgba(15, 23, 42, 0.16);
     transform: translateX(-105%);
+    visibility: hidden;
+    box-shadow: none;
     transition: transform 0.25s cubic-bezier(0.3, 0.8, 0.3, 1);
   }
   .sidebarDrawerOpen { transform: translateX(0); }
   .resizeHandle { display: none; }
   .collapseBtn { display: none; }
+  .drawerCloseBtn { display: inline-flex; }
 
   .sidebarCollapsed .label,
   .sidebarCollapsed .navLabel,
@@ -537,6 +563,10 @@
   .sidebarCollapsed .promoBanner { justify-content: flex-start; padding: 10px 12px; }
   .sidebarCollapsed .navItemActive::before { display: block; }
 
+  .navItem {
+    min-height: 44px;
+  }
+
   .drawerBackdrop {
     display: block;
     position: fixed;
@@ -546,14 +576,82 @@
     backdrop-filter: blur(2px);
   }
 
-  .content { padding: 14px 14px 24px; }
-  .contentHeader { gap: 8px; margin-bottom: 14px; padding-bottom: 10px; }
-  .mobileMenuBtn { display: flex; }
-  .breadcrumb { font-size: 13px; }
+  .content { padding: 8px 10px 72px; }
+  .contentHeader {
+    gap: 4px;
+    margin-bottom: 10px;
+    padding: 8px 8px;
+    min-height: 50px;
+    box-sizing: border-box;
+  }
+  .mobileMenuBtn {
+    display: flex;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+  .breadcrumb {
+    font-size: 13px;
+    flex-wrap: nowrap;
+    overflow: hidden;
+    min-width: 0;
+    flex: 1;
+    gap: 4px;
+  }
+  .breadItem {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .breadItem:last-child {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .breadSep,
+  .breadLink {
+    display: none !important;
+  }
+  .breadcrumb strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
   .searchBar { display: none; }
   .askAiBtn span { display: none; }
-  .askAiBtn { padding: 0 10px; }
-  .profileChip { padding: 4px; }
+  .askAiBtn {
+    padding: 0;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    min-width: 36px;
+    justify-content: center;
+    border-radius: 10px;
+  }
+  .iconBtn {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+  .profileChip {
+    padding: 2px;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+    justify-content: center;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
   .profileChip span { display: none; }
   .pageHero { margin-bottom: 16px; }
   .pageTitle { font-size: 19px; }
@@ -564,7 +662,7 @@
     left: 0;
     right: 0;
     bottom: 0;
-    height: 58px;
+    height: calc(58px + env(safe-area-inset-bottom, 0px));
     background: #ffffff;
     border-top: 1px solid #e2e8f0;
     z-index: 180;
@@ -587,5 +685,20 @@
   }
   .mobileTabActive {
     color: #7c3aed;
+  }
+}
+
+@media (max-width: 640px) {
+  .breadItem:not(:last-child),
+  .breadcrumb > .breadLink,
+  .breadcrumb > .breadSep {
+    display: none;
+  }
+  .breadcrumb strong {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }

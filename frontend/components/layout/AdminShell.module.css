@@ -76,7 +76,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 4px 8px;
+  padding: 0 4px 6px;
   border-bottom: 1px solid #e2e8f0;
   flex-shrink: 0;
 }
@@ -116,8 +116,27 @@
   color: #0f172a;
 }
 
+.mobileDrawerCloseBtn {
+  display: none;
+  width: 32px;
+  height: 32px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #475569;
+  border-radius: 8px;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mobileDrawerCloseBtn:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
 .roleBadgeWrap {
-  padding: 6px 4px;
+  padding: 5px 4px;
   border-bottom: 1px solid #f1f5f9;
   flex-shrink: 0;
 }
@@ -142,7 +161,9 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 2px 0 4px;
+  padding: 2px 0 10px;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent 100%);
 }
 
 .navScroll::-webkit-scrollbar {
@@ -165,11 +186,11 @@
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: #64748b;
-  margin: 9px 10px 3px;
+  margin: 7px 10px 2px;
 }
 
 .navGroup:first-child .navLabel {
-  margin-top: 4px;
+  margin-top: 3px;
 }
 
 .navGroup ul,
@@ -188,13 +209,14 @@
   align-items: center;
   gap: 9px;
   width: 100%;
-  padding: 9px 11px;
-  border-radius: 10px;
+  padding: 7px 11px;
+  min-height: 36px;
+  border-radius: 9px;
   border: 0;
   background: transparent;
   cursor: pointer;
   text-align: left;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   font-family: inherit;
   color: #475569;
@@ -261,7 +283,7 @@
   max-width: 100%;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 20px 28px 36px;
+  padding: 20px 28px 88px;
   background: #f8fafc;
 }
 
@@ -289,7 +311,7 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .breadcrumb {
@@ -302,6 +324,7 @@
   min-width: 0;
 }
 
+.breadcrumb a { min-height: 36px; display: inline-flex; align-items: center; }
 .breadcrumb strong {
   color: #0f172a;
   font-weight: 700;
@@ -320,6 +343,8 @@
   font: inherit;
   color: #475569;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .breadRootBtn:hover {
@@ -398,6 +423,36 @@
   color: #475569;
   font-family: var(--font-mono);
   white-space: nowrap;
+}
+
+.askAiBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid #ddd6fe;
+  background: #f5f3ff;
+  color: #6d28d9;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.askAiBtn:hover {
+  background: #ede9fe;
+  border-color: #c4b5fd;
+  color: #5b21b6;
+}
+
+.askAiBtn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.2);
 }
 
 .iconBtn {
@@ -559,9 +614,9 @@
 }
 
 .quickList {
-  max-height: 360px;
+  max-height: min(440px, 60vh);
   overflow-y: auto;
-  padding: 6px;
+  padding: 6px 6px 14px;
 }
 
 .quickEmpty {
@@ -735,11 +790,14 @@
     border-right: 1px solid #e2e8f0;
     box-shadow: 12px 0 32px rgba(15, 23, 42, 0.16);
     transform: translateX(-105%);
+    visibility: hidden;
+    box-shadow: none;
     transition: transform 0.24s ease;
   }
 
   .sidebarDrawerOpen {
     transform: translateX(0);
+    visibility: visible;
   }
 
   .sidebarCollapsed .label,
@@ -759,6 +817,10 @@
 
   .collapseBtn {
     display: none;
+  }
+
+  .mobileDrawerCloseBtn {
+    display: flex;
   }
 
   .drawerBackdrop {
@@ -793,6 +855,16 @@
     display: none;
   }
 
+  .askAiBtn {
+    width: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .askAiBtn span {
+    display: none;
+  }
+
   .profileChip {
     padding: 3px;
   }
@@ -807,11 +879,35 @@
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: 220;
+    z-index: 110;
     background: #ffffff;
     border-top: 1px solid #e2e8f0;
     padding-bottom: env(safe-area-inset-bottom, 0px);
     box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.06);
+  }
+}
+
+@media (max-width: 480px) {
+  .headerLeft {
+    flex-wrap: nowrap;
+    flex: 1;
+    gap: 8px;
+  }
+  .breadcrumb {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .breadRootBtn,
+  .breadSep {
+    display: none;
+  }
+  .breadcrumb strong {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13.5px;
   }
 }
 
@@ -822,7 +918,91 @@
   .pageTitle {
     font-size: 19px;
   }
-  .breadcrumb {
-    font-size: 12.5px;
+}
+
+/* Phase 2 Mobile Touch Target Ergonomics (Apple HIG 44px minimum) */
+@media (max-width: 1024px) {
+  .navItem {
+    min-height: 44px !important;
+    padding: 10px 14px !important;
+    font-size: 14px !important;
+  }
+  .sidebar button[aria-label*="Close"],
+  .mobileCloseBtn,
+  .closeBtn {
+    min-width: 40px !important;
+    min-height: 40px !important;
+    width: 40px !important;
+    height: 40px !important;
+  }
+}
+
+/* ── Docked Copilot Sidebar Reflow (prevents topbar overlap at 1440px) ── */
+:global(html[data-copilot-docked="true"]) .globalScopePill {
+  display: none;
+}
+
+:global(html[data-copilot-docked="true"]) .headerRight {
+  gap: 6px;
+}
+
+:global(html[data-copilot-docked="true"]) .searchTrigger {
+  width: 190px;
+}
+
+
+/* World-class mobile header & bottom-nav cohesion */
+@media (max-width: 768px) {
+  .mobileMenuBtn,
+  .searchTrigger,
+  .askAiBtn,
+  .profileChip {
+    border-color: transparent !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+  .askAiBtn {
+    color: #7c3aed !important;
+  }
+  .profileChip svg {
+    display: none;
+  }
+  .bottomTabActive svg {
+    background: #f5f3ff;
+    color: #7c3aed;
+    border-radius: 999px;
+    padding: 3px 12px;
+    box-sizing: content-box;
+  }
+}
+
+/* Tighter desktop sidebar rhythm & unbordered mobile utility icons */
+@media (min-width: 1025px) {
+  .navScroll {
+    mask-image: none;
+    -webkit-mask-image: none;
+    padding: 2px 0 4px;
+  }
+  .navGroup {
+    margin-bottom: 6px;
+  }
+  .navLabel {
+    margin-bottom: 3px;
+    font-size: 9.5px;
+  }
+  .navItem {
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+  .sidebarFooter {
+    padding-top: 6px;
+    gap: 2px;
+  }
+}
+@media (max-width: 768px) {
+  .headerRight > button {
+    border-color: transparent !important;
+    background: transparent !important;
+    box-shadow: none !important;
   }
 }
