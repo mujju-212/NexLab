@@ -474,7 +474,7 @@ function InstructorDashboardInner() {
           else if (ev.type === 'plagiarism') { iconBg = '#fee2e2'; iconColor = '#ef4444'; IconComp = AlertTriangle; }
           else if (ev.type === 'final_submission') { iconBg = '#dcfce7'; iconColor = '#10b981'; IconComp = FileText; }
           else if (ev.type === 'all_checkpoints_passed') { iconBg = '#dbeafe'; iconColor = '#3b82f6'; IconComp = UserCheck; }
-          else if (ev.type === 'graded') { iconBg = '#e0e7ff'; iconColor = '#6366f1'; IconComp = ClipboardCheck; }
+          else if (ev.type === 'graded') { iconBg = '#ede9fe'; iconColor = '#7c3aed'; IconComp = ClipboardCheck; }
 
           return (
             <button
@@ -734,6 +734,7 @@ function InstructorDashboardInner() {
                     alt="NexLab Instructor Workspace"
                     width={170}
                     height={112}
+                    unoptimized
                     priority
                     className={styles.heroImage}
                   />
@@ -802,6 +803,7 @@ function InstructorDashboardInner() {
                 <label htmlFor="instr-subject-filter" className={styles.toolbarLabel}>Subject:</label>
                 <select
                   id="instr-subject-filter"
+                  aria-label="Filter by subject"
                   className={styles.toolbarSelect}
                   value={subjectId}
                   onChange={(e) => handleSubjectChange(e.target.value)}

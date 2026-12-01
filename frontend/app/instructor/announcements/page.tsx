@@ -375,7 +375,7 @@ export default function InstructorAnnouncementsPage() {
   return (
     <InstructorShell
       activePage="Announcements"
-      title="Class & Institutional Announcements"
+      title="Announcements"
       subtitle="Communicate with your assigned classes, attach files or media, draft or schedule updates, and follow institution-wide notices."
     >
       <div className={styles.layout}>
@@ -408,7 +408,7 @@ export default function InstructorAnnouncementsPage() {
                 <label className={styles.label} htmlFor="announcement-target">Assigned class</label>
                 <select
                   id="announcement-target"
-                  className={styles.input}
+                  className={`${styles.input} ${styles.selectInput}`}
                   value={target}
                   onChange={e => setTarget(e.target.value)}
                   required
@@ -430,7 +430,7 @@ export default function InstructorAnnouncementsPage() {
 
             <div className={styles.fieldGroup}>
               <span className={styles.label}>Priority</span>
-              <div className={styles.chipRow}>
+              <div className={`${styles.chipRow} ${styles.priorityChipRow}`}>
                 {(['normal', 'important', 'urgent'] as const).map(p => (
                   <button
                     key={p}
@@ -448,7 +448,7 @@ export default function InstructorAnnouncementsPage() {
 
             <div className={styles.fieldGroup}>
               <span className={styles.label}>Category</span>
-              <div className={styles.chipRow}>
+              <div className={`${styles.chipRow} ${styles.categoryChipRow}`}>
                 {(['general', 'cancellation', 'schedule', 'exam', 'event'] as const).map(c => (
                   <button
                     key={c}
@@ -601,21 +601,21 @@ export default function InstructorAnnouncementsPage() {
         {/* Right: Announcement Feed */}
         <section className={styles.card} aria-labelledby="announcement-history-title">
           <div className={styles.feedHeader}>
-            <div>
+            <div className={styles.feedHeaderTop}>
               <h2 id="announcement-history-title" className={styles.cardTitle}>Announcement Feed</h2>
-              <p className={styles.cardSub}>
-                {unread} unread · Institution notices, department updates, and your class posts.
-              </p>
+              <button
+                type="button"
+                onClick={() => void load(true)}
+                disabled={refreshing}
+                aria-label="Refresh announcements"
+                className={`${styles.secondaryBtn} ${styles.refreshBtn}`}
+              >
+                <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} /> Refresh
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => void load(true)}
-              disabled={refreshing}
-              aria-label="Refresh announcements"
-              className={styles.secondaryBtn}
-            >
-              <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} /> Refresh
-            </button>
+            <p className={styles.cardSub}>
+              {unread} unread · Institution notices, department updates, and your class posts.
+            </p>
           </div>
 
           <div className={styles.feedControls}>

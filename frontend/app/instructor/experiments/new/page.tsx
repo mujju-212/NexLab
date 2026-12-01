@@ -416,7 +416,7 @@ function NewExperimentForm() {
                       ) : (
                         <div className={styles.inputWrapper}>
                           <BookOpen size={16} className={styles.inputIconPrefix} />
-                          <select
+                          <select aria-label="Select option"
                             className={`${styles.formSelect} ${styles.formSelectWithIcon}`}
                             value={form.subject_id}
                             onChange={e => {
@@ -445,7 +445,7 @@ function NewExperimentForm() {
                         <label className={styles.formLabel}>
                           Exp # <span className={styles.reqStar}>*</span>
                         </label>
-                        <input
+                        <input aria-label="Numeric value"
                           type="number"
                           min={1}
                           className={styles.formInput}
@@ -461,7 +461,7 @@ function NewExperimentForm() {
                         <label className={styles.formLabel}>
                           Weightage (Marks) <span className={styles.reqStar}>*</span>
                         </label>
-                        <input
+                        <input aria-label="Numeric value"
                           type="number"
                           min={1}
                           className={styles.formInput}
@@ -517,7 +517,7 @@ function NewExperimentForm() {
                       <div className={styles.gridTwo}>
                         <div className={styles.formGroup}>
                           <label className={styles.formLabel}>Available From</label>
-                          <input
+                          <input aria-label="Available From"
                             type="datetime-local"
                             className={styles.formInput}
                             value={form.available_from}
@@ -528,7 +528,7 @@ function NewExperimentForm() {
 
                         <div className={styles.formGroup}>
                           <label className={styles.formLabel}>Due Date / Window Closes</label>
-                          <input
+                          <input aria-label="Due Date / Window Closes"
                             type="datetime-local"
                             className={styles.formInput}
                             value={form.due_at}
@@ -541,7 +541,7 @@ function NewExperimentForm() {
                       <div className={styles.gridTwo}>
                         <div className={styles.formGroup}>
                           <label className={styles.formLabel}>Duration (Minutes)</label>
-                          <input
+                          <input aria-label="Duration (Minutes)"
                             type="number"
                             min={5}
                             max={300}
@@ -554,7 +554,7 @@ function NewExperimentForm() {
 
                         <div className={styles.formGroup}>
                           <label className={styles.formLabel}>Max Attempts</label>
-                          <input
+                          <input aria-label="Max Attempts"
                             type="number"
                             min={1}
                             max={10}
@@ -569,7 +569,7 @@ function NewExperimentForm() {
                       <div className={styles.gridTwo}>
                         <div className={styles.formGroup}>
                           <label className={styles.formLabel}>Pass Threshold (%)</label>
-                          <input
+                          <input aria-label="Pass Threshold (%)"
                             type="number"
                             min={0}
                             max={100}
@@ -581,7 +581,7 @@ function NewExperimentForm() {
 
                         <div className={styles.formGroup} style={{ justifyContent: 'center' }}>
                           <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', marginTop: 24, fontSize: 13.5, fontWeight: 600, color: '#334155' }}>
-                            <input
+                            <input aria-label="Pass Threshold (%)"
                               type="checkbox"
                               checked={form.shuffle_questions}
                               onChange={e => setForm(f => ({ ...f, shuffle_questions: e.target.checked }))}
@@ -598,7 +598,7 @@ function NewExperimentForm() {
                     <label className={styles.formLabel}>
                       Experiment Title <span className={styles.reqStar}>*</span>
                     </label>
-                    <input
+                    <input aria-label="Pass Threshold (%)"
                       type="text"
                       className={styles.formInput}
                       placeholder="e.g. Stack Implementation using Arrays"
@@ -642,7 +642,7 @@ function NewExperimentForm() {
                       <label className={styles.formLabel}>
                         Difficulty Level <span className={styles.reqStar}>*</span>
                       </label>
-                      <select
+                      <select aria-label="Pass Threshold (%)"
                         className={styles.formSelect}
                         value={form.difficulty_level}
                         onChange={e => setForm(f => ({ ...f, difficulty_level: parseInt(e.target.value) }))}
@@ -660,7 +660,7 @@ function NewExperimentForm() {
                         <label className={styles.formLabel}>
                           Default Execution Time Limit <span className={styles.reqStar}>*</span>
                         </label>
-                        <select
+                        <select aria-label="Pass Threshold (%)"
                           className={styles.formSelect}
                           value={form.time_limit_sec}
                           onChange={e => setForm(f => ({ ...f, time_limit_sec: parseInt(e.target.value) }))}
@@ -679,7 +679,7 @@ function NewExperimentForm() {
                   <div className={styles.gridTwo}>
                     <div className={styles.formGroup}>
                       <label className={styles.formLabel}>Grade Scale</label>
-                      <select
+                      <select aria-label="Grade Scale"
                         className={styles.formSelect}
                         value={form.grade_scale}
                         onChange={e => setForm(f => ({ ...f, grade_scale: parseInt(e.target.value) }))}
@@ -691,7 +691,7 @@ function NewExperimentForm() {
 
                     <div className={styles.formGroup}>
                       <label className={styles.formLabel}>Experiment Type</label>
-                      <select
+                      <select aria-label="Experiment Type"
                         className={styles.formSelect}
                         value={form.experiment_type}
                         onChange={e => setForm(f => ({ ...f, experiment_type: e.target.value }))}
@@ -711,12 +711,12 @@ function NewExperimentForm() {
                       {tagsList.map(tag => (
                         <span key={tag} className={styles.tagPill}>
                           {tag}
-                          <button type="button" className={styles.tagRemoveBtn} onClick={() => handleRemoveTag(tag)}>
+                          <button type="button" className={styles.tagRemoveBtn} aria-label={`Remove tag ${tag}`} onClick={() => handleRemoveTag(tag)}>
                             <X size={13} />
                           </button>
                         </span>
                       ))}
-                      <input
+                      <input aria-label="Concept Tags  (press Enter or comma to add)"
                         type="text"
                         className={styles.tagInput}
                         placeholder={tagsList.length === 0 ? "Add tags e.g. stacks, arrays..." : "Add tag..."}
@@ -755,7 +755,7 @@ function NewExperimentForm() {
 
                   <div className={styles.formGroup}>
                     <label className={styles.formLabel}>Prerequisites (Optional)</label>
-                    <input
+                    <input aria-label="Prerequisites (Optional)"
                       type="text"
                       className={styles.formInput}
                       placeholder="e.g. Basic knowledge of arrays, functions"
@@ -798,7 +798,7 @@ function NewExperimentForm() {
                         </span>
                         <span className={styles.optionSub}>AI interactive viva voice questions after lab completion.</span>
                       </div>
-                      <input
+                      <input aria-label="Learning Outcomes (Optional)"
                         type="checkbox"
                         className={styles.toggleCheckbox}
                         checked={form.enable_viva}
@@ -813,7 +813,7 @@ function NewExperimentForm() {
                         </span>
                         <span className={styles.optionSub}>Restrict tab switching, copy-paste, and external dev tools.</span>
                       </div>
-                      <input
+                      <input aria-label="Learning Outcomes (Optional)"
                         type="checkbox"
                         className={styles.toggleCheckbox}
                         checked={form.enable_lockdown}
@@ -828,7 +828,7 @@ function NewExperimentForm() {
                         </span>
                         <span className={styles.optionSub}>Give students step-by-step guidance when compiler errors occur.</span>
                       </div>
-                      <input
+                      <input aria-label="Learning Outcomes (Optional)"
                         type="checkbox"
                         className={styles.toggleCheckbox}
                         checked={form.allow_ai_hints}
@@ -863,7 +863,7 @@ function NewExperimentForm() {
                     <div className={styles.gridThree}>
                       <div className={styles.formGroup}>
                         <label className={styles.formLabel}>Test Cases (%)</label>
-                        <input
+                        <input aria-label="Test Cases (%)"
                           type="number"
                           min={0}
                           max={100}
@@ -875,7 +875,7 @@ function NewExperimentForm() {
 
                       <div className={styles.formGroup}>
                         <label className={styles.formLabel}>Lab Report (%)</label>
-                        <input
+                        <input aria-label="Lab Report (%)"
                           type="number"
                           min={0}
                           max={100}
@@ -887,7 +887,7 @@ function NewExperimentForm() {
 
                       <div className={styles.formGroup}>
                         <label className={styles.formLabel}>Code Quality (%)</label>
-                        <input
+                        <input aria-label="Code Quality (%)"
                           type="number"
                           min={0}
                           max={100}
@@ -899,7 +899,7 @@ function NewExperimentForm() {
 
                       <div className={styles.formGroup}>
                         <label className={styles.formLabel}>Viva Voice (%)</label>
-                        <input
+                        <input aria-label="Viva Voice (%)"
                           type="number"
                           min={0}
                           max={100}
@@ -911,7 +911,7 @@ function NewExperimentForm() {
 
                       <div className={styles.formGroup}>
                         <label className={styles.formLabel}>Quiz Block (%)</label>
-                        <input
+                        <input aria-label="Quiz Block (%)"
                           type="number"
                           min={0}
                           max={100}

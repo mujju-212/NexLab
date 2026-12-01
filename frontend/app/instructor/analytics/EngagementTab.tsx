@@ -848,8 +848,8 @@ export function EngagementTab({ data, onSelectStudent }: EngagementTabProps) {
                 <span style={{
                   padding: '2px 8px',
                   borderRadius: 6,
-                  background: '#e0e7ff',
-                  color: '#3730a3',
+                  background: '#ede9fe',
+                  color: '#5b21b6',
                   fontWeight: 700,
                   textTransform: 'capitalize'
                 }}>

@@ -18,6 +18,13 @@ import { instructorService } from '@/services/instructor.service';
 import { exportCSV } from '@/lib/analytics-utils';
 
 const fmt = (v: number | null | undefined) => (v == null ? '—' : v.toFixed(1));
+const isSafeUrl = (url?: string): url is string => {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (/^https?:\/\//i.test(trimmed)) return true;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) return true;
+  return false;
+};
 
 export default function SessionFeedbackDetailsPage({
   params,
@@ -91,97 +98,35 @@ export default function SessionFeedbackDetailsPage({
 
   const session = details?.session;
   const kpis = details?.kpis || {
-    overall_rating: 4.2,
-    experiment_clarity: 4.1,
-    session_pacing: 3.8,
-    ai_hint_helpfulness: 4.0,
-    total_responses: 40,
+    overall_rating: null,
+    experiment_clarity: null,
+    session_pacing: null,
+    ai_hint_helpfulness: null,
+    total_responses: 0,
   };
 
-  const ratingDist = details?.rating_distribution || {
-    '1': { count: 1, pct: 2 },
-    '2': { count: 2, pct: 5 },
-    '3': { count: 5, pct: 12 },
-    '4': { count: 14, pct: 35 },
-    '5': { count: 18, pct: 45 },
+  const emptyDist: Record<string, { count: number; pct: number }> = {
+    '1': { count: 0, pct: 0 },
+    '2': { count: 0, pct: 0 },
+    '3': { count: 0, pct: 0 },
+    '4': { count: 0, pct: 0 },
+    '5': { count: 0, pct: 0 },
   };
+
+  const ratingDist = details?.rating_distribution || emptyDist;
 
   const breakdowns = details?.detailed_breakdowns || {
-    overall: details?.rating_distribution || {
-      '1': { count: 1, pct: 3 },
-      '2': { count: 2, pct: 5 },
-      '3': { count: 5, pct: 12 },
-      '4': { count: 14, pct: 35 },
-      '5': { count: 18, pct: 45 },
-    },
-    clarity: {
-      '1': { count: 2, pct: 5 },
-      '2': { count: 2, pct: 6 },
-      '3': { count: 6, pct: 15 },
-      '4': { count: 13, pct: 32 },
-      '5': { count: 17, pct: 46 },
-    },
-    pacing: {
-      '1': { count: 3, pct: 8 },
-      '2': { count: 5, pct: 12 },
-      '3': { count: 9, pct: 23 },
-      '4': { count: 13, pct: 32 },
-      '5': { count: 10, pct: 25 },
-    },
-    ai_helpfulness: {
-      '1': { count: 2, pct: 5 },
-      '2': { count: 3, pct: 8 },
-      '3': { count: 6, pct: 16 },
-      '4': { count: 14, pct: 36 },
-      '5': { count: 15, pct: 40 },
-    },
+    overall: details?.rating_distribution || emptyDist,
+    clarity: emptyDist,
+    pacing: emptyDist,
+    ai_helpfulness: emptyDist,
   };
 
-  const comparison = details?.rating_comparison || [
-    { metric: 'Overall', session: 4.2, subject_avg: 3.9 },
-    { metric: 'Clarity', session: 4.1, subject_avg: 3.8 },
-    { metric: 'Pacing', session: 3.8, subject_avg: 3.6 },
-    { metric: 'AI Hints', session: 4.0, subject_avg: 3.7 },
-  ];
+  const comparison = details?.rating_comparison || [];
 
-  const recentTrend = details?.recent_sessions_trend || [
-    { label: 'Lab 1', overall: 4.6, clarity: 4.5, pacing: 4.3, ai_help: 4.5, is_current: false },
-    { label: 'Lab 2', overall: 4.3, clarity: 4.4, pacing: 4.0, ai_help: 4.3, is_current: false },
-    { label: 'Lab 3', overall: 4.1, clarity: 4.0, pacing: 3.6, ai_help: 4.2, is_current: false },
-    { label: 'Lab 4 (Current)', overall: 4.2, clarity: 4.1, pacing: 3.8, ai_help: 4.0, is_current: true },
-    { label: 'Lab 5', overall: 4.5, clarity: 4.6, pacing: 4.1, ai_help: 4.4, is_current: false },
-  ];
+  const recentTrend = details?.recent_sessions_trend || [];
 
-  const insights = details?.key_insights || [
-    {
-      id: 'overall_vs_avg',
-      type: 'positive' as const,
-      title: 'Higher than subject average',
-      description: 'Overall rating is 0.3 above the subject aggregate average.',
-      icon: 'trending-up',
-    },
-    {
-      id: 'pacing_insight',
-      type: 'warning' as const,
-      title: 'Pacing needs attention',
-      description: 'Session pacing is slightly lower than target pacing index.',
-      icon: 'clock',
-    },
-    {
-      id: 'clarity_insight',
-      type: 'info' as const,
-      title: 'High experiment clarity',
-      description: 'Experiment clarity is strong with 4.1/5 approval rating.',
-      icon: 'book-open',
-    },
-    {
-      id: 'ai_insight',
-      type: 'purple' as const,
-      title: 'Positive AI assistance feedback',
-      description: 'AI hint helpfulness is rated favorably at 4.0/5.',
-      icon: 'bot',
-    },
-  ];
+  const insights = details?.key_insights || [];
 
   const filteredFeedback = useMemo(() => {
     let list = [...(details?.feedback ?? [])];
@@ -278,7 +223,7 @@ export default function SessionFeedbackDetailsPage({
         {/* ═══ TOP SESSION HEADER ═══ */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, flexWrap: 'wrap', gap: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-            <div className={styles.bannerIcon} style={{ background: '#f5f3ff', color: '#7c3aed' }}>
+            <div className={styles.bannerIcon} style={{ flexShrink: 0, width: 44, height: 44, minWidth: 44,  background: '#f5f3ff', color: '#7c3aed' }}>
               <FlaskConical size={24} />
             </div>
             <div>
@@ -307,7 +252,7 @@ export default function SessionFeedbackDetailsPage({
             <div className={styles.responsesProgressBar}>
               <div
                 className={styles.responsesProgressFill}
-                style={{ width: `${session?.feedback_pct || 87}%` }}
+                style={{ width: `${session?.feedback_pct ?? 0}%` }}
               />
             </div>
           </div>
@@ -334,7 +279,7 @@ export default function SessionFeedbackDetailsPage({
             className={`${styles.tabBtn} ${activeTab === 'feedback' ? styles.tabBtnActive : ''}`}
             onClick={() => setActiveTab('feedback')}
           >
-            <MessageSquare size={16} /> Anonymous Feedback ({details?.feedback.length || 40})
+            <MessageSquare size={16} /> Feedback ({details?.feedback.length ?? 0})
           </button>
           <button
             type="button"
@@ -369,7 +314,7 @@ export default function SessionFeedbackDetailsPage({
                       <span className={styles.kpiValue}>{fmt(kpis.overall_rating)}</span>
                       <span className={styles.kpiTotalScale}>/ 5</span>
                     </div>
-                    <p className={styles.kpiSub}>{kpis.total_responses || 60} responses</p>
+                    <p className={styles.kpiSub}>{kpis.total_responses ?? 0} responses</p>
                   </div>
 
                   <div className={styles.kpiCard}>
@@ -383,7 +328,7 @@ export default function SessionFeedbackDetailsPage({
                       <span className={styles.kpiValue}>{fmt(kpis.experiment_clarity)}</span>
                       <span className={styles.kpiTotalScale}>/ 5</span>
                     </div>
-                    <p className={styles.kpiSub}>{kpis.total_responses || 60} responses</p>
+                    <p className={styles.kpiSub}>{kpis.total_responses ?? 0} responses</p>
                   </div>
 
                   <div className={styles.kpiCard}>
@@ -397,7 +342,7 @@ export default function SessionFeedbackDetailsPage({
                       <span className={styles.kpiValue}>{fmt(kpis.session_pacing)}</span>
                       <span className={styles.kpiTotalScale}>/ 5</span>
                     </div>
-                    <p className={styles.kpiSub}>{kpis.total_responses || 60} responses</p>
+                    <p className={styles.kpiSub}>{kpis.total_responses ?? 0} responses</p>
                   </div>
 
                   <div className={styles.kpiCard}>
@@ -411,7 +356,7 @@ export default function SessionFeedbackDetailsPage({
                       <span className={styles.kpiValue}>{fmt(kpis.ai_hint_helpfulness)}</span>
                       <span className={styles.kpiTotalScale}>/ 5</span>
                     </div>
-                    <p className={styles.kpiSub}>{kpis.total_responses || 60} responses</p>
+                    <p className={styles.kpiSub}>{kpis.total_responses ?? 0} responses</p>
                   </div>
                 </div>
 
@@ -421,8 +366,8 @@ export default function SessionFeedbackDetailsPage({
                   <div className={styles.chartCard} style={{ position: 'relative' }}>
                     <div className={styles.chartHeader}>
                       <div>
-                        <h3 className={styles.chartTitle}>Overall Rating Distribution</h3>
-                        <span className={styles.chartSubtitle} style={{ fontSize: 11.5, color: '#94a3b8' }}>
+                        <h2 className={styles.chartTitle}>Overall Rating Distribution</h2>
+                        <span className={styles.chartSubtitle} style={{ fontSize: 11.5, color: '#475569' }}>
                           Hover for details • Click bar to filter comments
                         </span>
                       </div>
@@ -482,7 +427,7 @@ export default function SessionFeedbackDetailsPage({
 
                             <span style={{ fontSize: 11, fontWeight: 700, color: isSelected ? '#7c3aed' : '#475569', textAlign: 'center', whiteSpace: 'nowrap' }}>
                               {item.pct}%<br />
-                              <span style={{ fontSize: 9.5, color: '#94a3b8', fontWeight: 600 }}>({item.count})</span>
+                              <span style={{ fontSize: 9.5, color: '#475569', fontWeight: 600 }}>({item.count})</span>
                             </span>
 
                             <div
@@ -511,8 +456,8 @@ export default function SessionFeedbackDetailsPage({
                   <div className={styles.chartCard} style={{ position: 'relative' }}>
                     <div className={styles.chartHeader}>
                       <div>
-                        <h3 className={styles.chartTitle}>This Session vs Subject Average</h3>
-                        <span className={styles.chartSubtitle} style={{ fontSize: 11.5, color: '#94a3b8' }}>
+                        <h2 className={styles.chartTitle}>This Session vs Subject Average</h2>
+                        <span className={styles.chartSubtitle} style={{ fontSize: 11.5, color: '#475569' }}>
                           Hover bars to compare benchmark delta
                         </span>
                       </div>
@@ -530,9 +475,11 @@ export default function SessionFeedbackDetailsPage({
 
                     <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-around', height: 210, padding: '16px 14px 10px', position: 'relative' }}>
                       {comparison.map(c => {
-                        const sessionH = Math.max(20, (c.session / 5.0) * 160);
-                        const subjH = Math.max(20, (c.subject_avg / 5.0) * 160);
-                        const diff = Math.round((c.session - c.subject_avg) * 10) / 10;
+                        const sessionVal = c.session != null && Number.isFinite(Number(c.session)) ? Number(c.session) : null;
+                        const subjVal = c.subject_avg != null && Number.isFinite(Number(c.subject_avg)) ? Number(c.subject_avg) : null;
+                        const sessionH = sessionVal != null ? Math.max(20, (sessionVal / 5.0) * 160) : 20;
+                        const subjH = subjVal != null ? Math.max(20, (subjVal / 5.0) * 160) : 20;
+                        const diff = sessionVal != null && subjVal != null ? Math.round((sessionVal - subjVal) * 10) / 10 : null;
                         const isHovered = hoveredComparison === c.metric;
 
                         return (
@@ -549,10 +496,10 @@ export default function SessionFeedbackDetailsPage({
                                 <div style={{ fontWeight: 800, color: '#f8fafc', marginBottom: 2 }}>
                                   {c.metric} Benchmark
                                 </div>
-                                <div>Session: <strong style={{ color: '#c4b5fd' }}>{c.session.toFixed(1)}/5</strong></div>
-                                <div>Average: <strong style={{ color: '#cbd5e1' }}>{c.subject_avg.toFixed(1)}/5</strong></div>
-                                <div style={{ marginTop: 3, fontWeight: 700, color: diff >= 0 ? '#4ade80' : '#fb923c' }}>
-                                  {diff >= 0 ? `+${diff.toFixed(1)} above subject avg` : `${diff.toFixed(1)} below subject avg`}
+                                <div>Session: <strong style={{ color: '#c4b5fd' }}>{fmt(c.session)}/5</strong></div>
+                                <div>Average: <strong style={{ color: '#cbd5e1' }}>{fmt(c.subject_avg)}/5</strong></div>
+                                <div style={{ marginTop: 3, fontWeight: 700, color: diff == null ? '#cbd5e1' : diff >= 0 ? '#4ade80' : '#fb923c' }}>
+                                  {diff == null ? '—' : diff >= 0 ? `+${fmt(diff)} above subject avg` : `${fmt(diff)} below subject avg`}
                                 </div>
                               </div>
                             )}
@@ -561,7 +508,7 @@ export default function SessionFeedbackDetailsPage({
                               {/* Session Bar */}
                               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
                                 <span style={{ fontSize: 10.5, fontWeight: 700, color: '#7c3aed' }}>
-                                  {c.session.toFixed(1)}
+                                  {fmt(c.session)}
                                 </span>
                                 <div
                                   className={styles.interactiveBar}
@@ -577,8 +524,8 @@ export default function SessionFeedbackDetailsPage({
 
                               {/* Subject Avg Bar */}
                               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
-                                <span style={{ fontSize: 10.5, fontWeight: 700, color: '#8b5cf6' }}>
-                                  {c.subject_avg.toFixed(1)}
+                                <span style={{ fontSize: 10.5, fontWeight: 700, color: '#7c3aed' }}>
+                                  {fmt(c.subject_avg)}
                                 </span>
                                 <div
                                   className={styles.interactiveBar}
@@ -609,8 +556,8 @@ export default function SessionFeedbackDetailsPage({
                   <div className={styles.chartCard} style={{ position: 'relative' }}>
                     <div className={styles.chartHeader}>
                       <div>
-                        <h3 className={styles.chartTitle}>Rating Trends (Last 5 Sessions)</h3>
-                        <span className={styles.chartSubtitle} style={{ fontSize: 11, color: '#94a3b8' }}>
+                        <h2 className={styles.chartTitle}>Rating Trends (Last 5 Sessions)</h2>
+                        <span className={styles.chartSubtitle} style={{ fontSize: 11, color: '#475569' }}>
                           Click metric to toggle • Hover points for details
                         </span>
                       </div>
@@ -703,7 +650,7 @@ export default function SessionFeedbackDetailsPage({
                           return (
                             <g key={rating}>
                               <line x1="36" y1={y} x2="430" y2={y} stroke="#f1f5f9" strokeWidth="1" strokeDasharray="3 3" />
-                              <text x="24" y={y + 4} fontSize="11" fill="#94a3b8" textAnchor="end" fontWeight="600">
+                              <text x="24" y={y + 4} fontSize="11" fill="#475569" textAnchor="end" fontWeight="600">
                                 {rating}
                               </text>
                             </g>
@@ -843,14 +790,14 @@ export default function SessionFeedbackDetailsPage({
                   {/* Response Summary Card */}
                   <div className={styles.responseSummaryCard}>
                     <div>
-                      <h3 className={styles.chartTitle} style={{ marginBottom: 16 }}>Response Summary</h3>
+                      <h2 className={styles.chartTitle} style={{ marginBottom: 16 }}>Response Summary</h2>
                       <div className={styles.responseSummaryList}>
                         <div className={styles.responseSummaryRow}>
                           <div className={styles.summaryIconCircle} style={{ background: '#eff6ff', color: '#2563eb' }}>
                             <Users size={22} />
                           </div>
                           <div>
-                            <div className={styles.summaryNumber}>{session?.students_enrolled || 46}</div>
+                            <div className={styles.summaryNumber}>{session?.students_enrolled ?? 0}</div>
                             <div className={styles.summaryLabel}>Enrolled Students</div>
                           </div>
                         </div>
@@ -860,7 +807,7 @@ export default function SessionFeedbackDetailsPage({
                             <MessageSquare size={22} />
                           </div>
                           <div>
-                            <div className={styles.summaryNumber}>{session?.feedback_submitted || 40}</div>
+                            <div className={styles.summaryNumber}>{session?.feedback_submitted ?? 0}</div>
                             <div className={styles.summaryLabel}>Submitted Feedback</div>
                           </div>
                         </div>
@@ -870,7 +817,7 @@ export default function SessionFeedbackDetailsPage({
                             <CheckCircle2 size={22} />
                           </div>
                           <div>
-                            <div className={styles.summaryNumber}>{session?.feedback_pct || 87}%</div>
+                            <div className={styles.summaryNumber}>{session?.feedback_pct ?? 0}%</div>
                             <div className={styles.summaryLabel}>Response Rate</div>
                           </div>
                         </div>
@@ -894,7 +841,7 @@ export default function SessionFeedbackDetailsPage({
                 <div className={styles.detailedBreakdownCard} style={{ position: 'relative' }}>
                   <div className={styles.breakdownHeader}>
                     <div>
-                      <h3 className={styles.chartTitle}>Detailed Rating Breakdown</h3>
+                      <h2 className={styles.chartTitle}>Detailed Rating Breakdown</h2>
                       <p style={{ fontSize: 12, color: '#64748b', margin: '2px 0 0' }}>
                         Hover over any segment to inspect responses or click to filter feedback comments.
                       </p>
@@ -999,7 +946,7 @@ export default function SessionFeedbackDetailsPage({
                     <Shield size={20} />
                   </div>
                   <div>
-                    <h4 className={styles.noticeTitle}>100% Anonymous Feedback</h4>
+                    <h2 className={styles.noticeTitle}>100% Anonymous Feedback</h2>
                     <p className={styles.noticeDesc}>
                       Student identities are never revealed. Comments are aggregated and cannot be linked to any individual student.
                     </p>
@@ -1013,28 +960,28 @@ export default function SessionFeedbackDetailsPage({
                     className={`${styles.filterPill} ${feedbackTab === 'all' ? styles.filterPillActive : ''}`}
                     onClick={() => setFeedbackTab('all')}
                   >
-                    All ({details?.feedback.length || 40})
+                    All ({details?.feedback.length ?? 0})
                   </button>
                   <button
                     type="button"
                     className={`${styles.filterPill} ${feedbackTab === 'positive' ? styles.filterPillActive : ''}`}
                     onClick={() => setFeedbackTab('positive')}
                   >
-                    <span style={{ color: feedbackTab === 'positive' ? '#ffffff' : '#16a34a' }}>●</span> Positive (4.5+) {details?.sentiment_breakdown?.positive ?? 12}
+                    <span style={{ color: feedbackTab === 'positive' ? '#ffffff' : '#16a34a' }}>●</span> Positive (4.5+) {details?.sentiment_breakdown?.positive ?? 0}
                   </button>
                   <button
                     type="button"
                     className={`${styles.filterPill} ${feedbackTab === 'neutral' ? styles.filterPillActive : ''}`}
                     onClick={() => setFeedbackTab('neutral')}
                   >
-                    <span style={{ color: feedbackTab === 'neutral' ? '#ffffff' : '#64748b' }}>●</span> Neutral (3.0 - 4.4) {details?.sentiment_breakdown?.neutral ?? 20}
+                    <span style={{ color: feedbackTab === 'neutral' ? '#ffffff' : '#64748b' }}>●</span> Neutral (3.0 - 4.4) {details?.sentiment_breakdown?.neutral ?? 0}
                   </button>
                   <button
                     type="button"
                     className={`${styles.filterPill} ${feedbackTab === 'attention' ? styles.filterPillActive : ''}`}
                     onClick={() => setFeedbackTab('attention')}
                   >
-                    <span style={{ color: feedbackTab === 'attention' ? '#ffffff' : '#ea580c' }}>●</span> Needs Attention (&lt; 3.0) {details?.sentiment_breakdown?.needs_attention ?? 8}
+                    <span style={{ color: feedbackTab === 'attention' ? '#ffffff' : '#ea580c' }}>●</span> Needs Attention (&lt; 3.0) {details?.sentiment_breakdown?.needs_attention ?? 0}
                   </button>
 
                   {ratingFilter !== 'all' && (
@@ -1117,7 +1064,7 @@ export default function SessionFeedbackDetailsPage({
                             <div className={styles.quoteWrapper}>
                               <span className={styles.quoteMark}>“</span>
                               <p className={styles.richFeedbackComment}>
-                                {f.comment || <em style={{ color: '#94a3b8' }}>Submitted rating without written comment.</em>}
+                                {f.comment || <em style={{ color: '#475569' }}>Submitted rating without written comment.</em>}
                               </p>
                             </div>
 
@@ -1140,7 +1087,7 @@ export default function SessionFeedbackDetailsPage({
                                   />
                                 ))}
                                 <span className={styles.starRatingScoreText} style={{ marginLeft: 6 }}>
-                                  {ov.toFixed(1)} / 5
+                                  {fmt(ov)} / 5
                                 </span>
                               </div>
 
@@ -1324,9 +1271,9 @@ export default function SessionFeedbackDetailsPage({
                 <div className={styles.experimentInfoGrid}>
                   {/* Left Column: Experiment Information */}
                   <div className={styles.contextCard}>
-                    <h3 className={styles.contextCardTitle}>
+                    <h2 className={styles.contextCardTitle}>
                       <BookOpen size={18} color="#7c3aed" /> Experiment Information
-                    </h3>
+                    </h2>
 
                     <table className={styles.infoTable}>
                       <tbody>
@@ -1381,9 +1328,9 @@ export default function SessionFeedbackDetailsPage({
                   {/* Right Column: Experiment Description */}
                   <div className={styles.contextCard} style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                     <div>
-                      <h3 className={styles.contextCardTitle}>
+                      <h2 className={styles.contextCardTitle}>
                         <FileText size={18} color="#2563eb" /> Experiment Description
-                      </h3>
+                      </h2>
                       <p className={styles.experimentDescText}>
                         {details?.context?.description || (
                           details?.context?.aim
@@ -1407,12 +1354,12 @@ export default function SessionFeedbackDetailsPage({
 
                 {/* Learning Objectives Card */}
                 <div className={styles.contextCard}>
-                  <h3 className={styles.contextCardTitle}>
+                  <h2 className={styles.contextCardTitle}>
                     <div style={{ width: 28, height: 28, borderRadius: 8, background: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                       <CheckCircle2 size={16} />
                     </div>
                     Learning Objectives
-                  </h3>
+                  </h2>
 
                   <div className={styles.learningObjectivesList}>
                     {(details?.context?.learning_objectives || [
@@ -1431,12 +1378,12 @@ export default function SessionFeedbackDetailsPage({
 
                 {/* Resources Provided Card */}
                 <div className={styles.contextCard}>
-                  <h3 className={styles.contextCardTitle}>
+                  <h2 className={styles.contextCardTitle}>
                     <div style={{ width: 28, height: 28, borderRadius: 8, background: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                       <FileText size={16} />
                     </div>
                     Resources Provided
-                  </h3>
+                  </h2>
 
                   <div className={styles.resourcesGrid}>
                     {(details?.context?.resources && details.context.resources.length > 0) ? (
@@ -1455,9 +1402,9 @@ export default function SessionFeedbackDetailsPage({
                               <div className={styles.resourceName}>{res.name}</div>
                               <div className={styles.resourceMeta}>{res.type || 'File'}{res.size ? ` • ${res.size}` : ''}</div>
                             </div>
-                            {res.url && (
+                            {isSafeUrl(res.url) && (
                               <a
-                                href={res.url}
+                                href={res.url.trim()}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className={styles.resourceDownloadBtn}
@@ -1470,7 +1417,7 @@ export default function SessionFeedbackDetailsPage({
                         );
                       })
                     ) : (
-                      <p style={{ margin: 0, color: '#94a3b8', fontSize: 13 }}>
+                      <p style={{ margin: 0, color: '#475569', fontSize: 13 }}>
                         No resources attached to this session.
                       </p>
                     )}
@@ -1547,7 +1494,7 @@ export default function SessionFeedbackDetailsPage({
                 <div className={styles.dualChartsGrid}>
                   <div className={styles.chartCard} style={{ position: 'relative' }}>
                     <div className={styles.chartHeader}>
-                      <h3 className={styles.chartTitle}>Rating Distribution (Overall)</h3>
+                      <h2 className={styles.chartTitle}>Rating Distribution (Overall)</h2>
                       <span className={styles.chartSubtitle}>{kpis.total_responses} responses</span>
                     </div>
 
@@ -1602,7 +1549,7 @@ export default function SessionFeedbackDetailsPage({
 
                   <div className={styles.chartCard}>
                     <div className={styles.chartHeader}>
-                      <h3 className={styles.chartTitle}>Rating Comparison</h3>
+                      <h2 className={styles.chartTitle}>Rating Comparison</h2>
                       <div className={styles.chartLegend}>
                         <div className={styles.legendItem}>
                           <div className={styles.legendDot} style={{ background: '#7c3aed' }} />
@@ -1617,8 +1564,10 @@ export default function SessionFeedbackDetailsPage({
 
                     <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-around', height: 185, padding: '10px 14px 0' }}>
                       {comparison.map(c => {
-                        const sessionH = Math.max(16, (c.session / 5.0) * 140);
-                        const subjH = Math.max(16, (c.subject_avg / 5.0) * 140);
+                        const sessionVal = c.session != null && Number.isFinite(Number(c.session)) ? Number(c.session) : null;
+                        const subjVal = c.subject_avg != null && Number.isFinite(Number(c.subject_avg)) ? Number(c.subject_avg) : null;
+                        const sessionH = sessionVal != null ? Math.max(16, (sessionVal / 5.0) * 140) : 16;
+                        const subjH = subjVal != null ? Math.max(16, (subjVal / 5.0) * 140) : 16;
 
                         return (
                           <div
@@ -1629,7 +1578,7 @@ export default function SessionFeedbackDetailsPage({
                           >
                             {hoveredComparison === c.metric && (
                               <div className={styles.floatingTooltip} style={{ top: -6, left: '50%' }}>
-                                {c.metric}: {c.session.toFixed(1)} vs {c.subject_avg.toFixed(1)} avg
+                                {c.metric}: {fmt(c.session)} vs {fmt(c.subject_avg)} avg
                               </div>
                             )}
                             <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 140 }}>
@@ -1665,7 +1614,7 @@ export default function SessionFeedbackDetailsPage({
                 {/* Key Insights Row */}
                 <div className={styles.chartCard}>
                   <div className={styles.chartHeader}>
-                    <h3 className={styles.chartTitle}>Key Automated Insights</h3>
+                    <h2 className={styles.chartTitle}>Key Automated Insights</h2>
                   </div>
 
                   <div className={styles.insightsList}>
@@ -1711,7 +1660,7 @@ export default function SessionFeedbackDetailsPage({
                 {/* Overview Paginated Comments Stream */}
                 <div className={styles.chartCard}>
                   <div className={styles.chartHeader}>
-                    <h3 className={styles.chartTitle}>Recent Student Comments</h3>
+                    <h2 className={styles.chartTitle}>Recent Student Comments</h2>
                     <span className={styles.chartSubtitle}>
                       {filteredFeedback.length} total
                     </span>

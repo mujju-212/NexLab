@@ -86,8 +86,8 @@
 }
 
 .kpiIconBlue {
-  background: #eff6ff;
-  color: #3b82f6;
+  background: #f5f3ff;
+  color: #7c3aed;
 }
 
 .kpiTitle {
@@ -134,7 +134,7 @@
 }
 
 .alertIcon {
-  color: #2563eb;
+  color: #7c3aed;
   flex-shrink: 0;
   margin-top: 2px;
 }
@@ -148,7 +148,7 @@
 .alertTitle {
   font-size: 0.825rem;
   font-weight: 700;
-  color: #1e40af;
+  color: #5b21b6;
   line-height: 1.4;
 }
 

@@ -49,12 +49,27 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const highBand = bands.find((b: any) => b.name?.toLowerCase() === 'high')?.count || 0;
   const watchBand = bands.find((b: any) => b.name?.toLowerCase() === 'watch')?.count || 0;
   const okBand = bands.find((b: any) => b.name?.toLowerCase().includes('track') || b.name?.toLowerCase() === 'ok')?.count || 0;
-  const atRiskTotal = critBand + highBand + watchBand;
+  const atRiskTotal = critBand + highBand;
   const atRiskPct = totalStudents > 0 ? Math.round((atRiskTotal / totalStudents) * 100) : 0;
 
-  // Donut chart data
-  const donutData = bands.length > 0
-    ? bands.map((b: any) => ({
+  // Legend bands including any unassessed students so counts reconcile with totalStudents
+  const bandsSum = bands.reduce((acc: number, b: any) => acc + (b.count || 0), 0);
+  const unassessedCount = Math.max(0, totalStudents - bandsSum);
+  const displayBands = unassessedCount > 0
+    ? [
+        ...bands,
+        {
+          name: 'Unassessed',
+          count: unassessedCount,
+          percentage: totalStudents > 0 ? Math.round((unassessedCount / totalStudents) * 1000) / 10 : 0,
+          color: '#94a3b8',
+        },
+      ]
+    : bands;
+
+  // Donut chart data — omit zero-value slices so no phantom slivers render
+  const donutData = (displayBands.length > 0
+    ? displayBands.map((b: any) => ({
         name: b.name,
         value: b.count || 0,
         percentage: b.percentage || 0,
@@ -65,14 +80,15 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         { name: 'High', value: highBand, percentage: 0, color: '#f97316' },
         { name: 'Watch', value: watchBand, percentage: 0, color: '#f59e0b' },
         { name: 'On Track', value: okBand, percentage: 0, color: '#10b981' },
-      ].filter((d) => d.value > 0);
+      ]
+  ).filter((d: any) => d.value > 0);
 
   // Performance Trend Data — backend sends {full_title, label, experiment_avg, ...}
   // (older {title, exp_number, avg_score} fields no longer exist and rendered
   // "Lab undefined" with an empty chart). No mock fallback, no invented
   // at-risk series — only real values.
   const lineData = (trendsData?.experiment_performance_trend ?? []).map((item: any, idx: number) => ({
-    name: item.full_title || item.title || item.label || `Lab ${idx + 1}`,
+    name: item.label || (item.title && item.title.length <= 14 ? item.title : `Lab ${idx + 1}`),
     classAvg: item.experiment_avg != null
       ? Math.round(item.experiment_avg)
       : (item.avg_score != null ? Math.round(item.avg_score) : null),
@@ -185,11 +201,11 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         {/* Card 1: Risk Distribution */}
         <div className={styles.card}>
           <div className={styles.cardHeader}>
-            <h4 className={styles.cardTitle}>Risk Distribution</h4>
+            <h2 className={styles.cardTitle}>Risk Distribution</h2>
           </div>
           <div className={styles.donutWrapper} style={{ height: 180 }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
+            <div inert aria-hidden="true" style={{ width: "100%", height: "100%" }}><ResponsiveContainer width="100%" height="100%">
+              <PieChart accessibilityLayer={false}>
                 <Pie
                   data={donutData.length > 0 ? donutData : [{ name: 'No Data', value: 1, color: '#e2e8f0' }]}
                   cx="50%"
@@ -198,6 +214,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                   outerRadius={75}
                   paddingAngle={3}
                   dataKey="value"
+                  isAnimationActive={false}
                 >
                   {donutData.map((entry: any, idx: number) => (
                     <Cell key={`cell-${idx}`} fill={entry.color} />
@@ -205,14 +222,14 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 </Pie>
                 <Tooltip />
               </PieChart>
-            </ResponsiveContainer>
+            </ResponsiveContainer></div>
             <div className={styles.donutCenterLabel}>
               <div className={styles.donutCenterNumber}>{totalStudents}</div>
               <div className={styles.donutCenterText}>Students</div>
             </div>
           </div>
           <div className={styles.chartLegendList}>
-            {bands.map((b: any) => (
+            {displayBands.map((b: any) => (
               <div key={b.name} className={styles.chartLegendRow}>
                 <div className={styles.legendDotLabel}>
                   <span className={styles.legendDot} style={{ background: b.color || '#94a3b8' }} />
@@ -228,24 +245,24 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
         {/* Card 2: Performance Trend */}
         <div className={styles.card}>
-          <div className={styles.cardHeader}>
-            <h4 className={styles.cardTitle}>Performance Trend</h4>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', fontSize: '0.74rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#7c3aed' }} />
+          <div className={styles.cardHeader} style={{ flexWrap: 'wrap', rowGap: 8, columnGap: 12 }}>
+            <h2 className={styles.cardTitle} style={{ whiteSpace: 'nowrap' }}>Performance Trend</h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.9rem', fontSize: '0.74rem', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', whiteSpace: 'nowrap' }}>
+                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#7c3aed', flexShrink: 0 }} />
                 <span style={{ color: '#475569' }}>Class average</span>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#f97316' }} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', whiteSpace: 'nowrap' }}>
+                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#f97316', flexShrink: 0 }} />
                 <span style={{ color: '#475569' }}>At-risk average</span>
               </div>
             </div>
           </div>
           <div style={{ height: 230, width: '100%', marginTop: '0.5rem' }}>
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={lineData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+              <LineChart data={lineData} margin={{ top: 10, right: 20, left: -16, bottom: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} tickLine={false} />
+                <XAxis dataKey="name" stroke="#64748b" fontSize={11} tickLine={false} interval={0} padding={{ left: 16, right: 20 }} />
                 <YAxis stroke="#94a3b8" fontSize={11} tickLine={false} domain={[0, 100]} />
                 <Tooltip
                   contentStyle={{ background: '#ffffff', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: '0.78rem' }}
@@ -255,6 +272,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                   dataKey="classAvg"
                   stroke="#7c3aed"
                   strokeWidth={2.5}
+                  connectNulls
+                  isAnimationActive={false}
                   dot={{ r: 3.5, fill: '#7c3aed' }}
                   activeDot={{ r: 5 }}
                 />
@@ -263,6 +282,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                   dataKey="atRiskAvg"
                   stroke="#f97316"
                   strokeWidth={2}
+                  connectNulls
+                  isAnimationActive={false}
                   strokeDasharray="4 4"
                   dot={{ r: 3.5, fill: '#f97316' }}
                 />
@@ -274,7 +295,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         {/* Card 3: Recent Interventions */}
         <div className={styles.card}>
           <div className={styles.cardHeader}>
-            <h4 className={styles.cardTitle}>Recent Interventions</h4>
+            <h2 className={styles.cardTitle}>Recent Interventions</h2>
             <button
               type="button"
               className={styles.cardActionLink}
@@ -287,7 +308,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '0.25rem' }}>
             {recentInterventions.length === 0 ? (
-              <div style={{ color: '#94a3b8', fontSize: '0.8rem', textAlign: 'center', padding: '2rem 0' }}>
+              <div style={{ color: '#475569', fontSize: '0.8rem', textAlign: 'center', padding: '2rem 0' }}>
                 No recorded interventions yet for this class.
               </div>
             ) : (

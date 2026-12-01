@@ -45,7 +45,7 @@ function getAvatarStyle(name: string, roll: string) {
     { bg: '#10b981', text: '#ffffff' }, // Green
     { bg: '#06b6d4', text: '#ffffff' }, // Cyan
     { bg: '#ec4899', text: '#ffffff' }, // Pink
-    { bg: '#6366f1', text: '#ffffff' }, // Indigo
+    { bg: '#7c3aed', text: '#ffffff' }, // Indigo
   ];
 
   const code = (name || 'S').charCodeAt(0) + (name || 'S').charCodeAt(name.length - 1 || 0);
@@ -101,7 +101,7 @@ function TableTrendSparkline({
   const width = 64;
   const height = 20;
 
-  const color = trend === 'improving' ? '#10b981' : trend === 'deteriorating' ? '#ef4444' : '#6366f1';
+  const color = trend === 'improving' ? '#10b981' : trend === 'deteriorating' ? '#ef4444' : '#7c3aed';
 
   const coords = safePoints.map((p, idx) => {
     const x = (idx / (safePoints.length - 1)) * width;
@@ -397,7 +397,7 @@ export function StudentsTab({
       { name: 'Engagement', value: null, color: '#3b82f6' },
       { name: 'Attendance', value: null, color: '#06b6d4' },
       { name: 'Focus', value: null, color: '#10b981' },
-      { name: 'Integrity', value: null, color: '#6366f1' },
+      { name: 'Integrity', value: null, color: '#7c3aed' },
     ];
 
   // Insights are generated server-side from real metrics; never fabricated here.
@@ -1404,7 +1404,7 @@ export function StudentsTab({
                       <span style={{ fontWeight: 700 }}>{selectedStudent.integrity_confidence ?? 0}%</span>
                     </div>
                     <div className={styles.radarBarTrack}>
-                      <div className={styles.radarBarFill} style={{ width: `${selectedStudent.integrity_confidence || 97}%`, background: '#6366f1' }} />
+                      <div className={styles.radarBarFill} style={{ width: `${selectedStudent.integrity_confidence || 97}%`, background: '#7c3aed' }} />
                     </div>
                   </div>
                 </div>

@@ -659,7 +659,7 @@ export default function StudentFeedbackHubPage() {
           <div className={styles.chartCard}>
             <div className={styles.chartHeader}>
               <div>
-                <h3 className={styles.chartTitle}>Feedback Trends</h3>
+                <h2 className={styles.chartTitle}>Feedback Trends</h2>
               </div>
               <div className={styles.chartLegend}>
                 <button
@@ -856,7 +856,7 @@ export default function StudentFeedbackHubPage() {
           {/* Column 2: Rating Distribution (Overall) (Interactive) */}
           <div className={styles.chartCard} style={{ position: 'relative' }}>
             <div className={styles.chartHeader}>
-              <h3 className={styles.chartTitle}>Rating Distribution (Overall)</h3>
+              <h2 className={styles.chartTitle}>Rating Distribution (Overall)</h2>
               <span className={styles.chartSubtitle}>{kpis.total_ratings} responses</span>
             </div>
 
@@ -917,7 +917,7 @@ export default function StudentFeedbackHubPage() {
           {/* Column 3: Feedback Coverage */}
           <div className={styles.chartCard}>
             <div className={styles.chartHeader}>
-              <h3 className={styles.chartTitle}>Feedback Coverage</h3>
+              <h2 className={styles.chartTitle}>Feedback Coverage</h2>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-around', margin: '14px 0' }}>
@@ -1013,7 +1013,7 @@ export default function StudentFeedbackHubPage() {
               </div>
 
               <select
-                className={styles.sortSelect}
+                className={styles.sortSelect} aria-label="Sort order"
                 value={tableSort}
                 onChange={e => setTableSort(e.target.value as any)}
               >
@@ -1069,7 +1069,7 @@ export default function StudentFeedbackHubPage() {
                       <td style={{ fontWeight: 600, color: '#334155', whiteSpace: 'nowrap' }}>
                         {s.session_date || '—'}
                       </td>
-                      <td style={{ fontWeight: 700, color: '#4f46e5', whiteSpace: 'nowrap' }}>
+                      <td style={{ fontWeight: 700, color: '#7c3aed', whiteSpace: 'nowrap' }}>
                         {s.experiment_title}
                       </td>
                       <td style={{ fontWeight: 600, color: '#0f172a' }}>
@@ -1093,7 +1093,7 @@ export default function StudentFeedbackHubPage() {
                                 : styles.redBadge
                             }`}
                           >
-                            {s.overall_rating.toFixed(1)}
+                            {Number.isFinite(Number(s.overall_rating)) ? Number(s.overall_rating).toFixed(1) : '—'}
                           </span>
                         ) : (
                           '—'
@@ -1120,6 +1120,64 @@ export default function StudentFeedbackHubPage() {
             </table>
           </div>
 
+          <div className={styles.sessionMobileList}>
+            {isLoading ? (
+              <div style={{ textAlign: 'center', padding: '24px', color: '#475569' }}>
+                Loading live feedback records…
+              </div>
+            ) : sessionsSummary.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '24px', color: '#475569' }}>
+                No sessions found matching the active hierarchy filters.
+              </div>
+            ) : (
+              paginatedSessions.map((s) => (
+                <div key={`m-${s.session_id}`} className={styles.sessionMobileCard}>
+                  <div className={styles.sessionMobileTop}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 700, fontSize: 14, color: '#7c3aed', lineHeight: 1.3 }}>
+                        {s.experiment_title}
+                      </div>
+                      <div style={{ fontSize: 12.5, color: '#334155', marginTop: 2, lineHeight: 1.35 }}>
+                        {s.topic || s.subject_name || 'Lab Topic'}
+                      </div>
+                      <div style={{ fontSize: 11.5, color: '#475569', marginTop: 3 }}>
+                        {s.session_date || '—'}
+                      </div>
+                    </div>
+                    {s.overall_rating != null && (
+                      <span
+                        className={`${styles.ratingBadge} ${
+                          s.overall_rating >= 4.0
+                            ? styles.greenBadge
+                            : s.overall_rating >= 3.0
+                            ? styles.amberBadge
+                            : styles.redBadge
+                        }`}
+                        style={{ flexShrink: 0 }}
+                      >
+                        {Number.isFinite(Number(s.overall_rating)) ? Number(s.overall_rating).toFixed(1) : '—'}
+                      </span>
+                    )}
+                  </div>
+                  <div className={styles.sessionMobileStats}>
+                    <div><span>Students</span><strong>{s.students_enrolled ?? 0}</strong></div>
+                    <div><span>Feedbacks</span><strong>{s.feedbacks_count} ({s.feedbacks_pct || 0}%)</strong></div>
+                    <div><span>Clarity</span><strong>{fmt(s.experiment_clarity)}</strong></div>
+                    <div><span>Pacing</span><strong>{fmt(s.session_pacing)}</strong></div>
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.viewBtn}
+                    style={{ width: '100%', justifyContent: 'center', marginTop: 10 }}
+                    onClick={() => router.push(`/instructor/feedback/${s.session_id}`)}
+                  >
+                    View Session Feedback
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+
           {/* Sessions Summary Pagination */}
           {sessionsSummary.length > 0 && (
             <div className={styles.paginationContainer}>
@@ -1129,6 +1187,7 @@ export default function StudentFeedbackHubPage() {
                 <strong>{sessionsSummary.length}</strong> sessions
                 <select
                   className={styles.pageSizeSelect}
+                  aria-label="Sessions per page"
                   value={sessionPageSize}
                   onChange={e => {
                     setSessionPageSize(Number(e.target.value));
@@ -1197,7 +1256,7 @@ export default function StudentFeedbackHubPage() {
               </div>
 
               <select
-                className={styles.sortSelect}
+                className={styles.sortSelect} aria-label="Sort order"
                 value={feedbackSort}
                 onChange={e => setFeedbackSort(e.target.value as any)}
               >
@@ -1311,6 +1370,7 @@ export default function StudentFeedbackHubPage() {
                 <strong>{filteredComments.length}</strong> comments
                 <select
                   className={styles.pageSizeSelect}
+                  aria-label="Comments per page"
                   value={commentPageSize}
                   onChange={e => {
                     setCommentPageSize(Number(e.target.value));

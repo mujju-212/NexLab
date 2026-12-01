@@ -425,6 +425,12 @@ function ExperimentsPageInner() {
       return true;
     }).sort((a, b) => {
       if (sortOrder === 'title') return a.title.localeCompare(b.title);
+      if (sortOrder === 'newest') return new Date((b as any).created_at || 0).getTime() - new Date((a as any).created_at || 0).getTime();
+      if (sortOrder === 'difficulty_desc') {
+        const rank = (d?: string) => d === 'hard' ? 3 : d === 'medium' ? 2 : 1;
+        return rank((b as any).difficulty) - rank((a as any).difficulty);
+      }
+      if (sortOrder === 'sessions_desc') return ((b as any).sessions_count || 0) - ((a as any).sessions_count || 0);
       return a.exp_number - b.exp_number;
     });
   }, [baseExperimentsList, searchQuery, diffFilter, statusFilter, tagFilter, subjectDropdownFilter, selectedSubject, sortOrder]);
@@ -518,7 +524,6 @@ function ExperimentsPageInner() {
                 <p className={styles.pageSubtitle}>
                   Manage and create virtual lab experiments for your classes.
                 </p>
-                <span className={styles.heroTagline}>"Experiment. Learn. Build a brighter tomorrow."</span>
               </div>
 
               <div className={styles.topActions}>
@@ -554,7 +559,7 @@ function ExperimentsPageInner() {
                 <div className={styles.metricInfo}>
                   <span className={styles.metricVal}>{baseExperimentsList.length}</span>
                   <span className={styles.metricLabel}>Total Experiments</span>
-                  <span className={styles.trendGreen}>↑ Actual dataset</span>
+                  <span className={styles.trendSub}>Across your subjects</span>
                 </div>
               </div>
 
@@ -647,7 +652,7 @@ function ExperimentsPageInner() {
                     />
                   </div>
 
-                  <select className={styles.filterSelect} value={diffFilter} onChange={e => setDiffFilter(e.target.value)}>
+                  <select className={styles.filterSelect} value={diffFilter} onChange={e => setDiffFilter(e.target.value)} aria-label="Filter by difficulty">
                     <option value="all">Difficulty: All</option>
                     <option value="1">Intro (Level 1)</option>
                     <option value="2">Intermediate (Level 2)</option>
@@ -663,13 +668,13 @@ function ExperimentsPageInner() {
                     <option value="sessions_desc">Sort: Most Used</option>
                   </select>
 
-                  <select className={styles.filterSelect} value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+                  <select className={styles.filterSelect} value={statusFilter} onChange={e => setStatusFilter(e.target.value)} aria-label="Filter by status">
                     <option value="all">Status: All</option>
                     <option value="published">Published</option>
                     <option value="draft">Draft</option>
                   </select>
 
-                  <select className={styles.filterSelect} value={subjectDropdownFilter} onChange={e => setSubjectDropdownFilter(e.target.value)}>
+                  <select className={styles.filterSelect} value={subjectDropdownFilter} onChange={e => setSubjectDropdownFilter(e.target.value)} aria-label="Filter by subject">
                     <option value="all">Subject: All</option>
                     {uniqueDropdownSubjects.map((s, i) => (
                       <option key={`opt-sub-${s.subject_id}-${i}`} value={s.subject_id}>{s.subject_name}</option>
@@ -687,7 +692,7 @@ function ExperimentsPageInner() {
             {activeTab === 'subjects' && (
               <>
               <div className={styles.filterRow} style={{ marginBottom: 16 }}>
-                <div className={styles.searchBox} style={{ maxWidth: 320 }}>
+                <div className={`${styles.searchBox} ${styles.searchBoxCompact}`}>
                   <Search size={15} color="#94a3b8" />
                   <input
                     type="text"
@@ -738,14 +743,14 @@ function ExperimentsPageInner() {
                   <BookOpen size={44} strokeWidth={1.5} style={{ margin: '0 auto 12px', color: '#94a3b8' }} />
                   {displaySubjects.length === 0 ? (
                     <>
-                      <h3 style={{ fontSize: 16, fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>No Subjects Assigned Yet</h3>
+                      <h2 style={{ fontSize: 16, fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>No Subjects Assigned Yet</h2>
                       <p style={{ fontSize: 13, color: '#64748b', maxWidth: 440, margin: '0 auto' }}>
                         You have not been assigned to any subjects or sections yet. Contact your institution administrator to assign your teaching subjects.
                       </p>
                     </>
                   ) : subjectSearch.trim() ? (
                     <>
-                      <h3 style={{ fontSize: 16, fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>No Subjects Match Your Search</h3>
+                      <h2 style={{ fontSize: 16, fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>No Subjects Match Your Search</h2>
                       <p style={{ fontSize: 13, color: '#64748b', maxWidth: 440, margin: '0 auto 16px' }}>
                         No {subjectScope === 'archived' ? 'archived' : 'active'} subjects matched &ldquo;{subjectSearch.trim()}&rdquo;.
                       </p>
@@ -759,7 +764,7 @@ function ExperimentsPageInner() {
                     </>
                   ) : subjectScope === 'archived' ? (
                     <>
-                      <h3 style={{ fontSize: 16, fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>No Archived or Past Subjects</h3>
+                      <h2 style={{ fontSize: 16, fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>No Archived or Past Subjects</h2>
                       <p style={{ fontSize: 13, color: '#64748b', maxWidth: 440, margin: '0 auto 16px' }}>
                         All of your assigned subjects are currently active. Archived subjects will appear here once moved from Settings.
                       </p>
@@ -773,7 +778,7 @@ function ExperimentsPageInner() {
                     </>
                   ) : (
                     <>
-                      <h3 style={{ fontSize: 16, fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>No Subjects in This View</h3>
+                      <h2 style={{ fontSize: 16, fontWeight: 700, color: '#1e293b', marginBottom: 6 }}>No Subjects in This View</h2>
                       <p style={{ fontSize: 13, color: '#64748b', maxWidth: 440, margin: '0 auto 16px' }}>
                         Try switching filters to view all assigned subjects.
                       </p>
@@ -800,7 +805,7 @@ function ExperimentsPageInner() {
                       >
                         <div className={styles.cardHeaderRow}>
                           <div style={{ position: 'relative', width: 48, height: 48, borderRadius: 12, overflow: 'hidden', boxShadow: '0 4px 12px rgba(0,0,0,0.14)', background: '#0f172a', border: '1.5px solid rgba(255,255,255,0.8)', flexShrink: 0 }}>
-                            <Image src={iconDef.src} alt={sub.subject_name} fill unoptimized={Boolean(iconDef.isCustom)} style={{ objectFit: 'cover' }} sizes="48px" />
+                            <Image src={iconDef.src} alt={sub.subject_name} fill unoptimized style={{ objectFit: 'cover' }} sizes="48px" />
                           </div>
                           <button type="button" className={styles.dotsBtn} title="Edit subject settings" aria-label={`Edit ${sub.subject_name} settings`} onClick={e => { e.stopPropagation(); selectSubjectCard(sub); setSubjectSubTab('settings'); }}>
                             <MoreHorizontal size={18} />
@@ -817,15 +822,15 @@ function ExperimentsPageInner() {
                               <span style={{ fontSize: 10, fontWeight: 700, color: '#92400e', background: '#fef3c7', padding: '2px 7px', borderRadius: 6 }}>Archived</span>
                             )}
                           </div>
-                          <h3 className={styles.subjectTitle}>{sub.subject_name}</h3>
+                          <h2 className={styles.subjectTitle}>{sub.subject_name}</h2>
                           <p className={styles.subjectDesc}>{sub.description || `${iconDef.name} interactive laboratory.`}</p>
                         </div>
 
                         <div className={styles.cardFooterRow}>
                           <span className={styles.expCountBadge}>
-                            <FlaskConical size={14} /> {sub.experiment_count ?? 0} experiments
+                            <FlaskConical size={14} /> {sub.experiment_count ?? 0} {(sub.experiment_count ?? 0) === 1 ? 'experiment' : 'experiments'}
                           </span>
-                          <button className={styles.arrowBtn}>
+                          <button type="button" className={styles.arrowBtn} aria-label={`Open ${sub.subject_name}`}>
                             <ArrowRight size={16} />
                           </button>
                         </div>
@@ -846,28 +851,30 @@ function ExperimentsPageInner() {
                       >
                         <div className={styles.subjectListMain}>
                           <div style={{ position: 'relative', width: 44, height: 44, borderRadius: 10, overflow: 'hidden', flexShrink: 0, boxShadow: '0 2px 8px rgba(0,0,0,0.12)', background: '#0f172a', border: '1px solid rgba(255,255,255,0.8)' }}>
-                            <Image src={iconDef.src} alt={sub.subject_name} fill unoptimized={Boolean(iconDef.isCustom)} style={{ objectFit: 'cover' }} sizes="44px" />
+                            <Image src={iconDef.src} alt={sub.subject_name} fill unoptimized style={{ objectFit: 'cover' }} sizes="44px" />
                           </div>
 
                           <div className={styles.subjectListBody}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                              <span className={styles.subjectCodeBadge}>{sub.subject_code || 'SUBJ'}</span>
-                              <h3 style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                            <div className={styles.subjectListHeader}>
+                              <div className={styles.subjectListMetaRow}>
+                                <span className={styles.subjectCodeBadge}>{sub.subject_code || 'SUBJ'}</span>
+                                <span className={styles.subjectListCategory}>{iconDef.name}</span>
+                              </div>
+                              <h2 className={styles.subjectListTitle}>
                                 {sub.subject_name}
-                              </h3>
-                              <span style={{ fontSize: 11, color: '#7c3aed', fontWeight: 600 }}>{iconDef.name}</span>
+                              </h2>
                             </div>
-                            <p style={{ fontSize: 13, color: '#64748b', margin: 0 }}>
+                            <p className={styles.subjectListDesc}>
                               {sub.description || `${iconDef.name} interactive laboratory.`}
                             </p>
                           </div>
                         </div>
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+                        <div className={styles.subjectListFooter}>
                           <span className={styles.expCountBadge}>
-                            <FlaskConical size={14} /> {sub.experiment_count ?? 0} experiments
+                            <FlaskConical size={14} /> {sub.experiment_count ?? 0} {(sub.experiment_count ?? 0) === 1 ? 'experiment' : 'experiments'}
                           </span>
-                          <button className={styles.arrowBtn}>
+                          <button type="button" className={styles.arrowBtn} aria-label={`Open ${sub.subject_name}`}>
                             <ArrowRight size={16} />
                           </button>
                         </div>
@@ -894,7 +901,7 @@ function ExperimentsPageInner() {
                         </span>
                       </div>
 
-                      <h3 style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', margin: 0 }}>{exp.title}</h3>
+                      <h2 style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', margin: 0 }}>{exp.title}</h2>
                       <p style={{ fontSize: 13, color: '#64748b', margin: 0, lineHeight: 1.4, minHeight: 38 }}>
                         {exp.aim || 'Interactive laboratory coding assignment.'}
                       </p>
@@ -929,7 +936,7 @@ function ExperimentsPageInner() {
                         <div className={styles.expListBody}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                             <span className={styles.expNumber}>Exp #{exp.exp_number}</span>
-                            <h3 className={styles.expListTitle}>{exp.title}</h3>
+                            <h2 className={styles.expListTitle}>{exp.title}</h2>
                             <span className={exp.is_published ? styles.statusPublished : styles.statusDraft}>
                               {exp.is_published ? 'Published' : 'Draft'}
                             </span>
@@ -992,7 +999,7 @@ function ExperimentsPageInner() {
                     {selectedSubject.description || 'Explore fundamental data structures through hands-on experiments and visualizations.'}
                   </p>
                   <div className={styles.subjectHeroMetaRow}>
-                    <span className={styles.metaItem}><FlaskConical size={14} /> {subjectAnalytics.totalExps} experiments</span>
+                    <span className={styles.metaItem}><FlaskConical size={14} /> {subjectAnalytics.totalExps} {subjectAnalytics.totalExps === 1 ? 'experiment' : 'experiments'}</span>
                     <span>|</span>
                     <span className={styles.metaItem}><Users size={14} /> {subjectAnalytics.studentHeadcount} students</span>
                     <span>|</span>
@@ -1056,7 +1063,7 @@ function ExperimentsPageInner() {
                   {/* Filter Toolbar */}
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, flexWrap: 'wrap' }}>
-                      <div className={styles.searchBox} style={{ maxWidth: 320 }}>
+                      <div className={`${styles.searchBox} ${styles.searchBoxCompact}`}>
                         <Search size={15} color="#94a3b8" />
                         <input
                           type="text"
@@ -1067,7 +1074,7 @@ function ExperimentsPageInner() {
                         />
                       </div>
 
-                      <select className={styles.filterSelect} value={diffFilter} onChange={e => setDiffFilter(e.target.value)}>
+                      <select className={styles.filterSelect} value={diffFilter} onChange={e => setDiffFilter(e.target.value)} aria-label="Filter by difficulty">
                         <option value="all">All Levels</option>
                         <option value="1">Level 1 (Basic)</option>
                         <option value="2">Level 2 (Intermediate)</option>
@@ -1083,13 +1090,13 @@ function ExperimentsPageInner() {
                         <option value="sessions_desc">Sort: Most Used</option>
                       </select>
 
-                      <select className={styles.filterSelect} value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+                      <select className={styles.filterSelect} value={statusFilter} onChange={e => setStatusFilter(e.target.value)} aria-label="Filter by status">
                         <option value="all">All Status</option>
                         <option value="published">Published</option>
                         <option value="draft">Draft</option>
                       </select>
 
-                      <select className={styles.filterSelect} value={tagFilter} onChange={e => setTagFilter(e.target.value)}>
+                      <select className={styles.filterSelect} value={tagFilter} onChange={e => setTagFilter(e.target.value)} aria-label="Filter by concept tag">
                         <option value="all">All Tags</option>
                         {Array.from(new Set(subjectExperiments.flatMap(e => e.concept_tags || []))).sort().map(tag => (
                           <option key={tag} value={tag}>{tag}</option>
@@ -1141,7 +1148,7 @@ function ExperimentsPageInner() {
                           </div>
 
                           <div className={styles.expMainContent}>
-                            <h3 className={styles.expDetailTitle}>{exp.title}</h3>
+                            <h2 className={styles.expDetailTitle}>{exp.title}</h2>
                             <p className={styles.expDetailAim}>{exp.aim || 'Implement foundational concepts and analyze time complexity.'}</p>
                             <div className={styles.expPillsRow}>
                               {(exp.concept_tags || ['arrays', 'stacks', 'basic']).map(tag => (
@@ -1179,7 +1186,7 @@ function ExperimentsPageInner() {
                             >
                               View &rarr;
                             </button>
-                            <button className={styles.dotsBtn} onClick={() => removeExp(exp)}>
+                            <button type="button" className={styles.dotsBtn} aria-label={`Delete ${exp.title}`} onClick={() => removeExp(exp)}>
                               <Trash2 size={15} color="#94a3b8" />
                             </button>
                           </div>
@@ -1194,9 +1201,9 @@ function ExperimentsPageInner() {
                 <div className={styles.sideCol}>
                   {/* Widget 1: Subject Analytics (Actual Dynamic Metrics) */}
                   <div className={styles.sidebarCard}>
-                    <h4 className={styles.sidebarTitle}>
+                    <h2 className={styles.sidebarTitle}>
                       <BarChart3 size={18} color="#7c3aed" /> Subject Analytics
-                    </h4>
+                    </h2>
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                       <div className={styles.sideStatRow}>
@@ -1243,7 +1250,7 @@ function ExperimentsPageInner() {
 
                   {/* Widget 2: Functional Quick Actions */}
                   <div className={styles.sidebarCard}>
-                    <h4 className={styles.sidebarTitle}>Quick Actions</h4>
+                    <h2 className={styles.sidebarTitle}>Quick Actions</h2>
                     <div className={styles.quickActionList}>
                       <button
                         className={`${styles.quickActionBtn} ${styles.quickActionPrimary}`}
@@ -1312,14 +1319,14 @@ function ExperimentsPageInner() {
                       <div style={{ width: 32, height: 32, borderRadius: 8, background: '#ede9fe', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                         <HelpCircle size={18} />
                       </div>
-                      <h4 style={{ fontSize: 14, fontWeight: 800, color: '#0f172a', margin: 0 }}>Need Help?</h4>
+                      <h2 style={{ fontSize: 14, fontWeight: 800, color: '#0f172a', margin: 0 }}>Need Help?</h2>
                     </div>
                     <p style={{ fontSize: 12.5, color: '#64748b', margin: 0, lineHeight: 1.4 }}>
                       Check our guides or template library to create engaging experiments.
                     </p>
-                    <span className={styles.learnMoreLink} onClick={() => setShowTemplateModal(true)}>
+                    <button type="button" onClick={() => setShowTemplateModal(true)} style={{ background: "none", border: "none", padding: 0, color: "#7c3aed", fontSize: 12.5, fontWeight: 700, cursor: "pointer", textAlign: "left" }}>
                       Browse Templates &rarr;
-                    </span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -1336,7 +1343,7 @@ function ExperimentsPageInner() {
                     background: '#f8fafc', borderRadius: 16, border: '1px dashed #e2e8f0',
                   }}>
                     <FileCheck size={36} strokeWidth={1.5} color="#c4b5fd" style={{ marginBottom: 12 }} />
-                    <h3 style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', margin: '0 0 6px' }}>No Exams Yet</h3>
+                    <h2 style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', margin: '0 0 6px' }}>No Exams Yet</h2>
                     <p style={{ fontSize: 13, color: '#64748b', margin: '0 0 16px', maxWidth: 360, marginInline: 'auto' }}>
                       Create timed MCQ or coding exams for this subject. Exams are graded automatically and contribute to the student&apos;s final grade.
                     </p>
@@ -1467,7 +1474,7 @@ function ExperimentsPageInner() {
               <form className={styles.settingsFormCard} onSubmit={saveSubjectSettings}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #e2e8f0', paddingBottom: 16 }}>
                   <div>
-                    <h3 style={{ fontSize: 18, fontWeight: 800, color: '#0f172a', margin: 0 }}>Edit Subject Details</h3>
+                    <h2 style={{ fontSize: 18, fontWeight: 800, color: '#0f172a', margin: 0 }}>Edit Subject Details</h2>
                     <p style={{ fontSize: 13, color: '#64748b', margin: '2px 0 0 0' }}>
                       Update subject metadata, code, total marks allocation, and default policies.
                     </p>
@@ -1563,7 +1570,7 @@ function ExperimentsPageInner() {
                     Select a pre-built template to quickly generate a lab session assignment.
                   </p>
                 </div>
-                <button className={styles.closeBtn} onClick={() => setShowTemplateModal(false)}><X size={16} /></button>
+                <button type="button" className={styles.closeBtn} aria-label="Close templates modal" onClick={() => setShowTemplateModal(false)}><X size={16} /></button>
               </div>
 
               <div className={styles.templateGrid}>

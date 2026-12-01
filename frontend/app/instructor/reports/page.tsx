@@ -673,6 +673,7 @@ export default function ReportsStudioPage() {
               <Building2 size={13} color="#7c3aed" /> Department
             </label>
             <select
+              aria-label="Filter by department"
               className={styles.filterSelect}
               value={selectedDept}
               onChange={e => {
@@ -692,6 +693,7 @@ export default function ReportsStudioPage() {
               <Calendar size={13} color="#7c3aed" /> Academic Year
             </label>
             <select
+              aria-label="Filter by academic year"
               className={styles.filterSelect}
               value={selectedYear}
               onChange={e => {
@@ -710,6 +712,7 @@ export default function ReportsStudioPage() {
               <Layers size={13} color="#7c3aed" /> Batch
             </label>
             <select
+              aria-label="Filter by batch"
               className={styles.filterSelect}
               value={selectedBatch}
               onChange={e => {
@@ -727,6 +730,7 @@ export default function ReportsStudioPage() {
               <Users size={13} color="#7c3aed" /> Section
             </label>
             <select
+              aria-label="Filter by section"
               className={styles.filterSelect}
               value={selectedSection}
               onChange={e => setSelectedSection(e.target.value)}
@@ -734,7 +738,7 @@ export default function ReportsStudioPage() {
               <option value="all">All Sections ({availableSections.length})</option>
               {availableSections.map(s => (
                 <option key={s.section_id} value={s.section_id}>
-                  Section {s.section_name} {s.batch_name ? `(${s.batch_name})` : ''}
+                  {/^section\s+/i.test(s.section_name || '') ? s.section_name : `Section ${s.section_name}`} {s.batch_name ? `(${s.batch_name})` : ''}
                 </option>
               ))}
             </select>
@@ -745,11 +749,15 @@ export default function ReportsStudioPage() {
               <BookOpen size={13} color="#7c3aed" /> Subject
             </label>
             <select
+              aria-label="Filter by subject"
               className={styles.filterSelect}
               value={selectedSubject}
+              disabled={availableSubjects.length === 0}
               onChange={e => setSelectedSubject(e.target.value)}
             >
-              {availableSubjects.map(s => (
+              {availableSubjects.length === 0 ? (
+                <option value="">No subjects assigned</option>
+              ) : availableSubjects.map(s => (
                 <option key={s.subject_id} value={s.subject_id}>
                   {s.subject_name} ({s.subject_code})
                 </option>
@@ -761,7 +769,8 @@ export default function ReportsStudioPage() {
 
       {/* ═══ 3 TOP SEGMENTED SWITCHER CARDS ═══ */}
       <div className={styles.tabCardsRow}>
-        <div
+        <button
+          type="button"
           className={`${styles.tabCard} ${activeTab === 'subject' ? styles.tabCardActive : ''}`}
           onClick={() => setActiveTab('subject')}
         >
@@ -769,12 +778,13 @@ export default function ReportsStudioPage() {
             <Table size={20} />
           </div>
           <div>
-            <h3 className={styles.tabTitle}>Subject & Section Custom Reports</h3>
+            <h2 className={styles.tabTitle}>Subject & Section Custom Reports</h2>
             <p className={styles.tabSub}>Gradebook, experiment-wise performance</p>
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           className={`${styles.tabCard} ${activeTab === 'student' ? styles.tabCardActive : ''}`}
           onClick={() => setActiveTab('student')}
         >
@@ -782,12 +792,13 @@ export default function ReportsStudioPage() {
             <UserCheck size={20} />
           </div>
           <div>
-            <h3 className={styles.tabTitle}>Individual Student Dossier</h3>
+            <h2 className={styles.tabTitle}>Individual Student Dossier</h2>
             <p className={styles.tabSub}>Complete academic transcript & mastery audit</p>
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
           className={`${styles.tabCard} ${activeTab === 'attendance' ? styles.tabCardActive : ''}`}
           onClick={() => setActiveTab('attendance')}
         >
@@ -795,10 +806,10 @@ export default function ReportsStudioPage() {
             <Clock size={20} />
           </div>
           <div>
-            <h3 className={styles.tabTitle}>Session Attendance Register</h3>
+            <h2 className={styles.tabTitle}>Session Attendance Register</h2>
             <p className={styles.tabSub}>Lab attendance, focus scores and join logs</p>
           </div>
-        </div>
+        </button>
       </div>
 
       {/* ═════════════════════════════════════════════════════════════════════════
@@ -887,7 +898,7 @@ export default function ReportsStudioPage() {
             {/* Course Marks Allocation Status */}
             {gradeSummaryData && (
               <div style={{ fontSize: 12.5, color: '#475569', marginBottom: 12, fontWeight: 500 }}>
-                <strong>{gradeSummaryData.subject.total_weightage.toFixed(1)}</strong> of <strong>{gradeSummaryData.subject.total_marks}</strong> course marks currently allocated
+                <strong>{Number.isFinite(Number(gradeSummaryData.subject.total_weightage)) ? Number(gradeSummaryData.subject.total_weightage).toFixed(1) : '—'}</strong> of <strong>{gradeSummaryData.subject.total_marks}</strong> course marks currently allocated
                 {gradeSummaryData.subject.unallocated_marks != null ? ` · ${gradeSummaryData.subject.unallocated_marks} unallocated` : ''}.
                 {' '}Percentages reflect pro-rated performance on active published assessments.
               </div>
@@ -909,40 +920,43 @@ export default function ReportsStudioPage() {
                   <thead>
                     <tr>
                       <th style={{ width: 36, textAlign: 'center' }}>
+                        <span style={{ position: "absolute", width: 1, height: 1, padding: 0, margin: -1, overflow: "hidden", clip: "rect(0,0,0,0)", whiteSpace: "nowrap", border: 0 }}>Select student</span>
                         <input
                           type="checkbox"
+                          aria-label="Select all students on this page"
                           checked={selectedStudentIds.size > 0 && selectedStudentIds.size === paginatedStudents.length}
                           onChange={handleToggleSelectAll}
                         />
                       </th>
                       <th style={{ width: 44, textAlign: 'center' }}>#</th>
-                      <th style={{ minWidth: 200 }}>Student & Roll No.</th>
+                      <th style={{ minWidth: 165 }}>Student & Roll No.</th>
 
                       {/* Experiment Column Headers */}
                       {experimentsList.map(e => (
                         <th
                           key={e.id}
+                          title={`Exp ${e.exp_number}: ${e.title}`}
                           colSpan={includeRubricBreakdown ? (1 + (includeAutoTC ? 1 : 0) + (includeViva ? 1 : 0) + (includeManual ? 1 : 0)) : 1}
                           style={{ textAlign: 'center' }}
                         >
-                          Exp {e.exp_number} {e.title.slice(0, 16)} ({e.weightage || 100})
+                          Exp {e.exp_number} ({e.weightage || 100})
                         </th>
                       ))}
 
-                      <th style={{ textAlign: 'center', minWidth: 120 }}>
+                      <th style={{ textAlign: 'center', minWidth: 100 }}>
                         Total Points ({gradeSummaryData.subject.total_weightage})
                       </th>
-                      <th style={{ textAlign: 'center', minWidth: 100 }}>% Allocated</th>
-                      <th style={{ textAlign: 'center', minWidth: 100 }}>Status</th>
-                      <th style={{ textAlign: 'center', minWidth: 110 }}>Actions</th>
+                      <th style={{ textAlign: 'center', minWidth: 86 }}>% Alloc.</th>
+                      <th style={{ textAlign: 'center', minWidth: 88 }}>Status</th>
+                      <th style={{ textAlign: 'center', minWidth: 122 }}>Actions</th>
                     </tr>
 
                     {/* Sub-column row when Rubric Breakdown is toggled */}
                     {includeRubricBreakdown && (
                       <tr>
-                        <th className={styles.subTh}></th>
-                        <th className={styles.subTh}></th>
-                        <th className={styles.subTh}></th>
+                        <td className={styles.subTh} aria-hidden="true"></td>
+                        <td className={styles.subTh} aria-hidden="true"></td>
+                        <td className={styles.subTh} aria-hidden="true"></td>
                         {experimentsList.map(e => (
                           <Fragment key={`sub-${e.id}`}>
                             {includeAutoTC && <th className={styles.subTh}>TC</th>}
@@ -951,10 +965,10 @@ export default function ReportsStudioPage() {
                             <th className={styles.subTh} style={{ color: '#0f172a', fontWeight: 800 }}>Total</th>
                           </Fragment>
                         ))}
-                        <th className={styles.subTh}></th>
-                        <th className={styles.subTh}></th>
-                        <th className={styles.subTh}></th>
-                        <th className={styles.subTh}></th>
+                        <td className={styles.subTh} aria-hidden="true"></td>
+                        <td className={styles.subTh} aria-hidden="true"></td>
+                        <td className={styles.subTh} aria-hidden="true"></td>
+                        <td className={styles.subTh} aria-hidden="true"></td>
                       </tr>
                     )}
                   </thead>
@@ -971,6 +985,7 @@ export default function ReportsStudioPage() {
                           <td style={{ textAlign: 'center' }}>
                             <input
                               type="checkbox"
+                              aria-label={`Select ${s.full_name}`}
                               checked={isSelected}
                               onChange={() => handleToggleSelectRow(s.student_id)}
                             />
@@ -1061,7 +1076,7 @@ export default function ReportsStudioPage() {
                   <div className={styles.paginationLeft}>
                     <span>Show</span>
                     <select
-                      className={styles.pageSelect}
+                      aria-label="Rows per page" className={styles.pageSelect}
                       value={pageSize}
                       onChange={e => {
                         setPageSize(Number(e.target.value));
@@ -1083,6 +1098,7 @@ export default function ReportsStudioPage() {
                   <div className={styles.paginationRight}>
                     <button
                       type="button"
+                      aria-label="Previous page"
                       className={styles.pageBtn}
                       disabled={currentPage === 1}
                       onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
@@ -1114,6 +1130,7 @@ export default function ReportsStudioPage() {
                     )}
                     <button
                       type="button"
+                      aria-label="Next page"
                       className={styles.pageBtn}
                       disabled={currentPage === totalPages}
                       onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
@@ -1144,6 +1161,7 @@ export default function ReportsStudioPage() {
                 <div>
                   <label className={styles.filterLabel} style={{ marginBottom: 4 }}>Report Type</label>
                   <select
+                    aria-label="Report type"
                     className={styles.filterSelect}
                     value={batchReportType}
                     onChange={e => setBatchReportType(e.target.value)}
@@ -1159,6 +1177,7 @@ export default function ReportsStudioPage() {
                 <div>
                   <label className={styles.filterLabel} style={{ marginBottom: 4 }}>Audience</label>
                   <select
+                    aria-label="Target audience"
                     className={styles.filterSelect}
                     value={batchAudience}
                     onChange={e => setBatchAudience(e.target.value as any)}
@@ -1269,7 +1288,7 @@ export default function ReportsStudioPage() {
                 </div>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div className={styles.queueControls}>
                 <button
                   type="button"
                   className={styles.btnSecondary}
@@ -1279,8 +1298,8 @@ export default function ReportsStudioPage() {
                   <RefreshCw size={13} className={reportsLoading ? 'animate-spin' : ''} /> Refresh
                 </button>
                 <select
-                  className={styles.filterSelect}
-                  style={{ width: 'auto' }}
+                  aria-label="Filter queue by report type"
+                  className={`${styles.filterSelect} ${styles.queueFilterSelect}`}
                   value={queueFilterType}
                   onChange={e => setQueueFilterType(e.target.value)}
                 >
@@ -1467,7 +1486,7 @@ export default function ReportsStudioPage() {
                     )}
                     {filteredDossierStudents.map(s => (
                       <option key={s.student_id} value={s.student_id}>
-                        {s.full_name} ({s.roll_number || '—'}) — {(s.points_earned ?? s.subject_score).toFixed(0)} pts
+                        {s.full_name} ({s.roll_number || '—'}) — {Number.isFinite(Number(s.points_earned ?? s.subject_score)) ? Number(s.points_earned ?? s.subject_score).toFixed(0) : '—'} pts
                       </option>
                     ))}
                   </select>
@@ -1561,11 +1580,11 @@ export default function ReportsStudioPage() {
                       Course Points Earned
                     </div>
                     <div style={{ fontSize: 28, fontWeight: 800, color: '#7c3aed', fontFamily: 'Geist' }}>
-                      {(activeDossierStudent.points_earned ?? activeDossierStudent.subject_score).toFixed(2)}
-                      <span style={{ fontSize: 14, color: '#94a3b8' }}> / {(activeDossierStudent.points_allocated ?? gradeSummaryData.subject.total_weightage).toFixed(0)}</span>
+                      {Number.isFinite(Number(activeDossierStudent.points_earned ?? activeDossierStudent.subject_score)) ? Number(activeDossierStudent.points_earned ?? activeDossierStudent.subject_score).toFixed(2) : '—'}
+                      <span style={{ fontSize: 14, color: '#94a3b8' }}> / {Number.isFinite(Number(activeDossierStudent.points_allocated ?? gradeSummaryData.subject.total_weightage)) ? Number(activeDossierStudent.points_allocated ?? gradeSummaryData.subject.total_weightage).toFixed(0) : '—'}</span>
                     </div>
                     <div style={{ fontSize: 12.5, fontWeight: 700, color: '#059669' }}>
-                      {activeDossierStudent.subject_percent ? `${activeDossierStudent.subject_percent.toFixed(1)}% of allocated course marks` : 'No marks allocated'}
+                      {activeDossierStudent.subject_percent != null && Number.isFinite(Number(activeDossierStudent.subject_percent)) ? `${Number(activeDossierStudent.subject_percent).toFixed(1)}% of allocated course marks` : 'No marks allocated'}
                     </div>
                     <div className={styles.formatBtnGroup} style={{ justifyContent: 'flex-end', marginTop: 10 }}>
                       <button
@@ -1719,15 +1738,15 @@ export default function ReportsStudioPage() {
                                 </div>
                               ) : hasScore ? (
                                 <div style={{ fontSize: 11.5, color: '#64748b' }}>
-                                  Overall: <strong>{Number(raw).toFixed(1)}%</strong>
+                                  Overall: <strong>{Number.isFinite(Number(raw)) ? `${Number(raw).toFixed(1)}%` : '—'}</strong>
                                 </div>
                               ) : '—'}
                             </td>
                             <td style={{ textAlign: 'center', fontWeight: 800, color: '#0f172a' }}>
-                              {hasScore ? `${((Number(raw) / 100) * (e.grade_scale || 100)).toFixed(1)} / ${e.grade_scale || 100}` : '—'}
+                              {hasScore && Number.isFinite(Number(raw)) ? `${((Number(raw) / 100) * (e.grade_scale || 100)).toFixed(1)} / ${e.grade_scale || 100}` : '—'}
                             </td>
                             <td style={{ textAlign: 'center', fontWeight: 700, color: '#059669' }}>
-                              {hasScore ? `+${weighted.toFixed(1)} pts` : '—'}
+                              {hasScore && Number.isFinite(Number(weighted)) ? `+${Number(weighted).toFixed(1)} pts` : '—'}
                             </td>
                             <td style={{ fontSize: 12, color: '#475569', maxWidth: 220 }}>
                               {det?.manual_feedback || '—'}
@@ -2033,7 +2052,7 @@ export default function ReportsStudioPage() {
                   <div className={styles.paginationLeft}>
                     <span>Show</span>
                     <select
-                      className={styles.pageSelect}
+                      aria-label="Rows per page" className={styles.pageSelect}
                       value={attendancePageSize}
                       onChange={e => {
                         setAttendancePageSize(Number(e.target.value));

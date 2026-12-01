@@ -136,7 +136,7 @@ export default function NewExamPage() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <label htmlFor="exam-subject" className={styles.formLabel} style={{ margin: 0 }}>Subject *</label>
             {hasArchivedSubjects && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#6b7280', cursor: 'pointer' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#475569', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={showArchivedSubjects}
@@ -147,7 +147,7 @@ export default function NewExamPage() {
             )}
           </div>
           {loadingSubjects ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#6b7280', fontSize: 13, marginTop: 6 }}><Loader2 size={15} className="spin" /> Loading subjects…</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#475569', fontSize: 13, marginTop: 6 }}><Loader2 size={15} className="spin" /> Loading subjects…</div>
           ) : visibleSubjects.length === 0 ? (
             <p style={{ color: '#b45309', fontSize: 13, margin: '6px 0 0' }}>No subjects assigned to you yet. Ask your institution admin to assign a section-subject.</p>
           ) : (
@@ -180,7 +180,7 @@ export default function NewExamPage() {
                   <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 13.5, color: active ? '#7c3aed' : '#374151' }}>
                     <Icon size={15} /> {tc.label}
                   </span>
-                  <span style={{ fontSize: 11.5, color: '#6b7280', lineHeight: 1.35 }}>{tc.hint}</span>
+                  <span style={{ fontSize: 11.5, color: '#475569', lineHeight: 1.35 }}>{tc.hint}</span>
                 </button>
               );
             })}
@@ -196,12 +196,12 @@ export default function NewExamPage() {
         <div className={styles.gridTwo}>
           <div className={styles.formGroup}>
             <label className={styles.formLabel}>Available From</label>
-            <input type="datetime-local" className={styles.input} value={availableFrom} onChange={e => setAvailableFrom(e.target.value)} />
+            <input type="datetime-local" aria-label="Exam availability date and time" className={styles.input} value={availableFrom} onChange={e => setAvailableFrom(e.target.value)} />
             <span style={{ fontSize: 11.5, color: '#9ca3af' }}>Leave blank for “available immediately”.</span>
           </div>
           <div className={styles.formGroup}>
             <label className={styles.formLabel}>Due At (submission deadline)</label>
-            <input type="datetime-local" className={styles.input} value={dueAt} onChange={e => setDueAt(e.target.value)} />
+            <input type="datetime-local" aria-label="Exam availability date and time" className={styles.input} value={dueAt} onChange={e => setDueAt(e.target.value)} />
             <span style={{ fontSize: 11.5, color: '#9ca3af' }}>Leave blank for “no deadline”.</span>
           </div>
         </div>
@@ -209,13 +209,13 @@ export default function NewExamPage() {
         <div className={styles.gridTwo}>
           <div className={styles.formGroup}>
             <label className={styles.formLabel}>Duration (minutes per attempt)</label>
-            <input type="number" min={1} className={styles.input} value={duration} onChange={e => setDuration(Math.max(1, Number(e.target.value) || 1))} />
+            <input type="number" aria-label="Exam numeric setting" min={1} className={styles.input} value={duration} onChange={e => setDuration(Math.max(1, Number(e.target.value) || 1))} />
           </div>
           <div className={styles.formGroup}>
             <label className={styles.formLabel}>Submission Grace Window (seconds, 0–300)</label>
             <input
               id="exam-grace-seconds"
-              type="number"
+              type="number" aria-label="Exam numeric setting"
               min={0}
               max={300}
               className={styles.input}
@@ -228,7 +228,7 @@ export default function NewExamPage() {
         <div className={styles.gridTwo}>
           <div className={styles.formGroup}>
             <label className={styles.formLabel}>Max Attempts</label>
-            <input type="number" min={1} className={styles.input} value={maxAttempts} onChange={e => setMaxAttempts(Math.max(1, Number(e.target.value) || 1))} />
+            <input type="number" aria-label="Exam numeric setting" min={1} className={styles.input} value={maxAttempts} onChange={e => setMaxAttempts(Math.max(1, Number(e.target.value) || 1))} />
           </div>
           <div className={styles.formGroup} />
         </div>
@@ -236,13 +236,13 @@ export default function NewExamPage() {
         <div className={styles.gridTwo}>
           <div className={styles.formGroup}>
             <label className={styles.formLabel}>Pass Threshold (%): {passThreshold}%</label>
-            <input type="range" min={0} max={100} step={5} value={passThreshold}
-              onChange={e => setPassThreshold(Number(e.target.value))} style={{ width: '100%' }} />
+            <input type="range" aria-label="Passing threshold percentage" min={0} max={100} step={5} value={passThreshold}
+              onChange={e => setPassThreshold(Number(e.target.value))} style={{  width: '100%' , height: 40, minHeight: 40, accentColor: '#7c3aed' }} />
           </div>
           <div className={styles.formGroup}>
             <label className={styles.formLabel}>Gradebook Weight (%)</label>
             <input
-              type="number"
+              type="number" aria-label="Exam numeric setting"
               min={0}
               max={100}
               step={5}
@@ -256,22 +256,22 @@ export default function NewExamPage() {
 
         <div style={{ border: '1px solid #e5e7eb', borderRadius: 12, padding: 16, marginBottom: 16 }}>
           <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 700, color: '#111827' }}>Proctoring</h3>
-          <p style={{ margin: '0 0 12px', fontSize: 12.5, color: '#6b7280' }}>
+          <p style={{ margin: '0 0 12px', fontSize: 12.5, color: '#475569' }}>
             Violations are recorded per attempt and shown on the Results tab.
           </p>
           <label style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, fontSize: 13.5, cursor: 'pointer' }}>
             <input type="checkbox" checked={proctorFocus} onChange={e => setProctorFocus(e.target.checked)} style={{ width: 17, height: 17, accentColor: '#7c3aed' }} />
-            <span><strong>Focus tracking</strong> <span style={{ color: '#6b7280' }}>— record tab switches and focus loss</span></span>
+            <span><strong>Focus tracking</strong> <span style={{ color: '#475569' }}>— record tab switches and focus loss</span></span>
           </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, fontSize: 13.5, cursor: 'pointer' }}>
             <input type="checkbox" checked={proctorLockdown} onChange={e => setProctorLockdown(e.target.checked)} style={{ width: 17, height: 17, accentColor: '#7c3aed' }} />
-            <span><strong>Lockdown</strong> <span style={{ color: '#6b7280' }}>— block copy, paste, and right-click</span></span>
+            <span><strong>Lockdown</strong> <span style={{ color: '#475569' }}>— block copy, paste, and right-click</span></span>
           </label>
           {(proctorFocus || proctorLockdown) && (
             <div className={styles.formGroup} style={{ marginTop: 8, marginBottom: 0 }}>
               <label className={styles.formLabel}>Auto-submit after violations (0 = never)</label>
               <input
-                type="number"
+                type="number" aria-label="Exam numeric setting"
                 min={0}
                 className={styles.input}
                 value={maxViolations}
@@ -282,7 +282,7 @@ export default function NewExamPage() {
         </div>
 
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, color: '#374151', fontWeight: 600, marginBottom: 20, cursor: 'pointer' }}>
-          <input type="checkbox" checked={shuffle} onChange={e => setShuffle(e.target.checked)} style={{ width: 16, height: 16 }} />
+          <input type="checkbox" checked={shuffle} onChange={e => setShuffle(e.target.checked)} style={{ width: 17, height: 17, accentColor: '#7c3aed' }} />
           Shuffle question order per attempt
         </label>
 

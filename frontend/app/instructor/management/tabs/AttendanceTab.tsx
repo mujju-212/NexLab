@@ -14,7 +14,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
   cohortAttendance,
   onSelectStudent,
 }) => {
-  const overallRate = cohortAttendance?.overall_attendance ?? 0;
+  const overallRate: number | null = cohortAttendance?.overall_attendance ?? null;
   const totalStudents = cohortAttendance?.total_students ?? 0;
   const donutBands = cohortAttendance?.donut_bands ?? [];
   const studentList = cohortAttendance?.students ?? [];
@@ -58,14 +58,14 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
             <span className={styles.kpiValue} style={{ fontSize: '2.5rem' }}>
-              {overallRate}%
+              {overallRate != null ? `${overallRate}%` : '—'}
             </span>
             <p className={styles.kpiSubText}>
               Mean attendance rate across active curriculum sessions
             </p>
           </div>
           <div style={{ height: 6, background: '#e2e8f0', borderRadius: 4, overflow: 'hidden', marginTop: '0.5rem' }}>
-            <div style={{ width: `${overallRate}%`, height: '100%', background: '#10b981', borderRadius: 4 }} />
+            <div style={{ width: overallRate != null ? `${Math.min(100, overallRate)}%` : '0%', height: '100%', background: overallRate != null ? '#10b981' : '#cbd5e1', borderRadius: 4 }} />
           </div>
         </div>
 
@@ -166,7 +166,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
               </tr>
             ) : (
               studentList.map((st: any, idx: number) => {
-                const rate = st.attendance_rate != null ? Math.round(st.attendance_rate) : 0;
+                const rate = st.attendance_rate != null ? Math.round(st.attendance_rate) : null;
                 return (
                   <tr key={st.student_id || idx}>
                     <td style={{ textAlign: 'center', color: '#94a3b8', fontSize: '0.78rem' }}>
@@ -200,13 +200,13 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                           <div
                             className={styles.progressBarFill}
                             style={{
-                              width: `${Math.min(100, rate)}%`,
-                              background: rate >= 75 ? '#10b981' : (rate >= 60 ? '#f59e0b' : '#ef4444'),
+                              width: rate != null ? `${Math.min(100, rate)}%` : '0%',
+                              background: rate == null ? '#cbd5e1' : rate >= 75 ? '#10b981' : (rate >= 60 ? '#f59e0b' : '#ef4444'),
                             }}
                           />
                         </div>
                         <span className={styles.progressLabel}>
-                          {rate}%
+                          {rate != null ? `${rate}%` : '—'}
                         </span>
                       </div>
                     </td>
@@ -220,7 +220,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                     </td>
 
                     <td style={{ textAlign: 'center', fontWeight: 600, color: '#7c3aed' }}>
-                      {st.excused_count ?? '0'}
+                      {st.excused_count ?? '—'}
                     </td>
 
                     <td style={{ textAlign: 'right' }}>
@@ -249,7 +249,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
           </div>
         ) : (
           studentList.map((st: any, idx: number) => {
-            const rate = st.attendance_rate != null ? Math.round(st.attendance_rate) : 0;
+            const rate = st.attendance_rate != null ? Math.round(st.attendance_rate) : null;
 
             return (
               <div key={st.student_id || idx} className={styles.mobileStudentCard}>
@@ -267,10 +267,11 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                   </div>
                   <span
                     className={`${styles.riskPill} ${
-                      rate >= 75 ? styles.riskOk : (rate >= 60 ? styles.riskWatch : styles.riskCritical)
+                      rate == null ? '' : rate >= 75 ? styles.riskOk : (rate >= 60 ? styles.riskWatch : styles.riskCritical)
                     }`}
+                    style={rate == null ? { background: '#f1f5f9', color: '#64748b' } : undefined}
                   >
-                    {rate}% Attendance
+                    {rate != null ? `${rate}% Attendance` : 'No sessions'}
                   </span>
                 </div>
 
@@ -278,9 +279,9 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                 <div style={{ height: 6, background: '#e2e8f0', borderRadius: 4, overflow: 'hidden' }}>
                   <div
                     style={{
-                      width: `${Math.min(100, rate)}%`,
+                      width: rate != null ? `${Math.min(100, rate)}%` : '0%',
                       height: '100%',
-                      background: rate >= 75 ? '#10b981' : (rate >= 60 ? '#f59e0b' : '#ef4444'),
+                      background: rate == null ? '#cbd5e1' : rate >= 75 ? '#10b981' : (rate >= 60 ? '#f59e0b' : '#ef4444'),
                       borderRadius: 4,
                     }}
                   />
@@ -303,7 +304,7 @@ export const AttendanceTab: React.FC<AttendanceTabProps> = ({
                   <div className={styles.mobileMetricItem}>
                     <span className={styles.mobileMetricLabel}>Excused</span>
                     <span className={styles.mobileMetricVal} style={{ color: '#7c3aed' }}>
-                      {st.excused_count ?? '0'}
+                      {st.excused_count ?? '—'}
                     </span>
                   </div>
                 </div>

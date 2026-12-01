@@ -1,5 +1,7 @@
 'use client';
 
+const formatSectionLabel = (name?: string | null) => { if (!name) return 'Section —'; return /^section\s+/i.test(name.trim()) ? name.trim() : `Section ${name.trim()}`; };
+
 /**
  * Session Creation Wizard — full-page, 4-step flow (design doc §3.3 + D12):
  *
@@ -95,7 +97,10 @@ export default function ScheduleWizardPage() {
   const [ssId, setSsId] = useState('');
   const [expId, setExpId] = useState('');
   const [title, setTitle] = useState('');
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
   const [time, setTime] = useState(() => {
     const d = new Date(Date.now() + 60 * 60 * 1000);   // next full hour, +1h
     d.setMinutes(0, 0, 0);
@@ -325,7 +330,7 @@ export default function ScheduleWizardPage() {
               className={scheduleStyles.stepPill}
               style={{
                 background: i === step ? 'linear-gradient(135deg, var(--primary-light), var(--primary))' : i < step ? 'var(--primary-tint)' : '#f3f4f6',
-                color: i === step ? '#fff' : i < step ? 'var(--primary)' : '#9ca3af',
+                color: i === step ? '#fff' : i < step ? 'var(--primary)' : '#475569',
                 cursor: i < step ? 'pointer' : 'default',
               }}
               onClick={() => i < step && setStep(i)}
@@ -334,7 +339,7 @@ export default function ScheduleWizardPage() {
                 className={scheduleStyles.stepBadge}
                 style={{
                   background: i === step ? 'rgba(255,255,255,.25)' : i < step ? 'var(--primary)' : '#e5e7eb',
-                  color: i === step ? '#fff' : i < step ? '#fff' : '#9ca3af',
+                  color: i === step ? '#fff' : i < step ? '#fff' : '#475569',
                 }}
               >
                 {i < step ? <Check size={12} strokeWidth={3} /> : i + 1}
@@ -359,7 +364,7 @@ export default function ScheduleWizardPage() {
           {step === 0 && (
             <div style={{ display: 'grid', gap: 22 }}>
               <section>
-                <h3 style={{ margin: '0 0 10px', fontSize: 15, fontWeight: 800, color: '#111827' }}>1 · Pick the class</h3>
+                <h2 style={{ margin: '0 0 10px', fontSize: 15, fontWeight: 800, color: '#111827' }}>1 · Pick the class</h2>
                 {sectionSubjects.length === 0 ? (
                   <p style={{ fontSize: 13.5, color: '#6b7280' }}>
                     No section-subjects assigned to you yet — ask your institution admin.
@@ -381,7 +386,7 @@ export default function ScheduleWizardPage() {
                             {ss.subject_name}
                           </p>
                           <p style={{ margin: '3px 0 0', fontSize: 12.5, color: '#6b7280' }}>
-                            {ss.subject_code} · Section {ss.section_name}
+                            {ss.subject_code} · {formatSectionLabel(ss.section_name)}
                           </p>
                           <span style={{
                             display: 'inline-flex', alignItems: 'center', gap: 5, marginTop: 8, fontSize: 11.5, fontWeight: 700,
@@ -399,7 +404,7 @@ export default function ScheduleWizardPage() {
 
               {ssId && (
                 <section>
-                  <h3 style={{ margin: '0 0 10px', fontSize: 15, fontWeight: 800, color: '#111827' }}>2 · Pick the experiment</h3>
+                  <h2 style={{ margin: '0 0 10px', fontSize: 15, fontWeight: 800, color: '#111827' }}>2 · Pick the experiment</h2>
                   {experimentsForSubject.length === 0 ? (
                     <p style={{ fontSize: 13.5, color: '#b45309', display: 'flex', alignItems: 'center', gap: 6 }}>
                       <AlertTriangle size={15} /> No experiments for this subject yet — create one under Experiments first.
@@ -442,11 +447,11 @@ export default function ScheduleWizardPage() {
           {step === 1 && (
             <div className={scheduleStyles.twoColLayout}>
               <div style={{ background: '#fff', borderRadius: 18, border: '1px solid #e5e7eb', padding: 22 }}>
-                <h3 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 800, color: '#201b2e' }}>When does it run?</h3>
+                <h2 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 800, color: '#201b2e' }}>When does it run?</h2>
                 <div className={scheduleStyles.dateTimeGrid}>
                   <div>
                     <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: '#374151', marginBottom: 6 }}>Date</label>
-                    <input type="date" value={date} min={new Date().toISOString().slice(0, 10)}
+                    <input type="date" value={date} min={`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(new Date().getDate()).padStart(2, "0")}`}
                       onChange={e => setDate(e.target.value)}
                       style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: '1px solid #e5e7eb', fontSize: 14, boxSizing: 'border-box' }} />
                   </div>
@@ -489,24 +494,24 @@ export default function ScheduleWizardPage() {
                   {selectedExp?.title ?? '—'}
                 </p>
                 <p style={{ margin: 0, fontSize: 13, color: 'var(--primary-soft)', opacity: 0.85 }}>
-                  {selectedSS?.subject_name} · Section {selectedSS?.section_name}
+                  {selectedSS?.subject_name} · {formatSectionLabel(selectedSS?.section_name)}
                 </p>
                 <div style={{ height: 1, background: 'rgba(255,255,255,.12)', margin: '16px 0' }} />
                 <div className={scheduleStyles.previewGrid}>
                   <div>
-                    <p style={{ margin: 0, fontSize: 11, color: '#9ca3af', fontWeight: 700, textTransform: 'uppercase' }}>Starts</p>
+                    <p style={{ margin: 0, fontSize: 11, color: '#cbd5e1', fontWeight: 700, textTransform: 'uppercase' }}>Starts</p>
                     <p style={{ margin: '3px 0 0', fontWeight: 700, color: '#fff' }}>{fmtDateTime(date, time)}</p>
                   </div>
                   <div>
-                    <p style={{ margin: 0, fontSize: 11, color: '#9ca3af', fontWeight: 700, textTransform: 'uppercase' }}>Duration</p>
+                    <p style={{ margin: 0, fontSize: 11, color: '#cbd5e1', fontWeight: 700, textTransform: 'uppercase' }}>Duration</p>
                     <p style={{ margin: '3px 0 0', fontWeight: 700, color: '#fff' }}>{duration} minutes</p>
                   </div>
                   <div>
-                    <p style={{ margin: 0, fontSize: 11, color: '#9ca3af', fontWeight: 700, textTransform: 'uppercase' }}>Students</p>
+                    <p style={{ margin: 0, fontSize: 11, color: '#cbd5e1', fontWeight: 700, textTransform: 'uppercase' }}>Students</p>
                     <p style={{ margin: '3px 0 0', fontWeight: 700, color: '#fff' }}>{selectedSS?.student_count ?? '—'}</p>
                   </div>
                   <div>
-                    <p style={{ margin: 0, fontSize: 11, color: '#9ca3af', fontWeight: 700, textTransform: 'uppercase' }}>Late join</p>
+                    <p style={{ margin: 0, fontSize: 11, color: '#cbd5e1', fontWeight: 700, textTransform: 'uppercase' }}>Late join</p>
                     <p style={{ margin: '3px 0 0', fontWeight: 700, color: '#fff' }}>{lateJoinMin} min window</p>
                   </div>
                 </div>
@@ -518,7 +523,7 @@ export default function ScheduleWizardPage() {
           {step === 2 && (
             <div style={{ display: 'grid', gap: 22 }}>
               <div style={{ background: '#fff', borderRadius: 18, border: '1px solid #e5e7eb', padding: 22 }}>
-                <h3 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 800, color: '#111827' }}>Entry rules</h3>
+                <h2 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 800, color: '#111827' }}>Entry rules</h2>
                 <div className={scheduleStyles.threeColGrid}>
                   <div>
                     <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: '#374151', marginBottom: 6 }}>
@@ -563,7 +568,7 @@ export default function ScheduleWizardPage() {
 
               <div style={{ background: '#fff', borderRadius: 18, border: '1px solid #e5e7eb', padding: 22 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                  <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: '#111827' }}>Proctoring & monitoring</h3>
+                  <h2 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: '#111827' }}>Proctoring & monitoring</h2>
                   {selectedExp && (
                     <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, fontWeight: 700, color: 'var(--primary)', cursor: 'pointer' }}>
                       <input type="checkbox" checked={useExpProctor}
@@ -611,7 +616,7 @@ export default function ScheduleWizardPage() {
           {step === 3 && (
             <div className={scheduleStyles.twoColLayout}>
               <div style={{ background: '#fff', borderRadius: 18, border: '1px solid #e5e7eb', padding: 24 }}>
-                <h3 style={{ margin: '0 0 16px', fontSize: 15, fontWeight: 800, color: '#111827' }}>Review everything</h3>
+                <h2 style={{ margin: '0 0 16px', fontSize: 15, fontWeight: 800, color: '#111827' }}>Review everything</h2>
                 {[
                   ['Class', `${selectedSS?.subject_name} — Section ${selectedSS?.section_name}`],
                   ['Experiment', `${selectedExp?.title ?? '—'}${selectedExp?.is_published ? '' : ' (draft)'}`],
@@ -639,7 +644,7 @@ export default function ScheduleWizardPage() {
               </div>
 
               <div style={{ background: '#fff', borderRadius: 18, border: '1px solid #e5e7eb', padding: 24 }}>
-                <h3 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 800, color: '#111827' }}>Pre-flight checklist</h3>
+                <h2 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 800, color: '#111827' }}>Pre-flight checklist</h2>
                 {preflight.map(p => (
                   <div key={p.label} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0' }}>
                     <span style={{

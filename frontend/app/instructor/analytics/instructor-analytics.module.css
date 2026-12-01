@@ -38,7 +38,7 @@
 
 .pageSubtitle {
   font-size: 0.875rem;
-  color: #64748b;
+  color: #475569;
   margin: 0;
 }
 
@@ -234,7 +234,7 @@
   border-radius: 8px;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #64748b;
+  color: #475569;
   background: transparent;
   border: 1px solid transparent;
   cursor: pointer;
@@ -262,7 +262,7 @@
   width: 15px;
   height: 15px;
   flex-shrink: 0;
-  color: #64748b;
+  color: #475569;
   transition: color 0.15s ease, transform 0.15s ease;
 }
 
@@ -399,7 +399,7 @@
 
 .kpiSubtext {
   font-size: 0.75rem;
-  color: #64748b;
+  color: #475569;
   margin-top: 4px;
 }
 
@@ -488,7 +488,7 @@
 
 .cardSubtitle {
   font-size: 0.775rem;
-  color: #64748b;
+  color: #475569;
   margin-top: 1px;
 }
 
@@ -572,7 +572,7 @@
   padding: 8px 10px;
   font-size: 0.725rem;
   font-weight: 700;
-  color: #64748b;
+  color: #475569;
   text-transform: uppercase;
   letter-spacing: 0.03em;
   border-bottom: 1px solid #e2e8f0;
@@ -629,7 +629,7 @@
 
 .studentRoll {
   font-size: 0.725rem;
-  color: #64748b;
+  color: #475569;
   margin-top: 1px;
 }
 
@@ -773,7 +773,7 @@
 
 .donutCenterSub {
   font-size: 0.65rem;
-  color: #64748b;
+  color: #475569;
   margin-top: 2px;
 }
 
@@ -887,7 +887,7 @@
 
 .quadrantDesc {
   font-size: 0.675rem;
-  color: #64748b;
+  color: #475569;
   margin-top: 1px;
 }
 
@@ -914,7 +914,7 @@
   left: -2px;
   font-size: 0.7rem;
   font-weight: 600;
-  color: #64748b;
+  color: #475569;
 }
 
 .axisLabelX {
@@ -923,7 +923,7 @@
   right: 0;
   font-size: 0.7rem;
   font-weight: 600;
-  color: #64748b;
+  color: #475569;
 }
 
 /* ── Quality Distribution Table ── */
@@ -963,7 +963,7 @@
 }
 
 .qualityPct {
-  color: #64748b;
+  color: #475569;
   font-size: 0.75rem;
   width: 35px;
   text-align: right;
@@ -1231,7 +1231,7 @@
 
 .expHeaderSubtitle {
   font-size: 0.75rem;
-  color: #64748b;
+  color: #475569;
 }
 
 .metricSelector {
@@ -1326,7 +1326,7 @@
 
 .donutLegendPct {
   font-weight: 500;
-  color: #64748b;
+  color: #475569;
   min-width: 28px;
   text-align: right;
 }
@@ -1510,7 +1510,7 @@
 .metricsTable th {
   padding: 10px 16px;
   background: #f8fafc;
-  color: #64748b;
+  color: #475569;
   font-weight: 600;
   border-bottom: 1px solid #e2e8f0;
   white-space: nowrap;
@@ -1755,7 +1755,7 @@
 
 .kpiTrendSubtext {
   font-size: 0.7rem;
-  color: #64748b;
+  color: #475569;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -1907,7 +1907,7 @@
 .heatmapColHeader {
   font-size: 0.675rem;
   font-weight: 600;
-  color: #64748b;
+  color: #475569;
   text-align: center;
   cursor: pointer;
   padding: 2px 0;
@@ -1985,7 +1985,7 @@
   padding-top: 8px;
   border-top: 1px solid #f1f5f9;
   font-size: 0.7rem;
-  color: #64748b;
+  color: #475569;
 }
 
 .heatmapLegendItem {
@@ -2071,13 +2071,13 @@
 
   .integrityKpiCard:hover {
     transform: translateY(-2px);
-    box-shadow: 0 6px 16px rgba(99, 102, 241, 0.1);
+    box-shadow: 0 6px 16px rgba(124, 58, 237, 0.1);
     border-color: #cbd5e1;
   }
 
   .integrityKpiCardActive {
     border-color: #7c3aed !important;
-    box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.2), 0 6px 16px rgba(99, 102, 241, 0.1) !important;
+    box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.2), 0 6px 16px rgba(124, 58, 237, 0.1) !important;
   }
 
   .integrityKpiTop {
@@ -2246,7 +2246,7 @@
 
   .integritySubtitle {
     font-size: 0.75rem;
-    color: #64748b;
+    color: #475569;
     margin: 0;
   }
 
@@ -2314,7 +2314,7 @@
     padding: 7px 6px;
     font-size: 0.7rem;
     font-weight: 700;
-    color: #64748b;
+    color: #475569;
     text-transform: capitalize;
     border-bottom: 1px solid #e2e8f0;
     white-space: nowrap;
@@ -2413,7 +2413,7 @@
 
   .expText {
     font-size: 0.68rem;
-    color: #64748b;
+    color: #475569;
     white-space: nowrap;
   }
 
@@ -2534,7 +2534,7 @@
 
   .actionBtnOutline:hover {
     background: #f5f3ff;
-    border-color: #818cf8;
+    border-color: #a78bfa;
   }
 
   /* Evidence Mix Card */
@@ -2575,7 +2575,7 @@
 
   .donutCenterSub {
     font-size: 0.68rem;
-    color: #64748b;
+    color: #475569;
     font-weight: 500;
     line-height: 1.1;
     max-width: 65px;
@@ -2608,7 +2608,7 @@
   .legendRowActive {
     background: #f5f3ff;
     font-weight: 700;
-    outline: 1px solid #c7d2fe;
+    outline: 1px solid #ddd6fe;
   }
 
   .legendNameCol {
@@ -2638,7 +2638,7 @@
   }
 
   .legendPct {
-    color: #64748b;
+    color: #475569;
     font-size: 0.7rem;
     min-width: 24px;
     text-align: right;
@@ -2654,7 +2654,7 @@
     align-items: flex-start;
     gap: 6px;
     font-size: 0.7rem;
-    color: #1e40af;
+    color: #5b21b6;
     line-height: 1.35;
     margin-bottom: 10px;
   }
@@ -2809,7 +2809,7 @@
     align-items: center;
     gap: 6px;
     font-size: 0.7rem;
-    color: #64748b;
+    color: #475569;
   }
 
   .tagPill {
@@ -2868,7 +2868,7 @@
     background: none;
     border: none;
     font-size: 1.25rem;
-    color: #64748b;
+    color: #475569;
     cursor: pointer;
     padding: 4px;
     border-radius: 6px;
@@ -2969,7 +2969,7 @@
   font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: #64748b;
+  color: #475569;
   white-space: nowrap;
 }
 
@@ -3007,7 +3007,7 @@
 }
 
 .cascadingLevelIcon {
-  color: #64748b;
+  color: #475569;
   flex-shrink: 0;
 }
 
@@ -3081,7 +3081,7 @@
 .cascadingActiveTagReset {
   background: none;
   border: 1px dashed #cbd5e1;
-  color: #64748b;
+  color: #475569;
   cursor: pointer;
   padding: 3px 8px;
   border-radius: 6px;
@@ -3116,7 +3116,7 @@
 .cascadingAuxLabel {
   font-size: 0.72rem;
   font-weight: 600;
-  color: #64748b;
+  color: #475569;
   white-space: nowrap;
 }
 
@@ -3191,7 +3191,7 @@
 
 .paginationText {
   font-size: 13px;
-  color: #64748b;
+  color: #475569;
   font-weight: 500;
   display: flex;
   align-items: center;
@@ -3427,3 +3427,50 @@
   }
 }
 
+/* ── Mobile App Native Polish (390px & 375px) ── */
+.quadrantContainer {
+  margin-bottom: 30px;
+}
+
+.quadrantBoxTL,
+.quadrantBoxBL {
+  padding-left: 36px;
+}
+
+@media (max-width: 768px) {
+  .analyticsMobileToggleBtn {
+    min-height: 40px;
+    padding: 8px 14px;
+  }
+  .tabBtn {
+    min-height: 40px;
+    padding: 8px 12px;
+  }
+  .trendLegendBtn {
+    min-height: 40px;
+    padding: 6px 12px;
+  }
+  .pillBtn {
+    min-height: 40px;
+    padding: 6px 12px;
+  }
+  .viewAllLink {
+    min-height: 40px;
+    padding: 6px 10px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .panelCard input[type="text"],
+  .panelCard input[type="search"],
+  .panelCard input {
+    min-height: 40px;
+  }
+}
+
+.kpiCard {
+  justify-content: flex-start !important;
+}
+.kpiSub,
+.kpiCardSub {
+  margin-top: 4px !important;
+}

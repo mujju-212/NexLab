@@ -29,11 +29,11 @@ function LiveLabRedirect() {
       try {
         const res = await sessionService.list();
         const list = (res.sessions ?? []) as { id: string; status: string }[];
-        const active = list.find(s => s.status === 'active');
+        const active = list.find(s => s.status === 'active' || s.status === 'live');
         if (cancelled) return;
-        router.replace(active ? `/instructor/sessions/${active.id}/live` : '/instructor/sessions');
+        router.replace(active ? `/instructor/sessions/${active.id}/live` : '/instructor/sessions?notice=no-active-live');
       } catch {
-        if (!cancelled) router.replace('/instructor/sessions');
+        if (!cancelled) router.replace('/instructor/sessions?notice=no-active-live');
       }
     })();
     return () => { cancelled = true; };

@@ -32,6 +32,7 @@ import StudentScreenViewer from '@/components/instructor/StudentScreenViewer';
 import styles from '../../../shared.module.css';
 import chatStyles from './live.module.css';
 import { useAuthStore } from '@/store/auth-store';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 const MODES = [
   { value: 'briefing',    label: 'Briefing',    Icon: ClipboardList },
@@ -178,9 +179,20 @@ export default function ConductorPage() {
   const [scratchRunning, setScratchRunning] = useState(false);
   const [languages, setLanguages] = useState<CompilerLanguage[]>([]);
 
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toast3 = useCallback((msg: string) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast(msg);
-    setTimeout(() => setToast(null), 3000);
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
   }, []);
 
   // ── Present Tab Sidebar Resize & Minimize ──────────────────────────────
@@ -199,9 +211,19 @@ export default function ConductorPage() {
   const [chatCardCollapsed, setChatCardCollapsed] = useState(false);
   const [studentCtrlCollapsed, setStudentCtrlCollapsed] = useState(false);
 
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
+    };
+  }, []);
+
   // Resize handler for Present tab sidebar (dragging right increases width)
   const startResizePresentSidebar = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
+    resizeCleanupRef.current?.();
     setIsDraggingPresentSidebar(true);
     const startX = e.clientX;
     const startWidth = presentSidebarWidth;
@@ -216,8 +238,15 @@ export default function ConductorPage() {
       setIsDraggingPresentSidebar(false);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
+      if (resizeCleanupRef.current === cleanup) resizeCleanupRef.current = null;
     };
 
+    const cleanup = () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    resizeCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
   }, [presentSidebarWidth]);
@@ -225,6 +254,7 @@ export default function ConductorPage() {
   // Resize handler for Video tab right sidebar (dragging left increases width)
   const startResizeVideoSidebar = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
+    resizeCleanupRef.current?.();
     setIsDraggingVideoSidebar(true);
     const startX = e.clientX;
     const startWidth = videoSidebarWidth;
@@ -239,23 +269,34 @@ export default function ConductorPage() {
       setIsDraggingVideoSidebar(false);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
+      if (resizeCleanupRef.current === cleanup) resizeCleanupRef.current = null;
     };
 
+    const cleanup = () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+
+    resizeCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
   }, [videoSidebarWidth]);
 
   // ── Load live state ─────────────────────────────────────────────────────
+  const loadSeqRef = useRef(0);
   const loadState = useCallback(async () => {
     if (!sessionId) return;
+    const seq = ++loadSeqRef.current;
     try {
       const data = await experienceService.liveState(sessionId);
+      if (seq !== loadSeqRef.current) return;
       setState(data);
       setChatMessages(data.chat || []);
     } catch (e: any) {
+      if (seq !== loadSeqRef.current) return;
       toast3(e?.response?.data?.error || 'Failed to load session');
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [sessionId, toast3]);
 
@@ -304,7 +345,8 @@ export default function ConductorPage() {
       });
     }, []),
     onChatMessage: useCallback((data: ChatMessagePayload) => {
-      setChatMessages(prev => [...prev, data as ChatMessage]);
+      const msg = data as ChatMessage;
+      setChatMessages(prev => prev.some(m => m.id === msg.id) ? prev : [...prev, msg]);
     }, []),
     onProctorPolicy: useCallback((data: ProctorPolicyPayload) => {
       setState(prev => {
@@ -437,9 +479,21 @@ export default function ConductorPage() {
     setConfirmDialog(null);
     setBusy('end');
     try {
-      await experienceService.setMode(sessionId, 'ended');
-      await experienceService.finalizeGrades(sessionId);
-      toast3('Session ended, grades finalized');
+      try {
+        await experienceService.setMode(sessionId, 'ended');
+      } catch (e: any) {
+        if (e?.response?.status !== 409) throw e;
+      }
+      if (experimentId) {
+        try {
+          await experienceService.finalizeGrades(sessionId);
+          toast3('Session ended, grades finalized');
+        } catch (e: any) {
+          toast3(e?.response?.data?.error || 'Session ended, but grade finalization failed — please review grades.');
+        }
+      } else {
+        toast3('Session ended');
+      }
       router.push('/instructor/sessions');
     } catch (e: any) { toast3(e?.response?.data?.error || 'Failed'); }
     finally { setBusy(null); }
@@ -476,7 +530,7 @@ export default function ConductorPage() {
     finally { setBusy(null); }
   };
 
-  const forceSubmit = async (studentId?: string) => {
+  const forceSubmit = async (studentId?: string): Promise<boolean> => {
     setConfirmDialog(null);
     setBusy('force');
     try {
@@ -497,8 +551,11 @@ export default function ConductorPage() {
       } else {
         toast3(`Force-submit: ${pending} live requested, ${already} already submitted, ${offline} offline`);
       }
-    } catch (e: any) { toast3(e?.response?.data?.error || 'Failed'); }
-    finally { setBusy(null); }
+      return true;
+    } catch (e: any) {
+      toast3(e?.response?.data?.error || 'Failed');
+      return false;
+    } finally { setBusy(null); }
   };
 
   const launchQuizModule = async (moduleId: string, title?: string) => {
@@ -722,7 +779,9 @@ export default function ConductorPage() {
   const elapsed = useMemo(() => {
     const st = (state?.session as { started_at?: string | null } | undefined)?.started_at;
     if (!st) return '00:00:00';
-    const s = Math.max(0, Math.floor((now - new Date(st).getTime()) / 1000));
+    const stMs = new Date(st).getTime();
+    if (!Number.isFinite(stMs)) return '00:00:00';
+    const s = Math.max(0, Math.floor((now - stMs) / 1000));
     const p = (n: number) => String(n).padStart(2, '0');
     return `${p(Math.floor(s / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
   }, [state, now]);
@@ -776,7 +835,7 @@ export default function ConductorPage() {
   if (loading) {
     return (
       <InstructorShell activePage="Live Conductor">
-        <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-3, #6b7280)' }}>
+        <div style={{ padding: 40, textAlign: 'center', color: '#475569' }}>
           <Loader2 size={24} className="animate-spin" style={{ margin: '0 auto 12px' }} /> Loading session…
         </div>
       </InstructorShell>
@@ -786,8 +845,8 @@ export default function ConductorPage() {
     return (
       <InstructorShell activePage="Live Conductor">
         <div style={{ padding: 48, textAlign: 'center', maxWidth: 480, margin: '40px auto' }}>
-          <div style={{ color: '#dc2626', fontWeight: 700, fontSize: 16, marginBottom: 8 }}>Unable to load live session</div>
-          <p style={{ color: 'var(--text-3, #6b7280)', fontSize: 13.5, marginBottom: 20 }}>
+          <div style={{ color: '#dc2626', fontWeight: 700, fontSize: 16, marginBottom: 8 , minHeight: 40 }}>Unable to load live session</div>
+          <p style={{ color: '#475569', fontSize: 13.5, marginBottom: 20 }}>
             {'This session could not be loaded or is not assigned to your account.'}
           </p>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
@@ -828,38 +887,44 @@ export default function ConductorPage() {
               title="Back to Sessions"
               style={{
                 display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4,
-                padding: '6px 10px', borderRadius: 8, border: '1px solid #e5e7eb',
+                padding: '8px 12px', minHeight: 40, borderRadius: 8, border: '1px solid #e5e7eb',
                 background: '#fff', color: 'var(--text-2, #374151)', fontSize: 12.5,
                 fontWeight: 600, cursor: 'pointer', flexShrink: 0,
               }}
             >
               <ArrowLeft size={14} /> Sessions
             </button>
-            <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: 'var(--text-1, #111827)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: 'var(--text-1, #111827)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {(state.experiment?.title as string) || (state.session?.title as string) || 'Live Lab'}
-            </h2>
+            </h1>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
             {isLive && (
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 999, padding: '6px 12px', fontSize: 12, fontWeight: 700, color: '#059669' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: 999, padding: '8px 14px', minHeight: 40, fontSize: 12, fontWeight: 700, color: '#047857' }}>
                 <span style={{ width: 7, height: 7, borderRadius: 99, background: '#10b981' }} />
                 Live
                 <span style={{ fontVariantNumeric: 'tabular-nums', color: '#065f46' }}>{elapsed}</span>
               </span>
             )}
-            <button
-              type="button"
-              onClick={() => setConfirmDialog({ kind: 'end' })}
-              disabled={busy === 'end'}
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: 6,
-                padding: '8px 14px', borderRadius: 10, border: 'none', cursor: 'pointer',
-                background: '#ef4444', color: '#fff', fontWeight: 700, fontSize: 13,
-              }}
-            >
-              {busy === 'end' ? <Loader2 size={14} className="animate-spin" /> : <Square size={13} />} End
-            </button>
+            {isLive ? (
+              <button
+                type="button"
+                onClick={() => setConfirmDialog({ kind: 'end' })}
+                disabled={busy === 'end'}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 6,
+                  padding: '8px 14px', borderRadius: 10, border: 'none', cursor: 'pointer',
+                  background: '#dc2626', color: '#fff', fontWeight: 700, fontSize: 13,
+                  minHeight: 40 }}
+              >
+                {busy === 'end' ? <Loader2 size={14} className="animate-spin" /> : <Square size={13} />} End
+              </button>
+            ) : (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: 999, padding: '7px 13px', fontSize: 12, fontWeight: 700, color: '#475569', textTransform: 'capitalize' }}>
+                {String(state.session?.status || 'Ended')}
+              </span>
+            )}
           </div>
         </div>
 
@@ -867,7 +932,7 @@ export default function ConductorPage() {
         <div style={{
           display: 'flex', alignItems: 'center', gap: 4, background: 'var(--primary-tint, #f5f3ff)',
           borderRadius: 10, padding: 3, border: '1px solid var(--primary-soft, #ede9fe)',
-          overflowX: 'auto', maxWidth: '100%', width: 'fit-content',
+          flexWrap: 'nowrap', overflowX: 'auto', maxWidth: '100%', width: 'fit-content',
           WebkitOverflowScrolling: 'touch', scrollbarWidth: 'none',
         }}>
           {MODES.map(m => {
@@ -881,10 +946,10 @@ export default function ConductorPage() {
                 disabled={busy === 'mode'}
                 style={{
                   display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap',
-                  padding: '6px 12px', borderRadius: 8, border: 'none', cursor: 'pointer',
+                  padding: '8px 14px', minHeight: 40, borderRadius: 8, border: 'none', cursor: 'pointer',
                   fontSize: 12.5, fontWeight: 600,
                   background: active ? 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))' : 'transparent',
-                  color: active ? '#fff' : 'var(--text-3, #6b7280)',
+                  color: active ? '#fff' : '#475569',
                   opacity: busy === 'mode' ? .6 : 1,
                 }}
               >
@@ -900,7 +965,7 @@ export default function ConductorPage() {
         background: mode === 'paused' ? '#fef3c7' : mode === 'quiz_active' ? '#ede9fe' : '#f3f4f6',
         fontSize: 13, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
         <strong>Rules: {rules?.label || 'Working'}</strong>
-        <span>Code: {rules?.code || 'open'}</span><span>Quiz: {rules?.quiz || 'open'}</span>
+        <span>Code: {(rules?.code || 'open').replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase())}</span><span>Quiz: {(rules?.quiz || 'open').replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase())}</span>
         <span>Submit: {rules?.submit === false ? 'Locked' : 'Allowed'}</span><span>Proctor: {proctorSummary}</span>
       </div>
 
@@ -926,7 +991,7 @@ export default function ConductorPage() {
           <div className={styles.kpiCard}>
             <p className={styles.kpiLabel}>Low Focus</p>
             <p className={styles.kpiValue} style={{ color: focusCollecting ? (lowFocus > 0 ? '#b45309' : '#16a34a') : '#9ca3af' }}>
-              {focusCollecting ? String(lowFocus).padStart(2, '0') : '—'}
+              {focusCollecting ? String(lowFocus) : '—'}
             </p>
             <p className={styles.kpiSub}>{focusCollecting ? 'Focus below 60' : 'Monitoring off'}</p>
           </div>
@@ -940,7 +1005,7 @@ export default function ConductorPage() {
         <div className={styles.sectionCard}>
           <div className={styles.sectionHeader}>
             <div>
-              <h3 className={styles.sectionTitle}>SPARK Monitoring Grid</h3>
+              <h2 className={styles.sectionTitle}>SPARK Monitoring Grid</h2>
               <p className={styles.sectionSub}>
                 {filteredGrid.length} of {grid.length} student{grid.length !== 1 ? 's' : ''}
                 {cps.length > 0 ? ` · ${cps.length} checkpoints` : ''} · click a row to watch their live screen
@@ -948,8 +1013,8 @@ export default function ConductorPage() {
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <input value={search} onChange={e => setSearch(e.target.value)}
-                placeholder="Search name or roll number…" className={styles.input} style={{ width: 210 }} />
-              <select className={styles.select} value={sortBy} onChange={e => setSortBy(e.target.value as SortBy)} style={{ width: 'auto' }}>
+                placeholder="Search student or roll no." className={styles.input} style={{ width: 210 }} />
+              <select className={styles.select} aria-label="Sort students" value={sortBy} onChange={e => setSortBy(e.target.value as SortBy)} style={{ width: 'auto' }}>
                 <option value="priority">Sort by Priority</option>
                 <option value="focus">Sort by Focus</option>
                 <option value="name">Sort by Name</option>
@@ -975,7 +1040,7 @@ export default function ConductorPage() {
               </thead>
               <tbody>
                 {filteredGrid.map((row, i) => {
-                  const initials = row.full_name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+                  const initials = getAvatarInitials(row.full_name, 'ST');
                   const lowF = row.focus_score !== null && (row.focus_score as number) < 50;
                   const statusLabel = row.focus_score === null ? 'Idle' : lowF ? 'Low Focus' : 'Active';
                   const statusCls = row.focus_score === null ? styles.slateBadge : lowF ? styles.amberBadge : styles.greenBadge;
@@ -994,7 +1059,7 @@ export default function ConductorPage() {
                           <span className={styles.tdStrong}>{row.full_name}</span>
                         </div>
                       </td>
-                      <td style={{ color: '#6b7280', fontSize: 12.5 }}>{row.roll_number || '—'}</td>
+                      <td style={{ color: '#475569', fontSize: 12.5 }}>{row.roll_number || '—'}</td>
                       <td style={{ textAlign: 'center' }}>
                         {focusCollecting ? (
                           <span className={row.focus_score === null ? styles.slateBadge : lowF ? styles.redBadge : styles.greenBadge}>
@@ -1017,15 +1082,15 @@ export default function ConductorPage() {
                       <td style={{ textAlign: 'center' }}><span className={statusCls}>{statusLabel}</span></td>
                       <td style={{ textAlign: 'center' }}>
                         <div style={{ display: 'flex', gap: 6, justifyContent: 'center' }}>
-                          <button className={styles.secondaryBtn} style={{ fontSize: 11.5, padding: '4px 10px', minHeight: 0 }}
+                          <button className={styles.secondaryBtn} style={{ fontSize: 11.5, padding: '8px 12px', minHeight: 40 }}
                             onClick={(e) => { e.stopPropagation(); void inspectStudentCode(row.student_id, row.full_name); }}>
                             Code
                           </button>
-                          <button className={styles.secondaryBtn} style={{ fontSize: 11.5, padding: '4px 10px', minHeight: 0 }}
+                          <button className={styles.secondaryBtn} style={{ fontSize: 11.5, padding: '8px 12px', minHeight: 40 }}
                             onClick={(e) => { e.stopPropagation(); setScreenViewId(row.student_id); }}>
                             Screen
                           </button>
-                          <button className={styles.secondaryBtn} style={{ fontSize: 11.5, padding: '4px 10px', minHeight: 0 }}
+                          <button className={styles.secondaryBtn} style={{ fontSize: 11.5, padding: '8px 12px', minHeight: 40 }}
                             onClick={(e) => { e.stopPropagation(); router.push(`/instructor/sessions/${sessionId}/student/${row.student_id}`); }}>
                             Dossier
                           </button>
@@ -1035,7 +1100,7 @@ export default function ConductorPage() {
                   );
                 })}
                 {filteredGrid.length === 0 && (
-                  <tr><td colSpan={8} style={{ textAlign: 'center', color: 'var(--text-3, #6b7280)', padding: 24 }}>
+                  <tr><td colSpan={8} style={{ textAlign: 'center', color: '#475569', padding: 24 }}>
                     {grid.length === 0 ? 'No students in this session yet.' : 'No students match your search.'}
                   </td></tr>
                 )}
@@ -1046,7 +1111,7 @@ export default function ConductorPage() {
           {/* Mobile Card Feed */}
           <div className={styles.mobileStudentCards}>
             {filteredGrid.map((row) => {
-              const initials = row.full_name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+              const initials = getAvatarInitials(row.full_name, 'ST');
               const lowF = row.focus_score !== null && (row.focus_score as number) < 50;
               const statusLabel = row.focus_score === null ? 'Idle' : lowF ? 'Low Focus' : 'Active';
               const statusCls = row.focus_score === null ? styles.slateBadge : lowF ? styles.amberBadge : styles.greenBadge;
@@ -1067,7 +1132,7 @@ export default function ConductorPage() {
                       </div>
                       <div>
                         <div style={{ fontSize: 14.5, fontWeight: 800, color: 'var(--text-1, #111827)' }}>{row.full_name}</div>
-                        <div style={{ fontSize: 11.5, color: 'var(--text-3, #6b7280)' }}>Roll: {row.roll_number || '—'}</div>
+                        <div style={{ fontSize: 11.5, color: '#475569' }}>Roll: {row.roll_number || '—'}</div>
                       </div>
                     </div>
                     <span className={statusCls}>{statusLabel}</span>
@@ -1077,7 +1142,7 @@ export default function ConductorPage() {
                     <div className={styles.mobileCardStat}>
                       <span className={styles.mobileCardStatLabel}>Focus</span>
                       {focusCollecting ? (
-                        <span className={styles.mobileCardStatValue} style={{ color: lowF ? '#dc2626' : '#16a34a' }}>
+                        <span className={styles.mobileCardStatValue} style={{ color: lowF ? '#dc2626' : '#16a34a' , minHeight: 40 }}>
                           {row.focus_score !== null ? `${Math.round(row.focus_score)}%` : '—'}
                         </span>
                       ) : (
@@ -1092,7 +1157,7 @@ export default function ConductorPage() {
                     </div>
                     <div className={styles.mobileCardStat}>
                       <span className={styles.mobileCardStatLabel}>Alerts</span>
-                      <span className={styles.mobileCardStatValue} style={{ color: row.proctor_events > 0 ? '#d97706' : 'var(--text-3, #6b7280)' }}>
+                      <span className={styles.mobileCardStatValue} style={{ color: row.proctor_events > 0 ? '#d97706' : '#475569' }}>
                         {row.proctor_events}
                       </span>
                     </div>
@@ -1118,7 +1183,7 @@ export default function ConductorPage() {
               );
             })}
             {filteredGrid.length === 0 && (
-              <div style={{ textAlign: 'center', color: 'var(--text-3, #6b7280)', padding: 32, background: '#f8fafc', borderRadius: 16 }}>
+              <div style={{ textAlign: 'center', color: '#475569', padding: 32, background: '#f8fafc', borderRadius: 16 }}>
                 {grid.length === 0 ? 'No students enrolled in this session.' : 'No students match your search.'}
               </div>
             )}
@@ -1154,7 +1219,7 @@ export default function ConductorPage() {
             {/* Experiment selector */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 220 }}>
               <span style={{ fontSize: 13, fontWeight: 600, color: '#374151', whiteSpace: 'nowrap' }}>Experiment</span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 8, border: '1px solid #e5e7eb', fontSize: 13, color: '#374151', background: '#fafafa', flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', minHeight: 40, borderRadius: 8, border: '1px solid #e5e7eb', fontSize: 13, color: '#374151', background: '#fafafa', flex: 1 }}>
                 <span style={{ color: '#7c3aed', fontWeight: 600 }}>{(state.experiment?.title as string) || 'Lab'}</span>
                 {activeModule && <><span style={{ color: '#9ca3af', margin: '0 4px' }}>›</span><span>{activeModule.title || activeModule.module_type}</span></>}
               </div>
@@ -1163,7 +1228,7 @@ export default function ConductorPage() {
             {/* Page navigation & actions — right side */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
               {!contentLoaded ? (
-                <Loader2 size={16} className="animate-spin" style={{ color: 'var(--text-3, #6b7280)' }} />
+                <Loader2 size={16} className="animate-spin" style={{ color: '#475569' }} />
               ) : (
                 <>
                   <span style={{ fontSize: 12.5, color: '#9ca3af', whiteSpace: 'nowrap' }}>
@@ -1196,7 +1261,7 @@ export default function ConductorPage() {
                   </button>
 
                   {/* Page number pills — horizontally scrollable */}
-                  <div style={{ display: 'flex', gap: 4, overflowX: 'auto', maxWidth: 220, paddingBottom: 2, scrollbarWidth: 'none' }}>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', maxWidth: 220, paddingBottom: 2, scrollbarWidth: 'none' }}>
                     {content.map((pg, pi) => {
                       const isPageActive = pg.modules.some(m => m.id === activeModuleId);
                       return (
@@ -1204,7 +1269,7 @@ export default function ConductorPage() {
                           style={{
                             width: 28, height: 28, flexShrink: 0, borderRadius: 7, border: 'none', cursor: 'pointer', fontWeight: 700, fontSize: 12.5,
                             background: isPageActive ? 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))' : '#f3f4f6',
-                            color: isPageActive ? '#fff' : '#6b7280',
+                            color: isPageActive ? '#fff' : '#475569',
                           }}>
                           {pi + 1}
                         </button>
@@ -1219,8 +1284,8 @@ export default function ConductorPage() {
                     return (
                       <button onClick={() => releasePage(activePg.id as string, !activePg.is_live)}
                         disabled={busy === `page-${activePg.id}`}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 12px', borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 12.5, fontWeight: 600,
-                          background: activePg.is_live ? '#dcfce7' : '#f3f4f6', color: activePg.is_live ? '#16a34a' : '#6b7280' }}>
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '8px 14px', minHeight: 40, borderRadius: 8, border: 'none', cursor: 'pointer', fontSize: 12.5, fontWeight: 600,
+                          background: activePg.is_live ? '#dcfce7' : '#f3f4f6', color: activePg.is_live ? '#16a34a' : '#475569' }}>
                         {busy === `page-${activePg.id}` ? <Loader2 size={12} className="animate-spin" /> : activePg.is_live ? <Check size={12} /> : <Rocket size={12} />}
                         {activePg.is_live ? 'Live' : 'Release'}
                       </button>
@@ -1235,7 +1300,7 @@ export default function ConductorPage() {
                   type="button"
                   onClick={() => { void startScreenShare(); }}
                   style={{
-                    display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 12px', borderRadius: 8,
+                    display: 'inline-flex', alignItems: 'center', gap: 5, padding: '8px 14px', minHeight: 40, borderRadius: 8,
                     border: 'none', cursor: 'pointer', fontSize: 12.5, fontWeight: 600, color: '#fff',
                     background: 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))',
                   }}
@@ -1269,7 +1334,7 @@ export default function ConductorPage() {
                     style={{
                       display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 9px', borderRadius: 8,
                       border: '1px solid #fecaca', background: '#fef2f2', cursor: 'pointer', fontSize: 12, fontWeight: 600, color: '#dc2626',
-                    }}
+                      minHeight: 40 }}
                   >
                     <X size={12} /> Stop
                   </button>
@@ -1279,7 +1344,7 @@ export default function ConductorPage() {
               {/* Open fullscreen (in-app modal rendering CellPreview) */}
               <button
                 type="button"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 12px', borderRadius: 8, border: '1px solid #e5e7eb', background: '#fff', cursor: 'pointer', fontSize: 12.5, color: '#374151' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '8px 14px', minHeight: 40, borderRadius: 8, border: '1px solid #e5e7eb', background: '#fff', cursor: 'pointer', fontSize: 12.5, color: '#374151' }}
                 onClick={() => { if (activeModule) setFullscreenPreviewOpen(true); }}
               >
                 <Maximize2 size={13} /> Fullscreen
@@ -1339,7 +1404,7 @@ export default function ConductorPage() {
                   <div style={{ flex: 1, overflowY: 'auto', paddingRight: 2 }}>
                     {!contentLoaded ? null : content.map((pg, pi) => (
                       <div key={pg.id ?? pi} style={{ marginBottom: 8 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 11, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '.04em', padding: '4px 6px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '.04em', padding: '4px 6px' }}>
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pg.title}</span>
                           {pg.id ? (
                             <button
@@ -1362,7 +1427,7 @@ export default function ConductorPage() {
                           <div key={m.id} onClick={() => setActiveModuleId(m.id)}
                             style={{ padding: '7px 10px', borderRadius: 8, cursor: 'pointer', fontSize: 12.5, marginBottom: 2,
                               background: activeModuleId === m.id ? 'linear-gradient(135deg,rgba(147,51,234,.12),rgba(124,58,237,.08))' : 'transparent',
-                              color: activeModuleId === m.id ? '#6d28d9' : '#6b7280',
+                              color: activeModuleId === m.id ? '#6d28d9' : '#475569',
                               borderLeft: activeModuleId === m.id ? '3px solid var(--primary, #7c3aed)' : '3px solid transparent' }}>
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                               <div style={{ minWidth: 0 }}>
@@ -1404,7 +1469,7 @@ export default function ConductorPage() {
                                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-1, #111827)', lineHeight: 1.3 }}>
                                   {ex.title}
                                 </div>
-                                <div style={{ fontSize: 10.5, color: 'var(--text-3, #6b7280)', marginTop: 2 }}>
+                                <div style={{ fontSize: 10.5, color: '#475569', marginTop: 2 }}>
                                   {ex.duration_minutes}m · {ex.question_count ?? 0} {(ex.question_count ?? 0) === 1 ? 'Q' : 'Qs'} · Grace {ex.grace_seconds ?? 15}s
                                 </div>
                               </div>
@@ -1455,12 +1520,12 @@ export default function ConductorPage() {
               {/* Content card */}
               <div style={{ background: '#fff', borderRadius: 14, border: '1px solid #e5e7eb', overflow: 'hidden', minHeight: 400 }}>
                 {!contentLoaded ? (
-                  <div style={{ padding: 60, textAlign: 'center', color: 'var(--text-3, #6b7280)' }}>
+                  <div style={{ padding: 60, textAlign: 'center', color: '#475569' }}>
                     <Loader2 size={22} className="animate-spin" style={{ margin: '0 auto 12px' }} />
                     <p style={{ margin: 0, fontSize: 13 }}>Loading content…</p>
                   </div>
                 ) : !activeModule ? (
-                  <div style={{ padding: 60, textAlign: 'center', color: 'var(--text-3, #6b7280)' }}>
+                  <div style={{ padding: 60, textAlign: 'center', color: '#475569' }}>
                     <Presentation size={36} style={{ margin: '0 auto 12px', opacity: .3 }} />
                     <p style={{ margin: 0, fontSize: 13 }}>Select a module from the left to preview it.</p>
                   </div>
@@ -1561,7 +1626,7 @@ export default function ConductorPage() {
             ) : (
               /* placeholder until token arrives / not configured */
               <div style={{ flex: 1, borderRadius: 16, background: 'var(--editor-bg, #18181b)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: '#9ca3af', position: 'relative', overflow: 'hidden' }}>
-                <div style={{ position: 'absolute', top: 10, left: 12, background: 'rgba(255,255,255,.12)', borderRadius: 8, padding: '4px 10px', fontSize: 12, fontWeight: 600, color: '#fff' }}>
+                <div style={{ position: 'absolute', top: 10, left: 12, background: 'rgba(255,255,255,.12)', borderRadius: 8, padding: '8px 12px', minHeight: 40, fontSize: 12, fontWeight: 600, color: '#fff' }}>
                   You (Instructor)
                 </div>
                 <Video size={48} color="#c4b5fd" style={{ opacity: .4 }} />
@@ -1810,18 +1875,13 @@ export default function ConductorPage() {
                         ) : (
                           visibleChat.slice(-40).map((m, idx) => {
                             const own = m.from_id === user?.id;
-                            const isInst = (m.from_name || '').includes('Dr.') || (m.from_name || '').includes('Instructor') || own;
-                            const msgInitials = (m.from_name || (own ? 'You' : 'Student'))
-                              .split(' ')
-                              .map(w => w[0])
-                              .join('')
-                              .slice(0, 2)
-                              .toUpperCase();
+                            const isInst = own || (m as any).from_role === 'instructor' || (m as any).sender_role === 'instructor';
+                            const msgInitials = getAvatarInitials(m.from_name || (own ? 'You' : 'Student'), 'ST');
                             return (
                               <div key={m.id || idx} className={`${chatStyles.chatMessageRow} ${own ? chatStyles.chatMessageOwn : ''}`}>
                                 <div
                                   className={chatStyles.chatAvatarBubble}
-                                  style={{ background: own ? 'var(--primary, #7c3aed)' : isInst ? 'var(--primary-light, #9333ea)' : 'var(--text-3, #6b7280)' }}
+                                  style={{ background: own ? 'var(--primary, #7c3aed)' : isInst ? 'var(--primary-light, #9333ea)' : '#475569' }}
                                 >
                                   {msgInitials}
                                 </div>
@@ -1908,7 +1968,7 @@ export default function ConductorPage() {
                             </div>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ fontSize: 10.5, fontWeight: 700, color: online ? '#059669' : '#9ca3af', padding: '2px 6px', borderRadius: 6, background: online ? '#ecfdf5' : '#f1f5f9' }}>
+                            <span style={{ fontSize: 10.5, fontWeight: 700, color: online ? '#047857' : '#9ca3af', padding: '2px 6px', borderRadius: 6, background: online ? '#ecfdf5' : '#f1f5f9' }}>
                               {online ? 'Active' : 'Waiting'}
                             </span>
                             <button
@@ -1978,7 +2038,7 @@ export default function ConductorPage() {
                 </div>
                 {chatTarget && !studentCtrlCollapsed && (
                   <button title="Clear selection" onClick={() => setChatTarget('')}
-                    style={{ width: 24, height: 24, borderRadius: 7, border: '1px solid #e5e7eb', background: '#fff', color: '#6b7280', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}>
+                    style={{ width: 24, height: 24, borderRadius: 7, border: '1px solid #e5e7eb', background: '#fff', color: '#475569', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}>
                     <X size={12} />
                   </button>
                 )}
@@ -2022,7 +2082,7 @@ export default function ConductorPage() {
                           <Contact size={11} /> {sel.roll_number || 'No roll no'}
                         </p>
                       </div>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 5, background: selOnline ? '#ecfdf5' : '#f3f4f6', color: selOnline ? '#059669' : '#6b7280', borderRadius: 999, padding: '3px 9px', fontSize: 10.5, fontWeight: 700, flexShrink: 0 }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 5, background: selOnline ? '#ecfdf5' : '#f3f4f6', color: selOnline ? '#047857' : '#475569', borderRadius: 999, padding: '3px 9px', fontSize: 10.5, fontWeight: 700, flexShrink: 0 }}>
                         <span style={{ width: 6, height: 6, borderRadius: 99, background: selOnline ? '#10b981' : '#9ca3af' }} />
                         {selOnline ? 'Active' : 'Waiting'}
                       </span>
@@ -2056,7 +2116,7 @@ export default function ConductorPage() {
                       </div>
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 6 }}>
                         <button onClick={() => videoControl('mute', chatTarget, sel.full_name, true)} disabled={busy === `vc-${chatTarget}`}
-                          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '7px 8px', borderRadius: 8, border: '1px solid #fecaca', background: '#fef2f2', cursor: 'pointer', fontSize: 11.5, color: '#dc2626', fontWeight: 600 }}>
+                          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '7px 8px', borderRadius: 8, border: '1px solid #fecaca', background: '#fef2f2', cursor: 'pointer', fontSize: 11.5, color: '#dc2626', fontWeight: 600 , minHeight: 40 }}>
                           <MicOff size={13} color="#dc2626" /> Mute Mic
                         </button>
                         <button onClick={() => videoControl('mute', chatTarget, sel.full_name, false)} disabled={busy === `vc-${chatTarget}`}
@@ -2066,7 +2126,7 @@ export default function ConductorPage() {
                       </div>
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                         <button onClick={() => videoControl('camera', chatTarget, sel.full_name, true)} disabled={busy === `vc-${chatTarget}`}
-                          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '7px 8px', borderRadius: 8, border: '1px solid #fecaca', background: '#fef2f2', cursor: 'pointer', fontSize: 11.5, color: '#dc2626', fontWeight: 600 }}>
+                          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '7px 8px', borderRadius: 8, border: '1px solid #fecaca', background: '#fef2f2', cursor: 'pointer', fontSize: 11.5, color: '#dc2626', fontWeight: 600 , minHeight: 40 }}>
                           <VideoOff size={13} color="#dc2626" /> Disable Cam
                         </button>
                         <button onClick={() => videoControl('camera', chatTarget, sel.full_name, false)} disabled={busy === `vc-${chatTarget}`}
@@ -2092,7 +2152,7 @@ export default function ConductorPage() {
                       ))}
                     </div>
                     {/* Remove student — requires explicit confirmation modal */}
-                    <button style={{ width: '100%', padding: '9px', borderRadius: 9, border: 'none', background: '#fee2e2', color: '#dc2626', fontWeight: 700, fontSize: 12.5, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                    <button style={{ width: '100%', padding: '9px', borderRadius: 9, border: 'none', background: '#fee2e2', color: '#dc2626', fontWeight: 700, fontSize: 12.5, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 , minHeight: 40 }}
                       onClick={() => setConfirmDialog({ kind: 'remove', studentId: chatTarget, who: sel.full_name || 'this student' })}>
                       <UserMinus size={14} /> Remove Student
                     </button>
@@ -2170,9 +2230,13 @@ export default function ConductorPage() {
                     const targetId = confirmDialog.studentId;
                     const targetName = confirmDialog.who;
                     setConfirmDialog(null);
-                    void forceSubmit(targetId).then(() =>
-                      videoControl('remove', targetId, targetName).catch(() => undefined)
-                    );
+                    void forceSubmit(targetId).then((ok) => {
+                      if (ok) {
+                        return videoControl('remove', targetId, targetName).catch(() => undefined);
+                      }
+                      toast3(`Could not remove ${targetName} because force-submit failed.`);
+                      return undefined;
+                    });
                   } else {
                     void forceSubmit(confirmDialog.studentId);
                   }
@@ -2182,7 +2246,7 @@ export default function ConductorPage() {
                   padding: '9px 16px', borderRadius: 9, border: 'none',
                   background: confirmDialog.kind === 'end' || confirmDialog.kind === 'remove' ? '#dc2626' : '#7c3aed',
                   color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer',
-                }}>
+                  minHeight: 40 }}>
                 {confirmDialog.kind === 'end' ? 'End session' : confirmDialog.kind === 'remove' ? 'Remove student' : 'Force submit'}
               </button>
             </div>
@@ -2226,14 +2290,14 @@ export default function ConductorPage() {
                 <button
                   type="button"
                   onClick={() => void inspectStudentCode(codeModal.studentId, codeModal.studentName)}
-                  style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #ddd6fe', background: '#fff', color: '#6d28d9', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+                  style={{ padding: '8px 14px', minHeight: 40, borderRadius: 8, border: '1px solid #ddd6fe', background: '#fff', color: '#6d28d9', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
                 >
                   Refresh
                 </button>
                 <button
                   type="button"
                   onClick={() => setCodeModal(null)}
-                  style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid #e5e7eb', background: '#fff', color: '#374151', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
+                  style={{ padding: '8px 12px', minHeight: 40, borderRadius: 8, border: '1px solid #e5e7eb', background: '#fff', color: '#374151', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
                 >
                   Close
                 </button>
@@ -2254,7 +2318,7 @@ export default function ConductorPage() {
                           type="button"
                           onClick={() => setCodeModal(prev => prev ? { ...prev, activeFile: fname } : prev)}
                           style={{
-                            padding: '4px 10px', borderRadius: 6, border: 'none', cursor: 'pointer',
+                            padding: '8px 12px', minHeight: 40, borderRadius: 6, border: 'none', cursor: 'pointer',
                             fontSize: 12, fontWeight: 600,
                             background: codeModal.activeFile === fname ? '#7c3aed' : '#1e293b',
                             color: '#fff',
@@ -2285,7 +2349,7 @@ export default function ConductorPage() {
         <div className={styles.gridTwo}>
           {/* Proctor toggles */}
           <div className={styles.sectionCard}>
-            <h3 className={styles.sectionTitle}>Proctoring</h3>
+            <h2 className={styles.sectionTitle}>Proctoring</h2>
             <p className={styles.sectionSub}>
               Applies to every student immediately. Each switch says what the student
               experiences, so nothing here is a guess.
@@ -2327,7 +2391,7 @@ export default function ConductorPage() {
                         }}>{t.sev}</span>
                       )}
                     </div>
-                    <div style={{ fontSize: 11.5, color: '#6b7280', marginTop: 2, lineHeight: 1.45 }}>{t.desc}</div>
+                    <div style={{ fontSize: 11.5, color: '#475569', marginTop: 2, lineHeight: 1.45 }}>{t.desc}</div>
                     <div style={{ fontSize: 11, color: proctor[t.key] ? '#7c3aed' : '#9ca3af', marginTop: 3, fontWeight: 600 }}>
                       {proctor[t.key] ? '● On — ' : '○ Off — '}{t.effect}
                     </div>
@@ -2364,7 +2428,7 @@ export default function ConductorPage() {
               </button>
               {plagiarismResult && (
                 <span style={{
-                  fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 999,
+                  fontSize: 11.5, fontWeight: 700, padding: '8px 12px', minHeight: 40, borderRadius: 999,
                   background: plagiarismResult.count > 0 ? '#fee2e2' : '#dcfce7',
                   color: plagiarismResult.count > 0 ? '#b91c1c' : '#15803d',
                 }}>
@@ -2378,7 +2442,7 @@ export default function ConductorPage() {
 
           {/* Chat + broadcast */}
           <div className={styles.sectionCard}>
-            <h3 className={styles.sectionTitle}>Chat & Broadcast</h3>
+            <h2 className={styles.sectionTitle}>Chat & Broadcast</h2>
             <p className={styles.sectionSub}>Message everyone, or DM one student.</p>
             <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
               <select className={styles.select} value={chatTarget} onChange={e => setChatTarget(e.target.value)} style={{ width: 'auto', minWidth: 130 }}>
@@ -2393,7 +2457,7 @@ export default function ConductorPage() {
             </div>
             <div ref={controlChatRef} style={{ marginTop: 12, maxHeight: 300, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
               {chatMessages.length === 0 ? (
-                <div style={{ color: 'var(--text-3, #6b7280)', fontSize: 12, textAlign: 'center', padding: 16 }}>No messages yet.</div>
+                <div style={{ color: '#475569', fontSize: 12, textAlign: 'center', padding: 16 }}>No messages yet.</div>
               ) : chatMessages.slice(-40).map((m, i) => (
                 <div key={m.id || i} style={{ padding: '8px 10px', borderRadius: 8, fontSize: 13, background: m.to_id ? 'rgba(245,243,255,.8)' : 'rgba(236,253,245,.8)', border: '1px solid #e5e7eb' }}>
                   <strong style={{ fontSize: 11, color: 'var(--primary, #7c3aed)' }}>{m.from_name || m.from_id?.slice(0, 8)}</strong>
@@ -2409,17 +2473,17 @@ export default function ConductorPage() {
         <div className={styles.sectionCard} style={{ marginTop: 14 }}>
           <div className={styles.sectionHeader}>
             <div>
-              <h3 className={styles.sectionTitle}>Proctor feed</h3>
+              <h2 className={styles.sectionTitle}>Proctor feed</h2>
               <p className={styles.sectionSub}>
                 Newest first. Every event costs integrity by severity — high −6.0, medium −2.5, low −1.0.
               </p>
             </div>
-            <span style={{ fontSize: 12, color: '#6b7280' }}>
+            <span style={{ fontSize: 12, color: '#475569' }}>
               {(state.proctor_feed?.length ?? 0)} event{(state.proctor_feed?.length ?? 0) === 1 ? '' : 's'} this session
             </span>
           </div>
           {!state.proctor_feed?.length ? (
-            <p style={{ margin: '10px 0 0', fontSize: 12.5, color: 'var(--text-3, #6b7280)' }}>
+            <p style={{ margin: '10px 0 0', fontSize: 12.5, color: '#475569' }}>
               Nothing has been flagged yet. Screen-share stops, tab switches, blocked
               copy/paste and fullscreen exits will appear here the moment they happen.
             </p>
@@ -2485,7 +2549,7 @@ export default function ConductorPage() {
               onClick={() => setFullscreenPreviewOpen(false)}
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 5,
-                padding: '6px 12px', borderRadius: 8, border: '1px solid #e5e7eb',
+                padding: '8px 14px', minHeight: 40, borderRadius: 8, border: '1px solid #e5e7eb',
                 background: '#f9fafb', cursor: 'pointer', fontSize: 12.5, fontWeight: 600, color: '#374151',
               }}
             >

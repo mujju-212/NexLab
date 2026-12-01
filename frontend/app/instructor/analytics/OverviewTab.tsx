@@ -1,4 +1,5 @@
 'use client';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 import React, { useState, useMemo } from 'react';
 import {
@@ -48,31 +49,24 @@ interface OverviewTabProps {
   onActionClick?: (action: string, student: NeedsAttentionStudent) => void;
 }
 
-// Avatar color helper
 function getAvatarColors(name: string, roll: string) {
-  if (roll === 'NDU2024012') return { bg: '#dbeafe', text: '#1d4ed8' }; // Aadhya
-  if (roll === 'NDU2024005') return { bg: '#e0e7ff', text: '#4338ca' }; // Aditya
-  if (roll === 'NDU2024004') return { bg: '#f3e8ff', text: '#7e22ce' }; // Ananya
-  if (roll === 'NDU2024010') return { bg: '#ffedd5', text: '#c2410c' }; // Rahul
-  if (roll === 'NDU2024015') return { bg: '#d1fae5', text: '#047857' }; // Sneha
   const colors = [
     { bg: '#dbeafe', text: '#1d4ed8' },
-    { bg: '#e0e7ff', text: '#4338ca' },
+    { bg: '#ede9fe', text: '#6d28d9' },
     { bg: '#f3e8ff', text: '#7e22ce' },
     { bg: '#ffedd5', text: '#c2410c' },
     { bg: '#d1fae5', text: '#047857' },
   ];
-  const charCode = (name || 'S').charCodeAt(0);
-  return colors[charCode % colors.length];
+  const key = (name || roll || 'S').trim();
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = key.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  return colors[Math.abs(hash) % colors.length];
 }
 
-function getInitials(name: string) {
-  if (!name) return 'ST';
-  const parts = name.trim().split(/\s+/);
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[1][0]).toUpperCase();
-  }
-  return name.slice(0, 2).toUpperCase();
+function getInitials(name?: string | null): string {
+  return getAvatarInitials(name, 'ST');
 }
 
 // Mini SVG sparkline for table
@@ -186,7 +180,7 @@ export function OverviewTab({
   const kpis = data?.kpis || {
     active_students: { value: null, total_enrolled: null, delta: null, label: 'enrolled', sparkline: [] },
     class_avg_grade: { value: null, delta: null, label: 'class average score', sparkline: [] },
-    focus_engagement: { value: null, delta: null, label: 'active participation rate', sparkline: [] },
+    focus_engagement: { value: null, delta: null, label: 'active participation', sparkline: [] },
     needs_attention: { value: null, total_at_risk: null, delta: null, label: 'students at risk', sparkline: [] },
   };
 
@@ -278,12 +272,31 @@ export function OverviewTab({
   const selectedCount = Object.values(selectedStudentIds).filter(Boolean).length;
 
   // Risk Distribution Data
-  const riskDistBands = data?.risk_distribution?.bands || [
+  const baseRiskDistBands = data?.risk_distribution?.bands || [
     { name: 'Critical', count: 0, percentage: 0, color: '#ef4444' },
     { name: 'High',     count: 0, percentage: 0, color: '#f97316' },
     { name: 'Watch',    count: 0, percentage: 0, color: '#f59e0b' },
     { name: 'On Track', count: 0, percentage: 0, color: '#10b981' },
   ];
+  const riskDistTotal = data?.risk_distribution?.total_students || 0;
+  const riskAssessedSum = baseRiskDistBands.reduce((acc, b) => acc + (b.count || 0), 0);
+  const hasUnassessedSlice = baseRiskDistBands.some((b) => /unassessed|unmeasured/i.test(String(b.name)));
+  const unassessedCount = Math.max(
+    0,
+    (data?.risk_distribution as { unmeasured_students?: number } | undefined)?.unmeasured_students ??
+      (riskDistTotal - riskAssessedSum),
+  );
+  const riskDistBands = unassessedCount > 0 && !hasUnassessedSlice
+    ? [
+        ...baseRiskDistBands,
+        {
+          name: 'Unassessed',
+          count: unassessedCount,
+          percentage: riskDistTotal > 0 ? Number(((unassessedCount / riskDistTotal) * 100).toFixed(1)) : 0,
+          color: '#cbd5e1',
+        },
+      ]
+    : baseRiskDistBands;
 
   // Active risk slice details for dynamic center display
   const activeRiskDetails = useMemo(() => {
@@ -433,7 +446,7 @@ export function OverviewTab({
               <div className={styles.kpiNumber}>
                 {kpis.focus_engagement.value ?? <MetricValue value={null} />}
               </div>
-              <div className={styles.kpiSubtext}>active participation rate</div>
+              <div className={styles.kpiSubtext}>active participation</div>
             </div>
             <div className={styles.kpiSparkline}>
               <Sparkline points={kpis.focus_engagement.sparkline} color="#10b981" width={80} height={26} />
@@ -444,8 +457,8 @@ export function OverviewTab({
         {/* KPI 4: Needs Attention */}
         <div
           className={styles.kpiCard}
-          onClick={() => setActiveRiskFilter(activeRiskFilter === 'critical' ? 'all' : 'critical')}
-          title="Click to toggle Critical students filter."
+          onClick={() => setActiveRiskFilter(activeRiskFilter === 'all' ? 'watch' : 'all')}
+          title="Click to filter at-risk students."
           style={{ cursor: 'pointer' }}
         >
           <div>
@@ -460,9 +473,11 @@ export function OverviewTab({
           <div className={styles.kpiBottomRow}>
             <div>
               <div className={styles.kpiNumber}>
-                <MetricValue value={kpis.needs_attention.value} />
+                <MetricValue value={Math.max(Number(kpis.needs_attention.value ?? 0), critCount + highCount + watchCount)} />
               </div>
-              <div className={styles.kpiSubtext}>students at risk</div>
+              <div className={styles.kpiSubtext}>
+                {critCount} critical · {highCount} high · {watchCount} watch
+              </div>
             </div>
             <div className={styles.kpiSparkline}>
               <Sparkline points={kpis.needs_attention.sparkline} color="#ef4444" width={80} height={26} />
@@ -480,7 +495,7 @@ export function OverviewTab({
                   <Clock size={18} />
                 </div>
                 <div>
-                  <h3 className={styles.cardTitle}>Risk Distribution</h3>
+                  <h2 className={styles.cardTitle}>Risk Distribution</h2>
                   <div className={styles.cardSubtitle}>Students by unified risk score band</div>
                 </div>
               </div>
@@ -489,8 +504,8 @@ export function OverviewTab({
             <div className={styles.donutWithLegend}>
               {/* Donut Chart */}
               <div className={styles.donutWrapper} style={{ width: 120, height: 120 }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
+                <div inert aria-hidden="true" style={{ width: "100%", height: "100%" }}><ResponsiveContainer width="100%" height="100%">
+                  <PieChart accessibilityLayer={false}>
                     <Pie
                       data={riskDistBands}
                       innerRadius={38}
@@ -523,7 +538,7 @@ export function OverviewTab({
                       })}
                     </Pie>
                   </PieChart>
-                </ResponsiveContainer>
+                </ResponsiveContainer></div>
                 {/* Center Dynamic Label */}
                 <div className={styles.donutCenterLabel}>
                   <span className={styles.donutCenterValue} style={{ fontSize: '1.05rem' }}>
@@ -579,7 +594,7 @@ export function OverviewTab({
                   <BarChart3 size={18} />
                 </div>
                 <div>
-                  <h3 className={styles.cardTitle}>Risk Trend</h3>
+                  <h2 className={styles.cardTitle}>Risk Trend</h2>
                   <div className={styles.cardSubtitle}>Count of at-risk students over time</div>
                 </div>
               </div>
@@ -624,7 +639,7 @@ export function OverviewTab({
 
             {/* Recharts Area Chart */}
             <div style={{ width: '100%', height: 155, marginTop: 4 }}>
-              {riskTrendData.length === 0 ? (
+              {riskTrendData.length < 2 ? (
                 <div
                   style={{
                     height: '100%',
@@ -637,9 +652,11 @@ export function OverviewTab({
                     lineHeight: 1.5,
                   }}
                 >
-                  No risk snapshots recorded yet.
+                  {riskTrendData.length === 1
+                    ? `1 snapshot recorded (${riskTrendData[0].date}).`
+                    : 'No risk snapshots recorded yet.'}
                   <br />
-                  Trend appears after the nightly snapshot job runs.
+                  Trend line appears once 2+ daily snapshots exist.
                 </div>
               ) : (
               <ResponsiveContainer width="100%" height="100%">
@@ -708,7 +725,7 @@ export function OverviewTab({
                 <TrendingUp size={18} />
               </div>
               <div>
-                <h3 className={styles.cardTitle}>Effort vs. Outcome (Struggle Quadrant)</h3>
+                <h2 className={styles.cardTitle}>Effort vs. Outcome (Struggle Quadrant)</h2>
                 <div className={styles.cardSubtitle}>
                   Cohort median split: identify Thriving, Grinding, Struggling, and Disengaged
                 </div>
@@ -798,7 +815,7 @@ export function OverviewTab({
             <div style={{ position: 'absolute', left: '25%', bottom: 4, fontSize: '0.65rem', color: '#94a3b8' }}>25%</div>
             <div style={{ position: 'absolute', left: '50%', bottom: 4, fontSize: '0.65rem', color: '#94a3b8' }}>50%</div>
             <div style={{ position: 'absolute', left: '75%', bottom: 4, fontSize: '0.65rem', color: '#94a3b8' }}>75%</div>
-            <div style={{ position: 'absolute', left: '94%', bottom: 4, fontSize: '0.65rem', color: '#94a3b8' }}>100%</div>
+            <div style={{ position: 'absolute', right: 4, bottom: 4, fontSize: '0.65rem', color: '#94a3b8' }}>100%</div>
 
             <div style={{ position: 'absolute', left: 4, bottom: '25%', fontSize: '0.65rem', color: '#94a3b8' }}>25%</div>
             <div style={{ position: 'absolute', left: 4, bottom: '50%', fontSize: '0.65rem', color: '#94a3b8' }}>50%</div>
@@ -807,8 +824,9 @@ export function OverviewTab({
 
             {/* Interactive Student Dots */}
             {quadrantStudents.map((s, idx) => {
-              const xPct = Math.max(5, Math.min(95, s.effort));
-              const yPct = Math.max(5, Math.min(95, 100 - s.outcome));
+              const xPct = Math.max(12, Math.min(91, s.effort));
+              const rawY = Math.max(18, Math.min(86, 100 - s.outcome));
+              const yPct = rawY >= 50 && rawY < 68 ? 68 : rawY;
               const dotColor =
                 s.quadrant === 'thriving'
                   ? '#10b981'
@@ -895,7 +913,7 @@ export function OverviewTab({
                 <PieIcon size={18} />
               </div>
               <div>
-                <h3 className={styles.cardTitle}>Class Quality Distribution</h3>
+                <h2 className={styles.cardTitle}>Class Quality Distribution</h2>
                 <div className={styles.cardSubtitle}>Aggregated submissions across active experiments</div>
               </div>
             </div>
@@ -904,8 +922,8 @@ export function OverviewTab({
           <div className={styles.qualityTableWrapper} style={{ marginTop: 12 }}>
             {/* Interactive Donut */}
             <div className={styles.donutWrapper} style={{ width: 130, height: 130 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
+              <div inert aria-hidden="true" style={{ width: "100%", height: "100%" }}><ResponsiveContainer width="100%" height="100%">
+                <PieChart accessibilityLayer={false}>
                   <Pie
                     data={qualityBreakdown}
                     innerRadius={42}
@@ -934,7 +952,7 @@ export function OverviewTab({
                     })}
                   </Pie>
                 </PieChart>
-              </ResponsiveContainer>
+              </ResponsiveContainer></div>
               {/* Dynamic Center Label */}
               <div className={styles.donutCenterLabel}>
                 <span className={styles.donutCenterValue} style={{ fontSize: '1.2rem' }}>
@@ -996,7 +1014,7 @@ export function OverviewTab({
                 <AlertTriangle size={18} />
               </div>
               <div>
-                <h3 className={styles.cardTitle}>Needs-Attention Students</h3>
+                <h2 className={styles.cardTitle}>Needs-Attention Students</h2>
                 <div className={styles.cardSubtitle}>
                   Prioritized by risk score, recent performance, and key warning signals
                 </div>

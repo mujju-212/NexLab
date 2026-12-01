@@ -28,6 +28,7 @@ import RubricsView from '@/components/instructor/grading/RubricsView';
 import AnalyticsView from '@/components/instructor/grading/AnalyticsView';
 import IntegrityView from '@/components/instructor/grading/IntegrityView';
 import GradingInspectorDrawer from '@/components/instructor/grading/GradingInspectorDrawer';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 interface SectionSubjectItem {
   section_subject_id: string;
@@ -216,15 +217,8 @@ function getAvatarStyle(name: string) {
   return { background: color.bg, color: color.text };
 }
 
-function initials(name: string): string {
-  return (
-    name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map(part => part[0]?.toUpperCase() ?? '')
-      .join('') || '—'
-  );
+function initials(name?: string | null): string {
+  return getAvatarInitials(name, 'ST');
 }
 
 function formatScore(value: number | null | undefined): string {
@@ -307,6 +301,7 @@ function GradingPageContent() {
   const [appliedDeepLink, setAppliedDeepLink] = useState(false);
   const [appliedExpDeepLink, setAppliedExpDeepLink] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   // ── 5-Level Cascading Filter States ──────────────────────────────────────────
   const [selectedDept, setSelectedDept] = useState<string>('all');
@@ -951,7 +946,7 @@ function GradingPageContent() {
       'Student Name': s.full_name,
       'Email': s.email,
       'Status': s.status,
-      'Score': s.score != null ? s.score.toFixed(2) : '0.00',
+      'Score': s.score != null && Number.isFinite(Number(s.score)) ? Number(s.score).toFixed(2) : '',
       'Max Marks': s.maxScore,
       'Progress %': `${s.progressPct}%`,
     }));
@@ -966,16 +961,16 @@ function GradingPageContent() {
 
   // Overall class average calculation
   const classAvg = useMemo(() => {
-    const scored = unifiedStudents.filter(s => s.score != null && s.score > 0);
+    const scored = unifiedStudents.filter(s => s.score != null && Number.isFinite(Number(s.score)));
     if (!scored.length) return '0.0';
     const sum = scored.reduce((acc, curr) => acc + (curr.score || 0), 0);
     return (sum / scored.length).toFixed(1);
   }, [unifiedStudents]);
 
   // Overall marks allocated
-  const marksAllocated = gradeSummaryData?.subject?.total_weightage ?? 1;
+  const marksAllocated = gradeSummaryData?.subject?.total_weightage ?? 0;
   const totalSubjectMarks = gradeSummaryData?.subject?.total_marks ?? 100;
-  const progressPercent = Math.min(100, Math.round((marksAllocated / totalSubjectMarks) * 100));
+  const progressPercent = totalSubjectMarks > 0 ? Math.min(100, Math.round((marksAllocated / totalSubjectMarks) * 100)) : 0;
 
   return (
     <InstructorShell activePage="Grading">
@@ -1018,7 +1013,22 @@ function GradingPageContent() {
         </div>
 
         {/* ═══ 2. COHESIVE 6-DROPDOWN SCOPE FILTER BAR ═══ */}
-        <div className={hub.scopeCard}>
+        <button
+          type="button"
+          className={hub.mobileFiltersToggle}
+          onClick={() => setMobileFiltersOpen((prev) => !prev)}
+          aria-expanded={mobileFiltersOpen}
+        >
+          <span>{mobileFiltersOpen ? 'Hide Filters' : 'Filters'}</span>
+          <ChevronDown
+            size={15}
+            style={{
+              transform: mobileFiltersOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+              transition: 'transform 0.15s ease',
+            }}
+          />
+        </button>
+        <div className={`${hub.scopeCard} ${mobileFiltersOpen ? hub.scopeCardMobileOpen : ''}`}>
           <div className={hub.scopeCol}>
             <label htmlFor="grading-scope-dept" className={hub.scopeColTitle}><Building2 size={11} /> Department</label>
             <select
@@ -1106,7 +1116,7 @@ function GradingPageContent() {
               <option value="all">All Sections ({availableSections.length})</option>
               {availableSections.map(s => (
                 <option key={s.section_id} value={s.section_id}>
-                  Section {s.section_name}{s.batch_name ? ` (${s.batch_name})` : ''}
+                  {/^section\s+/i.test(s.section_name || '') ? s.section_name : `Section ${s.section_name}`}{s.batch_name ? ` (${s.batch_name})` : ''}
                 </option>
               ))}
             </select>
@@ -1118,9 +1128,12 @@ function GradingPageContent() {
               id="grading-scope-subject"
               className={hub.scopeColSelect}
               value={selectedSubject}
+              disabled={availableSubjects.length === 0}
               onChange={e => { setSelectedSubject(e.target.value); setSelectedAssessment('all'); }}
             >
-              {availableSubjects.map(s => (
+              {availableSubjects.length === 0 ? (
+                <option value="">No subjects assigned</option>
+              ) : availableSubjects.map(s => (
                 <option key={s.subject_id} value={s.subject_id}>{s.subject_name}</option>
               ))}
             </select>
@@ -1134,7 +1147,7 @@ function GradingPageContent() {
               value={selectedAssessment}
               onChange={e => setSelectedAssessment(e.target.value)}
             >
-              <option value="all">Full Subject Gradebook</option>
+              <option value="all">Full Gradebook</option>
               {subjectExperiments.map(e => (
                 <option key={e.id} value={e.id}>
                   {/^lab\s*\d+\s*[-–:]\s*/i.test(e.title || '') ? e.title : `Lab ${e.exp_number} - ${e.title}`}

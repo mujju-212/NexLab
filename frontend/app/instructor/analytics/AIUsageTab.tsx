@@ -131,8 +131,8 @@ export function AIUsageTab({ data, onSelectStudent, onWiderDateRange }: AIUsageT
             {/* Soft Token Cylinder Graphic matching reference */}
             <svg width="68" height="52" viewBox="0 0 68 52" fill="none" xmlns="http://www.w3.org/2000/svg">
               <rect x="18" y="4" width="32" height="12" rx="6" fill="#EDE9FE" />
-              <path d="M18 10V22C18 25.3137 25.1634 28 34 28C42.8366 28 50 25.3137 50 22V10" fill="#E0E7FF" fillOpacity="0.7" />
-              <path d="M18 20V32C18 35.3137 25.1634 38 34 38C42.8366 38 50 35.3137 50 32V20" fill="#C7D2FE" fillOpacity="0.6" />
+              <path d="M18 10V22C18 25.3137 25.1634 28 34 28C42.8366 28 50 25.3137 50 22V10" fill="#ede9fe" fillOpacity="0.7" />
+              <path d="M18 20V32C18 35.3137 25.1634 38 34 38C42.8366 38 50 35.3137 50 32V20" fill="#ddd6fe" fillOpacity="0.6" />
               <path d="M18 30V42C18 45.3137 25.1634 48 34 48C42.8366 48 50 45.3137 50 42V30" fill="#DDD6FE" fillOpacity="0.8" />
               <ellipse cx="34" cy="10" rx="16" ry="6" fill="#C4B5FD" />
             </svg>

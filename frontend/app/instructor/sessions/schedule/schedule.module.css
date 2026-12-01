@@ -205,3 +205,45 @@
     padding: 12px 14px;
   }
 }
+
+/* ── Mobile App Ergonomics Polish (Step 5: Schedule) ── */
+@media (max-width: 640px) {
+  .stepIndicatorBar {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    overflow-x: visible !important;
+    width: 100% !important;
+  }
+  .stepIndicatorBar > div {
+    width: 100% !important;
+  }
+  .stepConnector,
+  .stepLine {
+    display: none !important;
+  }
+  .stepPill {
+    width: 100% !important;
+    min-height: 42px !important;
+    justify-content: flex-start !important;
+    padding: 8px 10px !important;
+  }
+}
+
+.navBtnPrimary:disabled {
+  background: #e2e8f0 !important;
+  color: #475569 !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+  cursor: not-allowed;
+}
+@media (max-width: 768px) {
+  .navBar {
+    bottom: 60px !important;
+    background: #ffffff !important;
+    border-top: 1px solid #cbd5e1 !important;
+    box-shadow: 0 -4px 12px rgba(15, 23, 42, 0.06) !important;
+    z-index: 65 !important;
+    padding: 10px 14px !important;
+  }
+}

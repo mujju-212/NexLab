@@ -14,14 +14,31 @@
   min-width: 0;
 }
 
-.cardHeader,
-.feedHeader {
+.cardHeader {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
   margin-bottom: 16px;
   flex-wrap: wrap;
+}
+
+.feedHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 16px;
+}
+
+.feedHeaderTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.refreshBtn {
+  flex-shrink: 0;
 }
 
 .iconBadge {
@@ -72,6 +89,17 @@
   background: #ffffff;
 }
 
+.selectInput {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 36px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23574d68' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 15px 15px;
+  text-overflow: ellipsis;
+}
+
 .textarea {
   min-height: 130px;
   resize: vertical;
@@ -81,7 +109,7 @@
 .charCount {
   text-align: right;
   margin-top: 4px;
-  color: #9a93a7;
+  color: #475569;
   font-size: 10.5px;
 }
 
@@ -511,5 +539,69 @@
   .card {
     padding: 15px;
     border-radius: 14px;
+  }
+}
+
+/* ── Mobile App Native Polish (390px & 375px) ── */
+@media (max-width: 768px) {
+  .chip,
+  .uploadBtn,
+  .secondaryBtn,
+  .primaryBtn,
+  .tabBtn {
+    min-height: 40px !important;
+  }
+  .searchInput {
+    min-height: 40px !important;
+  }
+  .priorityChipRow {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .priorityChipRow .chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+  }
+  .categoryChipRow {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .categoryChipRow .chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    padding: 6px 8px;
+    grid-column: span 2;
+  }
+  .categoryChipRow .chip:nth-child(4),
+  .categoryChipRow .chip:nth-child(5) {
+    grid-column: span 3;
+  }
+  .tabRow {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .tabBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    width: 100%;
+    padding: 8px 10px;
+  }
+  .actionRow {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .actionRow > button {
+    width: 100%;
+    justify-content: center;
   }
 }

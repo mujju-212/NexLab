@@ -115,7 +115,7 @@ const DEFAULT_SETTINGS: SettingsShape = {
 };
 
 const RUBRIC_CONFIG = [
-  { key: 'test_cases', label: 'Automated Test Cases', color: '#6366f1' },
+  { key: 'test_cases', label: 'Automated Test Cases', color: '#7c3aed' },
   { key: 'lab_report', label: 'Lab Report / Writeup', color: '#0284c7' },
   { key: 'code_quality', label: 'Code Quality', color: '#06b6d4' },
   { key: 'viva', label: 'AI Viva / Oral', color: '#f97316' },
@@ -329,7 +329,8 @@ export default function InstructorSettingsPage() {
   const instructorName = user?.full_name || 'Dr. Instructor';
   const instructorEmail = user?.email || 'instructor@nexlab.edu';
   const initials = instructorName
-    .split(' ')
+    .replace(/^(Dr|Prof|Mr|Ms|Mrs)\.?\s+/i, '')
+    .split(/\s+/)
     .map((w) => w[0])
     .join('')
     .slice(0, 2)
@@ -513,17 +514,23 @@ export default function InstructorSettingsPage() {
                   <thead>
                     <tr>
                       <th style={{ width: '36px' }}>#</th>
-                      <th>Subject</th>
+                      <th style={{ minWidth: '170px' }}>Subject</th>
                       <th>Department</th>
                       <th>Academic Year / Batch</th>
-                      <th>Section</th>
+                      <th style={{ whiteSpace: 'nowrap' }}>Section</th>
                       <th>Students</th>
                       <th>Labs</th>
                       <th style={{ textAlign: 'right' }}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {assignments.map((item, index) => (
+                    {assignments.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} style={{ textAlign: 'center', padding: '28px 16px', color: '#64748b', fontSize: 13 }}>
+                          No active teaching assignments configured yet.
+                        </td>
+                      </tr>
+                    ) : assignments.map((item, index) => (
                       <tr key={item.section_subject_id || index}>
                         <td style={{ color: '#94a3b8', fontWeight: 600 }}>{index + 1}</td>
                         <td>
@@ -533,7 +540,7 @@ export default function InstructorSettingsPage() {
                           <span className={styles.deptBadge}>{item.department_code || 'CSE'}</span>
                         </td>
                         <td>{item.academic_year}</td>
-                        <td style={{ fontWeight: 600 }}>{item.section_name}</td>
+                        <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{item.section_name}</td>
                         <td style={{ fontWeight: 600 }}>{item.student_count}</td>
                         <td style={{ fontWeight: 600 }}>{item.experiment_count}</td>
                         <td style={{ textAlign: 'right' }}>
@@ -604,6 +611,7 @@ export default function InstructorSettingsPage() {
                     <div className={styles.inputWithUnit}>
                       <input
                         type="number"
+                        aria-label={`${cfg.label} weight percentage`}
                         className={styles.numInput}
                         min={0}
                         max={100}
@@ -649,6 +657,7 @@ export default function InstructorSettingsPage() {
                   <div className={styles.inputWithUnit}>
                     <input
                       type="number"
+                      aria-label="Default passing threshold percentage"
                       className={styles.numInput}
                       min={0}
                       max={100}
@@ -664,6 +673,7 @@ export default function InstructorSettingsPage() {
                   <div className={styles.inputWithUnit}>
                     <input
                       type="number"
+                      aria-label="Late submission penalty percentage"
                       className={styles.numInput}
                       min={0}
                       max={100}
@@ -679,6 +689,7 @@ export default function InstructorSettingsPage() {
                   <div className={styles.inputWithUnit}>
                     <input
                       type="number"
+                      aria-label="Maximum retry attempts"
                       className={styles.numInput}
                       min={1}
                       max={20}
@@ -693,6 +704,7 @@ export default function InstructorSettingsPage() {
                   <div className={styles.inputWithUnit}>
                     <input
                       type="number"
+                      aria-label="Grace marks percentage"
                       className={styles.numInput}
                       min={0}
                       max={50}
@@ -768,6 +780,7 @@ export default function InstructorSettingsPage() {
                     <div className={styles.inputWithUnit}>
                       <input
                         type="number"
+                        aria-label="Default session duration in minutes"
                         className={styles.numInput}
                         min={10}
                         max={360}
@@ -783,6 +796,7 @@ export default function InstructorSettingsPage() {
                     <div className={styles.inputWithUnit}>
                       <input
                         type="number"
+                        aria-label="Late-join grace window in minutes"
                         className={styles.numInput}
                         min={0}
                         max={60}
@@ -798,6 +812,7 @@ export default function InstructorSettingsPage() {
                     <div className={styles.inputWithUnit}>
                       <input
                         type="number"
+                        aria-label="Readiness gate pass threshold percentage"
                         className={styles.numInput}
                         min={0}
                         max={100}
@@ -832,6 +847,7 @@ export default function InstructorSettingsPage() {
                   <div className={styles.socraticDropdownRow}>
                     <label style={{ fontSize: 11.5, fontWeight: 600, color: '#581c87' }}>Hint Strictness Level</label>
                     <select
+                      aria-label="Hint strictness level"
                       className={styles.strictnessSelect}
                       value={settings.hint_strictness}
                       onChange={(e) => updateSetting('hint_strictness', e.target.value as 'Guided' | 'Balanced' | 'Strict')}
@@ -878,6 +894,7 @@ export default function InstructorSettingsPage() {
                   <div className={styles.inputWithUnit}>
                     <input
                       type="number"
+                      aria-label="Flag when overall mastery drops below percentage"
                       className={styles.numInput}
                       min={0}
                       max={100}
@@ -893,6 +910,7 @@ export default function InstructorSettingsPage() {
                   <div className={styles.inputWithUnit}>
                     <input
                       type="number"
+                      aria-label="Minimum attempts for analysis"
                       className={styles.numInput}
                       min={1}
                       max={20}
@@ -907,6 +925,7 @@ export default function InstructorSettingsPage() {
                   <div className={styles.inputWithUnit}>
                     <input
                       type="number"
+                      aria-label="Flag when single concept drops below percentage"
                       className={styles.numInput}
                       min={0}
                       max={100}
@@ -922,6 +941,7 @@ export default function InstructorSettingsPage() {
                   <div className={styles.inputWithUnit}>
                     <input
                       type="number"
+                      aria-label="Consider last number of sessions"
                       className={styles.numInput}
                       min={1}
                       max={30}

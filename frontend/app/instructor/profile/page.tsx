@@ -113,7 +113,8 @@ export default function InstructorProfilePage() {
 
   // Derived user details
   const initials = (fullName || user?.email || 'IN')
-    .split(' ')
+    .replace(/^(Dr|Prof|Mr|Ms|Mrs)\.?\s+/i, '')
+    .split(/\s+/)
     .filter(Boolean)
     .map((w) => w[0])
     .join('')
@@ -122,7 +123,7 @@ export default function InstructorProfilePage() {
 
   const departmentName = user?.department_name || profDepartment || 'Not assigned';
   const employeeId = user?.staff_id || 'Not assigned';
-  const designation = profDesignation || user?.designation || 'Faculty';
+  const designation = profDesignation || user?.designation || 'Assistant Professor';
   const joinedDate = user?.created_at
     ? new Date(user.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
     : '—';
@@ -363,7 +364,7 @@ export default function InstructorProfilePage() {
                 onClick={() => fileInputRef.current?.click()}
                 title="Change profile picture"
               >
-                <Camera size={13} />
+                <span className={styles.cameraBtnInner}><Camera size={13} /></span>
               </button>
             </div>
 
@@ -380,7 +381,7 @@ export default function InstructorProfilePage() {
                 <span>Faculty Member</span>
               </div>
               <div className={styles.heroEmail}>
-                <Mail size={13} color="#6366f1" />
+                <Mail size={13} color="#7c3aed" />
                 <span>{email || 'instructor@nexlab.edu'}</span>
               </div>
             </div>
@@ -480,7 +481,7 @@ export default function InstructorProfilePage() {
                   <FileText size={16} />
                 </div>
                 <div>
-                  <h3 className={styles.cardTitle}>Personal Information</h3>
+                  <h2 className={styles.cardTitle}>Personal Information</h2>
                   <p className={styles.cardSub}>Your basic account details and contact information.</p>
                 </div>
               </div>
@@ -506,6 +507,7 @@ export default function InstructorProfilePage() {
                   <div className={styles.inputWrap}>
                     <input
                       type="text"
+                      aria-label="Email address"
                       className={`${styles.textInput} ${styles.textInputDisabled} ${styles.textInputWithRightIcon}`}
                       value={email}
                       disabled
@@ -522,6 +524,7 @@ export default function InstructorProfilePage() {
                   <label className={styles.formLabel}>Phone Number</label>
                   <div className={styles.phoneInputWrap}>
                     <select
+                      aria-label="Country code"
                       className={styles.countryCodeSelect}
                       value={countryCode}
                       onChange={(e) => setCountryCode(e.target.value)}
@@ -563,6 +566,7 @@ export default function InstructorProfilePage() {
                   <div className={styles.inputWrap}>
                     <Globe size={15} className={styles.inputIcon} />
                     <select
+                      aria-label="Timezone"
                       className={`${styles.selectInput} ${styles.selectInputWithIcon}`}
                       value={timezone}
                       onChange={(e) => setTimezone(e.target.value)}
@@ -584,6 +588,7 @@ export default function InstructorProfilePage() {
                   <div className={styles.inputWrap}>
                     <Languages size={15} className={styles.inputIcon} />
                     <select
+                      aria-label="Preferred language"
                       className={`${styles.selectInput} ${styles.selectInputWithIcon}`}
                       value={language}
                       onChange={(e) => setLanguage(e.target.value)}
@@ -640,7 +645,7 @@ export default function InstructorProfilePage() {
                     <Camera size={16} />
                   </div>
                   <div>
-                    <h3 className={styles.cardTitle}>Profile Picture</h3>
+                    <h2 className={styles.cardTitle}>Profile Picture</h2>
                     <p className={styles.cardSub}>Update your profile photo. A clear photo helps students recognize you.</p>
                   </div>
                 </div>
@@ -675,7 +680,7 @@ export default function InstructorProfilePage() {
                     <ShieldCheck size={16} />
                   </div>
                   <div>
-                    <h3 className={styles.cardTitle}>Account Status</h3>
+                    <h2 className={styles.cardTitle}>Account Status</h2>
                     <p className={styles.cardSub}>Your account verification and status information.</p>
                   </div>
                 </div>
@@ -721,7 +726,7 @@ export default function InstructorProfilePage() {
                   <Lock size={16} />
                 </div>
                 <div>
-                  <h3 className={styles.cardTitle}>Change Account Password</h3>
+                  <h2 className={styles.cardTitle}>Change Account Password</h2>
                   <p className={styles.cardSub}>Ensure your account uses a secure, non-reusable password.</p>
                 </div>
               </div>
@@ -779,7 +784,7 @@ export default function InstructorProfilePage() {
                     <Shield size={16} />
                   </div>
                   <div>
-                    <h3 className={styles.cardTitle}>Two-Factor Authentication</h3>
+                    <h2 className={styles.cardTitle}>Two-Factor Authentication</h2>
                     <p className={styles.cardSub}>Add an extra layer of protection to your instructor account.</p>
                   </div>
                 </div>
@@ -805,7 +810,7 @@ export default function InstructorProfilePage() {
                     <Laptop size={16} />
                   </div>
                   <div>
-                    <h3 className={styles.cardTitle}>Active Sessions</h3>
+                    <h2 className={styles.cardTitle}>Active Sessions</h2>
                     <p className={styles.cardSub}>Review your current authenticated session.</p>
                   </div>
                 </div>
@@ -835,7 +840,7 @@ export default function InstructorProfilePage() {
                 <SettingsIcon size={16} />
               </div>
               <div>
-                <h3 className={styles.cardTitle}>Instructor Workspace Preferences</h3>
+                <h2 className={styles.cardTitle}>Instructor Workspace Preferences</h2>
                 <p className={styles.cardSub}>Personalize your experience across code labs and grading views.</p>
               </div>
             </div>
@@ -923,7 +928,7 @@ export default function InstructorProfilePage() {
                 <FileText size={16} />
               </div>
               <div>
-                <h3 className={styles.cardTitle}>Professional & Academic Credentials</h3>
+                <h2 className={styles.cardTitle}>Professional & Academic Credentials</h2>
                 <p className={styles.cardSub}>Information visible on your course syllabi and institutional lab reports.</p>
               </div>
             </div>
@@ -1018,7 +1023,7 @@ export default function InstructorProfilePage() {
                 <Link2 size={16} />
               </div>
               <div>
-                <h3 className={styles.cardTitle}>Connected Accounts &amp; Single Sign-On</h3>
+                <h2 className={styles.cardTitle}>Connected Accounts &amp; Single Sign-On</h2>
                 <p className={styles.cardSub}>External identity providers managed by your institution administrator.</p>
               </div>
             </div>
@@ -1053,7 +1058,7 @@ export default function InstructorProfilePage() {
                 <Building2 size={16} />
               </div>
               <div>
-                <h3 className={styles.cardTitle}>Institution Information</h3>
+                <h2 className={styles.cardTitle}>Institution Information</h2>
                 <p className={styles.cardSub}>Your institutional details (managed by administrator).</p>
               </div>
             </div>
@@ -1089,7 +1094,7 @@ export default function InstructorProfilePage() {
                 <Zap size={16} />
               </div>
               <div>
-                <h3 className={styles.cardTitle}>Quick Actions</h3>
+                <h2 className={styles.cardTitle}>Quick Actions</h2>
                 <p className={styles.cardSub}>Common account actions.</p>
               </div>
             </div>
@@ -1151,7 +1156,7 @@ export default function InstructorProfilePage() {
                 <Shield size={16} />
               </div>
               <div>
-                <h3 className={styles.cardTitle}>Account Security</h3>
+                <h2 className={styles.cardTitle}>Account Security</h2>
                 <p className={styles.cardSub}>Keep your account secure.</p>
               </div>
             </div>

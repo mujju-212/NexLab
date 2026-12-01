@@ -458,7 +458,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
         <button type="button" className={styles.secondaryBtn} onClick={() => router.push('/instructor/exams')}>
           <ArrowLeft size={16} /> Back to Exams
         </button>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div className={styles.examEditHeaderActions}>
           <button type="button" className={styles.secondaryBtn} onClick={cloneExam}>
             <Copy size={15} /> Clone Draft
           </button>
@@ -529,8 +529,8 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
           </div>
 
           {questions.length === 0 ? (
-            <p style={{ color: '#9ca3af', fontSize: 13.5, margin: 0, padding: '20px 0' }}>
-              No questions yet. Add your first question using the buttons above.
+            <p style={{ color: '#475569', fontSize: 13.5, margin: 0, padding: '20px 0' }}>
+              No questions yet. Add your first question above.
             </p>
           ) : (
             <div className={styles.list}>
@@ -538,7 +538,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
                 <div key={q.id} className={styles.listRow} style={{ alignItems: 'flex-start' }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'center' }}>
                     <GripVertical size={16} style={{ color: '#cbd5e1' }} />
-                    <span style={{ fontSize: 11, fontWeight: 700, color: '#9ca3af' }}>{i + 1}</span>
+                    <span style={{ fontSize: 11, fontWeight: 700, color: '#475569' }}>{i + 1}</span>
                   </div>
                   <div className={styles.rowIcon} style={{ background: q.question_type === 'mcq' ? 'rgba(245,243,255,.9)' : 'rgba(236,253,245,.9)', color: q.question_type === 'mcq' ? '#7c3aed' : '#059669' }}>
                     {q.question_type === 'mcq' ? <HelpCircle size={18} /> : <Code2 size={18} />}
@@ -597,7 +597,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
               <option value="coding">Coding</option>
               <option value="mixed">Mixed</option>
             </select>
-            <span style={{ fontSize: 11.5, color: '#9ca3af' }}>Changing the type controls which question kinds you can add.</span>
+            <span style={{ fontSize: 11.5, color: '#475569' }}>Changing the type controls which question kinds you can add.</span>
           </div>
           <div className={styles.gridTwo}>
             <div className={styles.formGroup}>
@@ -697,7 +697,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
             )}
           </div>
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, color: '#374151', fontWeight: 600, marginBottom: 20, cursor: 'pointer' }}>
-            <input type="checkbox" checked={settings.shuffle_questions} onChange={e => setSettings(s => ({ ...s, shuffle_questions: e.target.checked }))} style={{ width: 16, height: 16 }} />
+            <input type="checkbox" checked={settings.shuffle_questions} onChange={e => setSettings(s => ({ ...s, shuffle_questions: e.target.checked }))} style={{ width: 17, height: 17, accentColor: '#7c3aed' }} />
             Shuffle question order per attempt
           </label>
           <button type="button" className={styles.primaryBtn} onClick={saveSettings} disabled={savingSettings}>
@@ -754,7 +754,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
                 </div>
                 <div className={styles.kpiCard}>
                   <p className={styles.kpiLabel}>Active Now</p>
-                  <p className={styles.kpiValue} style={{ color: '#2563eb' }}>{liveData.summary.active_count}</p>
+                  <p className={styles.kpiValue} style={{ color: '#7c3aed' }}>{liveData.summary.active_count}</p>
                   <p className={styles.kpiSub}>In progress</p>
                 </div>
                 <div className={styles.kpiCard}>
@@ -837,7 +837,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
                                     {r.latest_violation ? ` (${r.latest_violation.event_type.replace(/_/g, ' ')})` : ''}
                                   </span>
                                 ) : (
-                                  <span style={{ color: '#9ca3af', fontSize: 12 }}>0</span>
+                                  <span style={{ color: '#475569', fontSize: 12 }}>0</span>
                                 )}
                               </td>
                               <td>
@@ -852,7 +852,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
                                     {forcingId === r.attempt_id ? 'Submitting…' : 'Force Submit'}
                                   </button>
                                 ) : (
-                                  <span style={{ color: '#9ca3af', fontSize: 12 }}>—</span>
+                                  <span style={{ color: '#475569', fontSize: 12 }}>—</span>
                                 )}
                               </td>
                             </tr>
@@ -887,7 +887,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
               {resultsError}
             </div>
           ) : studentResults.length === 0 ? (
-            <p style={{ color: '#9ca3af', fontSize: 13.5, margin: 0, padding: '16px 0' }}>No attempts yet.</p>
+            <p style={{ color: '#475569', fontSize: 13.5, margin: 0, padding: '16px 0' }}>No attempts yet.</p>
           ) : (
             <>
               <div className={styles.desktopTableView} style={{ overflowX: 'auto' }}>
@@ -909,18 +909,18 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
                         <tr>
                           <td>
                             <span className={styles.tdStrong}>{st.student_name}</span><br />
-                            <span style={{ fontSize: 11.5, color: '#9ca3af' }}>{st.student_email}</span>
+                            <span style={{ fontSize: 11.5, color: '#475569' }}>{st.student_email}</span>
                           </td>
                           <td>
                             {st.attempts_used} / {exam?.max_attempts ?? '—'}
                             {st.attempts_count > st.attempts_used && (
-                              <span style={{ fontSize: 11, color: '#9ca3af' }}> ({st.attempts_count} total)</span>
+                              <span style={{ fontSize: 11, color: '#475569' }}> ({st.attempts_count} total)</span>
                             )}
                           </td>
                           <td>
                             {st.best_score != null
                               ? <span className={styles.tdStrong}>{Math.round(st.best_score)}%</span>
-                              : <span style={{ color: '#9ca3af' }}>—</span>}
+                              : <span style={{ color: '#475569' }}>—</span>}
                           </td>
                           <td>
                             {st.best_score == null
@@ -932,7 +932,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
                           <td>
                             {st.violation_count > 0
                               ? <span className={`${styles.badge} ${styles.redBadge}`} title="Proctoring violations across attempts">{st.violation_count}</span>
-                              : <span style={{ color: '#9ca3af', fontSize: 12 }}>none</span>}
+                              : <span style={{ color: '#475569', fontSize: 12 }}>none</span>}
                           </td>
                           <td>{fmtDateTime(st.latest_submitted_at)}</td>
                           <td>
@@ -962,7 +962,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
                                 <td>
                                   <span style={{ fontWeight: 700 }}>{Math.round(a.score ?? 0)}%</span>
                                   <br />
-                                  <span style={{ fontSize: 11.5, color: '#9ca3af' }}>{a.total_points ?? 0} / {a.max_points ?? 0} pts</span>
+                                  <span style={{ fontSize: 11.5, color: '#475569' }}>{a.total_points ?? 0} / {a.max_points ?? 0} pts</span>
                                 </td>
                                 <td>
                                   {a.status === 'in_progress'
@@ -974,7 +974,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
                                 <td>
                                   {(a.violation_count ?? 0) > 0
                                     ? <span style={{ color: '#b91c1c', fontWeight: 700, fontSize: 12.5 }}>{a.violation_count}</span>
-                                    : <span style={{ color: '#9ca3af', fontSize: 12 }}>—</span>}
+                                    : <span style={{ color: '#475569', fontSize: 12 }}>—</span>}
                                 </td>
                                 <td>{fmtDateTime(a.submitted_at || a.started_at)}</td>
                                 <td>
@@ -1115,7 +1115,7 @@ export default function EditExamPage({ params }: { params: Promise<{ examId: str
               <h3 className={styles.modalTitle}>
                 {draft.id ? 'Edit' : 'Add'} {draft.question_type === 'mcq' ? 'MCQ' : 'Coding'} Question
               </h3>
-              <button type="button" className={styles.closeBtn} onClick={() => setDraft(null)}><X size={17} /></button>
+              <button type="button" className={styles.closeBtn} disabled={savingQ} onClick={() => { if (!savingQ) setDraft(null); }}><X size={17} /></button>
             </div>
 
             <div className={styles.formGroup}>

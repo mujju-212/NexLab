@@ -810,7 +810,7 @@ export function IntegrityTab({
                 {hoveredDonutSlice ? (
                   <>
                     <span className={styles.donutCenterNum}>{hoveredDonutSlice.count}</span>
-                    <span className={styles.donutCenterSub} style={{ color: '#4f46e5', fontWeight: 700 }}>
+                    <span className={styles.donutCenterSub} style={{ color: '#7c3aed', fontWeight: 700 }}>
                       {hoveredDonutSlice.name.split(' ')[0]} ({hoveredDonutSlice.pct}%)
                     </span>
                   </>
@@ -1055,7 +1055,7 @@ export function IntegrityTab({
               style={{
                 background: 'none',
                 border: 'none',
-                color: '#4f46e5',
+                color: '#7c3aed',
                 fontSize: '0.75rem',
                 fontWeight: 700,
                 cursor: 'pointer',
@@ -1236,7 +1236,7 @@ export function IntegrityTab({
               {/* Signal breakdown cards */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
                 <div style={{ padding: 10, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
-                  <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#6366f1', marginBottom: 3 }}>
+                  <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#7c3aed', marginBottom: 3 }}>
                     1. Proctoring Events (40%)
                   </div>
                   <div style={{ fontSize: '0.7rem', color: '#475569', lineHeight: 1.35 }}>
@@ -1447,7 +1447,7 @@ export function IntegrityTab({
             </div>
 
             {flagActionMsg && (
-              <div style={{ padding: '8px 16px', fontSize: '0.75rem', color: '#4f46e5', fontWeight: 600 }}>
+              <div style={{ padding: '8px 16px', fontSize: '0.75rem', color: '#7c3aed', fontWeight: 600 }}>
                 {flagActionMsg}
               </div>
             )}

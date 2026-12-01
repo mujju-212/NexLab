@@ -173,7 +173,7 @@
 }
 
 .filterSelect:hover {
-  border-color: #94a3b8;
+  border-color: #475569;
   background: #ffffff;
 }
 
@@ -286,7 +286,7 @@
 
 .kpiSubText {
   font-size: 0.74rem;
-  color: #94a3b8;
+  color: #475569;
   margin: 0;
 }
 
@@ -589,7 +589,7 @@
 
 .mobileCardLastActive {
   font-size: 0.72rem;
-  color: #94a3b8;
+  color: #475569;
 }
 
 .mobileCardActionBtn {
@@ -873,7 +873,7 @@
 
 .cellNone {
   background: #f1f5f9;
-  color: #94a3b8;
+  color: #475569;
 }
 
 .heatmapLegend {
@@ -996,7 +996,7 @@
 
 .btnSecondary:hover {
   background: #f8fafc;
-  border-color: #94a3b8;
+  border-color: #475569;
 }
 
 .btnActionView {
@@ -1069,7 +1069,7 @@
 .modalCloseBtn {
   background: transparent;
   border: none;
-  color: #94a3b8;
+  color: #475569;
   cursor: pointer;
   padding: 4px;
   border-radius: 6px;
@@ -1210,5 +1210,43 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
 }
 
-
-
+/* ── Mobile App Native Polish (390px & 375px) ── */
+@media (max-width: 768px) {
+  .mobileFilterToggleBtn {
+    min-height: 40px;
+    padding: 6px 12px;
+  }
+  .tabsContainer,
+  .tabNav,
+  .tabBar {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    gap: 6px !important;
+    overflow-x: auto !important;
+    padding-bottom: 4px !important;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .tabsContainer::-webkit-scrollbar,
+  .tabNav::-webkit-scrollbar,
+  .tabBar::-webkit-scrollbar {
+    display: none;
+  }
+  .tabBtn {
+    min-height: 36px !important;
+    flex: 0 0 auto !important;
+    width: auto !important;
+    justify-content: center;
+    padding: 6px 12px !important;
+    white-space: nowrap;
+  }
+  .cardActionLink {
+    min-height: 40px;
+    padding: 6px 10px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .kpiCard:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}

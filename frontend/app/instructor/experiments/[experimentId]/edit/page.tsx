@@ -186,7 +186,7 @@ function GradingSection({
         Assign point weights to each gradable block. The system converts them to final scores automatically.
       </p>
 
-      <div style={{ width: '100%', overflowX: 'auto' }}>
+      <div className={createStyles.blockPointsTableWrap}>
         <table className={styles.table}>
           <thead>
             <tr>
@@ -199,7 +199,7 @@ function GradingSection({
           <tbody>
             {blocks.map((b, idx) => (
               <tr key={b.id}>
-                <td style={{ color: '#94a3b8', fontWeight: 700, fontSize: 12 }}>
+                <td style={{ color: '#64748b', fontWeight: 700, fontSize: 12 }}>
                   {idx + 1}
                 </td>
                 <td className={styles.tdStrong}>{b.title}</td>
@@ -211,6 +211,7 @@ function GradingSection({
                 </td>
                 <td>
                   <input
+                    aria-label={`Weight points for ${b.title}`}
                     type="number"
                     min={0}
                     max={9999}
@@ -226,7 +227,37 @@ function GradingSection({
         </table>
       </div>
 
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
+      <div className={createStyles.blockPointsMobileList}>
+        {blocks.map((b, idx) => (
+          <div key={`m-${b.id}`} className={createStyles.blockPointCard}>
+            <div className={createStyles.blockPointCardTop}>
+              <div className={createStyles.blockPointCardTitleRow}>
+                <span className={createStyles.blockPointIndex}>{idx + 1}</span>
+                <span className={createStyles.blockPointTitle}>{b.title}</span>
+              </div>
+              <span className={createStyles.blockPointTypeBadge}>
+                {BLOCK_TYPE_ICON[b.module_type]}
+                {BLOCK_TYPE_LABEL[b.module_type]}
+              </span>
+            </div>
+            <div className={createStyles.blockPointCardBottom}>
+              <span className={createStyles.blockPointWeightLabel}>Weight (pts)</span>
+              <input
+                aria-label={`Weight points for ${b.title}`}
+                type="number"
+                min={0}
+                max={9999}
+                className={createStyles.formInput}
+                style={{ width: 100, padding: '6px 12px', textAlign: 'right' }}
+                value={b.weight}
+                onChange={e => updateWeight(b.id, parseInt(e.target.value) || 0)}
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className={createStyles.blockPointsSaveRow} style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
         <button className={createStyles.draftBtn} onClick={saveWeights} disabled={saving}>
           <Save size={14} /> {saving ? 'Saving…' : 'Save Block Weights'}
         </button>
@@ -527,7 +558,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
             {subjectOptions.length > 0 ? (
               <div className={createStyles.inputWrapper}>
                 <BookOpen size={16} className={createStyles.inputIconPrefix} />
-                <select
+                <select aria-label="Select option"
                   id="edit-exp-subject"
                   className={`${createStyles.formSelect} ${createStyles.formSelectWithIcon}`}
                   value={form.subject_id}
@@ -552,7 +583,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
               <label className={createStyles.formLabel}>
                 Exp # <span className={createStyles.reqStar}>*</span>
               </label>
-              <input
+              <input aria-label="Numeric value"
                 type="number"
                 min={1}
                 className={createStyles.formInput}
@@ -565,7 +596,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
               <label className={createStyles.formLabel}>
                 Weightage (Marks) <span className={createStyles.reqStar}>*</span>
               </label>
-              <input
+              <input aria-label="Numeric value"
                 type="number"
                 min={1}
                 className={createStyles.formInput}
@@ -648,7 +679,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
               <div className={createStyles.gridTwo}>
                 <div className={createStyles.formGroup}>
                   <label className={createStyles.formLabel}>Available From</label>
-                  <input
+                  <input aria-label="Available From"
                     type="datetime-local"
                     className={createStyles.formInput}
                     value={form.available_from}
@@ -659,7 +690,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
 
                 <div className={createStyles.formGroup}>
                   <label className={createStyles.formLabel}>Due Date / Window Closes</label>
-                  <input
+                  <input aria-label="Due Date / Window Closes"
                     type="datetime-local"
                     className={createStyles.formInput}
                     value={form.due_at}
@@ -672,7 +703,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
               <div className={createStyles.gridTwo}>
                 <div className={createStyles.formGroup}>
                   <label className={createStyles.formLabel}>Duration (Minutes)</label>
-                  <input
+                  <input aria-label="Duration (Minutes)"
                     type="number"
                     min={5}
                     max={300}
@@ -685,7 +716,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
 
                 <div className={createStyles.formGroup}>
                   <label className={createStyles.formLabel}>Max Attempts</label>
-                  <input
+                  <input aria-label="Max Attempts"
                     type="number"
                     min={1}
                     max={10}
@@ -700,7 +731,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
               <div className={createStyles.gridTwo}>
                 <div className={createStyles.formGroup}>
                   <label className={createStyles.formLabel}>Pass Threshold (%)</label>
-                  <input
+                  <input aria-label="Pass Threshold (%)"
                     type="number"
                     min={0}
                     max={100}
@@ -715,7 +746,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
 
                 <div className={createStyles.formGroup} style={{ justifyContent: 'center' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', marginTop: 24, fontSize: 13.5, fontWeight: 600, color: '#334155' }}>
-                    <input
+                    <input aria-label="Pass Threshold (%)"
                       type="checkbox"
                       checked={form.shuffle_questions}
                       onChange={e => setForm(f => ({ ...f, shuffle_questions: e.target.checked }))}
@@ -732,7 +763,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
             <label className={createStyles.formLabel}>
               Experiment Title <span className={createStyles.reqStar}>*</span>
             </label>
-            <input
+            <input aria-label="Pass Threshold (%)"
               type="text"
               className={createStyles.formInput}
               placeholder="e.g. Stack Implementation using Arrays"
@@ -790,7 +821,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
               <label className={createStyles.formLabel}>
                 Difficulty Level <span className={createStyles.reqStar}>*</span>
               </label>
-              <select
+              <select aria-label="Learning Outcomes"
                 className={createStyles.formSelect}
                 value={form.difficulty_level}
                 onChange={e => setForm(f => ({ ...f, difficulty_level: parseInt(e.target.value) }))}
@@ -807,7 +838,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
                 <label className={createStyles.formLabel}>
                   Default Execution Time Limit <span className={createStyles.reqStar}>*</span>
                 </label>
-                <select
+                <select aria-label="Learning Outcomes"
                   className={createStyles.formSelect}
                   value={form.time_limit_sec}
                   onChange={e => setForm(f => ({ ...f, time_limit_sec: parseInt(e.target.value) }))}
@@ -825,7 +856,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
           <div className={createStyles.gridTwo}>
             <div className={createStyles.formGroup}>
               <label className={createStyles.formLabel}>Grade Scale</label>
-              <select
+              <select aria-label="Grade Scale"
                 className={createStyles.formSelect}
                 value={form.grade_scale}
                 onChange={e => setForm(f => ({ ...f, grade_scale: parseInt(e.target.value) || 100 }))}
@@ -840,7 +871,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
 
             <div className={createStyles.formGroup}>
               <label className={createStyles.formLabel}>Experiment Type</label>
-              <select
+              <select aria-label="Experiment Type"
                 className={createStyles.formSelect}
                 value={form.experiment_type}
                 onChange={e => setForm(f => ({ ...f, experiment_type: e.target.value }))}
@@ -860,12 +891,12 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
               {tagsList.map(tag => (
                 <span key={tag} className={createStyles.tagPill}>
                   {tag}
-                  <button type="button" className={createStyles.tagRemoveBtn} onClick={() => handleRemoveTag(tag)}>
+                  <button type="button" className={createStyles.tagRemoveBtn} aria-label="Remove concept tag" onClick={() => handleRemoveTag(tag)}>
                     <X size={13} />
                   </button>
                 </span>
               ))}
-              <input
+              <input aria-label="Concept Tags (press Enter or comma to add)"
                 type="text"
                 className={createStyles.tagInput}
                 placeholder={tagsList.length === 0 ? "Add tags e.g. stacks, arrays..." : "Add tag..."}
@@ -915,7 +946,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
                 </span>
                 <span className={createStyles.optionSub}>AI interactive viva voice questions after lab completion.</span>
               </div>
-              <input
+              <input aria-label="Allowed Programming Languages"
                 type="checkbox"
                 className={createStyles.toggleCheckbox}
                 checked={form.enable_viva}
@@ -930,7 +961,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
                 </span>
                 <span className={createStyles.optionSub}>Restrict tab switching, copy-paste, and external dev tools.</span>
               </div>
-              <input
+              <input aria-label="Allowed Programming Languages"
                 type="checkbox"
                 className={createStyles.toggleCheckbox}
                 checked={form.enable_lockdown}
@@ -945,7 +976,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
                 </span>
                 <span className={createStyles.optionSub}>Give students step-by-step guidance when compiler errors occur.</span>
               </div>
-              <input
+              <input aria-label="Allowed Programming Languages"
                 type="checkbox"
                 className={createStyles.toggleCheckbox}
                 checked={form.allow_ai_hints}
@@ -970,7 +1001,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
             <div className={createStyles.gridThree}>
               <div className={createStyles.formGroup}>
                 <label className={createStyles.formLabel}>Test Cases (%)</label>
-                <input
+                <input aria-label="Test Cases (%)"
                   type="number"
                   min={0}
                   max={100}
@@ -982,7 +1013,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
 
               <div className={createStyles.formGroup}>
                 <label className={createStyles.formLabel}>Lab Report (%)</label>
-                <input
+                <input aria-label="Lab Report (%)"
                   type="number"
                   min={0}
                   max={100}
@@ -994,7 +1025,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
 
               <div className={createStyles.formGroup}>
                 <label className={createStyles.formLabel}>Code Quality (%)</label>
-                <input
+                <input aria-label="Code Quality (%)"
                   type="number"
                   min={0}
                   max={100}
@@ -1006,7 +1037,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
 
               <div className={createStyles.formGroup}>
                 <label className={createStyles.formLabel}>Viva Voice (%)</label>
-                <input
+                <input aria-label="Viva Voice (%)"
                   type="number"
                   min={0}
                   max={100}
@@ -1018,7 +1049,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
 
               <div className={createStyles.formGroup}>
                 <label className={createStyles.formLabel}>Quiz Block (%)</label>
-                <input
+                <input aria-label="Quiz Block (%)"
                   type="number"
                   min={0}
                   max={100}

@@ -25,6 +25,7 @@ import type {
 } from '@/hooks/use-socket';
 import styles from '../../../../shared.module.css';
 import chatStyles from '../../live/live.module.css';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 type Tab = 'overview' | 'submissions' | 'screen' | 'code';
 
@@ -51,7 +52,7 @@ const relTime = (iso: string | null) => {
 };
 
 const STATUS_COLOR: Record<string, string> = {
-  submitted: '#16a34a', graded: '#16a34a', in_progress: '#d97706', not_started: '#9ca3af',
+  submitted: '#15803d', graded: '#15803d', in_progress: '#d97706', not_started: '#475569',
 };
 
 export default function StudentDetailPage() {
@@ -69,6 +70,8 @@ export default function StudentDetailPage() {
   // Screen — hidden until the instructor asks for it
   const [frames, setFrames] = useState<ScreenFrame[]>([]);
   const [showScreen, setShowScreen] = useState(false);
+  const [micMuted, setMicMuted] = useState(false);
+  const [camOff, setCamOff] = useState(false);
   const [viewingFrame, setViewingFrame] = useState<string | null>(null);
 
   // Submissions inspector
@@ -85,7 +88,21 @@ export default function StudentDetailPage() {
   const chatBodyRef = useRef<HTMLDivElement>(null);
   const chatInputRef = useRef<HTMLInputElement>(null);
 
-  const toast3 = useCallback((m: string) => { setToast(m); setTimeout(() => setToast(null), 3000); }, []);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toast3 = useCallback((m: string) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast(m);
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -277,7 +294,7 @@ export default function StudentDetailPage() {
   }
 
   const s = data.student;
-  const initials = s.full_name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+  const initials = getAvatarInitials(s.full_name, 'ST');
   const isActive = data.attendance_status === 'present' || data.attendance_status === 'late' || data.attendance_status === 'joined' || !!data.joined_at;
 
   const CARDS = [
@@ -290,12 +307,12 @@ export default function StudentDetailPage() {
     { label: 'Code Executions', value: String(data.code_executions),
       sub: data.last_attempt_at ? `Last: ${relTime(data.last_attempt_at)}` : 'None yet', Icon: Code2, color: '#7c3aed' },
     { label: 'Quiz Status', value: data.quiz_status === 'submitted' ? 'Submitted' : data.quiz_status === 'in_progress' ? 'In progress' : 'Not started',
-      sub: data.quiz_score != null ? `Score: ${data.quiz_score}%` : '—', Icon: FileText, color: STATUS_COLOR[data.quiz_status] ?? '#9ca3af' },
+      sub: data.quiz_score != null ? `Score: ${data.quiz_score}%` : '—', Icon: FileText, color: STATUS_COLOR[data.quiz_status] ?? '#475569' },
     { label: 'Assignment Status', value: data.assignment_status === 'submitted' ? 'Submitted' : data.assignment_status === 'in_progress' ? 'In progress' : 'Not started',
-      sub: data.assignment_score != null ? `Score: ${data.assignment_score}%` : '—', Icon: FileText, color: STATUS_COLOR[data.assignment_status] ?? '#9ca3af' },
+      sub: data.assignment_score != null ? `Score: ${data.assignment_score}%` : '—', Icon: FileText, color: STATUS_COLOR[data.assignment_status] ?? '#475569' },
     { label: 'Screen Sharing', value: frames.length > 0 ? 'Active' : 'Waiting',
       sub: frames.length > 0 ? `${frames.length} snapshot${frames.length !== 1 ? 's' : ''}` : 'No frames yet',
-      Icon: Monitor, color: frames.length > 0 ? '#16a34a' : '#9ca3af' },
+      Icon: Monitor, color: frames.length > 0 ? '#15803d' : '#475569' },
   ];
 
   const TABS: { key: Tab; label: string; Icon: typeof Clock }[] = [
@@ -325,21 +342,21 @@ export default function StudentDetailPage() {
           </div>
           <div style={{ flex: 1, minWidth: 200 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 3 }}>
-              <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: '#111827' }}>{s.full_name}</h2>
+              <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: '#111827' }}>{s.full_name}</h1>
               <span className={isActive ? styles.greenBadge : styles.slateBadge} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                {isActive && <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#16a34a', display: 'inline-block' }} />}
+                {isActive && <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#15803d', display: 'inline-block' }} />}
                 {isActive ? 'Active' : data.attendance_status.replace('_', ' ')}
               </span>
             </div>
             <p style={{ margin: 0, fontSize: 13, color: '#6b7280' }}>
               {s.roll_number || '—'} &nbsp;|&nbsp; {data.experiment.title || 'Session'}
             </p>
-            <p style={{ margin: '4px 0 0', fontSize: 12, color: '#9ca3af' }}>
+            <p style={{ margin: '4px 0 0', fontSize: 12, color: '#475569' }}>
               {data.joined_at ? `Joined ${fmtTime(data.joined_at)}` : 'Not joined yet'}
               {data.total_time_sec > 0 && ` · ${Math.round(data.total_time_sec / 60)} min elapsed`}
             </p>
           </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className={styles.studentActionGrid}>
             {/* Message — opens chat popup */}
             <button className={styles.secondaryBtn} onClick={openChat}>
               <MessageSquare size={14} /> Message Student
@@ -352,27 +369,17 @@ export default function StudentDetailPage() {
             <button className={styles.secondaryBtn} onClick={() => { setTab('screen'); setShowScreen(true); }}>
               <Monitor size={14} /> View Screen
             </button>
-            <button className={styles.secondaryBtn} style={{ color: '#dc2626' }}
-              title="Mute Student Microphone" disabled={busy === 'vc-mute'}
-              onClick={() => videoControl('mute', true)}>
-              <MicOff size={14} color="#dc2626" /> Mute
+            <button className={styles.secondaryBtn} style={{ color: micMuted ? '#15803d' : '#dc2626' }}
+              title={micMuted ? 'Unmute Student Microphone' : 'Mute Student Microphone'} disabled={busy === 'vc-mute'}
+              onClick={() => { const next = !micMuted; setMicMuted(next); videoControl('mute', next); }}>
+              {micMuted ? <Mic size={14} color="#15803d" /> : <MicOff size={14} color="#dc2626" />} {micMuted ? 'Unmute Mic' : 'Mute Mic'}
             </button>
-            <button className={styles.secondaryBtn} style={{ color: '#16a34a' }}
-              title="Unmute Student Microphone" disabled={busy === 'vc-mute'}
-              onClick={() => videoControl('mute', false)}>
-              <Mic size={14} color="#16a34a" /> Unmute
+            <button className={styles.secondaryBtn} style={{ color: camOff ? '#15803d' : '#dc2626' }}
+              title={camOff ? 'Enable Student Camera' : 'Disable Student Camera'} disabled={busy === 'vc-camera'}
+              onClick={() => { const next = !camOff; setCamOff(next); videoControl('camera', next); }}>
+              {camOff ? <Video size={14} color="#15803d" /> : <VideoOff size={14} color="#dc2626" />} {camOff ? 'Start Cam' : 'Stop Cam'}
             </button>
-            <button className={styles.secondaryBtn} style={{ color: '#dc2626' }}
-              title="Disable Student Camera" disabled={busy === 'vc-camera'}
-              onClick={() => videoControl('camera', true)}>
-              <VideoOff size={14} color="#dc2626" /> Stop Cam
-            </button>
-            <button className={styles.secondaryBtn} style={{ color: '#16a34a' }}
-              title="Enable Student Camera" disabled={busy === 'vc-camera'}
-              onClick={() => videoControl('camera', false)}>
-              <Video size={14} color="#16a34a" /> Start Cam
-            </button>
-            <button className={styles.secondaryBtn} style={{ borderColor: 'rgba(239,68,68,.4)', color: '#dc2626' }}
+            <button className={`${styles.secondaryBtn} ${styles.studentActionFull}`}
               disabled={busy === 'force'} onClick={forceSubmit}>
               <AlertTriangle size={14} /> Force Submit
             </button>
@@ -381,17 +388,17 @@ export default function StudentDetailPage() {
       </div>
 
       {/* ── 6 stat cards ── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginBottom: 18 }}>
+      <div className={styles.studentKpiGrid}>
         {CARDS.map(c => (
           <div key={c.label} className={styles.sectionCard} style={{ padding: '14px 16px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
               <div style={{ width: 34, height: 34, borderRadius: 9, background: 'var(--primary-tint)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <c.Icon size={16} color="var(--primary)" />
               </div>
-              <p style={{ margin: 0, fontSize: 11.5, fontWeight: 600, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '.04em' }}>{c.label}</p>
+              <p style={{ margin: 0, fontSize: 11.5, fontWeight: 600, color: '#475569', textTransform: 'uppercase', letterSpacing: '.04em' }}>{c.label}</p>
             </div>
             <p style={{ margin: 0, fontSize: 21, fontWeight: 700, color: c.color }}>{c.value}</p>
-            <p style={{ margin: '2px 0 0', fontSize: 11.5, color: '#9ca3af' }}>{c.sub}</p>
+            <p style={{ margin: '2px 0 0', fontSize: 11.5, color: '#475569' }}>{c.sub}</p>
           </div>
         ))}
       </div>
@@ -411,7 +418,7 @@ export default function StudentDetailPage() {
           {/* Session progress (checkpoints) */}
           <div className={styles.sectionCard}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <h3 className={styles.sectionTitle}>Session Progress</h3>
+              <h2 className={styles.sectionTitle}>Session Progress</h2>
               <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--primary)' }}>{data.checkpoints_done}/{data.checkpoints_total}</span>
             </div>
             {data.checkpoints.length === 0 ? (
@@ -427,12 +434,12 @@ export default function StudentDetailPage() {
                       </div>
                       <div style={{ flex: 1 }}>
                         <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: '#374151' }}>{cp.title}</p>
-                        <p style={{ margin: 0, fontSize: 11, color: '#9ca3af' }}>
+                        <p style={{ margin: 0, fontSize: 11, color: '#475569' }}>
                           {cp.passed_at ? `Completed at ${fmtTime(cp.passed_at)}` : cp.status}
                         </p>
                       </div>
-                      <button className={styles.ghostBtn} style={{ fontSize: 10.5, padding: '2px 8px', minHeight: 0 }} disabled={busy === cp.id} onClick={() => overrideCp(cp.id, 'manual_pass')}>Pass</button>
-                      <button className={styles.ghostBtn} style={{ fontSize: 10.5, padding: '2px 8px', minHeight: 0 }} disabled={busy === cp.id} onClick={() => overrideCp(cp.id, 'manual_fail')}>Fail</button>
+                      <button className={styles.ghostBtn} style={{ fontSize: 10.5, padding: '8px 12px', minHeight: 40, minWidth: 48 }} disabled={busy === cp.id} onClick={() => overrideCp(cp.id, 'manual_pass')}>Pass</button>
+                      <button className={styles.ghostBtn} style={{ fontSize: 10.5, padding: '8px 12px', minHeight: 40, minWidth: 48 }} disabled={busy === cp.id} onClick={() => overrideCp(cp.id, 'manual_fail')}>Fail</button>
                     </div>
                   );
                 })}
@@ -443,7 +450,7 @@ export default function StudentDetailPage() {
           {/* Focus timeline */}
           <div className={styles.sectionCard}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <h3 className={styles.sectionTitle}>Focus Timeline</h3>
+              <h2 className={styles.sectionTitle}>Focus Timeline</h2>
               <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--primary)' }}>{data.focus_score != null ? `${Math.round(data.focus_score)}%` : '—'}</span>
             </div>
             {focusPath ? (
@@ -452,7 +459,7 @@ export default function StudentDetailPage() {
                   <line x1="0" y1="20" x2="100" y2="20" stroke="#f3f4f6" strokeWidth="0.5" />
                   <path d={focusPath} fill="none" stroke="var(--primary)" strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
                 </svg>
-                <p style={{ fontSize: 11, color: '#9ca3af', margin: 0 }}>
+                <p style={{ fontSize: 11, color: '#475569', margin: 0 }}>
                   {data.focus_timeline.length} samples · {fmtTime(data.focus_timeline[0]?.at ?? null)} to {fmtTime(data.focus_timeline[data.focus_timeline.length - 1]?.at ?? null)}
                 </p>
               </>
@@ -465,7 +472,7 @@ export default function StudentDetailPage() {
 
           {/* Proctoring status */}
           <div className={styles.sectionCard}>
-            <h3 className={styles.sectionTitle}><ShieldCheck size={15} style={{ verticalAlign: '-2px', marginRight: 6 }} />Proctoring Status</h3>
+            <h2 className={styles.sectionTitle}><ShieldCheck size={15} style={{ verticalAlign: '-2px', marginRight: 6 }} />Proctoring Status</h2>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 16px', marginTop: 12 }}>
               {[
                 { label: 'Tab Switches',    value: data.proctor_events.tab_switch },
@@ -475,21 +482,21 @@ export default function StudentDetailPage() {
               ].map(r => (
                 <div key={r.label} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12.5 }}>
                   <span style={{ color: '#6b7280' }}>{r.label}</span>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 700, color: r.value > 0 ? '#d97706' : '#16a34a' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 700, color: r.value > 0 ? '#d97706' : '#15803d' }}>
                     {r.value}
-                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: r.value > 0 ? '#d97706' : '#16a34a', display: 'inline-block' }} />
+                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: r.value > 0 ? '#d97706' : '#15803d', display: 'inline-block' }} />
                   </span>
                 </div>
               ))}
             </div>
-            <p style={{ fontSize: 11.5, color: '#9ca3af', margin: '12px 0 0' }}>
+            <p style={{ fontSize: 11.5, color: '#475569', margin: '12px 0 0' }}>
               Total flagged events: <strong>{data.proctor_events.total}</strong>
             </p>
           </div>
 
           {/* Session info */}
           <div className={styles.sectionCard}>
-            <h3 className={styles.sectionTitle}>Session Info</h3>
+            <h2 className={styles.sectionTitle}>Session Info</h2>
             <div style={{ marginTop: 12 }}>
               {[
                 { label: 'Joined at',    value: fmtTime(data.joined_at) },
@@ -513,7 +520,7 @@ export default function StudentDetailPage() {
         <div className={styles.sectionCard}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
             <div>
-              <h3 className={styles.sectionTitle}>Submissions & Results</h3>
+              <h2 className={styles.sectionTitle}>Submissions & Results</h2>
               <p className={styles.sectionSub}>Inspect code executions, final submissions, and quiz answers for this student.</p>
             </div>
             {data.submissions.length > 0 && (
@@ -638,9 +645,9 @@ export default function StudentDetailPage() {
                             </p>
                             <span style={{
                               display: 'inline-flex', alignItems: 'center', gap: 4,
-                              fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 6,
+                              fontSize: 11, fontWeight: 700, padding: '8px 12px', minHeight: 40, minWidth: 48, borderRadius: 6,
                               background: q.is_correct ? '#ecfdf5' : '#fef2f2',
-                              color: q.is_correct ? '#059669' : '#dc2626'
+                              color: q.is_correct ? '#047857' : '#dc2626'
                             }}>
                               {q.is_correct ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
                               {q.is_correct ? 'Correct' : 'Incorrect'}
@@ -677,7 +684,7 @@ export default function StudentDetailPage() {
                                       </span>
                                     )}
                                     {isCorrectAnswer && (
-                                      <span style={{ fontSize: 10.5, fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: '#059669', color: '#fff' }}>
+                                      <span style={{ fontSize: 10.5, fontWeight: 700, padding: '1px 6px', borderRadius: 4, background: '#047857', color: '#fff' }}>
                                         Correct
                                       </span>
                                     )}
@@ -714,7 +721,7 @@ export default function StudentDetailPage() {
                       <span style={{
                         fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 8,
                         background: inspectingSub.compile_status === 'success' ? '#ecfdf5' : '#fef2f2',
-                        color: inspectingSub.compile_status === 'success' ? '#059669' : '#dc2626',
+                        color: inspectingSub.compile_status === 'success' ? '#047857' : '#dc2626',
                         border: `1px solid ${inspectingSub.compile_status === 'success' ? '#a7f3d0' : '#fecaca'}`
                       }}>
                         Status: {inspectingSub.compile_status}
@@ -763,14 +770,15 @@ export default function StudentDetailPage() {
                           type="button"
                           onClick={() => {
                             const curCode = inspectingSub.files?.[selectedFile || Object.keys(inspectingSub.files!)[0]] || '';
-                            navigator.clipboard.writeText(curCode);
-                            setCodeCopied(true);
-                            setTimeout(() => setCodeCopied(false), 2000);
+                            navigator.clipboard?.writeText(curCode).then(() => {
+                              setCodeCopied(true);
+                              setTimeout(() => setCodeCopied(false), 2000);
+                            }).catch(() => {});
                           }}
                           className={styles.ghostBtn}
                           style={{ fontSize: 11.5, padding: '3px 10px', minHeight: 0 }}
                         >
-                          {codeCopied ? <Check size={12} color="#16a34a" /> : <Copy size={12} />}
+                          {codeCopied ? <Check size={12} color="#15803d" /> : <Copy size={12} />}
                           {codeCopied ? 'Copied' : 'Copy Code'}
                         </button>
                       </div>
@@ -822,7 +830,7 @@ export default function StudentDetailPage() {
         <div className={styles.sectionCard}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
             <div>
-              <h3 className={styles.sectionTitle}>Live Screen Sharing</h3>
+              <h2 className={styles.sectionTitle}>Live Screen Sharing</h2>
               <p className={styles.sectionSub}>
                 {frames.length > 0
                   ? `Student screen stream active — ${frames.length} snapshot${frames.length !== 1 ? 's' : ''} buffered.`
@@ -865,7 +873,7 @@ export default function StudentDetailPage() {
                   <Maximize2 size={13} /> Fullscreen
                 </button>
               </div>
-              <p style={{ fontSize: 11.5, color: '#9ca3af', margin: '6px 0 14px' }}>Latest snapshot · updated {relTime(frames[0].ts)}</p>
+              <p style={{ fontSize: 11.5, color: '#475569', margin: '6px 0 14px' }}>Latest snapshot · updated {relTime(frames[0].ts)}</p>
 
               {frames.length > 1 && (
                 <>
@@ -876,7 +884,7 @@ export default function StudentDetailPage() {
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src={f.frame} alt={`snapshot ${i + 1}`}
                           style={{ width: 150, height: 98, objectFit: 'cover', borderRadius: 8, border: i === 0 ? '2px solid #7c3aed' : '1px solid #e5e7eb', display: 'block' }} />
-                        <p style={{ fontSize: 10.5, color: '#9ca3af', margin: '3px 0 0', textAlign: 'center' }}>{relTime(f.ts)}</p>
+                        <p style={{ fontSize: 10.5, color: '#475569', margin: '3px 0 0', textAlign: 'center' }}>{relTime(f.ts)}</p>
                       </div>
                     ))}
                   </div>
@@ -917,7 +925,7 @@ export default function StudentDetailPage() {
         <div className={styles.sectionCard}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
             <div>
-              <h3 className={styles.sectionTitle}>Latest Code Snapshot</h3>
+              <h2 className={styles.sectionTitle}>Latest Code Snapshot</h2>
               <p className={styles.sectionSub}>
                 {data.latest_code.saved_at
                   ? `Saved ${fmtTime(data.latest_code.saved_at)} (${relTime(data.latest_code.saved_at)}) · ${data.latest_code.save_type ?? 'auto'}`
@@ -934,11 +942,10 @@ export default function StudentDetailPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        navigator.clipboard.writeText(code);
-                        toast3(`Copied ${name}`);
+                        navigator.clipboard?.writeText(code).then(() => toast3(`Copied ${name}`)).catch(() => {});
                       }}
                       className={styles.ghostBtn}
-                      style={{ fontSize: 11, padding: '2px 8px', minHeight: 0 }}
+                      style={{ fontSize: 11, padding: '8px 12px', minHeight: 40, minWidth: 48 }}
                     >
                       <Copy size={11} /> Copy
                     </button>
@@ -959,7 +966,8 @@ export default function StudentDetailPage() {
         </div>
       )}
 
-      {/* ══ CHAT POPUP (IDENTICAL AESTHETICS TO LIVE CONDUCTOR / EXPERIMENT CHAT) ══ */}
+      {/* ══ CHAT POPUP (OPENS ON DEMAND VIA MESSAGE STUDENT BUTTON — ZERO CONTENT OCCLUSION) ══ */}
+      {chatOpen && (
       <div style={{
         position: 'fixed', bottom: 72, right: 20, zIndex: 900,
         width: 'min(370px, calc(100vw - 32px))',
@@ -1036,7 +1044,7 @@ export default function StudentDetailPage() {
                 </div>
               ) : (
                 chatMsgs.map((m, idx) => {
-                  const isMe = m.from_id !== studentId;
+                  const isMe = Boolean(m.from_id && m.from_id !== studentId);
                   const senderInitials = isMe ? 'YOU' : initials;
                   return (
                     <div key={m.id || idx} className={`${chatStyles.chatMessageRow} ${isMe ? chatStyles.chatMessageOwn : ''}`}>
@@ -1093,8 +1101,8 @@ export default function StudentDetailPage() {
         )}
       </div>
 
-      {/* Bottom padding so the fixed chat button doesn't overlap content */}
-      <div style={{ height: 80 }} />
+      )}
+      <div style={{ height: 16 }} />
     </InstructorShell>
   );
 }

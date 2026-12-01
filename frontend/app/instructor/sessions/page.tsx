@@ -1,7 +1,9 @@
 'use client';
 
+const formatSectionLabel = (name?: string | null) => { if (!name) return 'Section —'; return /^section\s+/i.test(name.trim()) ? name.trim() : `Section ${name.trim()}`; };
+
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import InstructorShell from '@/components/layout/InstructorShell';
 import { sessionService } from '@/services/session.service';
@@ -56,7 +58,7 @@ interface InstructorExperiment {
   is_published: boolean;
 }
 
-type FilterTab = 'All Sessions' | 'Live' | 'Upcoming' | 'Completed' | 'Attention';
+type FilterTab = 'All Sessions' | 'Live' | 'Upcoming' | 'Completed' | 'Attention' | 'Cancelled';
 type EditModalTab = 'basic' | 'assessment' | 'monitoring' | 'attendance';
 
 const toLocalDateTimeInput = (iso: string | null) => {
@@ -74,7 +76,9 @@ const fullDateTime = (iso: string | null) =>
 
 const getCountdownString = (scheduledAt: string | null) => {
   if (!scheduledAt) return '—';
-  const diffMs = new Date(scheduledAt).getTime() - Date.now();
+  const ts = new Date(scheduledAt).getTime();
+  if (!Number.isFinite(ts)) return '—';
+  const diffMs = ts - Date.now();
   if (diffMs <= 0) return 'Starting soon';
   const mins = Math.floor(diffMs / (1000 * 60));
   const hours = Math.floor(mins / 60);
@@ -85,9 +89,12 @@ const getCountdownString = (scheduledAt: string | null) => {
   return `Starts in ${mins} min${mins > 1 ? 's' : ''}`;
 };
 
-export default function SessionsPage() {
+function SessionsPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const queryClient = useQueryClient();
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
+  const showNoActiveLiveNotice = !noticeDismissed && searchParams?.get('notice') === 'no-active-live';
 
   // ── react-query loader helpers (mirrors admin/sessions pattern) ───────────────
   const SESSIONS_STALE_MS = 30 * 1000;
@@ -334,9 +341,10 @@ export default function SessionsPage() {
 
   // Metrics calculation (purely real data)
   const totalCount = sessions.length;
-  const liveCount = sessions.filter(s => s.status === 'active').length;
+  const liveCount = sessions.filter(s => s.status === 'active' || (s.status as string) === 'live').length;
   const upcomingCount = sessions.filter(s => s.status === 'scheduled').length;
   const completedCount = sessions.filter(s => s.status === 'ended').length;
+  const cancelledCount = sessions.filter(s => s.status === 'cancelled').length;
   const attentionCount = sessions.filter(s => (s.attention_flags_count ?? 0) > 0).length;
 
   // Filtered lists
@@ -353,7 +361,11 @@ export default function SessionsPage() {
       if (sectionFilter !== 'all' && s.section_name !== sectionFilter) return false;
       if (expFilter !== 'all' && s.experiment_id !== expFilter) return false;
       if (statusFilter !== 'all') {
-        if (s.status !== statusFilter) return false;
+        if (statusFilter === 'active') {
+          if (s.status !== 'active' && (s.status as string) !== 'live') return false;
+        } else if (s.status !== statusFilter) {
+          return false;
+        }
       }
       return true;
     }).sort((a, b) => {
@@ -377,9 +389,10 @@ export default function SessionsPage() {
     return Array.from(map.entries());
   }, [sessions]);
 
-  const liveSessions = useMemo(() => filteredSessions.filter(s => s.status === 'active'), [filteredSessions]);
+  const liveSessions = useMemo(() => filteredSessions.filter(s => s.status === 'active' || (s.status as string) === 'live'), [filteredSessions]);
   const upcomingSessions = useMemo(() => filteredSessions.filter(s => s.status === 'scheduled'), [filteredSessions]);
   const completedSessions = useMemo(() => filteredSessions.filter(s => s.status === 'ended'), [filteredSessions]);
+  const cancelledSessions = useMemo(() => filteredSessions.filter(s => s.status === 'cancelled'), [filteredSessions]);
   const attentionSessions = useMemo(() => filteredSessions.filter(s => (s.attention_flags_count ?? 0) > 0), [filteredSessions]);
 
   const clearFilters = () => {
@@ -444,6 +457,47 @@ export default function SessionsPage() {
             </span>
             <button type="button" className={styles.retryBtn} onClick={() => load(true)}>
               <RefreshCw size={13} /> Retry
+            </button>
+          </div>
+        )}
+
+        {showNoActiveLiveNotice && (
+          <div
+            role="status"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              padding: '10px 14px',
+              marginBottom: 14,
+              borderRadius: 10,
+              background: '#f5f3ff',
+              border: '1px solid #ddd6fe',
+              color: '#5b21b6',
+              fontSize: 13,
+              fontWeight: 500,
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <AlertCircle size={16} style={{ flexShrink: 0, color: '#7c3aed' }} />
+              <span>No active live lab session is currently running. Start a scheduled session below or schedule a new one.</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setNoticeDismissed(true)}
+              aria-label="Dismiss notice"
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: '#1e3a8a',
+                cursor: 'pointer',
+                padding: 4,
+                display: 'inline-flex',
+                alignItems: 'center',
+              }}
+            >
+              <X size={15} />
             </button>
           </div>
         )}
@@ -521,12 +575,13 @@ export default function SessionsPage() {
           <div className={styles.tabAndToggleRow}>
             {/* Filter Tabs */}
             <div className={styles.filterTabs}>
-              {(['All Sessions', 'Live', 'Upcoming', 'Completed', 'Attention'] as FilterTab[]).map(tab => {
+              {(['All Sessions', 'Live', 'Upcoming', 'Completed', 'Cancelled', 'Attention'] as FilterTab[]).map(tab => {
                 const countMap: Record<FilterTab, number> = {
                   'All Sessions': totalCount,
                   'Live': liveCount,
                   'Upcoming': upcomingCount,
                   'Completed': completedCount,
+                  'Cancelled': cancelledCount,
                   'Attention': attentionCount,
                 };
                 const isSelected = activeTab === tab;
@@ -597,7 +652,7 @@ export default function SessionsPage() {
             >
               <option value="all">Class / Section</option>
               {sectionOptions.map(name => (
-                <option key={name} value={name}>Section {name}</option>
+                <option key={name} value={name}>{formatSectionLabel(name)}</option>
               ))}
             </select>
 
@@ -621,6 +676,7 @@ export default function SessionsPage() {
               <option value="active">Live</option>
               <option value="scheduled">Upcoming</option>
               <option value="ended">Completed</option>
+              <option value="cancelled">Cancelled</option>
             </select>
 
             {(searchQuery || sectionFilter !== 'all' || expFilter !== 'all' || statusFilter !== 'all' || activeTab !== 'All Sessions') && (
@@ -667,9 +723,9 @@ export default function SessionsPage() {
                 <button className={styles.navArrowBtn} onClick={() => setWeekOffset(w => w - 1)}>
                   <ChevronLeft size={16} />
                 </button>
-                <h3 className={styles.calendarTitle}>
+                <h2 className={styles.calendarTitle}>
                   {calendarDays[0].toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – {calendarDays[6].toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                </h3>
+                </h2>
                 <button className={styles.navArrowBtn} onClick={() => setWeekOffset(w => w + 1)}>
                   <ChevronRight size={16} />
                 </button>
@@ -710,7 +766,7 @@ export default function SessionsPage() {
                       {daySessions.length > 0 || dayExams.length > 0 ? (
                         <>
                           {daySessions.map(s => {
-                            const isLive = s.status === 'active';
+                            const isLive = s.status === 'active' || (s.status as string) === 'live';
                             const isUpcoming = s.status === 'scheduled';
                             return (
                               <div
@@ -723,7 +779,7 @@ export default function SessionsPage() {
                                 </div>
                                 <div className={styles.calItemTitle}>{s.experiment_title}</div>
                                 <div className={styles.calItemMeta}>
-                                  Section {s.section_name || '—'} · {s.duration_minutes} min
+                                  {formatSectionLabel(s.section_name)} · {s.duration_minutes} min
                                 </div>
                               </div>
                             );
@@ -781,13 +837,13 @@ export default function SessionsPage() {
                         </div>
                         <div className={styles.cardMainInfo}>
                           <div className={styles.titleRow}>
-                            <h3 className={styles.cardTitle}>{s.experiment_title}</h3>
+                            <h2 className={styles.cardTitle}>{s.experiment_title}</h2>
                             <span className={styles.liveBadge}>
                               <span className={styles.livePulse} /> LIVE
                             </span>
                           </div>
                           <p className={styles.subMeta}>
-                            {s.subject_name || 'General Lab'} · Section {s.section_name || '—'}
+                            {s.subject_name || 'General Lab'} · {formatSectionLabel(s.section_name)}
                           </p>
                           <div className={styles.detailsRow}>
                             <span className={styles.detailItem}><Clock size={13} /> {fullDateTime(s.started_at || s.scheduled_at)}</span>
@@ -851,7 +907,7 @@ export default function SessionsPage() {
                     <div className={styles.emptyIconBox}>
                       <Radio size={24} />
                     </div>
-                    <h3 className={styles.emptyTitle}>No Live Sessions</h3>
+                    <h2 className={styles.emptyTitle}>No Live Sessions</h2>
                     <p className={styles.emptyDesc}>There are currently no active laboratory sessions running.</p>
                     <button className={styles.scheduleBtn} onClick={() => router.push('/instructor/sessions/schedule')}>
                       <Plus size={16} /> Schedule Session
@@ -873,13 +929,13 @@ export default function SessionsPage() {
                       </div>
                       <div className={styles.cardMainInfo}>
                         <div className={styles.titleRow}>
-                          <h3 className={styles.cardTitle}>{s.experiment_title}</h3>
+                          <h2 className={styles.cardTitle}>{s.experiment_title}</h2>
                           <span className={styles.liveBadge}>
                             <span className={styles.livePulse} /> LIVE
                           </span>
                         </div>
                         <p className={styles.subMeta}>
-                          {s.subject_name || 'General Lab'} · Section {s.section_name || '—'}
+                          {s.subject_name || 'General Lab'} · {formatSectionLabel(s.section_name)}
                         </p>
                         <div className={styles.detailsRow}>
                           <span className={styles.detailItem}><Clock size={13} /> {fullDateTime(s.started_at || s.scheduled_at)}</span>
@@ -963,9 +1019,9 @@ export default function SessionsPage() {
                           <Database size={22} strokeWidth={2.2} />
                         </div>
                         <div className={styles.cardMainInfo}>
-                          <h3 className={styles.cardTitle}>{s.experiment_title}</h3>
+                          <h2 className={styles.cardTitle}>{s.experiment_title}</h2>
                           <p className={styles.subMeta}>
-                            {s.subject_name || 'General Lab'} · Section {s.section_name || '—'}
+                            {s.subject_name || 'General Lab'} · {formatSectionLabel(s.section_name)}
                           </p>
                           <div className={styles.detailsRow}>
                             <span className={styles.detailItem}><Clock size={13} /> {fullDateTime(s.scheduled_at)}</span>
@@ -1012,7 +1068,7 @@ export default function SessionsPage() {
                     <div className={styles.emptyIconBox}>
                       <Clock size={24} />
                     </div>
-                    <h3 className={styles.emptyTitle}>No Upcoming Sessions</h3>
+                    <h2 className={styles.emptyTitle}>No Upcoming Sessions</h2>
                     <p className={styles.emptyDesc}>You have no upcoming sessions scheduled on your calendar.</p>
                     <button className={styles.scheduleBtn} onClick={() => router.push('/instructor/sessions/schedule')}>
                       <Plus size={16} /> Schedule Session
@@ -1033,9 +1089,9 @@ export default function SessionsPage() {
                         <Database size={22} strokeWidth={2.2} />
                       </div>
                       <div className={styles.cardMainInfo}>
-                        <h3 className={styles.cardTitle}>{s.experiment_title}</h3>
+                        <h2 className={styles.cardTitle}>{s.experiment_title}</h2>
                         <p className={styles.subMeta}>
-                          {s.subject_name || 'General Lab'} · Section {s.section_name || '—'}
+                          {s.subject_name || 'General Lab'} · {formatSectionLabel(s.section_name)}
                         </p>
                         <div className={styles.detailsRow}>
                           <span className={styles.detailItem}><Clock size={13} /> {fullDateTime(s.scheduled_at)}</span>
@@ -1096,9 +1152,9 @@ export default function SessionsPage() {
                           <FileText size={22} strokeWidth={2.2} />
                         </div>
                         <div className={styles.cardMainInfo}>
-                          <h3 className={styles.cardTitle}>{s.experiment_title}</h3>
+                          <h2 className={styles.cardTitle}>{s.experiment_title}</h2>
                           <p className={styles.subMeta}>
-                            {s.subject_name || 'General Lab'} · Section {s.section_name || '—'}
+                            {s.subject_name || 'General Lab'} · {formatSectionLabel(s.section_name)}
                           </p>
                           <div className={styles.detailsRow}>
                             <span className={styles.detailItem}><Clock size={13} /> {fullDateTime(s.ended_at || s.scheduled_at)}</span>
@@ -1153,7 +1209,7 @@ export default function SessionsPage() {
                     <div className={styles.emptyIconBox}>
                       <CheckCircle2 size={24} />
                     </div>
-                    <h3 className={styles.emptyTitle}>No Completed Sessions</h3>
+                    <h2 className={styles.emptyTitle}>No Completed Sessions</h2>
                     <p className={styles.emptyDesc}>Completed laboratory sessions will appear here once ended.</p>
                   </div>
                 )}
@@ -1171,9 +1227,9 @@ export default function SessionsPage() {
                         <FileText size={22} strokeWidth={2.2} />
                       </div>
                       <div className={styles.cardMainInfo}>
-                        <h3 className={styles.cardTitle}>{s.experiment_title}</h3>
+                        <h2 className={styles.cardTitle}>{s.experiment_title}</h2>
                         <p className={styles.subMeta}>
-                          {s.subject_name || 'General Lab'} · Section {s.section_name || '—'}
+                          {s.subject_name || 'General Lab'} · {formatSectionLabel(s.section_name)}
                         </p>
                         <div className={styles.detailsRow}>
                           <span className={styles.detailItem}><Clock size={13} /> {fullDateTime(s.ended_at || s.scheduled_at)}</span>
@@ -1241,13 +1297,13 @@ export default function SessionsPage() {
                       </div>
                       <div className={styles.cardMainInfo}>
                         <div className={styles.titleRow}>
-                          <h3 className={styles.cardTitle}>{s.experiment_title}</h3>
+                          <h2 className={styles.cardTitle}>{s.experiment_title}</h2>
                           <span className={styles.liveBadge} style={{ background: '#fee2e2', color: '#b91c1c' }}>
                             {s.attention_flags_count} Proctor Alert{(s.attention_flags_count ?? 0) === 1 ? '' : 's'}
                           </span>
                         </div>
                         <p className={styles.subMeta}>
-                          {s.subject_name || 'General Lab'} · Section {s.section_name || '—'} · {s.status.toUpperCase()}
+                          {s.subject_name || 'General Lab'} · {formatSectionLabel(s.section_name)} · {s.status.toUpperCase()}
                         </p>
                         <div className={styles.detailsRow}>
                           <span className={styles.detailItem}><Clock size={13} /> {fullDateTime(s.started_at || s.scheduled_at)}</span>
@@ -1257,7 +1313,7 @@ export default function SessionsPage() {
                       </div>
                     </div>
                     <div className={styles.cardActions} onClick={e => e.stopPropagation()}>
-                      {s.status === 'active' ? (
+                      {(s.status === 'active' || (s.status as string) === 'live') ? (
                         <button className={styles.conductorBtn} onClick={() => router.push(`/instructor/sessions/${s.id}/live`)}>
                           Open Conductor <ArrowRight size={14} />
                         </button>
@@ -1272,15 +1328,58 @@ export default function SessionsPage() {
               </>
             )}
 
-            {/* ── EMPTY STATE FOR ALL SESSIONS OR ATTENTION ── */}
-            {((activeTab === 'All Sessions' && liveSessions.length === 0 && upcomingSessions.length === 0 && completedSessions.length === 0) || (activeTab === 'Attention' && attentionSessions.length === 0)) && (
+            {/* ── CANCELLED SESSIONS SECTION ── */}
+            {(activeTab === 'All Sessions' || activeTab === 'Cancelled') && cancelledSessions.length > 0 && (
+              <>
+                <h2 className={styles.sectionHeading} style={{ color: '#64748b' }}>
+                  <Ban size={16} /> Cancelled Sessions ({cancelledSessions.length})
+                </h2>
+                {cancelledSessions.map(s => (
+                  <div
+                    key={s.id}
+                    className={styles.sessionCard}
+                    style={{ opacity: 0.78 }}
+                    onClick={() => setSelectedDrawerSession(s)}
+                  >
+                    <div className={styles.cardLeft}>
+                      <div className={styles.cardInfo}>
+                        <div className={styles.titleRow}>
+                          <h3 className={styles.expTitle} style={{ textDecoration: 'line-through', color: '#475569' }}>
+                            {s.title || s.experiment_title}
+                          </h3>
+                          <span className={styles.liveBadge} style={{ background: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1' }}>
+                            Cancelled
+                          </span>
+                        </div>
+                        <p className={styles.subMeta}>
+                          {s.subject_name || 'General Lab'} · {formatSectionLabel(s.section_name)} · {s.experiment_title}
+                        </p>
+                        <div className={styles.detailsRow}>
+                          <span className={styles.detailItem}><Clock size={13} /> {fullDateTime(s.scheduled_at)}</span>
+                          <span>·</span>
+                          <span>{s.duration_minutes} min</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className={styles.cardActions} onClick={e => e.stopPropagation()}>
+                      <button className={styles.outlineBtn} onClick={() => setSelectedDrawerSession(s)}>
+                        <Eye size={13} /> View Details
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </>
+            )}
+
+            {/* ── EMPTY STATE FOR ALL SESSIONS, CANCELLED, OR ATTENTION ── */}
+            {((activeTab === 'All Sessions' && liveSessions.length === 0 && upcomingSessions.length === 0 && completedSessions.length === 0 && cancelledSessions.length === 0) || (activeTab === 'Cancelled' && cancelledSessions.length === 0) || (activeTab === 'Attention' && attentionSessions.length === 0)) && (
               <div className={styles.emptyContainer}>
                 <div className={styles.emptyIconBox}>
                   {activeTab === 'Attention' ? <AlertTriangle size={24} /> : <BookOpen size={24} />}
                 </div>
-                <h3 className={styles.emptyTitle}>
+                <h2 className={styles.emptyTitle}>
                   {activeTab === 'Attention' ? 'No Flagged Sessions' : 'No Sessions Found'}
-                </h3>
+                </h2>
                 <p className={styles.emptyDesc}>
                   {activeTab === 'Attention'
                     ? 'There are currently no active sessions with proctoring or focus alerts.'
@@ -1319,7 +1418,7 @@ export default function SessionsPage() {
                     {selectedDrawerSession.status === 'cancelled' && <span className={styles.featPill} style={{ background: '#fee2e2', color: '#dc2626' }}>CANCELLED</span>}
                   </div>
                   <p className={styles.drawerSub}>
-                    {selectedDrawerSession.subject_name || 'General Lab'} · Section {selectedDrawerSession.section_name || '—'}
+                    {selectedDrawerSession.subject_name || 'General Lab'} · {formatSectionLabel(selectedDrawerSession.section_name)}
                   </p>
                 </div>
                 <button className={styles.closeBtn} onClick={() => setSelectedDrawerSession(null)}>
@@ -1745,5 +1844,13 @@ export default function SessionsPage() {
 
       </div>
     </InstructorShell>
+  );
+}
+
+export default function SessionsPage() {
+  return (
+    <Suspense fallback={<div style={{ padding: 24, color: '#64748b' }}>Loading sessions…</div>}>
+      <SessionsPageContent />
+    </Suspense>
   );
 }

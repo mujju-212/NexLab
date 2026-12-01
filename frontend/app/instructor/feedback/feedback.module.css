@@ -294,7 +294,7 @@
 .kpiTotalScale {
   font-size: 15px;
   font-weight: 600;
-  color: #94a3b8;
+  color: #475569;
 }
 
 .kpiBadge {
@@ -357,7 +357,7 @@
 
 .chartSubtitle {
   font-size: 12px;
-  color: #94a3b8;
+  color: #475569;
   font-weight: 500;
 }
 
@@ -450,7 +450,7 @@
   left: 10px;
   top: 50%;
   transform: translateY(-50%);
-  color: #94a3b8;
+  color: #475569;
   pointer-events: none;
 }
 
@@ -593,7 +593,7 @@
 .moreBtn {
   background: transparent;
   border: none;
-  color: #94a3b8;
+  color: #475569;
   cursor: pointer;
   padding: 6px;
   border-radius: 6px;
@@ -740,7 +740,7 @@
 
 .timeAgo {
   font-size: 12px;
-  color: #94a3b8;
+  color: #475569;
   white-space: nowrap;
 }
 
@@ -1212,7 +1212,7 @@
 .quoteMark {
   font-size: 24px;
   line-height: 1;
-  color: #818cf8;
+  color: #a78bfa;
   font-family: Georgia, serif;
   font-weight: bold;
 }
@@ -1233,7 +1233,7 @@
 
 .richFeedbackTime {
   font-size: 12px;
-  color: #94a3b8;
+  color: #475569;
 }
 
 .sentimentPill {
@@ -1985,5 +1985,134 @@
 
   .filterCard.filterCardMobileOpen {
     display: block;
+  }
+}
+
+/* ── Mobile App Native Polish (390px & 375px) ── */
+@media (max-width: 768px) {
+  .tabsContainer {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    overflow-x: visible !important;
+  }
+  .tabBtn {
+    min-height: 40px !important;
+    width: 100%;
+    justify-content: center;
+    white-space: nowrap;
+  }
+  .commentCard {
+    flex-wrap: wrap !important;
+    gap: 10px !important;
+    overflow: hidden;
+  }
+  .commentContent {
+    min-width: 0;
+    flex: 1 1 200px;
+  }
+  .commentRight {
+    width: 100%;
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+    padding-top: 8px;
+    border-top: 1px solid #f1f5f9;
+    max-width: 100%;
+  }
+  .mobileScopeToggle,
+  .legendToggleBtn,
+  .searchInput,
+  .sortSelect,
+  .exportBtn,
+  .viewBtn,
+  .pageSizeSelect,
+  .paginationBtn,
+  .filterPill,
+  .breadcrumbLink,
+  .upvoteBtn {
+    min-height: 40px !important;
+  }
+  .pageNumberBtn,
+  .upvoteBtn {
+    min-width: 40px !important;
+    min-height: 40px !important;
+  }
+  .breadcrumbLink {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 4px;
+  }
+}
+
+.headerIcon {
+  flex-shrink: 0 !important;
+  min-width: 44px;
+}
+
+.chartHeader {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+
+.tabBtn svg {
+  flex-shrink: 0;
+}
+
+.sessionMobileList {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .tableContainer {
+    display: none !important;
+  }
+  .sessionMobileList {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .sessionMobileCard {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 14px;
+  }
+  .sessionMobileTop {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .sessionMobileStats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid #f1f5f9;
+  }
+  .sessionMobileStats > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+  }
+  .sessionMobileStats span {
+    font-size: 11px;
+    color: #475569;
+    font-weight: 600;
+  }
+  .sessionMobileStats strong {
+    font-size: 13px;
+    color: #0f172a;
+    font-weight: 700;
+  }
+  .tabBtn {
+    font-size: 12px !important;
+    padding: 6px 8px !important;
+    gap: 5px !important;
   }
 }

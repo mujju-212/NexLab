@@ -240,7 +240,7 @@ export function ExperimentsTab({ data, onSelectExperiment }: ExperimentsTabProps
     { rankBg: '#fee2e2', rankColor: '#ef4444', barColor: '#ef4444' }, // 1: red
     { rankBg: '#ffedd5', rankColor: '#f97316', barColor: '#f97316' }, // 2: orange
     { rankBg: '#fef3c7', rankColor: '#d97706', barColor: '#f59e0b' }, // 3: amber
-    { rankBg: '#e0e7ff', rankColor: '#4f46e5', barColor: '#6366f1' }, // 4: indigo
+    { rankBg: '#ede9fe', rankColor: '#7c3aed', barColor: '#7c3aed' }, // 4: indigo
     { rankBg: '#f3e8ff', rankColor: '#9333ea', barColor: '#8b5cf6' }, // 5: purple
   ];
 

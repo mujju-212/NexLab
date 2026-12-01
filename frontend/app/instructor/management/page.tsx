@@ -429,10 +429,26 @@ function ManagementContent() {
         />
 
         {/* ── 8-TAB PERSISTENT NAVIGATION BAR ───────────────────────────── */}
-        <TabNavigation
-          activeTab={activeTab}
-          onTabChange={handleTabChange}
-        />
+        <div className="mgmt-tabs-single-row">
+          <TabNavigation
+            activeTab={activeTab}
+            onTabChange={handleTabChange}
+          />
+        </div>
+        <style>{`
+          .mgmt-tabs-single-row [role="tablist"] {
+            flex-wrap: nowrap !important;
+            gap: 4px !important;
+            overflow-x: auto;
+            scrollbar-width: thin;
+          }
+          .mgmt-tabs-single-row [role="tab"] {
+            padding: 0.45rem 0.7rem !important;
+            font-size: 0.78rem !important;
+            white-space: nowrap !important;
+            flex-shrink: 0;
+          }
+        `}</style>
 
         {/* ── LOADING / ERROR FEEDBACK ──────────────────────────────────── */}
         {isCohortLoading && (

@@ -249,7 +249,7 @@ export default function InstructorExamsPage() {
                 <h2 className={styles.sectionTitle}>All Exams</h2>
                 <p className={styles.sectionSub}>Publish to make an exam available, or archive exams with attempts to preserve grades</p>
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', maxWidth: '100%' }}>
+              <div className={styles.filterControlsRow}>
                 <div style={{ position: 'relative', minWidth: 180, flex: '1 1 180px' }}>
                   <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#9ca3af' }} />
                   <input
@@ -328,26 +328,28 @@ export default function InstructorExamsPage() {
                         <TypeIcon size={19} strokeWidth={1.9} />
                       </div>
                       <div className={styles.rowBody}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 6 }}>
                           <p className={styles.rowTitle} style={{ margin: 0 }}>{e.title}</p>
-                          <span className={`${styles.badge} ${tm.cls}`}><TypeIcon size={11} /> {tm.label}</span>
-                          {e.is_archived ? (
-                            <span className={`${styles.badge} ${styles.amberBadge}`}><Archive size={11} /> Archived</span>
-                          ) : e.is_published ? (
-                            <span className={`${styles.badge} ${styles.greenBadge}`}><Eye size={11} /> Published</span>
-                          ) : (
-                            <span className={`${styles.badge} ${styles.slateBadge}`}><EyeOff size={11} /> Draft</span>
-                          )}
-                          {!e.is_archived && (
-                            <span className={`${styles.badge} ${stateBadge}`}>
-                              <CalendarClock size={11} /> {e.window_state}
-                            </span>
-                          )}
-                          {weightPct > 0 && (
-                            <span className={`${styles.badge} ${styles.slateBadge}`}>
-                              Weight {weightPct}%
-                            </span>
-                          )}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span className={`${styles.badge} ${tm.cls}`}><TypeIcon size={11} /> {tm.label}</span>
+                            {e.is_archived ? (
+                              <span className={`${styles.badge} ${styles.amberBadge}`}><Archive size={11} /> Archived</span>
+                            ) : e.is_published ? (
+                              <span className={`${styles.badge} ${styles.greenBadge}`}><Eye size={11} /> Published</span>
+                            ) : (
+                              <span className={`${styles.badge} ${styles.slateBadge}`}><EyeOff size={11} /> Draft</span>
+                            )}
+                            {!e.is_archived && (
+                              <span className={`${styles.badge} ${stateBadge}`} style={{ textTransform: 'capitalize' }}>
+                                <CalendarClock size={11} /> {e.window_state}
+                              </span>
+                            )}
+                            {weightPct > 0 && (
+                              <span className={`${styles.badge} ${styles.slateBadge}`}>
+                                Weight {weightPct}%
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <p className={styles.rowMeta}>
                           {e.subject_name || 'Subject'}
@@ -356,11 +358,11 @@ export default function InstructorExamsPage() {
                         </p>
                         <p className={styles.rowSub}>
                           <Clock size={11} style={{ verticalAlign: -1 }} /> {e.duration_minutes} min · pass {e.pass_threshold}% · max {e.max_attempts} attempt{e.max_attempts === 1 ? '' : 's'}
-                          {' · '}Window: {fmtDateTime(e.available_from)} → {fmtDateTime(e.due_at)}
+                          {' · '}<span style={{ whiteSpace: 'normal', wordBreak: 'break-word' }}>Window: {(!e.available_from && !e.due_at) ? 'Always open' : `${fmtDateTime(e.available_from)} → ${fmtDateTime(e.due_at)}`}</span>
                         </p>
                       </div>
                       <div className={styles.rowSide}>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        <div className={styles.examActionsWrap}>
                           {!e.is_archived && (
                             <button type="button" className={styles.rowAction} onClick={() => togglePublish(e)} disabled={busyId === e.id}
                               title={e.is_published ? 'Unpublish' : 'Publish'}>
@@ -389,7 +391,7 @@ export default function InstructorExamsPage() {
                           )}
                           {(e.attempt_count || 0) === 0 && (
                             <button type="button" className={styles.rowAction} style={{ color: '#b91c1c', borderColor: 'rgba(239,68,68,.2)', background: 'rgba(254,242,242,.7)' }}
-                              onClick={() => removeExam(e)} disabled={busyId === e.id} title="Delete exam">
+                              onClick={() => removeExam(e)} disabled={busyId === e.id} title="Delete exam" aria-label="Delete exam">
                               <Trash2 size={14} />
                             </button>
                           )}

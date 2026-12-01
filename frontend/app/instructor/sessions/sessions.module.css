@@ -1569,3 +1569,66 @@
   background-size: 200% 100%;
   animation: shimmerPulse 1.4s ease-in-out infinite;
 }
+
+/* ── Mobile App Ergonomics Polish (Step 5: Sessions) ── */
+@media (max-width: 640px) {
+  .scheduleBtn {
+    min-height: 44px !important;
+    padding: 10px 16px !important;
+  }
+  .kpiGrid > *:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 14px !important;
+  }
+  .filterTabs,
+  .filterBar {
+    flex-wrap: wrap !important;
+    overflow-x: visible !important;
+    gap: 8px !important;
+  }
+  .filterTab {
+    min-height: 40px !important;
+    padding: 8px 14px !important;
+    font-size: 13px !important;
+  }
+  .viewToggle {
+    width: 100% !important;
+    display: flex !important;
+  }
+  .viewBtn {
+    flex: 1 !important;
+    justify-content: center !important;
+    min-height: 42px !important;
+    padding: 8px 12px !important;
+    font-size: 13px !important;
+  }
+  .completedStats,
+  .metricsRow {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 12px !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .metricsGrid > *:last-child:nth-child(odd),
+  .statsGrid > *:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 14px !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .statCol:last-child {
+    grid-column: 1 / -1 !important;
+    padding-top: 8px;
+    border-top: 1px solid #e2e8f0;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+  }
+}
