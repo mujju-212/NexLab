@@ -738,7 +738,7 @@ export default function InstructorsTab({
                     marginLeft: 2,
                   }}
                 >
-                  {kpis.student_feedback_delta_pct > 0 ? '↑ ' : kpis.student_feedback_delta_pct < 0 ? '↓ ' : ''}{kpis.student_feedback_delta_pct.toFixed(1)}%
+                  {kpis.student_feedback_delta_pct > 0 ? '↑ ' : kpis.student_feedback_delta_pct < 0 ? '↓ ' : ''}{Number.isFinite(Number(kpis.student_feedback_delta_pct)) ? Number(kpis.student_feedback_delta_pct).toFixed(1) : '—'}%
                 </span>
               )}
             </div>
@@ -1645,7 +1645,7 @@ export default function InstructorsTab({
                                 : '#dc2626',
                           }}
                         >
-                          {ins.avg_final_grade == null ? '—' : `${ins.avg_final_grade.toFixed(1)}%`}
+                          {ins.avg_final_grade != null && Number.isFinite(Number(ins.avg_final_grade)) ? `${Number(ins.avg_final_grade).toFixed(1)}%` : '—'}
                         </span>
                       </td>
 
@@ -1672,7 +1672,7 @@ export default function InstructorsTab({
                                 : '#dc2626',
                           }}
                         >
-                          {(ins.avg_attendance ?? 0).toFixed(1)}%
+                          {ins.avg_attendance != null && Number.isFinite(Number(ins.avg_attendance)) ? `${Number(ins.avg_attendance).toFixed(1)}%` : '—'}
                         </span>
                       </td>
 
@@ -2078,7 +2078,7 @@ export default function InstructorsTab({
                 <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: 10, border: '1px solid #f1f5f9' }}>
                   <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>Avg Grade</div>
                   <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#7c3aed', marginTop: 2 }}>
-                    {(viewInstructor.avg_final_grade ?? 0).toFixed(1)}%
+                    {viewInstructor.avg_final_grade != null && Number.isFinite(Number(viewInstructor.avg_final_grade)) ? `${Number(viewInstructor.avg_final_grade).toFixed(1)}%` : '—'}
                   </div>
                   <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Campus: {institutionAvg != null ? `${institutionAvg}%` : '—'}</div>
                 </div>
@@ -2086,7 +2086,7 @@ export default function InstructorsTab({
                 <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: 10, border: '1px solid #f1f5f9' }}>
                   <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>Attendance</div>
                   <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#10b981', marginTop: 2 }}>
-                    {(viewInstructor.avg_attendance ?? 0).toFixed(1)}%
+                    {viewInstructor.avg_attendance != null && Number.isFinite(Number(viewInstructor.avg_attendance)) ? `${Number(viewInstructor.avg_attendance).toFixed(1)}%` : '—'}
                   </div>
                   <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Based on recorded sessions</div>
                 </div>
@@ -2094,7 +2094,7 @@ export default function InstructorsTab({
                 <div style={{ background: '#f8fafc', padding: '12px 14px', borderRadius: 10, border: '1px solid #f1f5f9' }}>
                   <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>Student Rating</div>
                   <div style={{ fontSize: '1.35rem', fontWeight: 800, color: '#f59e0b', marginTop: 2 }}>
-                    {viewInstructor.avg_feedback != null ? `${viewInstructor.avg_feedback.toFixed(1)} / 5.0` : '—'}
+                    {viewInstructor.avg_feedback != null && Number.isFinite(Number(viewInstructor.avg_feedback)) ? `${Number(viewInstructor.avg_feedback).toFixed(1)} / 5.0` : '—'}
                   </div>
                   <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>Student feedback average</div>
                 </div>

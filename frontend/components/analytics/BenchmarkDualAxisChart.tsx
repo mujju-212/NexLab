@@ -143,7 +143,10 @@ export function BenchmarkDualAxisChart({ data }: BenchmarkDualAxisChartProps) {
               tickLine={false}
               axisLine={false}
               tick={{ fill: 'var(--primary, #7c3aed)', fontSize: 11, fontWeight: 600 }}
-              tickFormatter={val => `${val > 0 ? '+' : ''}${val.toFixed(1)}`}
+              tickFormatter={val => {
+                const n = Number(val);
+                return Number.isFinite(n) ? `${n > 0 ? '+' : ''}${n.toFixed(1)}` : '';
+              }}
             />
             <Tooltip
               contentStyle={{

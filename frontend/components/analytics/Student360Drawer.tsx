@@ -26,6 +26,7 @@ import { RiskBreakdownBar } from './RiskBreakdownBar';
 import { MasteryRadar } from './MasteryRadar';
 import { ForecastBand } from './ForecastBand';
 import { riskBandLabel, riskColor } from '@/lib/analytics-utils';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 interface Student360DrawerProps {
   studentId: string | null;

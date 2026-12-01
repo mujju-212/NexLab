@@ -65,7 +65,7 @@ function generateSmoothWavePath(points: number[], width = 280, height = 48, clos
   const range = max - min || 1;
 
   const pts = clean.map((p, i) => {
-    const x = (i / ((points.length) - 1)) * width;
+    const x = (i / Math.max(1, clean.length - 1)) * width;
     const y = height - ((p - min) / range) * (height - 14) - 6;
     return { x, y };
   });
@@ -329,7 +329,7 @@ export default function EngagementSignalsTab({
       >
         <KpiCard
           label="Engagement Rate"
-          value={`${Number(kpis.engagement_rate).toFixed(1)}%`}
+          value={Number.isFinite(Number(kpis.engagement_rate)) ? `${Number(kpis.engagement_rate).toFixed(1)}%` : '—'}
           note="Active learner participation"
           tooltip="Percentage of enrolled students with recent lab attendance, code, or AI activity."
           icon={<Users size={16} />}
@@ -337,7 +337,7 @@ export default function EngagementSignalsTab({
         />
         <KpiCard
           label="Active Learners"
-          value={kpis.active_students.toLocaleString()}
+          value={Number.isFinite(Number(kpis.active_students)) ? Number(kpis.active_students).toLocaleString() : '—'}
           note="Active in selected window"
           tooltip="Students with recorded lab attendance, submissions, grades, or AI sessions."
           icon={<Target size={16} />}

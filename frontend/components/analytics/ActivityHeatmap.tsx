@@ -102,7 +102,7 @@ export function ActivityHeatmap({ dayHourMatrix, peakHours }: ActivityHeatmapPro
           <span style={{ width: 9, height: 9, borderRadius: 2, background: 'rgba(124, 58, 237, 0.28)' }} />
           <span style={{ width: 9, height: 9, borderRadius: 2, background: 'rgba(109, 40, 217, 0.68)' }} />
           <span style={{ width: 9, height: 9, borderRadius: 2, background: 'rgba(76, 29, 149, 0.92)' }} />
-          <span>{maxCount} sessions</span>
+          <span>{maxCount} {maxCount === 1 ? 'session' : 'sessions'}</span>
         </div>
       </div>
 

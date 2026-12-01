@@ -210,7 +210,7 @@ export default function GradesMarksTab({
       'Subject': r.subject_name || 'N/A',
       'Subject Code': r.subject_code || '',
       'Final Grade %': r.final_grade ?? '',
-      'GPA': (r.gpa ?? 0).toFixed(2),
+      'GPA': r.gpa != null && Number.isFinite(Number(r.gpa)) ? Number(r.gpa).toFixed(2) : '',
       'Grade Band': r.band || '',
       'Graded Date': r.graded_at ? new Date(r.graded_at).toLocaleDateString() : 'N/A',
     }));
@@ -2021,11 +2021,11 @@ export default function GradesMarksTab({
                             fontWeight: 700,
                           }}
                         >
-                          {Number(r.final_grade || 0).toFixed(1)}%
+                          {r.final_grade != null && Number.isFinite(Number(r.final_grade)) ? `${Number(r.final_grade).toFixed(1)}%` : '—'}
                         </span>
                       </td>
                       <td style={{ padding: '11px 12px', fontSize: '0.8rem', fontWeight: 700, color: '#334155' }}>
-                        {(r.gpa ?? 0).toFixed(2)}
+                        {r.gpa != null && Number.isFinite(Number(r.gpa)) ? Number(r.gpa).toFixed(2) : '—'}
                       </td>
                       <td style={{ padding: '11px 12px', textAlign: 'center' }}>
                         <span

@@ -133,14 +133,14 @@ export function IntegrityViolationsTab({
 
   // 2. Chart 1: Violations by Event Type (reconciled so sum(legend) === totalViolations with zero hidden arcs)
   const eventTypesMeta: Record<string, { label: string; color: string }> = {
-    tab_switch: { label: 'Tab Switches', color: '#4f46e5' },
+    tab_switch: { label: 'Tab Switches', color: '#7c3aed' },
     fullscreen_exit: { label: 'Fullscreen Exits', color: '#0891b2' },
     paste: { label: 'Clipboard Paste', color: '#0d9488' },
     copy_paste: { label: 'Copy/Paste Attempts', color: '#7c3aed' },
     copy_paste_external: { label: 'External Copy/Paste', color: '#6d28d9' },
     devtools: { label: 'DevTools Opened', color: '#2563eb' },
     window_blur: { label: 'Window Focus Lost', color: '#475569' },
-    lockdown_violation: { label: 'Lockdown Violations', color: '#4338ca' },
+    lockdown_violation: { label: 'Lockdown Violations', color: '#6d28d9' },
     screen_share_stop: { label: 'Screen Share Stops', color: '#0284c7' },
     multiple_faces: { label: 'Multiple Faces', color: '#0d9488' },
     other: { label: 'Other Events', color: '#94a3b8' },
@@ -309,7 +309,7 @@ export function IntegrityViolationsTab({
       >
         <KpiCard
           label="Flagged Cohort Integrity"
-          value={`${campusScore.toFixed(1)} / 100`}
+          value={`${Number.isFinite(Number(campusScore)) ? Number(campusScore).toFixed(1) : '—'} / 100`}
           note={`Mean of ${studentsAffected} flagged (unflagged = 100)`}
           tooltip="Average per-student proctoring score across flagged students (100 minus penalties: Critical −15, High −6, Medium −2.5, Low −1)."
           icon={<ShieldAlert size={16} />}

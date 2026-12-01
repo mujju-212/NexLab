@@ -102,7 +102,7 @@ export function KpiCard({
         {tooltip && (
           <span
             title={tooltip}
-            aria-label={tooltip}
+            
             style={{ color: '#94a3b8', display: 'inline-flex', alignItems: 'center', flexShrink: 0, cursor: 'help' }}
           >
             <Info size={13} />

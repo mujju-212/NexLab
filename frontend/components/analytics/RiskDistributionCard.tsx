@@ -12,27 +12,34 @@ import { ShieldAlert } from 'lucide-react';
 
 interface RiskDistributionCardProps {
   totalStudents: number;
+  unmeasuredStudents?: number;
   bands?: {
     critical?: number;
     high?: number;
     watch?: number;
     ok?: number;
+    unmeasured_students?: number;
   };
 }
 
 export function RiskDistributionCard({
   totalStudents = 0,
+  unmeasuredStudents,
   bands = {},
 }: RiskDistributionCardProps) {
   const critical = bands.critical ?? 0;
   const high = bands.high ?? 0;
   const watch = bands.watch ?? 0;
   const ok = bands.ok ?? 0;
+  const assessed = critical + high + watch + ok;
 
-  const total = totalStudents || (critical + high + watch + ok) || 0;
+  const explicitUnassessed = bands.unmeasured_students ?? unmeasuredStudents;
+  const baseTotal = totalStudents || assessed || 0;
+  const unassessed = Math.max(0, explicitUnassessed ?? (baseTotal - assessed));
+  const total = Math.max(totalStudents || 0, assessed + unassessed);
   const safeTotal = total > 0 ? total : 1;
 
-  // Largest-remainder rounding so integer percentages always sum to 100% when total > 0
+  // Largest-remainder rounding so percentages sum to 100% when total > 0
   const rawCounts = [critical, high, watch, ok];
   const pcts = rawCounts.map(v => (total > 0 ? Number(((v / total) * 100).toFixed(1)) : 0));
 
@@ -41,6 +48,15 @@ export function RiskDistributionCard({
     { name: 'High (50–69.9)', key: 'high', value: high, color: '#f97316', pct: pcts[1] },
     { name: 'Watch (35–49.9)', key: 'watch', value: watch, color: '#eab308', pct: pcts[2] },
     { name: 'Healthy (<35)', key: 'ok', value: ok, color: '#10b981', pct: pcts[3] },
+    ...(unassessed > 0
+      ? [{
+          name: 'Unassessed',
+          key: 'unassessed',
+          value: unassessed,
+          color: '#cbd5e1',
+          pct: total > 0 ? Number(((unassessed / total) * 100).toFixed(1)) : 0,
+        }]
+      : []),
   ];
 
   return (
@@ -69,7 +85,7 @@ export function RiskDistributionCard({
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <div>
-            <h3
+            <h2
               style={{
                 margin: 0,
                 fontSize: '0.95rem',
@@ -79,7 +95,7 @@ export function RiskDistributionCard({
               }}
             >
               Risk Distribution
-            </h3>
+            </h2>
             <p style={{ margin: '1px 0 0', fontSize: '0.68rem', color: '#64748b' }}>
               Excludes unavailable IDE focus telemetry
             </p>
@@ -94,7 +110,8 @@ export function RiskDistributionCard({
         style={{
           display: 'flex',
           alignItems: 'center',
-          justifyContent: 'space-between',
+          justifyContent: 'space-around',
+          flexWrap: 'wrap',
           gap: 16,
           flex: 1,
           minHeight: 190,
@@ -135,8 +152,8 @@ export function RiskDistributionCard({
             </div>
           </div>
 
-          <ResponsiveContainer width="100%" height="100%">
-            <PieChart>
+          <div inert aria-hidden="true" style={{ width: "100%", height: "100%" }}><ResponsiveContainer width="100%" height="100%">
+            <PieChart accessibilityLayer={false}>
               <Pie
                 data={data}
                 cx="50%"
@@ -160,10 +177,10 @@ export function RiskDistributionCard({
                   boxShadow: '0 4px 16px rgba(0,0,0,0.08)',
                   fontSize: 12,
                 }}
-                formatter={(val: any, name: any) => [`${val} students (${Math.round((Number(val)/total)*100)}%)`, name]}
+                formatter={(val: any, name: any) => [`${val} students (${total > 0 ? Math.round((Number(val) / total) * 100) : 0}%)`, name]}
               />
             </PieChart>
-          </ResponsiveContainer>
+          </ResponsiveContainer></div>
         </div>
 
         {/* Stats breakdown list */}
@@ -218,7 +235,7 @@ export function RiskDistributionCard({
           color: critical + high > 0 ? '#991b1b' : '#166534',
         }}
       >
-        <span>{critical + high > 0 ? 'Advisor follow-up priority (High + Critical)' : 'Cohort risk status'}</span>
+        <span>{critical + high > 0 ? 'Advisor follow-up priority (High + Critical)' : 'High/Critical At-Risk'}</span>
         <span style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
           {critical + high} of {total} ({total > 0 ? (((critical + high) / total) * 100).toFixed(1) : '0.0'}%)
         </span>

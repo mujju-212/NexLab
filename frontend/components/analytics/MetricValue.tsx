@@ -10,7 +10,7 @@ import React from 'react';
  */
 
 export function isMeasured(v: unknown): v is number {
-  return typeof v === 'number' && !Number.isNaN(v);
+  return typeof v === 'number' && Number.isFinite(v);
 }
 
 export function MetricValue({

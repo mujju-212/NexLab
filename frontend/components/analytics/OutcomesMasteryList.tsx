@@ -25,7 +25,7 @@ export function OutcomesMasteryList({ subjects }: OutcomesMasteryListProps) {
   return (
     <div
       style={{
-        background: '#ffffff',
+        backgroundColor: '#ffffff',
         border: '1px solid #e2e8f0',
         borderRadius: 16,
         padding: '20px 22px',
@@ -61,14 +61,15 @@ export function OutcomesMasteryList({ subjects }: OutcomesMasteryListProps) {
 
         {(subjects?.length ?? 0) > 6 ? (
           <select
+            aria-label="Number of outcomes to display"
             value={filter}
             onChange={e => setFilter(e.target.value)}
             style={{
-              height: 28,
-              padding: '0 8px',
+              minHeight: 40,
+              padding: '0 26px 0 10px', appearance: 'none', WebkitAppearance: 'none', backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 8px center',
               borderRadius: 8,
               border: '1px solid #e2e8f0',
-              background: '#ffffff',
+              backgroundColor: '#ffffff',
               fontSize: '0.72rem',
               fontWeight: 600,
               color: '#334155',
@@ -91,19 +92,19 @@ export function OutcomesMasteryList({ subjects }: OutcomesMasteryListProps) {
       {/* Progress Bars List */}
       <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: 13, flex: 1, justifyContent: 'center' }}>
         {items.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '32px 16px', color: '#94a3b8', fontSize: '0.85rem' }}>
+          <div style={{ textAlign: 'center', padding: '32px 16px', color: '#475569', fontSize: '0.85rem' }}>
             No learning outcomes mastery data available for current selection.
           </div>
         ) : (
           <>
           {items.map(item => (
             <div key={item.name} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.78rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, fontSize: '0.78rem' }}>
                 <span style={{ fontWeight: 600, color: '#1e293b' }}>
                   {item.name}
-                  {item.n != null && Number(item.n) > 0 && (
-                    <span style={{ fontWeight: 500, color: '#94a3b8', marginLeft: 5, fontSize: '0.72rem' }}>
-                      (n={item.n})
+                  {(item.n != null || item.name) && (
+                    <span style={{ fontWeight: 500, color: '#475569', marginLeft: 5, fontSize: '0.72rem' }}>
+                      (n={item.n ?? 0})
                     </span>
                   )}
                 </span>
@@ -138,7 +139,7 @@ export function OutcomesMasteryList({ subjects }: OutcomesMasteryListProps) {
                 />
                 <div
                   style={{
-                    width: `${Math.min(100, Math.max(5, item.pct))}%`,
+                    width: `${item.pct > 0 ? Math.min(100, Math.max(2, item.pct)) : 0}%`,
                     height: '100%',
                     borderRadius: 9999,
                     background: 'linear-gradient(90deg, #7c3aed, #a855f7)',
@@ -148,7 +149,7 @@ export function OutcomesMasteryList({ subjects }: OutcomesMasteryListProps) {
               </div>
             </div>
           ))}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.65rem', fontWeight: 600, color: '#94a3b8', paddingTop: 4, borderTop: '1px solid #f1f5f9', fontVariantNumeric: 'tabular-nums' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.65rem', fontWeight: 600, color: '#475569', paddingTop: 4, borderTop: '1px solid #f1f5f9', fontVariantNumeric: 'tabular-nums' }}>
             <span>0%</span>
             <span style={{ color: '#475569', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
               <svg width="14" height="4" viewBox="0 0 14 4" aria-hidden="true" style={{ display: 'inline-block', flexShrink: 0 }}>

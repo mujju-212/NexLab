@@ -81,7 +81,7 @@ export function RiskTrendChart({ series }: RiskTrendChartProps) {
               letterSpacing: '-0.01em',
             }}
           >
-            Risk Trend Over Time
+            Risk Tier Breakdown
           </h3>
 
           {/* Inline Legend */}

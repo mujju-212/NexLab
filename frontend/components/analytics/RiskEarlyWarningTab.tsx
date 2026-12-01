@@ -81,13 +81,28 @@ export function RiskEarlyWarningTab({
   const bandDeltas = summary.band_deltas || { critical: 0, high: 0, watch: 0, ok: 0 };
   const riskDelta = summary.risk_delta ?? 0;
 
-  // Donut chart data
-  const donutData = useMemo(() => [
-    { name: 'Critical (≥70)', value: bands.critical, color: '#ef4444', pct: bandPcts.critical },
-    { name: 'High (50–69)', value: bands.high, color: '#f97316', pct: bandPcts.high },
-    { name: 'Watch (30–49)', value: bands.watch, color: '#facc15', pct: bandPcts.watch },
-    { name: 'Ok (<30)', value: bands.ok, color: '#22c55e', pct: bandPcts.ok },
-  ], [bands, bandPcts]);
+  const assessedCount = (bands.critical ?? 0) + (bands.high ?? 0) + (bands.watch ?? 0) + (bands.ok ?? 0);
+  const totalStudents = summary.total_students || 0;
+  const unassessedCount = Math.max(0, totalStudents - assessedCount);
+
+  // Donut chart data (all slice percentages computed against totalStudents)
+  const donutData = useMemo(() => {
+    const pctOf = (count: number) => (totalStudents > 0 ? Math.round((count / totalStudents) * 100) : 0);
+    return [
+      { name: 'Critical (≥70)', value: bands.critical, color: '#ef4444', pct: pctOf(bands.critical ?? 0) },
+      { name: 'High (50–69)', value: bands.high, color: '#f97316', pct: pctOf(bands.high ?? 0) },
+      { name: 'Watch (35–49)', value: bands.watch, color: '#facc15', pct: pctOf(bands.watch ?? 0) },
+      { name: 'Ok (<35)', value: bands.ok, color: '#22c55e', pct: pctOf(bands.ok ?? 0) },
+      ...(unassessedCount > 0
+        ? [{
+            name: 'Unassessed',
+            value: unassessedCount,
+            color: '#cbd5e1',
+            pct: pctOf(unassessedCount),
+          }]
+        : []),
+    ];
+  }, [bands, unassessedCount, totalStudents]);
 
   // Daily Trend Data from backend or fallback points
   const trendData = useMemo(() => {
@@ -172,10 +187,10 @@ export function RiskEarlyWarningTab({
       RiskScore: s.risk_score,
       RiskBand: s.risk_band,
       PrimaryDriver: s.primary_reason,
-      Mastery: `${s.mastery ?? s.components?.mastery ?? 0}%`,
-      GradeAvg: `${s.grade_avg ?? s.components?.grade ?? 0}%`,
-      Attendance: `${s.attendance ?? s.components?.attendance ?? 0}%`,
-      Engagement: `${s.engagement ?? s.components?.focus ?? 0}%`,
+      Mastery: (s.mastery ?? s.components?.mastery) != null ? `${s.mastery ?? s.components?.mastery}%` : '',
+      GradeAvg: (s.grade_avg ?? s.components?.grade) != null ? `${s.grade_avg ?? s.components?.grade}%` : '',
+      Attendance: (s.attendance ?? s.components?.attendance) != null ? `${s.attendance ?? s.components?.attendance}%` : '',
+      Engagement: (s.engagement ?? s.components?.focus) != null ? `${s.engagement ?? s.components?.focus}%` : '',
       LastActive: s.last_active || '',
     }));
     exportCSV(exportData, `at-risk-student-roster-${new Date().toISOString().slice(0, 10)}`);
@@ -196,13 +211,16 @@ export function RiskEarlyWarningTab({
 
   // Helper for risk band pill
   const getBandBadge = (band: string) => {
-    switch (band) {
+    switch (band?.toLowerCase()) {
       case 'critical':
         return { bg: '#fee2e2', color: '#ef4444', label: 'Critical' };
       case 'high':
         return { bg: '#ffedd5', color: '#ea580c', label: 'High' };
       case 'watch':
         return { bg: '#fef9c3', color: '#ca8a04', label: 'Watch' };
+      case 'unknown':
+      case 'unassessed':
+        return { bg: '#f1f5f9', color: '#64748b', label: 'Unassessed' };
       default:
         return { bg: '#dcfce7', color: '#16a34a', label: 'Ok' };
     }
@@ -400,7 +418,7 @@ export function RiskEarlyWarningTab({
             </div>
 
             <div className={styles.kpiSubNote}>
-              Score 30–49 — early warning signals
+              Score 35–49 — early warning signals
             </div>
           </div>
 
@@ -412,7 +430,7 @@ export function RiskEarlyWarningTab({
               <User size={13} style={{ color: '#ca8a04' }} />
             </div>
             <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#6b7280' }}>
-              {bandPcts.watch}% of total students
+              {bandPcts.watch}% of {unassessedCount > 0 ? 'assessed' : 'total'} students
             </span>
           </div>
         </div>

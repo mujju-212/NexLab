@@ -67,7 +67,7 @@ function generateSmoothWavePath(points: number[], width = 280, height = 54, clos
   const range = max - min || 1;
 
   const pts = clean.map((p, i) => {
-    const x = (i / ((points.length) - 1)) * width;
+    const x = (i / Math.max(1, clean.length - 1)) * width;
     const y = height - ((p - min) / range) * (height - 14) - 7;
     return { x, y };
   });
@@ -170,7 +170,7 @@ export default function AIUsageTelemetryTab({
 
   // 1. AI Usage by Feature breakdown
   const featureBreakdown = useMemo(() => {
-    const ENTERPRISE_PALETTE = ['#7c3aed', '#0d9488', '#2563eb', '#4f46e5', '#64748b'];
+    const ENTERPRISE_PALETTE = ['#7c3aed', '#0d9488', '#2563eb', '#7c3aed', '#64748b'];
     if (data?.by_feature_breakdown && data.by_feature_breakdown.length > 0) {
       return data.by_feature_breakdown.map((item: any, idx: number) => ({
         ...item,

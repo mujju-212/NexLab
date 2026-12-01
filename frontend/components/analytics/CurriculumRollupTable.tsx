@@ -408,7 +408,7 @@ export function CurriculumRollupTable({
               padding: '7px 14px',
               borderRadius: 8,
               border: 'none',
-              background: 'linear-gradient(135deg, #7c3aed 0%, #6366f1 100%)',
+              background: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%)',
               color: '#ffffff',
               fontSize: '0.785rem',
               fontWeight: 600,
@@ -566,10 +566,10 @@ export function CurriculumRollupTable({
                       {getGradePill(item.avg_grade ?? 0)}
                     </td>
                     <td style={{ padding: '14px 16px', color: '#1e293b', fontWeight: 600 }}>
-                      {(item.mastery_rate ?? 0).toFixed(1)}%
+                      {item.mastery_rate != null && Number.isFinite(Number(item.mastery_rate)) ? `${Number(item.mastery_rate).toFixed(1)}%` : '—'}
                     </td>
                     <td style={{ padding: '14px 16px', color: '#1e293b', fontWeight: 600 }}>
-                      {(item.completion_rate ?? 0).toFixed(1)}%
+                      {item.completion_rate != null && Number.isFinite(Number(item.completion_rate)) ? `${Number(item.completion_rate).toFixed(1)}%` : '—'}
                     </td>
                     <td style={{ padding: '14px 16px' }}>
                       {getDifficultyPill(item.difficulty_index ?? 0)}

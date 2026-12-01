@@ -45,7 +45,7 @@ export function RiskGauge({
 
   const boundedScore = Math.max(0, Math.min(100, Math.round(score * 10) / 10));
   const color = riskColor(boundedScore);
-  const bandInfo = riskBandLabel(band || (boundedScore >= 70 ? 'critical' : boundedScore >= 50 ? 'high' : boundedScore >= 30 ? 'watch' : 'ok'));
+  const bandInfo = riskBandLabel(band || (boundedScore >= 70 ? 'critical' : boundedScore >= 50 ? 'high' : boundedScore >= 35 ? 'watch' : 'ok'));
 
   // SVG Gauge calculations (scales cleanly across size=170..220 with generous arc clearance)
   const strokeWidth = Math.max(10, Math.round(size * 0.07));

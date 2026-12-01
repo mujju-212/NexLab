@@ -70,7 +70,7 @@ export function AnalyticsConfigModal({ isOpen, onClose }: AnalyticsConfigModalPr
         setBands({
           critical: c.risk_bands.critical ?? 70,
           high: c.risk_bands.high ?? 50,
-          watch: c.risk_bands.watch ?? 30,
+          watch: c.risk_bands.watch ?? 35,
         });
       }
       if (c.risk_weights) {

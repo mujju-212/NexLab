@@ -396,7 +396,7 @@ export default function AttendanceMatrixTab({
           }
           tooltip="Total lab sessions scheduled in the selected window, with recorded vs upcoming/unmarked breakdown."
           icon={<Calendar size={15} />}
-          accentColor="#6366f1"
+          accentColor="#7c3aed"
           delta={deltas.sessions != null && deltas.sessions !== 0 ? { value: Number(deltas.sessions.toFixed(1)), unit: '%', label: 'vs prior', isPositiveGood: true } : undefined}
         />
       </div>
@@ -732,7 +732,7 @@ export default function AttendanceMatrixTab({
               <div style={{ background: '#f8fafc', borderRadius: 10, padding: '10px 12px', border: '1px solid #e2e8f0' }}>
                 <div style={{ fontSize: '0.68rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Highest Dept</div>
                 <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#059669', marginTop: 2 }}>
-                  {deptList[0]?.code || deptList[0]?.name} · {deptList[0]?.rate?.toFixed(1)}%
+                  {deptList[0]?.code || deptList[0]?.name} · {Number.isFinite(Number(deptList[0]?.rate)) ? `${Number(deptList[0]?.rate).toFixed(1)}%` : '—'}
                 </div>
               </div>
               {(() => {
@@ -743,7 +743,7 @@ export default function AttendanceMatrixTab({
                     <div style={{ fontSize: '0.68rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Needs Focus</div>
                     <div style={{ fontSize: '0.88rem', fontWeight: 800, color: focusTarget ? '#d97706' : '#059669', marginTop: 2 }}>
                       {focusTarget
-                        ? `${focusTarget.code || focusTarget.name} · ${focusTarget.rate.toFixed(1)}%`
+                        ? `${focusTarget.code || focusTarget.name} · ${Number.isFinite(Number(focusTarget.rate)) ? `${Number(focusTarget.rate).toFixed(1)}%` : '—'}`
                         : 'All on track'}
                     </div>
                   </div>
@@ -752,7 +752,7 @@ export default function AttendanceMatrixTab({
               <div style={{ background: '#f8fafc', borderRadius: 10, padding: '10px 12px', border: '1px solid #e2e8f0' }}>
                 <div style={{ fontSize: '0.68rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Total Records</div>
                 <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0f172a', marginTop: 2 }}>
-                  {presentCount}/{presentCount + absentCount} ({avgRate.toFixed(1)}%)
+                  {presentCount}/{presentCount + absentCount} ({Number.isFinite(Number(avgRate)) ? `${Number(avgRate).toFixed(1)}%` : '—'})
                 </div>
               </div>
             </div>

@@ -221,7 +221,7 @@ export function OutcomesHowItWorksModal({
               padding: '8px 20px',
               borderRadius: 8,
               border: 'none',
-              background: 'linear-gradient(135deg, #7c3aed 0%, #6366f1 100%)',
+              background: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%)',
               color: '#ffffff',
               fontSize: '0.8125rem',
               fontWeight: 600,

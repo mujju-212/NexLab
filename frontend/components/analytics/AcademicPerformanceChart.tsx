@@ -1,3 +1,4 @@
+import styles from './analytics.module.css';
 'use client';
 
 import React, { useState } from 'react';
@@ -92,7 +93,7 @@ export function AcademicPerformanceChart({
         }}
       >
         <div style={{ minWidth: 0 }}>
-          <h3
+          <h2
             style={{
               margin: 0,
               fontSize: '0.94rem',
@@ -105,14 +106,14 @@ export function AcademicPerformanceChart({
             }}
           >
             Academic Performance
-          </h3>
-          <p style={{ margin: '2px 0 0', fontSize: '0.72rem', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'flex', alignItems: 'center', gap: 6 }}>
+          </h2>
+          <p style={{ margin: '2px 0 0', fontSize: '0.72rem', color: '#64748b', whiteSpace: 'normal', lineHeight: 1.35, display: 'flex', alignItems: 'center', gap: 6 }}>
             {campusMean != null ? (
               <>
                 <span>Sections vs</span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#334155', fontWeight: 600 }}>
                   <span style={{ display: 'inline-block', width: 12, borderTop: '1.5px dashed #475569' }} />
-                  <span>Campus Mean ({metric === 'risk' ? campusMean.toFixed(1) : `${campusMean.toFixed(1)}%`})</span>
+                  <span>Campus Mean ({Number.isFinite(Number(campusMean)) ? (metric === 'risk' ? Number(campusMean).toFixed(1) : `${Number(campusMean).toFixed(1)}%`) : '—'})</span>
                 </span>
               </>
             ) : (
@@ -127,7 +128,7 @@ export function AcademicPerformanceChart({
           onChange={e => setMetric(e.target.value as any)}
           aria-label="Chart metric"
           style={{
-            height: 28,
+            height: 40,
             padding: '0 24px 0 10px',
             borderRadius: 8,
             border: '1px solid #e2e8f0',
@@ -152,7 +153,7 @@ export function AcademicPerformanceChart({
       {/* Chart */}
       <div style={{ width: '100%', height: 245, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         {chartData.length === 0 ? (
-          <div style={{ color: '#94a3b8', fontSize: '0.85rem' }}>
+          <div style={{ color: '#475569', fontSize: '0.85rem' }}>
             No section academic performance data available for this selection.
           </div>
         ) : (
@@ -171,7 +172,7 @@ export function AcademicPerformanceChart({
                 ticks={[0, 20, 40, 60, 80, 100]}
                 tickLine={false}
                 axisLine={false}
-                tick={{ fill: '#94a3b8', fontSize: 11 }}
+                tick={{ fill: '#475569', fontSize: 11 }}
               />
               <Tooltip
                 cursor={{ fill: 'rgba(241, 245, 249, 0.6)' }}
@@ -204,13 +205,11 @@ export function AcademicPerformanceChart({
                   dataKey="sectionAverage"
                   position="insideTop"
                   offset={10}
-                  formatter={(v: any) =>
-                    v == null || Number(v) < 15
-                      ? ''
-                      : metric === 'risk'
-                        ? `${Number(v).toFixed(1)}`
-                        : `${Number(v).toFixed(1)}%`
-                  }
+                  formatter={(v: any) => {
+                    const num = Number(v);
+                    if (v == null || !Number.isFinite(num) || num < 15) return '';
+                    return metric === 'risk' ? num.toFixed(1) : `${num.toFixed(1)}%`;
+                  }}
                   style={{ fontSize: 10.5, fill: '#ffffff', fontWeight: 700 }}
                 />
               </Bar>

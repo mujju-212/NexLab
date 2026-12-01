@@ -65,7 +65,7 @@ interface FilterBarProps {
 
 const selectStyle = (active: boolean): React.CSSProperties => ({
   width: '100%',
-  height: 34,
+  minHeight: 40,
   padding: '0 24px 0 10px',
   borderRadius: 8,
   border: active ? '1px solid #a78bfa' : '1px solid #e2e8f0',
@@ -179,7 +179,7 @@ export function FilterBar({
             background: '#ffffff',
             border: '1px solid #e2e8f0',
             borderRadius: 12,
-            padding: '6px 10px',
+            padding: '8px 12px', minHeight: 40,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -192,7 +192,7 @@ export function FilterBar({
             aria-expanded={mobileFiltersOpen}
             style={{
               flex: 1,
-              height: 34,
+              minHeight: 40,
               padding: '0 10px',
               borderRadius: 8,
               border: totalActiveCount > 0 ? '1px solid #a78bfa' : '1px solid #e2e8f0',
@@ -247,7 +247,7 @@ export function FilterBar({
               disabled={isRefreshing}
               aria-label="Refresh analytics"
               style={{
-                height: 34,
+                minHeight: 40,
                 padding: '0 12px',
                 borderRadius: 8,
                 background: '#ffffff',
@@ -304,7 +304,7 @@ export function FilterBar({
                       </option>
                     ))}
                   </select>
-                  <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#94a3b8', pointerEvents: 'none' }} />
+                  <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#475569', pointerEvents: 'none' }} />
                 </div>
               </div>
             )}
@@ -325,7 +325,7 @@ export function FilterBar({
                   <option value={90}>Last 90 Days</option>
                   <option value={365}>All Time</option>
                 </select>
-                <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#94a3b8', pointerEvents: 'none' }} />
+                <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#475569', pointerEvents: 'none' }} />
               </div>
             </div>
 
@@ -345,7 +345,7 @@ export function FilterBar({
                     </option>
                   ))}
                 </select>
-                <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#94a3b8', pointerEvents: 'none' }} />
+                <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#475569', pointerEvents: 'none' }} />
               </div>
             </div>
 
@@ -363,7 +363,7 @@ export function FilterBar({
                     <option key={s.id} value={s.id}>{s.name}</option>
                   ))}
                 </select>
-                <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#94a3b8', pointerEvents: 'none' }} />
+                <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#475569', pointerEvents: 'none' }} />
               </div>
             </div>
 
@@ -381,7 +381,7 @@ export function FilterBar({
                     <option key={b.id} value={b.id}>{b.name}</option>
                   ))}
                 </select>
-                <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#94a3b8', pointerEvents: 'none' }} />
+                <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#475569', pointerEvents: 'none' }} />
               </div>
             </div>
 
@@ -399,7 +399,7 @@ export function FilterBar({
                     <option key={sub.id} value={sub.id}>{sub.name}</option>
                   ))}
                 </select>
-                <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#94a3b8', pointerEvents: 'none' }} />
+                <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#475569', pointerEvents: 'none' }} />
               </div>
             </div>
 
@@ -466,7 +466,7 @@ export function FilterBar({
               ))}
             </select>
             <Calendar size={13} style={{ position: 'absolute', left: 9, top: 10.5, color: '#7c3aed', pointerEvents: 'none' }} />
-            <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#94a3b8', pointerEvents: 'none' }} />
+            <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#475569', pointerEvents: 'none' }} />
           </div>
         )}
 
@@ -485,7 +485,7 @@ export function FilterBar({
             <option value={90}>Last 90 Days</option>
             <option value={365}>All Time</option>
           </select>
-          <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#94a3b8', pointerEvents: 'none' }} />
+          <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#475569', pointerEvents: 'none' }} />
         </div>
 
         <div style={{ position: 'relative', minWidth: 142, flex: '0 1 168px' }}>
@@ -502,7 +502,7 @@ export function FilterBar({
               </option>
             ))}
           </select>
-          <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#94a3b8', pointerEvents: 'none' }} />
+          <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#475569', pointerEvents: 'none' }} />
         </div>
 
         <div style={{ position: 'relative', minWidth: 120, flex: '0 1 142px' }}>
@@ -517,7 +517,7 @@ export function FilterBar({
               <option key={s.id} value={s.id}>{s.name}</option>
             ))}
           </select>
-          <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#94a3b8', pointerEvents: 'none' }} />
+          <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#475569', pointerEvents: 'none' }} />
         </div>
 
         {/* More Filters Popover (Batch, Subject, Compare Period) */}
@@ -527,7 +527,7 @@ export function FilterBar({
             onClick={() => setMoreOpen(prev => !prev)}
             aria-expanded={moreOpen}
             style={{
-              height: 34,
+              minHeight: 40,
               padding: '0 11px',
               borderRadius: 8,
               border: secondaryCount > 0 || moreOpen ? '1px solid #a78bfa' : '1px solid #e2e8f0',
@@ -585,7 +585,7 @@ export function FilterBar({
                   type="button"
                   onClick={() => setMoreOpen(false)}
                   aria-label="Close filters"
-                  style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 2, display: 'flex' }}
+                  style={{ background: 'none', border: 'none', color: '#475569', cursor: 'pointer', padding: 2, display: 'flex' }}
                 >
                   <X size={14} />
                 </button>
@@ -604,7 +604,7 @@ export function FilterBar({
                       <option key={b.id} value={b.id}>{b.name}</option>
                     ))}
                   </select>
-                  <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#94a3b8', pointerEvents: 'none' }} />
+                  <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#475569', pointerEvents: 'none' }} />
                 </div>
               </div>
 
@@ -621,7 +621,7 @@ export function FilterBar({
                       <option key={sub.id} value={sub.id}>{sub.name}</option>
                     ))}
                   </select>
-                  <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#94a3b8', pointerEvents: 'none' }} />
+                  <ChevronDown size={12} style={{ position: 'absolute', right: 8, top: 11, color: '#475569', pointerEvents: 'none' }} />
                 </div>
               </div>
 
@@ -671,7 +671,7 @@ export function FilterBar({
             onClick={handleResetAll}
             title="Reset all filters"
             style={{
-              height: 34,
+              minHeight: 40,
               padding: '0 9px',
               borderRadius: 8,
               border: 'none',
@@ -699,7 +699,7 @@ export function FilterBar({
           onClick={handleRefreshClick}
           disabled={isRefreshing}
           style={{
-            height: 34,
+            minHeight: 40,
             padding: '0 13px',
             borderRadius: 8,
             background: '#ffffff',
