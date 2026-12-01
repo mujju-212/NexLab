@@ -6,7 +6,7 @@ import hub from '@/app/instructor/grading/hub.module.css';
 
 const AVATAR_PALETTE = [
   { bg: '#ede9fe', text: '#7c3aed' },
-  { bg: '#e0e7ff', text: '#4f46e5' },
+  { bg: '#ede9fe', text: '#7c3aed' },
   { bg: '#dbeafe', text: '#2563eb' },
   { bg: '#fce7f3', text: '#db2777' },
   { bg: '#ccfbf1', text: '#0d9488' },

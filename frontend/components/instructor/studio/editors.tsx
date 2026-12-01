@@ -21,6 +21,7 @@ import { experienceService, type BankQuestionRow } from '@/services/experience.s
 import { asString, asBool, asNumber } from './blocks';
 import shared from '@/app/instructor/shared.module.css';
 import s from './studio.module.css';
+import { safeUrl } from '@/lib/url';
 
 export interface EditorProps {
   data: Record<string, unknown>;
@@ -475,7 +476,7 @@ export function ImageEditor({ data, onData, experimentId }: EditorProps) {
       {url && !broken && (
         <div className={s.mediaPreview}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className={s.mediaImg} src={url} alt={alt} onError={() => setBroken(true)} />
+          <img className={s.mediaImg} src={safeUrl(url)} alt={alt} onError={() => setBroken(true)} />
         </div>
       )}
       {url && broken && (

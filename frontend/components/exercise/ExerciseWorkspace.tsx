@@ -213,6 +213,7 @@ export default function ExerciseWorkspace({
   const [mcqAnswer, setMcqAnswer] = useState<string | null>(null);
   const [mcqResult, setMcqResult] = useState<McqSubmitResult | null>(null);
   const [consoleTab, setConsoleTab] = useState<'output' | 'tests' | 'console' | 'visualize'>('output');
+  const [customInput, setCustomInput] = useState('');
   const [vizSnapshot, setVizSnapshot] = useState<{ code: string; language: string; stdin: string } | null>(null);
   const [vizModalOpen, setVizModalOpen] = useState(false);
   const [consoleExpanded, setConsoleExpanded] = useState(false);
@@ -224,7 +225,7 @@ export default function ExerciseWorkspace({
     setVizSnapshot({
       code,
       language: lang || 'python',
-      stdin: publicExamples[0]?.input || '',
+      stdin: customInput || publicExamples[0]?.input || '',
     });
     setConsoleTab('visualize');
     setConsoleExpanded(true);
@@ -421,9 +422,10 @@ export default function ExerciseWorkspace({
 
   // Copy to clipboard helper
   const handleCopy = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1500);
+    navigator.clipboard?.writeText(text).then(() => {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 1500);
+    }).catch(() => {});
   };
 
   // Run Code action
@@ -598,6 +600,8 @@ export default function ExerciseWorkspace({
     );
   }
 
+  const isNonCoding = exercise.exercise_type === 'mcq' || exercise.exercise_type === 'reading';
+
   return (
     <div className={styles.container}>
       {/* ══════════════════════════════════════════════════════════════════════
@@ -758,9 +762,9 @@ export default function ExerciseWorkspace({
           </div>
         </div>
       ) : (
-        <div className={styles.workspaceGrid} style={exercise.exercise_type === 'mcq' ? { gridTemplateColumns: '1fr' } : undefined}>
+        <div className={styles.workspaceGrid} style={isNonCoding ? { gridTemplateColumns: '1fr' } : undefined}>
           {/* ── Left Column: Problem Statement ── */}
-          <div className={styles.problemPanel}>
+          <div className={styles.problemPanel} style={{ minHeight: 460 }}>
             {activeTab === 'problem' && (
               <>
                 <div className={styles.problemHeader}>
@@ -778,7 +782,14 @@ export default function ExerciseWorkspace({
                 {/* Problem Description */}
                 <div className={styles.problemDescArea}>
                   {exercise.description ? (
-                    renderDescriptionMarkdown(exercise.description)
+                    renderDescriptionMarkdown(
+                      publicExamples.length > 0
+                        ? exercise.description.replace(
+                            /\n*(?:\*\*|###?\s*)?Example Output:?(?:\*\*)?\s*\n*```[\w+-]*\n[\s\S]*?```\s*/gi,
+                            '\n'
+                          ).trim()
+                        : exercise.description
+                    )
                   ) : (
                     <p style={{ margin: 0, color: '#64748b' }}>No problem statement has been provided for this exercise yet.</p>
                   )}
@@ -789,24 +800,27 @@ export default function ExerciseWorkspace({
                 {exercise.exercise_type === 'mcq' ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 18 }}>
                     <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>Choose one answer</h3>
-                    {(exercise.mcq_options || []).map((option, index) => {
+                    {(exercise.mcq_options || []).map((rawOption, index) => {
+                      const option = rawOption as unknown as string | { id?: string; text?: string };
                       const letter = String.fromCharCode(65 + index);
-                      const selected = mcqAnswer === letter;
-                      const isCorrect = mcqResult?.correct_answer === letter;
-                      const isWrongSelection = mcqResult?.your_answer === letter && !mcqResult.correct;
+                      const optId = typeof option === 'string' ? letter : (option.id ?? letter);
+                      const optText = typeof option === 'string' ? option : (option.text ?? String(option));
+                      const selected = mcqAnswer === optId;
+                      const isCorrect = mcqResult?.correct_answer === optId;
+                      const isWrongSelection = mcqResult?.your_answer === optId && !mcqResult.correct;
                       return (
                         <button
-                          key={`${letter}-${option}`}
+                          key={`${optId}-${index}`}
                           type="button"
-                          onClick={() => { setMcqAnswer(letter); setMcqResult(null); setExecutionError(null); }}
+                          onClick={() => { setMcqAnswer(optId); setMcqResult(null); setExecutionError(null); }}
                           style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', padding: '12px 14px', borderRadius: 10, border: `1px solid ${isCorrect ? '#86efac' : isWrongSelection ? '#fca5a5' : selected ? '#a78bfa' : '#e2e8f0'}`, background: isCorrect ? '#f0fdf4' : isWrongSelection ? '#fef2f2' : selected ? '#f5f3ff' : '#fff', textAlign: 'left', cursor: 'pointer', color: '#1e293b' }}
                         >
                           <span style={{ width: 26, height: 26, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: 7, background: selected ? '#7c3aed' : '#f1f5f9', color: selected ? '#fff' : '#475569', fontWeight: 800, flexShrink: 0 }}>{letter}</span>
-                          <span>{option}</span>
+                          <span>{optText}</span>
                         </button>
                       );
                     })}
-                    <button type="button" onClick={handleMcqSubmit} disabled={!mcqAnswer || submitting || !exercise.mcq_options?.length} className={styles.primaryBtn} style={{ alignSelf: 'flex-start', opacity: !mcqAnswer || submitting ? 0.55 : 1 }}>
+                    <button type="button" onClick={handleMcqSubmit} disabled={!mcqAnswer || submitting || !exercise.mcq_options?.length} className={styles.btnSubmit} style={{ alignSelf: 'flex-start', opacity: !mcqAnswer || submitting ? 0.55 : 1 }}>
                       {submitting ? 'Checking…' : 'Submit Answer'}
                     </button>
                     {mcqResult && (
@@ -816,6 +830,33 @@ export default function ExerciseWorkspace({
                       </div>
                     )}
                     {!exercise.mcq_options?.length && <p style={{ margin: 0, color: '#64748b' }}>No answer choices have been provided for this exercise.</p>}
+                  </div>
+                ) : exercise.exercise_type === 'reading' ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 18 }}>
+                    <button
+                      type="button"
+                      onClick={handleSubmit}
+                      disabled={submitting}
+                      className={styles.markCompleteBtn}
+                      style={{ alignSelf: 'flex-start' }}
+                    >
+                      <CheckCircle2 size={15} />
+                      {submitting
+                        ? 'Recording…'
+                        : exercise.is_solved || completionMessage
+                          ? 'Completed ✓'
+                          : 'Mark Lesson Completed'}
+                    </button>
+                    {completionMessage && (
+                      <div role="status" style={{ padding: 12, borderRadius: 10, background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#047857', fontSize: 13, fontWeight: 700 }}>
+                        {completionMessage}
+                      </div>
+                    )}
+                    {executionError && (
+                      <div role="alert" style={{ padding: 12, borderRadius: 10, background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', fontSize: 13, fontWeight: 600 }}>
+                        <AlertCircle size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />{executionError}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <>
@@ -887,21 +928,40 @@ export default function ExerciseWorkspace({
             )}
 
             {activeTab === 'hints' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, flex: 1 }}>
                 <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Problem Hints</h3>
-                <div className={styles.exampleCard}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#b45309', fontWeight: 700, fontSize: 13 }}>
-                    <Lightbulb size={16} /> Hint 1
+                {exercise.hint_text ? (
+                  <div className={styles.exampleCard}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#b45309', fontWeight: 700, fontSize: 13 }}>
+                      <Lightbulb size={16} /> Hint 1
+                    </div>
+                    <p style={{ margin: 0, fontSize: 13.5, color: '#334155' }}>
+                      {exercise.hint_text}
+                    </p>
                   </div>
-                  <p style={{ margin: 0, fontSize: 13.5, color: '#334155' }}>
-                    {exercise.hint_text || 'No hint is available for this exercise yet.'}
-                  </p>
-                </div>
+                ) : (
+                  <div
+                    style={{
+                      padding: '18px 16px',
+                      borderRadius: 10,
+                      border: '1px dashed #cbd5e1',
+                      background: '#f8fafc',
+                      color: '#64748b',
+                      fontSize: 13.5,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <Lightbulb size={15} color="#94a3b8" />
+                    <span>No hints have been added for this exercise yet.</span>
+                  </div>
+                )}
               </div>
             )}
 
             {/* Bottom Pagination Inside Left Panel */}
-            <div className={styles.problemBottomNav}>
+            <div className={styles.problemBottomNav} style={{ marginTop: 'auto', paddingTop: 16, paddingBottom: 4, flexShrink: 0 }}>
               <button
                 className={styles.navBtnPrev}
                 disabled={!prevEx}
@@ -923,6 +983,7 @@ export default function ExerciseWorkspace({
           </div>
 
         {/* ── Right Column: Code Editor & Console ── */}
+        {!isNonCoding && (
         <div className={styles.editorPanel}>
           {/* Top Code Editor */}
           <div className={styles.editorContainer}>
@@ -1044,6 +1105,8 @@ export default function ExerciseWorkspace({
               <div className={styles.consoleRightBtns}>
                 <button
                   className={styles.consoleClearBtn}
+                  aria-label="Clear console"
+                  title="Clear console"
                   onClick={() => {
                     setRunResult(null);
                     setSubmitResult(null);
@@ -1051,11 +1114,12 @@ export default function ExerciseWorkspace({
                     setCompletionMessage(null);
                   }}
                 >
-                  <Trash2 size={12} /> Clear
+                  <Trash2 size={12} /> <span className={styles.consoleClearLabel}>Clear</span>
                 </button>
                 <button
                   className={styles.consoleClearBtn}
                   title="Expand Output"
+                  aria-label="Expand output"
                   onClick={() => setConsoleExpanded((v) => !v)}
                 >
                   <Maximize2 size={12} />
@@ -1074,6 +1138,70 @@ export default function ExerciseWorkspace({
                     embedded
                     onExpand={() => setVizModalOpen(true)}
                   />
+                </div>
+              ) : consoleTab === 'tests' ? (
+                <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {publicExamples.length ? publicExamples.map((tc, i) => {
+                    const res = runResult?.results?.[i];
+                    return (
+                      <div key={`console-tc-${i}`} style={{ padding: 12, background: '#f8fafc', border: `1px solid ${res ? (res.passed ? '#a7f3d0' : '#fecaca') : '#e2e8f0'}`, borderRadius: 10, fontSize: 12.5, fontFamily: 'monospace' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6, fontFamily: 'inherit' }}>
+                          <span style={{ fontWeight: 700, color: '#0f172a' }}>Case {i + 1}</span>
+                          {res && (
+                            <span style={{ fontSize: 11.5, fontWeight: 700, color: res.passed ? '#059669' : '#dc2626' }}>
+                              {res.passed ? '✓ Passed' : '✗ Failed'}
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ color: '#475569' }}>Input: {tc.input || '(empty)'}</div>
+                        <div style={{ color: '#475569' }}>Expected: {tc.expected}</div>
+                        {res && (
+                          <div style={{ color: res.passed ? '#047857' : '#b91c1c', marginTop: 4 }}>
+                            Actual: {res.output || '(empty)'}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }) : (
+                    <div className={styles.emptyTerminalState}>
+                      <h4 className={styles.terminalEmptyTitle}>No public test cases</h4>
+                      <p className={styles.terminalEmptySub}>Use the Output or Custom Input tabs to test your code.</p>
+                    </div>
+                  )}
+                </div>
+              ) : consoleTab === 'console' ? (
+                <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <label htmlFor="custom-stdin-input" style={{ fontSize: 12.5, fontWeight: 700, color: '#334155' }}>
+                    Custom Input (stdin)
+                  </label>
+                  <textarea
+                    id="custom-stdin-input"
+                    value={customInput}
+                    onChange={(e) => setCustomInput(e.target.value)}
+                    placeholder="Enter custom stdin for visualization or quick testing..."
+                    rows={4}
+                    style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontFamily: 'var(--font-mono)', fontSize: 13, color: '#0f172a', resize: 'vertical', background: '#f8fafc' }}
+                  />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className={styles.btnRunCode}
+                      onClick={handleRun}
+                      disabled={running || submitting}
+                    >
+                      <Play size={13} /> Run
+                    </button>
+                    {canVisualize && (
+                      <button
+                        type="button"
+                        className={styles.toolBtn}
+                        onClick={handleOpenVisualize}
+                        disabled={running || submitting}
+                      >
+                        <Eye size={13} /> Visualize with Input
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : executionError ? (
                 <div role="alert" style={{ width: '100%', padding: 14, borderRadius: 10, background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', fontSize: 13, fontWeight: 600 }}>
@@ -1133,7 +1261,7 @@ export default function ExerciseWorkspace({
                   </div>
                   <h4 className={styles.terminalEmptyTitle}>Run your code to see the output</h4>
                   <p className={styles.terminalEmptySub}>
-                    Click the &quot;Run&quot; button or press Ctrl + Enter
+                    Tap &quot;Run&quot; to execute your code<span className={styles.desktopShortcutHint}> or press Ctrl + Enter</span>
                   </p>
                 </div>
               )}
@@ -1169,6 +1297,7 @@ export default function ExerciseWorkspace({
             </div>
           </div>
         </div>
+        )}
       </div>
     )}
 
@@ -1176,16 +1305,16 @@ export default function ExerciseWorkspace({
       <div className={styles.draftToast} role="status" aria-live="polite">
         <CheckCircle2 size={15} />
         <span>{draftToast}</span>
-  
-      {vizModalOpen && vizSnapshot && (
-        <CodeVisualizer
-          code={vizSnapshot.code}
-          language={vizSnapshot.language}
-          stdin={vizSnapshot.stdin}
-          onExit={() => setVizModalOpen(false)}
-        />
-      )}
-    </div>
+      </div>
+    )}
+
+    {vizModalOpen && vizSnapshot && (
+      <CodeVisualizer
+        code={vizSnapshot.code}
+        language={vizSnapshot.language}
+        stdin={vizSnapshot.stdin}
+        onExit={() => setVizModalOpen(false)}
+      />
     )}
   </div>
 );

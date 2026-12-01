@@ -50,7 +50,7 @@ const PREAMBLE_LINES = [
   '_VIZ_POS = 0',
   '_VIZ_LIMIT = 300',
   "_VIZ_FN = '<viz-user>'",
-  "_VIZ_SRC = r'''__USER_SRC__'''",
+  '_VIZ_SRC = json.loads(__USER_SRC_JSON__)',
   'def _viz_val(v):',
   '    try:',
   '        if isinstance(v, str):',
@@ -119,10 +119,11 @@ const PREAMBLE_LINES = [
 ];
 
 function buildTracedSource(userCode: string): string {
-  // A trailing backslash or a ''' sequence would break the r'''...''' literal,
-  // so neutralise those before embedding (rare in student code).
-  const safe = userCode.replace(/\\$/m, '').replace(/'''/g, "' ' '");
-  return PREAMBLE_LINES.join('\n').replace('__USER_SRC__', safe);
+  // Double-serialize? No: JSON.stringify produces a valid Python string literal
+  // whose decoded value is the exact JSON text, so wrap with JSON.stringify once
+  // for json.loads("...") in Python.
+  const pythonJsonArg = JSON.stringify(JSON.stringify(userCode));
+  return PREAMBLE_LINES.join('\n').replace('__USER_SRC_JSON__', pythonJsonArg);
 }
 
 function parseTrace(stdout: string): VizTrace | null {

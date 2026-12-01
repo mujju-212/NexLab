@@ -13,11 +13,11 @@ export function CourseIcon({ slug, language, size = 38 }: { slug: string; langua
       <svg width={size} height={size} viewBox="0 0 48 48" fill="none">
         <circle cx="24" cy="10" r="5" fill="#38bdf8" stroke="#0284c7" strokeWidth="2.5"/>
         <circle cx="10" cy="36" r="5" fill="#60a5fa" stroke="#2563eb" strokeWidth="2.5"/>
-        <circle cx="38" cy="36" r="5" fill="#818cf8" stroke="#4f46e5" strokeWidth="2.5"/>
+        <circle cx="38" cy="36" r="5" fill="#a78bfa" stroke="#7c3aed" strokeWidth="2.5"/>
         <circle cx="24" cy="26" r="4.5" fill="#9333ea" stroke="#7e22ce" strokeWidth="2"/>
         <line x1="24" y1="15" x2="24" y2="21.5" stroke="#38bdf8" strokeWidth="2.5" strokeLinecap="round"/>
         <line x1="20.5" y1="28.5" x2="13.5" y2="33" stroke="#60a5fa" strokeWidth="2.5" strokeLinecap="round"/>
-        <line x1="27.5" y1="28.5" x2="34.5" y2="33" stroke="#818cf8" strokeWidth="2.5" strokeLinecap="round"/>
+        <line x1="27.5" y1="28.5" x2="34.5" y2="33" stroke="#a78bfa" strokeWidth="2.5" strokeLinecap="round"/>
       </svg>
     );
   }
@@ -35,9 +35,9 @@ export function CourseIcon({ slug, language, size = 38 }: { slug: string; langua
         <polygon points="4,29 14,34 14,42 4,37" fill="#0284c7"/>
         <polygon points="14,34 24,29 24,37 14,42" fill="#0ea5e9"/>
         {/* Bottom right cube */}
-        <polygon points="34,24 44,29 34,34 24,29" fill="#818cf8"/>
-        <polygon points="24,29 34,34 34,42 24,37" fill="#4338ca"/>
-        <polygon points="34,34 44,29 44,37 34,42" fill="#6366f1"/>
+        <polygon points="34,24 44,29 34,34 24,29" fill="#a78bfa"/>
+        <polygon points="24,29 34,34 34,42 24,37" fill="#6d28d9"/>
+        <polygon points="34,34 44,29 44,37 34,42" fill="#7c3aed"/>
       </svg>
     );
   }
@@ -70,11 +70,11 @@ export function CourseIcon({ slug, language, size = 38 }: { slug: string; langua
   if (s.includes('sql') || l === 'sql') {
     return (
       <svg width={size} height={size} viewBox="0 0 48 48" fill="none">
-        <ellipse cx="24" cy="13" rx="16" ry="6" fill="#818cf8" stroke="#4f46e5" strokeWidth="2"/>
-        <path d="M8 13V23C8 26.3 15.2 29 24 29C32.8 29 40 26.3 40 23V13" fill="#6366f1" stroke="#4f46e5" strokeWidth="2"/>
-        <ellipse cx="24" cy="23" rx="16" ry="6" fill="#a5b4fc" stroke="#4f46e5" strokeWidth="1.5"/>
-        <path d="M8 23V33C8 36.3 15.2 39 24 39C32.8 39 40 36.3 40 33V23" fill="#4f46e5" stroke="#3730a3" strokeWidth="2"/>
-        <rect x="15" y="27" width="18" height="10" rx="3" fill="#1e1b4b"/>
+        <ellipse cx="24" cy="13" rx="16" ry="6" fill="#a78bfa" stroke="#7c3aed" strokeWidth="2"/>
+        <path d="M8 13V23C8 26.3 15.2 29 24 29C32.8 29 40 26.3 40 23V13" fill="#7c3aed" stroke="#7c3aed" strokeWidth="2"/>
+        <ellipse cx="24" cy="23" rx="16" ry="6" fill="#c4b5fd" stroke="#7c3aed" strokeWidth="1.5"/>
+        <path d="M8 23V33C8 36.3 15.2 39 24 39C32.8 39 40 36.3 40 33V23" fill="#7c3aed" stroke="#5b21b6" strokeWidth="2"/>
+        <rect x="15" y="27" width="18" height="10" rx="3" fill="#0f172a"/>
         <text x="24" y="34.5" fill="#38bdf8" fontSize="6.5" fontWeight="900" textAnchor="middle" fontFamily="sans-serif">SQL</text>
       </svg>
     );
@@ -104,7 +104,7 @@ export function CourseIcon({ slug, language, size = 38 }: { slug: string; langua
         <text x="21" y="27" fill="#ffffff" fontSize="16" fontWeight="900" textAnchor="middle" fontFamily="sans-serif">5</text>
         {/* JS Badge overlap */}
         <rect x="25" y="16" width="22" height="22" rx="4" fill="#facc15" stroke="#ca8a04" strokeWidth="1.5"/>
-        <text x="36" y="32" fill="#1e1b4b" fontSize="11" fontWeight="800" textAnchor="middle" fontFamily="sans-serif">JS</text>
+        <text x="36" y="32" fill="#0f172a" fontSize="11" fontWeight="800" textAnchor="middle" fontFamily="sans-serif">JS</text>
       </svg>
     );
   }

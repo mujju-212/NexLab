@@ -6,7 +6,7 @@ import hub from '@/app/instructor/grading/hub.module.css';
 
 const AVATAR_PALETTE = [
   { bg: '#ede9fe', text: '#7c3aed' },
-  { bg: '#e0e7ff', text: '#4f46e5' },
+  { bg: '#ede9fe', text: '#7c3aed' },
   { bg: '#dbeafe', text: '#2563eb' },
   { bg: '#fce7f3', text: '#db2777' },
   { bg: '#ccfbf1', text: '#0d9488' },
@@ -96,9 +96,9 @@ export default function IntegrityView({
             onChange={e => setIntegrityStatusFilter(e.target.value)}
           >
             <option value="all">All Status</option>
-            <option value="under_review">Under Review</option>
+            <option value="Pending">Under Review</option>
             <option value="pending">Pending</option>
-            <option value="reviewed">Reviewed</option>
+            <option value="Cleared">Reviewed</option>
           </select>
 
           <div className={hub.searchBox} style={{ minWidth: 200 }}>

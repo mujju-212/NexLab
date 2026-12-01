@@ -22,8 +22,8 @@ import StudentShell from '@/components/layout/StudentShell';
 import CodeEditor from '@/components/editor/code-editor';
 import CodeVisualizer from '@/components/student/CodeVisualizer';
 import { executionService, type CompilerLanguage, type PlaygroundResult } from '@/services/execution.service';
+import { apiClient } from '@/services/api-client';
 import { practiceExtraService, type PlaygroundSessionRow } from '@/services/practice-extra.service';
-import { aiService, type CodeAssistMode, type CodeAssistResponse } from '@/services/ai.service';
 import styles from './CompilerPlayground.module.css';
 
 const LANG_KEY = 'nexlab.compiler.lang';
@@ -97,7 +97,7 @@ function getLangBadgeColor(langId: string): { bg: string; color: string } {
     kotlin: { bg: '#faf5ff', color: '#7c3aed' },
     csharp: { bg: '#f0fdf4', color: '#15803d' },
     go: { bg: '#ecfeff', color: '#0e7490' },
-    r: { bg: '#eef2ff', color: '#4338ca' },
+    r: { bg: '#f5f3ff', color: '#6d28d9' },
     bash: { bg: '#f4f4f5', color: '#27272a' },
     sql: { bg: '#fdf4ff', color: '#86198f' },
     html: { bg: '#fef2f2', color: '#b91c1c' },
@@ -154,6 +154,7 @@ export default function CompilerPlayground({ Shell = StudentShell }: CompilerPla
   const typeTimerRef = useRef<number | null>(null);
   const termBodyRef = useRef<HTMLDivElement | null>(null);
   const runSeqRef = useRef<number>(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   // ── Live Browser Preview (HTML/CSS) ────────────────────────────────────
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);
@@ -286,20 +287,6 @@ export default function CompilerPlayground({ Shell = StudentShell }: CompilerPla
       window.removeEventListener('mouseup', onMouseUp);
     };
   }, [isDraggingResizer]);
-
-  // ── AI Assistant (Inline & Popup Drawer) ────────────────────────────────
-  const [aiPopupOpen, setAiPopupOpen] = useState(false);
-  const [assist, setAssist] = useState<CodeAssistResponse | null>(null);
-  const [assistBusy, setAssistBusy] = useState<CodeAssistMode | null>(null);
-  const [assistError, setAssistError] = useState('');
-  const [question, setQuestion] = useState('');
-  const [aiMessages, setAiMessages] = useState<Array<{ role: 'user' | 'assistant'; text: string; time: string }>>([
-    {
-      role: 'assistant',
-      text: 'Hello! I am your NexLab coding assistant. Ask me to explain code, diagnose errors, or suggest optimizations.',
-      time: 'Just now',
-    },
-  ]);
 
   // ── UI Helpers ─────────────────────────────────────────────────────────
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
@@ -451,8 +438,6 @@ export default function CompilerPlayground({ Shell = StudentShell }: CompilerPla
     setTypedLines([]);
     setTypingDone(false);
     setPhase('idle');
-    setAssist(null);
-    setAssistError('');
   }, [langId, languages]);
 
   // ── Diagnostics string for AI ──────────────────────────────────────────
@@ -595,22 +580,33 @@ export default function CompilerPlayground({ Shell = StudentShell }: CompilerPla
       return;
     }
     const seq = ++runSeqRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setRunning(true);
     setRunError('');
     setPhase('running');
     try {
-      const res = await executionService.runPlayground({
-        code, language: lang.id, stdin: stdin || undefined,
-      });
+      const { data: res } = await apiClient.post<PlaygroundResult>(
+        '/execution/playground',
+        { code, language: lang.id, stdin: stdin || undefined },
+        { timeout: 180_000, signal: controller.signal },
+      );
       if (runSeqRef.current !== seq) return;
       setResult(res);
     } catch (e) {
       if (runSeqRef.current !== seq) return;
+      const errName = (e as { name?: string; code?: string })?.name;
+      const errCode = (e as { name?: string; code?: string })?.code;
+      if (errName === 'CanceledError' || errName === 'AbortError' || errCode === 'ERR_CANCELED') {
+        return;
+      }
       setResult(null);
       setRunError(errMsg(e, 'Execution failed.'));
       setPhase('failed');
     } finally {
       if (runSeqRef.current === seq) {
+        abortRef.current = null;
         setRunning(false);
       }
     }
@@ -618,6 +614,8 @@ export default function CompilerPlayground({ Shell = StudentShell }: CompilerPla
 
   const stopRun = useCallback(() => {
     runSeqRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
     setRunning(false);
     setPhase('idle');
     setResult(null);
@@ -742,40 +740,6 @@ export default function CompilerPlayground({ Shell = StudentShell }: CompilerPla
     return () => window.removeEventListener('keydown', onKey);
   }, [run, saveFile]);
 
-  // ── AI Coding Assistant ────────────────────────────────────────────────
-  const askAssist = useCallback(async (mode: CodeAssistMode, customQuestion?: string) => {
-    if (!lang || assistBusy) return;
-    setAssistBusy(mode);
-    setAssistError('');
-    const promptText = customQuestion || question;
-    if (promptText.trim()) {
-      setAiMessages(prev => [
-        ...prev,
-        { role: 'user', text: promptText.trim(), time: 'Just now' },
-      ]);
-    }
-    try {
-      const res = await aiService.codeAssist({
-        mode,
-        code,
-        language: lang.id,
-        error: diagnostics || undefined,
-        stdout: result?.stdout || undefined,
-        question: promptText.trim() || undefined,
-      });
-      setAssist(res);
-      setAiMessages(prev => [
-        ...prev,
-        { role: 'assistant', text: res.answer, time: 'Just now' },
-      ]);
-      if (mode === 'ask') setQuestion('');
-    } catch (e) {
-      setAssistError(errMsg(e, 'Assistant is currently unavailable.'));
-    } finally {
-      setAssistBusy(null);
-    }
-  }, [assistBusy, code, diagnostics, lang, question, result]);
-
   // Filtered files for search
   const filteredFiles = useMemo(() => {
     const q = filesSearch.trim().toLowerCase();
@@ -789,68 +753,58 @@ export default function CompilerPlayground({ Shell = StudentShell }: CompilerPla
 
   return (
     <Shell activePage="Compiler">
+      <h1 style={{ position: "absolute", width: 1, height: 1, padding: 0, margin: -1, overflow: "hidden", clip: "rect(0, 0, 0, 0)", whiteSpace: "nowrap", border: 0 }}>Code Compiler Playground</h1>
       {/* ═══════════════════════════════════════════════════════════════════
-          1. HEADER ROW WITH BREADCRUMB & INSPIRATIONAL QUOTE
-          ═══════════════════════════════════════════════════════════════════ */}
-      <div className={styles.heroRow}>
-        <div className={styles.heroLeft}>
-          <div className={styles.breadcrumbBar}>
-            <Home size={14} className={styles.breadHome} />
-            <ChevronRight size={12} className={styles.breadSep} />
-            <span>Compiler</span>
-            <ChevronRight size={12} className={styles.breadSep} />
-            <span className={styles.breadActive}>Playground</span>
-          </div>
-          <h1 className={styles.playgroundTitle}>Compiler Playground</h1>
-          <p className={styles.playgroundSubtitle}>
-            Write, run and debug your code in {languages.length ? `${languages.length} languages` : 'multiple languages'} — nothing here is graded, so experiment freely.
-          </p>
-        </div>
-
-        <div className={styles.quoteCard}>
-          <div className={styles.quoteContent}>
-            <p className={styles.quoteText}>&ldquo;Code. Experiment. Learn.<br />No Limits.&rdquo;</p>
-          </div>
-          <div className={styles.quoteIconBadge}>
-            <Code2 size={24} />
-          </div>
-        </div>
-      </div>
-
-      {catalogError && (
-        <div role="alert" className={styles.catalogErrorBanner}>
-          <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
-          <div>
-            <strong style={{ display: 'block', marginBottom: 2 }}>Could not load language catalog</strong>
-            <span>{catalogError}</span>
-          </div>
-        </div>
-      )}
-
-      {dockerRunnerEnabled === false && !isBrowserLang && (
-        <div role="status" style={{
-          display: 'flex', alignItems: 'flex-start', gap: 11, margin: '0 0 14px',
-          padding: '12px 15px', borderRadius: 12, background: '#fff7ed',
-          border: '1px solid #fed7aa', color: '#7c2d12', fontSize: 13,
-        }}>
-          <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
-          <div>
-            <strong style={{ display: 'block', marginBottom: 3 }}>Server-side execution is unavailable</strong>
-            <span>The runner is disabled on this environment. You can still edit, save, or download code; HTML and CSS have browser-based live preview.</span>
-          </div>
-        </div>
-      )}
-
-      {/* ═══════════════════════════════════════════════════════════════════
-          2. TOP ACTION TOOLBAR
+          1. COMPACT SINGLE-ROW IDE HEADER & ACTION TOOLBAR
           ═══════════════════════════════════════════════════════════════════ */}
       <div className={styles.topToolbar}>
         <div className={styles.toolbarLeft}>
+          <div className={styles.ideBrandGroup}>
+            <span className={styles.ideBrandIcon} aria-hidden="true">
+              <Code2 size={15} />
+            </span>
+            <h1 className={styles.ideBrandTitle}>Compiler</h1>
+            <span
+              className={`${styles.ideStatusPill} ${
+                isBrowserLang
+                  ? styles.ideStatusPreview
+                  : dockerRunnerEnabled === false
+                  ? styles.ideStatusOffline
+                  : styles.ideStatusOnline
+              }`}
+              title={
+                isBrowserLang
+                  ? 'Live browser preview active'
+                  : dockerRunnerEnabled === false
+                  ? 'Server-side runner unavailable'
+                  : `${languages.length || 'Multiple'} languages ready`
+              }
+            >
+              <span className={styles.ideStatusDot} />
+              <span>
+                {loadingCatalog
+                  ? 'Loading…'
+                  : isBrowserLang
+                  ? 'Live Preview'
+                  : dockerRunnerEnabled === false
+                  ? 'Offline'
+                  : !lang
+                  ? 'Unavailable'
+                  : 'Ready'}
+              </span>
+            </span>
+          </div>
+
+          <span className={styles.toolbarDivider} aria-hidden="true" />
+
           {/* Language Selector */}
           <div className={styles.langSelectorWrap}>
             <div className={styles.langIconBox}>
-              <span className={styles.langMonogramBadge} style={getLangBadgeColor(langId)}>
-                {getLangMonogram(langId)}
+              <span
+                className={styles.langMonogramBadge}
+                style={getLangBadgeColor(langId || (lang?.filename?.endsWith('.py') ? 'python' : lang?.filename?.endsWith('.js') ? 'javascript' : lang?.filename?.endsWith('.cpp') ? 'cpp' : lang?.filename?.endsWith('.java') ? 'java' : 'python'))}
+              >
+                {getLangMonogram(langId || (lang?.filename?.endsWith('.py') ? 'python' : lang?.filename?.endsWith('.js') ? 'javascript' : lang?.filename?.endsWith('.cpp') ? 'cpp' : lang?.filename?.endsWith('.java') ? 'java' : 'python'))}
               </span>
             </div>
             <select
@@ -881,78 +835,74 @@ export default function CompilerPlayground({ Shell = StudentShell }: CompilerPla
             title={dockerRunnerEnabled === false && !isBrowserLang ? 'Server-side execution is unavailable' : isBrowserLang ? 'Refresh live browser preview' : 'Run code (Ctrl+Enter)'}
           >
             {running ? (
-              <Loader2 size={15} className={styles.spin} />
+              <Loader2 size={14} className={styles.spin} />
             ) : isBrowserLang ? (
-              <Globe size={15} />
+              <Globe size={14} />
             ) : (
-              <Play size={15} fill="currentColor" />
+              <Play size={14} fill="currentColor" />
             )}
-            <span>{running ? 'Running…' : isBrowserLang ? 'Refresh Preview' : 'Run'}</span>
-            {!isBrowserLang && <span className={styles.ctrlKbd}>Ctrl+Enter</span>}
+            <span>{running ? 'Running…' : isBrowserLang ? 'Preview' : dockerRunnerEnabled === false ? 'Runner Offline' : 'Run'}</span>
+            {!isBrowserLang && dockerRunnerEnabled !== false && <span className={styles.ctrlKbd}>⌘/Ctrl↵</span>}
           </button>
 
-          {/* Visualize Button */}
-          <button
-            className={`${styles.secondaryToolBtn} ${activeRightTab === 'visualization' ? styles.toolActive : ''}`}
-            onClick={() => {
-              setActiveRightTab('visualization');
-              if (inspectorCollapsed) setInspectorCollapsed(false);
-            }}
-            title="Step-through execution visualizer"
-          >
-            <Eye size={15} />
-            <span>Visualize</span>
-          </button>
+          <div className={styles.toolbarActionsScroll}>
+            {/* Visualize Button */}
+            <button
+              className={`${styles.secondaryToolBtn} ${activeRightTab === 'visualization' && dockerRunnerEnabled !== false ? styles.toolActive : ''}`}
+              onClick={() => {
+                if (dockerRunnerEnabled === false) return;
+                setActiveRightTab('visualization');
+                if (inspectorCollapsed) setInspectorCollapsed(false);
+              }}
+              disabled={dockerRunnerEnabled === false}
+              title={dockerRunnerEnabled === false ? 'Step-through tracing is unavailable while the runner is offline' : 'Step-through execution visualizer'}
+            >
+              <Eye size={14} />
+              <span>Trace</span>
+            </button>
 
-          {/* AI Assistant Button */}
-          <button
-            className={`${styles.secondaryToolBtn} ${aiPopupOpen ? styles.toolActive : ''}`}
-            onClick={() => setAiPopupOpen(v => !v)}
-            title="Open AI Coding Companion (Explain, Debug, Optimize)"
-          >
-            <Sparkles size={15} />
-            <span>AI Assistant</span>
-          </button>
+            {/* Stop Button */}
+            <button
+              className={styles.stopBtn}
+              onClick={stopRun}
+              disabled={!running}
+              title="Stop execution"
+            >
+              <Square size={12} fill="currentColor" />
+              <span>Stop</span>
+            </button>
 
-          {/* Stop Button */}
-          <button
-            className={styles.stopBtn}
-            onClick={stopRun}
-            disabled={!running}
-            title="Stop execution"
-          >
-            <Square size={13} fill="currentColor" />
-            <span>Stop</span>
-          </button>
-        </div>
+            <button
+              className={styles.toolActionBtn}
+              onClick={() => saveFile()}
+              disabled={saving}
+              title="Save to My Files (Ctrl+S)"
+            >
+              {saving ? <Loader2 size={13} className={styles.spin} /> : <Save size={13} />}
+              <span>{saving ? 'Saving…' : 'Save'}</span>
+            </button>
 
-        {/* Right Toolbar Actions */}
-        <div className={styles.toolbarRight}>
-          <button
-            className={styles.toolActionBtn}
-            onClick={() => saveFile()}
-            disabled={saving}
-            title="Save to My Files (Ctrl+S)"
-          >
-            {saving ? <Loader2 size={14} className={styles.spin} /> : <Save size={14} />}
-            <span>{saving ? 'Saving…' : 'Save'}</span>
-          </button>
-
-          <button
-            className={styles.toolActionBtn}
-            onClick={downloadCode}
-            disabled={!lang}
-            title="Download code"
-          >
-            <Download size={14} />
-            <span>Download</span>
-          </button>
+          </div>
         </div>
       </div>
 
+      {catalogError && (
+        <div role="alert" className={styles.compactAlertBanner}>
+          <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+          <span><strong>Language catalog error:</strong> {catalogError}</span>
+        </div>
+      )}
+
+      {dockerRunnerEnabled === false && !isBrowserLang && (
+        <div role="status" className={styles.compactWarnBanner}>
+          <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+          <span><strong>Runner offline:</strong> Edit, save, and download still work; HTML/CSS have live browser preview.</span>
+        </div>
+      )}
+
       {lang?.hint && (
         <div className={styles.langHintBar} role="note">
-          <Info size={14} style={{ flexShrink: 0 }} />
+          <Info size={13} style={{ flexShrink: 0 }} />
           <span>{lang.hint}</span>
         </div>
       )}
@@ -1801,129 +1751,6 @@ export default function CompilerPlayground({ Shell = StudentShell }: CompilerPla
       </div>
 
       {/* ═══════════════════════════════════════════════════════════════════
-          4. AI CODING COMPANION DRAWER MODAL (Triggered via Top Toolbar)
-          ═══════════════════════════════════════════════════════════════════ */}
-      {/* Full AI Assistant Drawer Modal */}
-      {aiPopupOpen && (
-        <div className={styles.aiModalBackdrop} onClick={() => setAiPopupOpen(false)}>
-          <div className={styles.aiDrawerPanel} onClick={e => e.stopPropagation()}>
-            <div className={styles.aiDrawerHead}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div className={styles.quoteIconBadge} style={{ width: 34, height: 34 }}>
-                  <Bot size={18} />
-                </div>
-                <div>
-                  <h3 style={{ fontSize: 15, fontWeight: 800, margin: 0, color: '#0f172a' }}>NexLab AI Companion</h3>
-                  <span style={{ fontSize: 11, color: '#64748b' }}>Powered by Gemini Intelligent Tutor</span>
-                </div>
-              </div>
-              <button className={styles.aiDrawerClose} onClick={() => setAiPopupOpen(false)}>
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className={styles.aiDrawerBody}>
-              {aiMessages.map((msg, idx) => (
-                <div
-                  key={idx}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start',
-                  }}
-                >
-                  <div
-                    style={{
-                      maxWidth: '85%',
-                      padding: '10px 14px',
-                      borderRadius: 14,
-                      background: msg.role === 'user' ? '#7c3aed' : '#f8fafc',
-                      color: msg.role === 'user' ? '#fff' : '#1e293b',
-                      fontSize: 12.5,
-                      lineHeight: 1.5,
-                      border: msg.role === 'user' ? 'none' : '1px solid #e2e8f0',
-                      boxShadow: '0 2px 6px rgba(0,0,0,0.03)',
-                    }}
-                  >
-                    {msg.text}
-                  </div>
-                  <span style={{ fontSize: 10, color: '#94a3b8', marginTop: 3 }}>{msg.time}</span>
-                </div>
-              ))}
-
-              {assistBusy && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--primary)', fontSize: 12 }}>
-                  <Loader2 size={14} className={styles.spin} />
-                  <span>AI is thinking…</span>
-                </div>
-              )}
-
-              {assistError && !assistBusy && (
-                <div role="alert" className={styles.assistErrorBox}>
-                  <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
-                  <span>{assistError}</span>
-                </div>
-              )}
-            </div>
-
-            <div className={styles.aiDrawerFoot}>
-              <div style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  disabled={Boolean(assistBusy)}
-                  onClick={() => askAssist('review', 'Explain how this code works step by step.')}
-                  className={`${styles.aiQuickChip} ${styles.aiQuickChipPrimary}`}
-                >
-                  <Lightbulb size={12} />
-                  <span>Explain Code</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(assistBusy)}
-                  onClick={() => askAssist('explain_error', 'Analyze this code for bugs and runtime issues.')}
-                  className={`${styles.aiQuickChip} ${styles.aiQuickChipDanger}`}
-                >
-                  <Bug size={12} />
-                  <span>Find Bugs</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(assistBusy)}
-                  onClick={() => askAssist('review', 'Suggest optimizations to improve time and space complexity.')}
-                  className={`${styles.aiQuickChip} ${styles.aiQuickChipSuccess}`}
-                >
-                  <Zap size={12} />
-                  <span>Optimize</span>
-                </button>
-              </div>
-
-              <form
-                className={styles.aiChatInputRow}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (question.trim()) askAssist('ask');
-                }}
-              >
-                <input
-                  className={styles.aiChatInput}
-                  placeholder="Ask a question about your code or algorithms…"
-                  value={question}
-                  onChange={e => setQuestion(e.target.value)}
-                />
-                <button
-                  type="submit"
-                  className={styles.aiSendBtn}
-                  disabled={Boolean(assistBusy) || !question.trim()}
-                >
-                  <Send size={13} />
-                </button>
-              </form>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ═══════════════════════════════════════════════════════════════════
           5. STEP-THROUGH VISUALIZER (ALL LANGUAGES)
           ═══════════════════════════════════════════════════════════════════ */}
       {vizOpen && !isBrowserLang && (
@@ -1986,23 +1813,7 @@ export default function CompilerPlayground({ Shell = StudentShell }: CompilerPla
       {/* Toast notifications */}
       {toast && (
         <div
-          style={{
-            position: 'fixed',
-            bottom: 24,
-            left: 28,
-            zIndex: 1000,
-            background: toast.err ? '#fef2f2' : '#ecfdf5',
-            border: `1.5px solid ${toast.err ? '#fca5a5' : '#a7f3d0'}`,
-            color: toast.err ? '#b91c1c' : '#059669',
-            padding: '10px 16px',
-            borderRadius: 12,
-            boxShadow: '0 8px 24px rgba(0,0,0,0.1)',
-            fontSize: 13,
-            fontWeight: 700,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-          }}
+          className={`${styles.toast} ${toast.err ? styles.toastErr : styles.toastOk}`}
         >
           {toast.err ? <AlertTriangle size={16} /> : <CheckCircle2 size={16} />}
           <span>{toast.msg}</span>

@@ -374,6 +374,7 @@
 }
 
 .pageCardMeta {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -639,7 +640,7 @@
 .check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: #374151; cursor: pointer; }
 
 /* ── Split editor (markdown / html) ─────────────────────────────────────── */
-.split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .splitPane { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .paneLabel { font-family: var(--font-mono); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: #9ca3af; }
 .preview {
@@ -1925,8 +1926,8 @@
 .aiLangTag {
   padding: 2px 7px;
   border-radius: 6px;
-  background: #eef2ff;
-  color: #4338ca;
+  background: #f5f3ff;
+  color: #6d28d9;
   font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
@@ -2169,3 +2170,6 @@
     gap: 8px;
   }
 }
+
+.empty { text-align: center; padding: 36px 20px; color: #64748b; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.emptyIcon { width: 44px; height: 44px; border-radius: 12px; background: #f5f3ff; color: #7c3aed; display: flex; align-items: center; justify-content: center; }

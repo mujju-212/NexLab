@@ -6,7 +6,7 @@ import hub from '@/app/instructor/grading/hub.module.css';
 
 const AVATAR_PALETTE = [
   { bg: '#ede9fe', text: '#7c3aed' },
-  { bg: '#e0e7ff', text: '#4f46e5' },
+  { bg: '#ede9fe', text: '#7c3aed' },
   { bg: '#dbeafe', text: '#2563eb' },
   { bg: '#fce7f3', text: '#db2777' },
   { bg: '#ccfbf1', text: '#0d9488' },
@@ -111,12 +111,16 @@ export default function OverviewView({
           </div>
           <div className={hub.kpiCardMainRow}>
             <span className={hub.kpiCardNumber}>
-              {classAverage != null ? classAverage : '—'}
+              {classAverage != null && Number.isFinite(Number(classAverage))
+                ? Number(classAverage).toFixed(1)
+                : '—'}
               <span className={hub.kpiCardUnit}> / 100</span>
             </span>
           </div>
           <span className={hub.kpiCardSubtext}>
-            Based on {counts.graded} graded cells
+            {gradeSummaryData?.stats?.assessed_student_count != null
+              ? `Based on ${gradeSummaryData.stats.assessed_student_count} assessed ${gradeSummaryData.stats.assessed_student_count === 1 ? 'student' : 'students'}`
+              : `Based on ${counts.graded} graded ${counts.graded === 1 ? 'student' : 'students'}`}
           </span>
         </div>
 
@@ -183,7 +187,7 @@ export default function OverviewView({
             <div>
               <div className={hub.cardHeading}>Assessment progress</div>
               <div className={hub.cardSubheading}>
-                {publishedCount} of {totalAssessments} assessments published • {publishedWeightage} marks allocated
+                {publishedCount} of {totalAssessments} assessments published • {publishedWeightage} {publishedWeightage === 1 ? 'mark' : 'marks'} allocated
               </div>
             </div>
             <button
@@ -204,11 +208,11 @@ export default function OverviewView({
           <div className={hub.legendRow}>
             <div>
               <span className={hub.legendDot} style={{ background: '#16a34a' }} />
-              Published ({publishedCount}) • {publishedWeightage} marks
+              Published ({publishedCount}) • {publishedWeightage} {publishedWeightage === 1 ? 'mark' : 'marks'}
             </div>
             <div>
               <span className={hub.legendDot} style={{ background: '#f59e0b' }} />
-              Draft ({draftCount}) • {draftWeightage} marks
+              Draft ({draftCount}) • {draftWeightage} {draftWeightage === 1 ? 'mark' : 'marks'}
             </div>
             <div>
               <span className={hub.legendDot} style={{ background: '#94a3b8' }} />
@@ -302,7 +306,7 @@ export default function OverviewView({
 
           <div className={hub.insightsGrid}>
             <div className={hub.insightTile}>
-              <span className={hub.insightTileTitle}>Attendance (Live Labs)</span>
+              <span className={hub.insightTileTitle}>Live Lab Attendance</span>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
                 <span className={hub.insightTileNumber}>—</span>
               </div>

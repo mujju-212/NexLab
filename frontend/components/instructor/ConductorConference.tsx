@@ -218,25 +218,31 @@ export default function ConductorConference({
       if (wrapper?.mediaStreamTrack) tracks.push(wrapper.mediaStreamTrack);
     }
     if (!tracks.length) { notify('Nothing to record — enable your camera or mic first.'); return; }
-    const rec = new MediaRecorder(new MediaStream(tracks));
-    chunksRef.current = [];
-    rec.ondataavailable = e => { if (e.data.size) chunksRef.current.push(e.data); };
-    rec.onstop = () => {
-      const blob = new Blob(chunksRef.current, { type: 'video/webm' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `session-recording-${new Date().toISOString().slice(11, 19).replace(/:/g, '')}.webm`;
-      a.click();
-      URL.revokeObjectURL(url);
+    try {
+      const rec = new MediaRecorder(new MediaStream(tracks));
+      chunksRef.current = [];
+      rec.ondataavailable = e => { if (e.data.size) chunksRef.current.push(e.data); };
+      rec.onstop = () => {
+        const blob = new Blob(chunksRef.current, { type: 'video/webm' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `session-recording-${new Date().toISOString().slice(11, 19).replace(/:/g, '')}.webm`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        recorderRef.current = null;
+        setRecording(false);
+        notify('Recording saved to your downloads.');
+      };
+      rec.start();
+      recorderRef.current = rec;
+      setRecording(true);
+      notify('Recording started (your camera, mic and shared screen).');
+    } catch (e) {
       recorderRef.current = null;
       setRecording(false);
-      notify('Recording saved to your downloads.');
-    };
-    rec.start();
-    recorderRef.current = rec;
-    setRecording(true);
-    notify('Recording started (your camera, mic and shared screen).');
+      notify(e instanceof Error ? `Could not start recording: ${e.message}` : 'Could not start recording.');
+    }
   };
 
   const toggleHand = () => {
@@ -253,7 +259,9 @@ export default function ConductorConference({
   const spotlightParticipant = useMemo(() => {
     if (!selectedStudentId) return undefined;
     const prefix = selectedStudentId.slice(0, 8);
-    return remoteParticipants.find(p => p.identity === `student-${prefix}` || p.identity.includes(prefix) || p.identity === selectedStudentId);
+    return remoteParticipants.find(
+      p => p.identity === `student-${selectedStudentId}` || p.identity === `student-${prefix}`,
+    );
   }, [remoteParticipants, selectedStudentId]);
   const spotSharePub = spotlightParticipant?.getTrackPublication(Track.Source.ScreenShare);
   const spotCamPub = spotlightParticipant?.getTrackPublication(Track.Source.Camera);
@@ -550,7 +558,7 @@ export default function ConductorConference({
                       border: selectedStudentId && t.studentId === selectedStudentId ? '1px solid var(--primary, #7c3aed)' : '1px solid #e5e7eb',
                       background: '#fff', cursor: t.studentId ? 'pointer' : 'default', opacity: t.online ? 1 : .55,
                     }}>
-                    <div style={{ width: 30, height: 30, borderRadius: 99, background: 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#fff', flexShrink: 0 }}>
+                    <div style={{ width: 30, height: 30, borderRadius: 99, background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)', color: '#5b21b6', border: '1.5px solid #ddd6fe', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, flexShrink: 0 }}>
                       {initials(t.name)}
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>

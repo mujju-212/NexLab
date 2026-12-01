@@ -8,6 +8,10 @@
 .wrap {
   position: relative;
   display: flex;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   min-height: 0;
   height: 100%;
   overflow: hidden;
@@ -42,7 +46,7 @@
   padding: 14px 10px 14px 14px;
   min-width: 3.4ch;
   text-align: right;
-  color: #7a6f95;
+  color: #a59cc2;
   background: #1f1730;
   border-right: 1px solid rgba(124, 58, 237, 0.30);
   overflow: hidden;
@@ -189,12 +193,17 @@
   .gutter,
   .backdrop,
   .input {
-    font-size: 12.5px;
+    font-size: 11.75px;
   }
 
   .gutter {
+    padding-left: 8px;
+    padding-right: 7px;
+  }
+  .backdrop,
+  .input {
     padding-left: 10px;
-    padding-right: 8px;
+    padding-right: 16px;
   }
 
   .backdrop,
@@ -210,7 +219,7 @@
 }
 
 .wrap[data-theme='light'] .gutter {
-  color: #9891a6;
+  color: #64748b;
   background: #faf9ff;
   border-right-color: rgba(124, 58, 237, 0.18);
 }
@@ -223,3 +232,10 @@
   color: transparent;
   caret-color: #7c3aed;
 }
+
+.wrap[data-theme='light'] :global(.tok-kw) { color: #7c3aed; }
+.wrap[data-theme='light'] :global(.tok-str) { color: #059669; }
+.wrap[data-theme='light'] :global(.tok-num) { color: #d97706; }
+.wrap[data-theme='light'] :global(.tok-cmt) { color: #64748b; }
+.wrap[data-theme='light'] :global(.tok-fn) { color: #5b21b6; }
+.wrap[data-theme='light'] :global(.tok-type) { color: #0284c7; }

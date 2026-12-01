@@ -35,7 +35,7 @@ export default function AssessmentsView({
   const filteredExperiments = experiments.filter(exp => {
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
-      if (!exp.title.toLowerCase().includes(q)) return false;
+      if (!(exp.title ?? "").toLowerCase().includes(q)) return false;
     }
     if (statusTab === 'published' && !exp.is_published) return false;
     if (statusTab === 'draft' && (exp.is_published || (exp.submitted_count === 0 && exp.exp_number > 2))) return false;
@@ -139,7 +139,7 @@ export default function AssessmentsView({
                           Lab {exp.exp_number} - {exp.title}
                         </span>
                         <span style={{ fontSize: 11, color: '#94a3b8' }}>
-                          Arrays, Time Complexity
+                          {exp.topic || exp.category || "Lab Assessment"}
                         </span>
                       </div>
                     </div>

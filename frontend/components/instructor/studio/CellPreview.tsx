@@ -801,7 +801,7 @@ function renderBody(type: string, d: Record<string, unknown>, block?: ContentBlo
         <figure style={{ margin: 0 }}>
           <div className={s.mediaPreview} style={{ marginTop: 0 }}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img className={s.mediaImg} src={url} alt={asString(d.alt)} />
+            <img className={s.mediaImg} src={safeUrl(url)} alt={asString(d.alt)} />
           </div>
           {asString(d.caption) && <figcaption className={s.qOpts} style={{ textAlign: 'center', marginTop: 6 }}>{asString(d.caption)}</figcaption>}
         </figure>

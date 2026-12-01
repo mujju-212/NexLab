@@ -429,11 +429,11 @@ export default function ContentStudio({ experimentId, languages, onToast, onCoun
               const m = BLOCK_META[type];
               const Icon = m.icon;
               return (
-                <button key={type} className={s.paletteItem} onClick={() => onPick(type)}>
+                <button key={type} className={s.paletteBtn} onClick={() => onPick(type)}>
                   <span className={s.paletteIcon}><Icon size={15} /></span>
                   <span style={{ minWidth: 0 }}>
                     <span className={s.paletteName}>{m.label}</span>
-                    <span className={s.paletteDesc}>{(m as { description?: string; hint?: string }).description || (m as { hint?: string }).hint || ''}</span>
+                    <span className={s.paletteHint}>{(m as { description?: string; hint?: string }).description || (m as { hint?: string }).hint || ''}</span>
                   </span>
                 </button>
               );

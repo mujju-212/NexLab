@@ -24,9 +24,10 @@ import {
 interface CourseDetailPageProps {
   courseId: string;
   basePath?: string; // '/practice' or '/student/courses'
+  onCourseLoaded?: (title: string) => void;
 }
 
-export default function CourseDetailPage({ courseId, basePath = '/practice' }: CourseDetailPageProps) {
+export default function CourseDetailPage({ courseId, basePath = '/practice', onCourseLoaded }: CourseDetailPageProps) {
   const router = useRouter();
 
   const [course, setCourse] = useState<(PlatformCourse & { estimated_hours?: string; topic_count?: number }) | null>(null);
@@ -69,8 +70,6 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
       window.history.replaceState({}, '', url.toString());
     }
   };
-  const [isSaved, setIsSaved] = useState(false);
-
   // Filters state
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTopic, setSelectedTopic] = useState('All Topics');
@@ -81,25 +80,27 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
     try {
       const data = await platformUserService.getCourse(courseId);
       setCourse(data.course);
+      if (data.course?.title) onCourseLoaded?.(data.course.title);
       setExercises(data.exercises || []);
       if (data.user_progress) setUserProgress(data.user_progress);
       if (data.topics_summary) setTopicsSummary(data.topics_summary);
-      const leaderboardData = await platformUserService.getLeaderboard(data.course.id).catch(() => ({ leaderboard: [] }));
-      setCourseLeaderboard(leaderboardData.leaderboard || []);
-      const [notesRes, edRes, discRes] = await Promise.all([
-        apiClient.get(`/platform-user/courses/${data.course.id}/notes`).then((r) => r.data).catch(() => ({ notes: [] })),
-        apiClient.get(`/platform-user/courses/${data.course.id}/editorials`).then((r) => r.data).catch(() => ({ editorials: [] })),
-        apiClient.get(`/platform-user/courses/${data.course.id}/discussions`).then((r) => r.data).catch(() => ({ threads: [] })),
+      setLoading(false);
+
+      const [leaderboardRes, notesRes, edRes, discRes] = await Promise.allSettled([
+        platformUserService.getLeaderboard(data.course.id),
+        apiClient.get(`/platform-user/courses/${data.course.id}/notes`).then((r) => r.data),
+        apiClient.get(`/platform-user/courses/${data.course.id}/editorials`).then((r) => r.data),
+        apiClient.get(`/platform-user/courses/${data.course.id}/discussions`).then((r) => r.data),
       ]);
-      setNotes(notesRes.notes || []);
-      setEditorials(edRes.editorials || []);
-      setThreads(discRes.threads || []);
+      setCourseLeaderboard(leaderboardRes.status === 'fulfilled' ? leaderboardRes.value.leaderboard || [] : []);
+      setNotes(notesRes.status === 'fulfilled' ? notesRes.value.notes || [] : []);
+      setEditorials(edRes.status === 'fulfilled' ? edRes.value.editorials || [] : []);
+      setThreads(discRes.status === 'fulfilled' ? discRes.value.threads || [] : []);
     } catch (err) {
       console.error('Failed to load course details:', err);
-    } finally {
       setLoading(false);
     }
-  }, [courseId]);
+  }, [courseId, onCourseLoaded]);
 
   useEffect(() => {
     loadData();
@@ -290,7 +291,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
   };
 
   const handleViewStudyPlan = () => {
-    router.push('/practice/library/study-plans');
+    router.push(basePath === '/student/courses' ? '/student/practice?tab=plans' : '/practice/library/study-plans');
   };
 
   // SVG Circular Donut calculations
@@ -305,7 +306,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
   if (loading) {
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 400, gap: 12, color: '#64748b' }}>
-        <RefreshCw size={24} className={styles.spinIcon} style={{ animation: 'spin 1s linear infinite' }} />
+        <RefreshCw size={24} className="spin" />
         <span style={{ fontSize: 15, fontWeight: 600 }}>Loading course details…</span>
       </div>
     );
@@ -359,10 +360,10 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
                 <Zap size={16} strokeWidth={2.5} color="#d97706" />
                 {totalXP} XP Total
               </span>
-              {((course.topic_count && course.topic_count > 0) || topicsSummary.length > 0 || (course.tags && course.tags.length > 0)) && (
+              {((course.topic_count ?? topicsSummary.length) > 0) && (
                 <span className={styles.metaItem}>
-                  <BookMarked size={16} strokeWidth={2.2} color="#6366f1" />
-                  {(course.topic_count && course.topic_count > 0) ? course.topic_count : (topicsSummary.length || course.tags?.length || 0)} Topics
+                  <BookMarked size={16} strokeWidth={2.2} color="#7c3aed" />
+                  {course.topic_count && course.topic_count > 0 ? course.topic_count : topicsSummary.length} Topics
                 </span>
               )}
               {course.estimated_hours && (
@@ -376,7 +377,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
             {/* Action buttons */}
             <div className={styles.heroActions}>
               {totalExercisesCount > 0 && solvedCount >= totalExercisesCount ? (
-                <button className={styles.primaryBtn} onClick={() => router.push('/practice/progress?tab=courses')}>
+                <button className={styles.primaryBtn} onClick={() => router.push(basePath === '/student/courses' ? '/student/certificates' : '/practice/progress?tab=courses')}>
                   View Certificate <ArrowRight size={16} />
                 </button>
               ) : (
@@ -712,6 +713,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
           {/* Right Column: Topics & Resources */}
           <div className={styles.rightColumn}>
             {/* Card 1: Course Topics */}
+            {topicsSummary.length > 0 && (
             <div className={styles.sidebarCard}>
               <div className={styles.sidebarCardHead}>
                 <div className={styles.sidebarCardTitleRow}>
@@ -758,6 +760,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
                 })}
               </div>
             </div>
+            )}
 
             {/* Card 2: Course Resources */}
             <div className={styles.sidebarCard}>
@@ -835,34 +838,60 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
           <p className={styles.sectionSubtitle}>
             Full curriculum breakdown across every module.
           </p>
-          <div className={styles.topicsList} style={{ marginTop: 12 }}>
-            {topicsSummary.map((topic, i) => (
-              <div
-                key={topic.name}
-                className={styles.topicRow}
-                onClick={() => {
-                  setSelectedTopic(topic.name);
-                  setActiveTab('problems');
-                }}
+          {topicsSummary.length === 0 ? (
+            <div
+              style={{
+                marginTop: 16,
+                padding: '28px 20px',
+                borderRadius: 12,
+                border: '1px dashed #cbd5e1',
+                background: '#f8fafc',
+                textAlign: 'center',
+                color: '#64748b',
+                fontSize: 13.5,
+              }}
+            >
+              <p style={{ margin: '0 0 12px', color: '#475569', fontWeight: 600 }}>
+                No structured topics have been added to this course yet.
+              </p>
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                onClick={() => setActiveTab('problems')}
               >
-                <div className={styles.topicLeft}>
-                  <span className={styles.topicIndex}>{i + 1}</span>
-                  <span className={styles.topicName} style={{ fontSize: 15, fontWeight: 700 }}>
-                    {topic.name}
-                  </span>
-                </div>
-                <div className={styles.topicRight}>
-                  <div className={styles.topicBarTrack} style={{ width: 120, height: 8 }}>
-                    <div className={styles.topicBarFill} style={{ width: `${topic.pct}%` }} />
+                Browse Problems ({totalExercisesCount})
+              </button>
+            </div>
+          ) : (
+            <div className={styles.topicsList} style={{ marginTop: 12 }}>
+              {topicsSummary.map((topic, i) => (
+                <div
+                  key={topic.name}
+                  className={styles.topicRow}
+                  onClick={() => {
+                    setSelectedTopic(topic.name);
+                    setActiveTab('problems');
+                  }}
+                >
+                  <div className={styles.topicLeft}>
+                    <span className={styles.topicIndex}>{i + 1}</span>
+                    <span className={styles.topicName} style={{ fontSize: 15, fontWeight: 700 }}>
+                      {topic.name}
+                    </span>
                   </div>
-                  <span className={styles.topicRatio} style={{ fontSize: 13, fontWeight: 700 }}>
-                    {topic.solved}/{topic.total} ({topic.pct}%)
-                  </span>
-                  <ChevronRight size={16} className={styles.topicArrow} />
+                  <div className={styles.topicRight}>
+                    <div className={styles.topicBarTrack} style={{ width: 120, height: 8 }}>
+                      <div className={styles.topicBarFill} style={{ width: `${topic.pct}%` }} />
+                    </div>
+                    <span className={styles.topicRatio} style={{ fontSize: 13, fontWeight: 700 }}>
+                      {topic.solved}/{topic.total} ({topic.pct}%)
+                    </span>
+                    <ChevronRight size={16} className={styles.topicArrow} />
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -905,7 +934,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
               <button
                 type="submit"
                 disabled={postingThread || !newThreadTitle.trim() || !newThreadBody.trim()}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}
               >
                 <Send size={13} /> {postingThread ? 'Posting…' : 'Post Thread'}
               </button>
@@ -918,7 +947,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
                 <div key={t.id} style={{ padding: 16, borderRadius: 12, border: '1px solid #e2e8f0', background: '#ffffff' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
                     <div>
-                      <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: '#eef2ff', color: '#4338ca', marginRight: 8 }}>{t.tag}</span>
+                      <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: '#f5f3ff', color: '#6d28d9', marginRight: 8 }}>{t.tag}</span>
                       <strong style={{ fontSize: 15, color: '#0f172a' }}>{t.title}</strong>
                       <div style={{ fontSize: 12, color: '#64748b', marginTop: 3 }}>
                         by {t.author_name} {t.created_at ? `· ${new Date(t.created_at).toLocaleDateString()}` : ''}
@@ -940,7 +969,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
                         <div key={r.id} style={{ padding: '8px 12px', borderRadius: 8, background: '#f8fafc', fontSize: 13 }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', color: '#64748b', fontSize: 11.5, marginBottom: 3 }}>
                             <strong>{r.author_name}</strong>
-                            <button type="button" onClick={() => handleUpvote(r.id)} style={{ border: 'none', background: 'transparent', color: '#4f46e5', cursor: 'pointer', fontSize: 11.5, fontWeight: 700 }}>
+                            <button type="button" onClick={() => handleUpvote(r.id)} style={{ border: 'none', background: 'transparent', color: '#7c3aed', cursor: 'pointer', fontSize: 11.5, fontWeight: 700 }}>
                               ▲ {r.upvotes}
                             </button>
                           </div>
@@ -963,7 +992,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
                       type="button"
                       onClick={() => handlePostReply(t.id)}
                       disabled={!(replyDrafts[t.id] || '').trim()}
-                      style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid #c7d2fe', background: '#eef2ff', color: '#4338ca', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
+                      style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid #ddd6fe', background: '#f5f3ff', color: '#6d28d9', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
                     >
                       Reply
                     </button>
@@ -1003,7 +1032,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
                           {ed.difficulty}
                         </span>
                       </div>
-                      <span style={{ fontSize: 12, fontWeight: 700, color: '#4f46e5' }}>{isOpen ? 'Hide Editorial' : 'Read Approach →'}</span>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: '#7c3aed' }}>{isOpen ? 'Hide Editorial' : 'Read Approach →'}</span>
                     </button>
                     {isOpen && (
                       <div style={{ padding: '14px 16px 16px', borderTop: '1px solid #f1f5f9', display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1011,9 +1040,9 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
                           <div style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b', marginBottom: 4 }}>Problem Overview</div>
                           <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.6, color: '#334155' }}>{ed.summary}</p>
                         </div>
-                        <div style={{ padding: 12, borderRadius: 10, background: '#eef2ff', border: '1px solid #c7d2fe' }}>
-                          <div style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#4338ca', marginBottom: 4 }}>Key Approach &amp; Intuition</div>
-                          <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.6, color: '#1e1b4b', whiteSpace: 'pre-wrap' }}>{ed.approach}</p>
+                        <div style={{ padding: 12, borderRadius: 10, background: '#f5f3ff', border: '1px solid #ddd6fe' }}>
+                          <div style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#6d28d9', marginBottom: 4 }}>Key Approach &amp; Intuition</div>
+                          <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.6, color: '#0f172a', whiteSpace: 'pre-wrap' }}>{ed.approach}</p>
                         </div>
                         {ed.solution_code && (
                           <div>
@@ -1027,7 +1056,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
                           <button
                             type="button"
                             onClick={() => router.push(`${basePath}/${course.slug || course.id}/${ed.exercise_id}`)}
-                            style={{ padding: '7px 14px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#fff', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
+                            style={{ padding: '7px 14px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#fff', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}
                           >
                             Open in Exercise Workspace →
                           </button>
@@ -1055,7 +1084,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
           {courseLeaderboard.length ? (
             <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
               {courseLeaderboard.map((entry) => (
-                <div key={entry.user_id} style={{ display: 'flex', justifyContent: 'space-between', padding: '12px 16px', background: entry.rank === 1 ? '#eef2ff' : '#f8fafc', border: entry.rank === 1 ? '1px solid #c7d2fe' : '1px solid #e2e8f0', borderRadius: 10, fontWeight: entry.rank === 1 ? 700 : 500, color: entry.rank === 1 ? '#312e81' : '#334155' }}>
+                <div key={entry.user_id} style={{ display: 'flex', justifyContent: 'space-between', padding: '12px 16px', background: entry.rank === 1 ? '#f5f3ff' : '#f8fafc', border: entry.rank === 1 ? '1px solid #ddd6fe' : '1px solid #e2e8f0', borderRadius: 10, fontWeight: entry.rank === 1 ? 700 : 500, color: entry.rank === 1 ? '#5b21b6' : '#334155' }}>
                   <span>#{entry.rank} {entry.name}</span>
                   <span>⚡ {entry.xp} XP • {entry.solved} solved</span>
                 </div>
@@ -1095,7 +1124,7 @@ export default function CourseDetailPage({ courseId, basePath = '/practice' }: C
               <button
                 type="submit"
                 disabled={savingNote || !noteTitle.trim() || !noteContent.trim()}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8, border: 'none', background: '#4f46e5', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}
               >
                 <Plus size={14} /> {savingNote ? 'Saving…' : 'Save Note'}
               </button>

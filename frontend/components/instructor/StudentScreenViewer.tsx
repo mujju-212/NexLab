@@ -69,11 +69,10 @@ export default function StudentScreenViewer({
 
   const participant = useMemo(() => {
     if (!target) return undefined;
-    const prefix = `student-${target.student_id.slice(0, 8)}`;
-    return remoteParticipants.find(p => p.identity === prefix)
-      || remoteParticipants.find(p => p.identity.startsWith(prefix))
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      || remoteParticipants.find(p => p.identity.includes(target.student_id.slice(0, 8)));
+    const prefix = target.student_id.slice(0, 8);
+    return remoteParticipants.find(
+      p => p.identity === `student-${target.student_id}` || p.identity === `student-${prefix}`,
+    );
     // tick deliberately participates so the lookup is retried
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remoteParticipants, target, tick]);
@@ -141,7 +140,7 @@ export default function StudentScreenViewer({
         }}>
           <div style={{
             width: 34, height: 34, borderRadius: 10, flexShrink: 0,
-            background: 'linear-gradient(135deg, var(--primary-light, #9333ea), var(--primary, #7c3aed))', color: '#fff',
+            background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)', color: '#5b21b6', border: '1.5px solid #ddd6fe',
             fontSize: 12.5, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center',
           }}>
             {target.full_name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()}

@@ -18,7 +18,8 @@ export default function AnalyticsView({
   onExportCSV,
 }: AnalyticsViewProps) {
   const atRiskCount = stats?.at_risk_count ?? 0;
-  const atRiskPct = totalStudents ? Math.round((atRiskCount / totalStudents) * 100) : 0;
+  const assessedCount = stats?.assessed_student_count ?? totalStudents;
+  const atRiskPct = assessedCount ? Math.round((atRiskCount / assessedCount) * 100) : 0;
   const hasStats = stats?.class_average != null;
   const distribution = stats?.distribution ?? {};
   const distBars = [

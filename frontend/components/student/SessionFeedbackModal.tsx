@@ -30,6 +30,15 @@ export default function SessionFeedbackModal({
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
 
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -70,6 +79,8 @@ export default function SessionFeedbackModal({
           <button
             key={star}
             type="button"
+            aria-label={`Rate ${label} ${star} out of 5`}
+            aria-pressed={star <= value}
             onClick={() => onChange(star)}
             style={{
               background: 'transparent',
@@ -116,22 +127,27 @@ export default function SessionFeedbackModal({
           borderRadius: 20,
           width: '100%',
           maxWidth: 520,
+          maxHeight: '90dvh',
+          overflowY: 'auto',
           boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-          overflow: 'hidden',
           border: '1px solid #e2e8f0',
         }}
+        role="dialog"
+        aria-modal="true"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div
           style={{
-            background: 'linear-gradient(135deg, #7c3aed 0%, #4f46e5 100%)',
+            background: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%)',
             padding: '20px 24px',
             color: '#ffffff',
             position: 'relative',
           }}
         >
           <button
+            type="button"
+            aria-label="Close feedback modal"
             onClick={onClose}
             style={{
               position: 'absolute',
@@ -158,7 +174,7 @@ export default function SessionFeedbackModal({
           <h2 style={{ fontSize: 20, fontWeight: 800, margin: 0, letterSpacing: '-0.02em' }}>
             Rate Live Lab Session
           </h2>
-          <p style={{ fontSize: 13, color: '#e0e7ff', margin: '4px 0 0 0' }}>
+          <p style={{ fontSize: 13, color: '#ede9fe', margin: '4px 0 0 0' }}>
             {sessionTitle || 'Interactive Laboratory Session'}
             {instructorName ? ` · ${instructorName}` : ''}
           </p>
@@ -223,6 +239,7 @@ export default function SessionFeedbackModal({
               <textarea
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
+                maxLength={1000}
                 placeholder="What went well? What could be improved for next time?"
                 rows={3}
                 style={{
@@ -276,7 +293,7 @@ export default function SessionFeedbackModal({
                 type="submit"
                 disabled={submitting}
                 style={{
-                  background: 'linear-gradient(135deg, #7c3aed 0%, #6366f1 100%)',
+                  background: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%)',
                   border: 'none',
                   color: '#ffffff',
                   padding: '9px 20px',

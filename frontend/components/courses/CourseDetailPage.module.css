@@ -69,7 +69,7 @@
 .courseTitle {
   font-size: clamp(24px, 2.2vw, 30px);
   font-weight: 800;
-  color: #1e1b4b;
+  color: #0f172a;
   line-height: 1.15;
   letter-spacing: -0.02em;
   margin: 0;
@@ -140,7 +140,7 @@
   align-items: center;
   gap: 8px;
   padding: 11px 22px;
-  background: linear-gradient(135deg, var(--primary) 0%, #6366f1 100%);
+  background: linear-gradient(135deg, var(--primary) 0%, #7c3aed 100%);
   color: #ffffff;
   font-size: 13.5px;
   font-weight: 700;
@@ -421,7 +421,22 @@
   align-items: center;
   gap: 8px;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
   padding-bottom: 2px;
+}
+
+.tabGroup::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .tabGroup {
+    max-width: 100%;
+    padding-right: 28px;
+    mask-image: linear-gradient(to right, #000 84%, transparent);
+    -webkit-mask-image: linear-gradient(to right, #000 84%, transparent);
+  }
 }
 
 .tabBtn {
@@ -504,6 +519,7 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
 }
 
 .sectionBox {
@@ -559,7 +575,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 
 .searchWrap {
@@ -808,6 +824,7 @@
   display: flex;
   flex-direction: column;
   gap: 20px;
+  min-width: 0;
 }
 
 .sidebarCard {
@@ -1090,4 +1107,34 @@
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+@media (max-width: 768px) {
+  .tabBtn {
+    min-height: 40px;
+  }
+
+  .filtersBar {
+    flex-wrap: wrap;
+  }
+
+  .searchWrap {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .filterSelect {
+    flex: 1 1 calc(50% - 4px);
+    min-width: 0;
+  }
+
+  .problemCard {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .problemRight {
+    justify-content: space-between;
+  }
 }

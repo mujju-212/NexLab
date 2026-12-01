@@ -9,7 +9,7 @@
  * usually break. A manual fallback covers engines that refuse the command.
  */
 
-import { useCallback, useLayoutEffect, useMemo, useRef, memo } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo } from 'react';
 import { highlight, resolveMode } from './highlight';
 import styles from './code-editor.module.css';
 
@@ -50,6 +50,28 @@ export const CodeEditor = memo(function CodeEditor({
   const taRef = useRef<HTMLTextAreaElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLPreElement>(null);
+  const [aiAnnotations, setAiAnnotations] = useState<Array<{
+    line: number;
+    end_line?: number;
+    severity?: 'error' | 'warning' | 'info';
+    message: string;
+    hint?: string;
+  }>>([]);
+  const [annTitle, setAnnTitle] = useState<string>('AI Inline Diagnostics');
+
+  useEffect(() => {
+    const onAnnotations = (evt: Event) => {
+      const detail = (evt as CustomEvent).detail;
+      if (detail && Array.isArray(detail.annotations)) {
+        setAiAnnotations(detail.annotations);
+        if (detail.title) setAnnTitle(String(detail.title));
+      }
+    };
+    window.addEventListener('nexlab:editor-annotations', onAnnotations);
+    return () => window.removeEventListener('nexlab:editor-annotations', onAnnotations);
+  }, []);
+
+
 
   const INDENT = ' '.repeat(tabSize);
   const html = useMemo(() => highlight(value, resolveMode(mode)), [value, mode]);
@@ -80,6 +102,24 @@ export const CodeEditor = memo(function CodeEditor({
   // Re-sync after a value change too: switching language resets scrollTop to 0
   // on the textarea, and the backdrop must follow or the layers drift apart.
   useLayoutEffect(syncScroll, [value, syncScroll]);
+
+  const jumpToLine = useCallback((targetLine: number) => {
+    const ta = taRef.current;
+    if (!ta) return;
+    const lines = ta.value.split('\n');
+    const clamped = Math.max(1, Math.min(targetLine, lines.length));
+    let offset = 0;
+    for (let i = 0; i < clamped - 1; i++) {
+      offset += lines[i].length + 1;
+    }
+    const lineEnd = offset + (lines[clamped - 1]?.length ?? 0);
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(offset, lineEnd);
+    const computedLH = parseFloat(window.getComputedStyle(ta).lineHeight);
+    const approxLineHeight = Number.isFinite(computedLH) && computedLH > 0 ? computedLH : 20;
+    ta.scrollTop = Math.max(0, (clamped - 3) * approxLineHeight);
+    syncScroll();
+  }, [syncScroll]);
 
   /**
    * Replace [start, end) with `text` and leave the caret at [selStart, selEnd].
@@ -251,9 +291,90 @@ export const CodeEditor = memo(function CodeEditor({
   }, [INDENT, lineComment, onRun, readOnly, replaceRange, tabSize]);
 
   return (
+    <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', minHeight: 0 }}>
+      {aiAnnotations.length > 0 && (
+        <div
+          data-testid="editor-ai-annotations-bar"
+          style={{
+            background: theme === 'light' ? '#faf5ff' : '#1e1b2e',
+            borderBottom: theme === 'light' ? '1px solid #ddd6fe' : '1px solid #3b2f63',
+            padding: '7px 10px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 5,
+            fontSize: 12,
+            color: theme === 'light' ? '#1e1b2e' : '#e2e8f0',
+            flexShrink: 0,
+            maxHeight: 110,
+            overflowY: 'auto',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <span style={{ fontWeight: 700, fontSize: 11.5, color: theme === 'light' ? '#6d28d9' : '#c4b5fd' }}>
+              ✦ {annTitle} ({aiAnnotations.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => setAiAnnotations([])}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: theme === 'light' ? '#64748b' : '#94a3b8',
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Clear markers ✕
+            </button>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {aiAnnotations.map((ann, idx) => {
+              const sevColor =
+                ann.severity === 'error' ? '#ef4444' : ann.severity === 'warning' ? '#f59e0b' : '#8b5cf6';
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => jumpToLine(ann.line)}
+                  title={ann.hint || ann.message}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '3px 8px',
+                    borderRadius: 6,
+                    border: `1px solid ${sevColor}55`,
+                    background: theme === 'light' ? '#ffffff' : '#2a2440',
+                    color: theme === 'light' ? '#1e293b' : '#f1f5f9',
+                    fontSize: 11.5,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <span
+                    style={{
+                      background: sevColor,
+                      color: '#fff',
+                      fontSize: 10,
+                      fontWeight: 700,
+                      padding: '1px 5px',
+                      borderRadius: 999,
+                    }}
+                  >
+                    L{ann.line}
+                  </span>
+                  <span style={{ fontWeight: 600 }}>{ann.message}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     <div
-      className={`${styles.wrap} ${theme === 'light' ? styles.wrapLight : ''}`}
+      className={styles.wrap}
       data-theme={theme}
+      style={{ flex: 1, minHeight: 0 }}
     >
       <pre className={styles.gutter} ref={gutterRef} aria-hidden="true">{gutter}</pre>
 
@@ -283,6 +404,7 @@ export const CodeEditor = memo(function CodeEditor({
           wrap="off"
         />
       </div>
+    </div>
     </div>
   );
 });

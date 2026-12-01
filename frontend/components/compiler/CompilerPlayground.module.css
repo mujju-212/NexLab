@@ -93,25 +93,133 @@
   border: 1px solid rgba(233, 213, 255, 0.9);
 }
 
-/* ── Top Action Toolbar ── */
+/* ── Compact Single-Row IDE Topbar ── */
 .topToolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 16px;
-  padding: 10px 16px;
-  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.03);
-  margin-bottom: 20px;
+  border-radius: 12px;
+  padding: 6px 10px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+  margin-bottom: 10px;
+  flex-wrap: wrap;
 }
 
 .toolbarLeft {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
   flex-wrap: wrap;
+  min-width: 0;
+}
+
+.toolbarActionsScroll {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.ideBrandGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding-right: 4px;
+}
+
+.ideBrandIcon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: #f5f3ff;
+  border: 1px solid #e9d5ff;
+  color: #7c3aed;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ideBrandTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #0f172a;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.ideStatusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.ideStatusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.ideStatusOnline {
+  background: #ecfdf5;
+  color: #059669;
+  border: 1px solid #a7f3d0;
+}
+
+.ideStatusPreview {
+  background: #f5f3ff;
+  color: #7c3aed;
+  border: 1px solid #ddd6fe;
+}
+
+.ideStatusOffline {
+  background: #fff7ed;
+  color: #c2410c;
+  border: 1px solid #fed7aa;
+}
+
+.toolbarDivider {
+  width: 1px;
+  height: 22px;
+  background: #e2e8f0;
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.compactAlertBanner,
+.compactWarnBanner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.35;
+  margin: 0 0 8px;
+}
+
+.compactAlertBanner {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.compactWarnBanner {
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #9a3412;
 }
 
 /* Language Selector Pill */
@@ -119,11 +227,12 @@
   position: relative;
   display: flex;
   align-items: center;
+  height: 34px;
   background: #f8fafc;
-  border: 1.5px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 0 10px 0 8px;
-  transition: all 0.18s ease;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  padding: 0 8px 0 6px;
+  transition: all 0.15s ease;
 }
 
 .langSelectorWrap:hover {
@@ -138,7 +247,7 @@
 }
 
 .langIconBox {
-  font-size: 16px;
+  font-size: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -151,17 +260,17 @@
   background: transparent;
   border: none;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #0f172a;
-  padding: 8px 20px 8px 0;
+  padding: 4px 18px 4px 0;
   cursor: pointer;
   outline: none;
 }
 
 .chevronIcon {
   position: absolute;
-  right: 10px;
+  right: 8px;
   color: #64748b;
   pointer-events: none;
 }
@@ -170,23 +279,25 @@
 .primaryRunBtn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 18px;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
   border: none;
-  border-radius: 12px;
+  border-radius: 9px;
   background: linear-gradient(135deg, var(--primary-light), var(--primary));
   color: #ffffff;
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 4px 14px rgba(124, 58, 237, 0.28);
-  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  box-shadow: 0 2px 10px rgba(124, 58, 237, 0.26);
+  transition: all 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  white-space: nowrap;
 }
 
 .primaryRunBtn:hover:not(:disabled) {
   transform: translateY(-1px);
-  box-shadow: 0 6px 20px rgba(124, 58, 237, 0.38);
+  box-shadow: 0 4px 14px rgba(124, 58, 237, 0.35);
   background: linear-gradient(135deg, var(--primary), var(--primary-hover));
 }
 
@@ -195,37 +306,38 @@
 }
 
 .primaryRunBtn:disabled {
-  opacity: 0.65;
+  opacity: 0.6;
   cursor: not-allowed;
   box-shadow: none;
 }
 
 .ctrlKbd {
-  font-family: var(--font-display);
-  font-size: 10.5px;
-  font-weight: 700;
-  background: rgba(255, 255, 255, 0.22);
-  border-radius: 6px;
-  padding: 2px 6px;
-  margin-left: 2px;
-  letter-spacing: 0.02em;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 5px;
+  padding: 1px 5px;
+  letter-spacing: 0.01em;
 }
 
-/* Debug Button */
+/* Secondary Tool Buttons */
 .secondaryToolBtn {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 9px 15px;
-  border-radius: 12px;
-  border: 1.5px solid #e2e8f0;
+  gap: 5px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid #e2e8f0;
   background: #ffffff;
   color: #475569;
   font-family: inherit;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
+  white-space: nowrap;
 }
 
 .secondaryToolBtn:hover:not(:disabled) {
@@ -244,17 +356,19 @@
 .stopBtn {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 9px 15px;
-  border-radius: 12px;
-  border: 1.5px solid #fee2e2;
+  gap: 5px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid #fee2e2;
   background: #fef2f2;
   color: #dc2626;
   font-family: inherit;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
+  white-space: nowrap;
 }
 
 .stopBtn:hover:not(:disabled) {
@@ -264,7 +378,7 @@
 }
 
 .stopBtn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
   background: #f8fafc;
   border-color: #e2e8f0;
@@ -275,23 +389,25 @@
 .toolbarRight {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .toolActionBtn {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 8px 14px;
-  border-radius: 11px;
-  border: 1.5px solid #e2e8f0;
+  gap: 5px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid #e2e8f0;
   background: #ffffff;
   color: #334155;
   font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
+  white-space: nowrap;
 }
 
 .toolActionBtn:hover:not(:disabled) {
@@ -303,10 +419,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  border: 1.5px solid #e2e8f0;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid #e2e8f0;
   background: #ffffff;
   color: #64748b;
   cursor: pointer;
@@ -324,7 +440,7 @@
 .workspaceLayout {
   display: grid;
   grid-template-columns: var(--workspace-cols, 220px 10px minmax(0, 1fr) 10px 340px);
-  gap: 14px;
+  gap: 10px;
   align-items: start;
 }
 
@@ -410,7 +526,7 @@
   cursor: pointer;
   box-shadow: 0 4px 16px rgba(15, 23, 42, 0.03);
   transition: all 0.2s ease;
-  min-height: 440px;
+  min-height: 520px;
 }
 
 .collapsedDock:hover {
@@ -730,7 +846,7 @@
 .editorCenterCol {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -857,7 +973,7 @@
 
 /* Editor Body */
 .editorWrapper {
-  min-height: 380px;
+  min-height: 480px;
   position: relative;
   background: var(--editor-bg);
 }
@@ -984,7 +1100,7 @@
 .inspectorRightCol {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -1713,7 +1829,23 @@
 }
 
 /* ── Responsive Breakpoints ── */
-@media (max-width: 1200px) {
+@media (min-width: 1024px) {
+  .inspectorRightCol {
+    position: sticky;
+    top: 12px;
+  }
+}
+
+@media (max-width: 1240px) and (min-width: 1024px) {
+  .workspaceLayout {
+    grid-template-columns: 200px minmax(0, 1fr) 300px;
+  }
+  .resizerGrip {
+    display: none;
+  }
+}
+
+@media (max-width: 1023px) {
   .workspaceLayout {
     grid-template-columns: 220px minmax(0, 1fr);
   }
@@ -1727,9 +1859,105 @@
     grid-template-columns: 1fr;
     gap: 16px;
   }
+  .perfMetricsGrid,
+  .complexityRows {
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  }
 }
 
 @media (max-width: 860px) {
+  .topToolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+  }
+  .toolbarDivider,
+  .ctrlKbd {
+    display: none;
+  }
+  .toolbarLeft {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+  .ideBrandGroup {
+    display: none;
+  }
+  .langSelectorWrap {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 40px;
+  }
+  .langDropdown {
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    height: 40px;
+  }
+  .primaryRunBtn {
+    min-height: 40px;
+    height: 40px;
+    flex-shrink: 0;
+  }
+  .toolbarActionsScroll {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 6px;
+    width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .toolbarActionsScroll::-webkit-scrollbar { display: none; }
+  .toolbarActionsScroll > button {
+    flex: 1 1 0;
+    justify-content: center;
+    min-width: 0;
+    min-height: 36px;
+    height: 36px;
+    padding: 0 10px;
+    white-space: nowrap;
+  }
+  .autoSavedBadge,
+  .dirtyBadge {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 3px 8px;
+    font-size: 10.5px;
+    gap: 4px;
+  }
+  .editorTabBar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .editorWrapper {
+    min-height: 260px;
+    padding: 0 8px 8px;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    box-sizing: border-box;
+  }
+  .tabCloseBtn,
+  .addTabBtn,
+  .tabIconAction {
+    min-width: 40px;
+    min-height: 40px;
+    width: 40px;
+    height: 40px;
+  }
+  .statusBtn,
+  .terminalClearBtn {
+    min-height: 40px;
+    padding: 0 12px;
+  }
+  .toolbarRight {
+    display: contents;
+  }
   .mobilePaneSwitcher {
     display: grid;
   }
@@ -1767,9 +1995,47 @@
   }
 }
 
-/* Visual QA status bar nowrap */
-.editorStatusBar { white-space: nowrap; overflow-x: auto; gap: 12px; }
-.editorStatusLeft, .editorStatusRight { display: flex; align-items: center; gap: 10px; flex-shrink: 0; white-space: nowrap; }
+/* ── Toast Notification ── */
+.toast {
+  position: fixed;
+  bottom: 24px;
+  left: 28px;
+  z-index: 1000;
+  padding: 10px 16px;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
+  font-size: 13px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(420px, calc(100vw - 48px));
+}
+
+.toastOk {
+  background: #ecfdf5;
+  border: 1.5px solid #a7f3d0;
+  color: #059669;
+}
+
+.toastErr {
+  background: #fef2f2;
+  border: 1.5px solid #fca5a5;
+  color: #b91c1c;
+}
+
+@media (max-width: 768px) {
+  .toast {
+    left: 12px;
+    right: 12px;
+    bottom: 88px;
+    max-width: 360px;
+  }
+}
+
+/* Visual QA status bar: wrap gracefully across narrow 3-pane widths without clipping Shortcuts */
+.editorStatusBar { flex-wrap: wrap; row-gap: 4px; column-gap: 10px; padding: 6px 12px; }
+.editorStatusLeft, .editorStatusRight { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .editorStatusLeft span, .editorStatusRight span { white-space: nowrap; flex-shrink: 0; }
 
 /* ── Language Monogram Badge ── */
@@ -2181,4 +2447,79 @@
 @keyframes nexlabSpin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
+}
+
+.statusPill .langMonogramBadge {
+  color: #ede9fe !important;
+  background: rgba(124, 58, 237, 0.28) !important;
+  border: 1px solid rgba(167, 139, 250, 0.35);
+}
+
+/* E2E28 offline disabled button clarity */
+.primaryRunBtn:disabled {
+  background: #94a3b8 !important;
+  color: #f8fafc !important;
+  box-shadow: none !important;
+  opacity: 0.85 !important;
+  cursor: not-allowed !important;
+}
+.secondaryToolBtn:disabled {
+  opacity: 0.5 !important;
+  cursor: not-allowed !important;
+  border-color: #cbd5e1 !important;
+  color: #64748b !important;
+  background: #f1f5f9 !important;
+}
+
+/* World-class mobile IDE density */
+@media (max-width: 640px) {
+  .toolbar {
+    padding: 6px 8px !important;
+    gap: 6px !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    scrollbar-width: none;
+  }
+  .toolbar::-webkit-scrollbar {
+    display: none;
+  }
+  .offlineBanner {
+    padding: 6px 10px !important;
+    font-size: 11.5px !important;
+    margin-bottom: 6px !important;
+  }
+}
+
+/* world-class 2-row mobile toolbar */
+@media (max-width: 860px) {
+  .toolbarLeft {
+    flex-wrap: wrap !important;
+    width: 100% !important;
+    gap: 8px !important;
+    align-items: center !important;
+  }
+  .langSelectorWrap {
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+  }
+  .primaryRunBtn {
+    width: auto !important;
+    flex: 0 0 auto !important;
+    padding: 0 14px !important;
+    min-height: 36px !important;
+    height: 36px !important;
+  }
+  .toolbarActionsScroll {
+    flex: 0 0 100% !important;
+    width: 100% !important;
+    display: flex !important;
+    gap: 8px !important;
+  }
+  .toolbarActionsScroll > button {
+    flex: 1 1 0 !important;
+    min-height: 34px !important;
+    height: 34px !important;
+    font-size: 12px !important;
+    justify-content: center !important;
+  }
 }

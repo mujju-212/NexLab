@@ -33,7 +33,7 @@ interface ContentPageOption {
 }
 
 const PROCTOR_FIELDS = [
-  { key: 'lockdown_fullscreen', label: 'Lockdown Fullscreen', desc: 'Force browser into exclusive fullscreen mode during lab.', icon: Maximize2, color: '#6366f1' },
+  { key: 'lockdown_fullscreen', label: 'Lockdown Fullscreen', desc: 'Force browser into exclusive fullscreen mode during lab.', icon: Maximize2, color: '#7c3aed' },
   { key: 'block_copy_paste',    label: 'Block Copy / Paste', desc: 'Disable clipboard copy, paste, and right-click actions.', icon: Copy, color: '#ec4899' },
   { key: 'block_tab_switch',    label: 'Block Tab Switching', desc: 'Prevent opening external browser tabs or switching apps.', icon: Monitor, color: '#f59e0b' },
   { key: 'plagiarism_scan',     label: 'Plagiarism AI Scan', desc: 'Automatically scan submitted code for cross-student similarity.', icon: FileText, color: '#10b981' },
@@ -42,7 +42,7 @@ const PROCTOR_FIELDS = [
 ];
 
 const TYPES = [
-  { value: 'coding',    label: 'Coding',    desc: 'Test cases, checkpoints, IDE editor & automated execution engine.', icon: Code2, color: '#6366f1' },
+  { value: 'coding',    label: 'Coding',    desc: 'Test cases, checkpoints, IDE editor & automated execution engine.', icon: Code2, color: '#7c3aed' },
   { value: 'mixed',     label: 'Mixed',     desc: 'Code solution + required MCQ quiz; all rubric dimensions active.', icon: Zap, color: '#8b5cf6' },
   { value: 'quiz_only', label: 'Quiz Only', desc: 'Theoretical assessment; quiz scores drive student evaluation.', icon: HelpCircle, color: '#06b6d4' },
   { value: 'reading',   label: 'Reading',   desc: 'Content pre-read only; completion-based, no exec engine needed.', icon: BookOpen, color: '#10b981' },
@@ -53,7 +53,7 @@ const RUBRIC_FIELDS = [
   { key: 'quiz',         label: 'MCQ Quiz',          icon: HelpCircle,   color: '#0891b2' },
   { key: 'viva',         label: 'Oral Viva',         icon: MessageSquare, color: '#059669' },
   { key: 'code_quality', label: 'Code Quality',      icon: Sparkles,     color: '#d97706' },
-  { key: 'lab_report',   label: 'Lab Report',        icon: FileText,     color: '#4f46e5' },
+  { key: 'lab_report',   label: 'Lab Report',        icon: FileText,     color: '#7c3aed' },
 ] as const;
 
 export default function ExperimentDesign({ experimentId, onToast, onSaved }: Props) {
@@ -608,7 +608,7 @@ export default function ExperimentDesign({ experimentId, onToast, onSaved }: Pro
         <div style={{ background: '#ffffff', borderRadius: 14, border: '1px solid #e2e8f0', padding: 22, boxShadow: '0 2px 8px rgba(0,0,0,0.03)' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div style={{ width: 36, height: 36, borderRadius: 10, background: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <div style={{ width: 36, height: 36, borderRadius: 10, background: '#f5f3ff', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <ShieldCheck size={18} />
               </div>
               <div>
@@ -622,7 +622,7 @@ export default function ExperimentDesign({ experimentId, onToast, onSaved }: Pro
               type="button"
               onClick={saveProctor}
               disabled={savingProctor}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8, background: '#2563eb', color: '#ffffff', fontSize: 13, fontWeight: 700, border: 'none', cursor: 'pointer' }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8, background: '#7c3aed', color: '#ffffff', fontSize: 13, fontWeight: 700, border: 'none', cursor: 'pointer' }}
             >
               {savingProctor ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Save size={14} />}
               Save Proctoring Settings
@@ -643,11 +643,11 @@ export default function ExperimentDesign({ experimentId, onToast, onSaved }: Pro
                   onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setProctor(f.key, !isEnabled); } }}
                   style={{
                     display: 'flex', alignItems: 'flex-start', gap: 12, padding: '14px 16px', borderRadius: 10,
-                    background: isEnabled ? '#f8fafc' : '#ffffff', border: isEnabled ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                    background: isEnabled ? '#f8fafc' : '#ffffff', border: isEnabled ? '1.5px solid #7c3aed' : '1px solid #cbd5e1',
                     cursor: 'pointer', transition: 'all 0.15s ease'
                   }}
                 >
-                  <div style={{ width: 34, height: 34, borderRadius: 8, background: isEnabled ? '#dbeafe' : '#f1f5f9', color: isEnabled ? '#2563eb' : '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <div style={{ width: 34, height: 34, borderRadius: 8, background: isEnabled ? '#ede9fe' : '#f1f5f9', color: isEnabled ? '#7c3aed' : '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     <IconComp size={18} />
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
@@ -657,7 +657,7 @@ export default function ExperimentDesign({ experimentId, onToast, onSaved }: Pro
                   <div
                     style={{
                       width: 42, height: 22, borderRadius: 11, padding: 2, transition: 'all .2s ease', flexShrink: 0,
-                      background: isEnabled ? '#2563eb' : '#cbd5e1', marginTop: 2
+                      background: isEnabled ? '#7c3aed' : '#cbd5e1', marginTop: 2
                     }}
                   >
                     <div
