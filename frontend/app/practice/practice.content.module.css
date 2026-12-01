@@ -40,7 +40,7 @@
   margin: 0;
   font-size: 32px;
   font-weight: 800;
-  color: #1e1b4b;
+  color: #0f172a;
   letter-spacing: -0.025em;
   font-family: var(--font-display);
   line-height: 1.2;
@@ -83,7 +83,7 @@
 }
 
 .pillChip strong {
-  color: #1e1b4b;
+  color: #0f172a;
   font-weight: 700;
   font-family: var(--font-display);
 }
@@ -146,7 +146,7 @@
   background: transparent;
   outline: none;
   font-size: 13.5px;
-  color: #1e1b4b;
+  color: #0f172a;
   font-family: var(--font-sans);
 }
 
@@ -181,11 +181,11 @@
 
 .levelBtn:hover {
   background: #f1f5f9;
-  color: #1e1b4b;
+  color: #0f172a;
 }
 
 .levelBtnActive {
-  background: linear-gradient(135deg, var(--primary) 0%, #6366f1 100%) !important;
+  background: linear-gradient(135deg, var(--primary) 0%, #7c3aed 100%) !important;
   color: #ffffff !important;
   font-weight: 700;
   box-shadow: 0 4px 12px rgba(124, 58, 237, 0.25);
@@ -286,7 +286,7 @@
 /* ── 3. Course Cards Grid ───────────────────────────────────────────────────── */
 .coursesGrid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 22px;
 }
 
@@ -369,7 +369,7 @@
   margin: 0;
   font-size: 17.5px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   font-family: var(--font-display);
   line-height: 1.3;
 }
@@ -498,11 +498,25 @@
   white-space: nowrap;
 }
 
+.progressTrackMuted {
+  flex: 1;
+  height: 4.5px;
+  background: #f1f5f9;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.progressFillMuted {
+  height: 100%;
+  background: #cbd5e1;
+  border-radius: 999px;
+}
+
 .notStartedText {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
   color: #94a3b8;
-  margin-left: auto;
+  white-space: nowrap;
 }
 
 /* ── 4. Loading & Empty States ──────────────────────────────────────────────── */
@@ -542,7 +556,7 @@
 .emptyTitle {
   font-size: 17px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0;
   font-family: var(--font-display);
 }
@@ -556,7 +570,7 @@
 
 .clearFilterBtn {
   margin-top: 8px;
-  background: linear-gradient(135deg, var(--primary), #6366f1);
+  background: linear-gradient(135deg, var(--primary), #7c3aed);
   color: #ffffff;
   border: none;
   border-radius: 10px;
@@ -606,11 +620,13 @@
   .heroCard {
     flex-direction: column;
     align-items: flex-start;
-    padding: 20px 18px;
+    padding: 14px 16px;
+    gap: 10px;
   }
-  .heroIllustrationWrapper {
-    width: 100%;
-    justify-content: center;
+  .heroIllustrationWrapper,
+  .heroFeaturePills,
+  .pillRow {
+    display: none;
   }
   .filterRowTop {
     flex-direction: column;
@@ -624,11 +640,45 @@
   }
   .levelFilterGroup {
     width: 100%;
-    justify-content: space-between;
+    justify-content: flex-start;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
   .levelBtn {
     flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
     text-align: center;
     padding: 8px 10px;
+  }
+  .selectBox {
+    min-height: 38px;
+  }
+  .viewCourseLink {
+    min-height: 38px;
+    white-space: nowrap;
+  }
+  .statItem {
+    white-space: nowrap;
+  }
+}
+
+/* ── Balanced Create Course CTA Card ────────────────────────────────────────── */
+.createCourseCta {
+  border-style: dashed;
+  border-color: rgba(124, 58, 237, 0.32);
+  background: linear-gradient(135deg, rgba(245, 243, 255, 0.65) 0%, rgba(255, 255, 255, 0.9) 100%);
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 1141px) {
+  .createCourseCta {
+    grid-column: span 2;
   }
 }

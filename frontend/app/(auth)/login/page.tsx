@@ -119,10 +119,29 @@ export default function LoginPageClient() {
       // Return the user to where they were heading (e.g. a course page that
       // required sign-in) instead of always dumping them on the role home.
       const nextParam = new URLSearchParams(window.location.search).get('next');
-      const isSafeNext = !!nextParam && nextParam.startsWith('/') && !nextParam.startsWith('//') && !nextParam.startsWith('/\\');
-      const targetRoute = isSafeNext
-        ? nextParam
-        : (ROLE_ROUTES[data.user.role] ?? '/practice/dashboard');
+      let safeNext: string | null = null;
+      if (
+        nextParam &&
+        nextParam.startsWith('/') &&
+        !nextParam.startsWith('//') &&
+        !nextParam.includes('\\') &&
+        !/[\u0000-\u001f\u007f]/.test(nextParam)
+      ) {
+        try {
+          const u = new URL(nextParam, window.location.origin);
+          const isAuthLoop =
+            u.pathname === '/login' ||
+            u.pathname.startsWith('/login/') ||
+            u.pathname === '/register' ||
+            u.pathname.startsWith('/register/');
+          if (u.origin === window.location.origin && !isAuthLoop) {
+            safeNext = u.pathname + u.search + u.hash;
+          }
+        } catch {
+          safeNext = null;
+        }
+      }
+      const targetRoute = safeNext ?? (ROLE_ROUTES[data.user.role] ?? '/practice/dashboard');
       router.push(targetRoute);
     } catch (err: unknown) {
       // Distinguish "your password is wrong" from "the server/tunnel is not
@@ -183,11 +202,13 @@ export default function LoginPageClient() {
   };
 
   return (
-    <div className={styles.stage}>
+    <main className={styles.stage}>
       {/* Background ambient lighting */}
-      <div className={`${styles.blob} ${styles.blob1}`} />
-      <div className={`${styles.blob} ${styles.blob2}`} />
-      <div className={`${styles.blob} ${styles.blob3}`} />
+      <div className={styles.blobLayer} aria-hidden="true">
+        <div className={`${styles.blob} ${styles.blob1}`} />
+        <div className={`${styles.blob} ${styles.blob2}`} />
+        <div className={`${styles.blob} ${styles.blob3}`} />
+      </div>
 
       {/* Main Glass/SaaS Window */}
       <div className={styles.loginPanel}>
@@ -201,15 +222,8 @@ export default function LoginPageClient() {
           {/* 1. Brand Header */}
           <div className={styles.brandHeaderRow}>
             <div className={styles.brandLogoGroup}>
-              <div className={styles.logoIconWrap}>
-                <Image
-                  src="/logo.png"
-                  alt="NexLab Logo"
-                  width={34}
-                  height={34}
-                  style={{ objectFit: 'contain' }}
-                  priority
-                />
+              <div className={styles.logoIconWrap} aria-hidden="true">
+                <img src="/logo-mark.png" alt="NexLab Logo" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
               </div>
               <div className={styles.brandLogoText}>
                 <span className={styles.brandName}>NexLab</span>
@@ -317,38 +331,51 @@ export default function LoginPageClient() {
             </div>
           </div>
 
-          {/* 5. Bottom Metrics Stats Bar */}
+          {/* 5. Bottom Metrics Stats Bar — show live scale counters once production-scale (>=100 learners), otherwise clean platform capability highlights */}
           <div className={styles.statsRow}>
-            {(platformStats?.active_students ?? 0) > 0 && (
+            {(platformStats?.active_students ?? 0) >= 100 ? (
               <>
                 <div className={styles.statItem}>
                   <span className={styles.statValue}>{statValue(platformStats?.active_students)}</span>
-                  <span className={styles.statLabel}>{platformStats?.active_students === 1 ? 'Active Student' : 'Active Students'}</span>
+                  <span className={styles.statLabel}>Active Students</span>
                 </div>
                 <div className={styles.statDivider} />
+                {(platformStats?.experiments ?? 0) > 0 && (
+                  <>
+                    <div className={styles.statItem}>
+                      <span className={styles.statValue}>{statValue(platformStats?.experiments)}</span>
+                      <span className={styles.statLabel}>Experiments</span>
+                    </div>
+                    <div className={styles.statDivider} />
+                  </>
+                )}
+                {(platformStats?.institutions ?? 0) > 0 && (
+                  <>
+                    <div className={styles.statItem}>
+                      <span className={styles.statValue}>{statValue(platformStats?.institutions)}</span>
+                      <span className={styles.statLabel}>Institutions</span>
+                    </div>
+                    <div className={styles.statDivider} />
+                  </>
+                )}
               </>
-            )}
-            {(platformStats?.experiments ?? 0) > 0 && (
+            ) : (
               <>
                 <div className={styles.statItem}>
-                  <span className={styles.statValue}>{statValue(platformStats?.experiments)}</span>
-                  <span className={styles.statLabel}>{platformStats?.experiments === 1 ? 'Experiment' : 'Experiments'}</span>
+                  <span className={styles.statValue}>13+</span>
+                  <span className={styles.statLabel}>Languages &amp; Sandboxes</span>
                 </div>
                 <div className={styles.statDivider} />
-              </>
-            )}
-            {(platformStats?.institutions ?? 0) > 0 && (
-              <>
                 <div className={styles.statItem}>
-                  <span className={styles.statValue}>{statValue(platformStats?.institutions)}</span>
-                  <span className={styles.statLabel}>{platformStats?.institutions === 1 ? 'Institution' : 'Institutions'}</span>
+                  <span className={styles.statValue}>Live</span>
+                  <span className={styles.statLabel}>Proctored Lab Sessions</span>
                 </div>
                 <div className={styles.statDivider} />
               </>
             )}
             <div className={styles.statItem}>
-              <span className={styles.statValue}>∞</span>
-              <span className={styles.statLabel}>Learning Possibilities</span>
+              <span className={styles.statValue}>AI</span>
+              <span className={styles.statLabel}>Guided Code Mastery</span>
             </div>
           </div>
         </div>
@@ -359,8 +386,7 @@ export default function LoginPageClient() {
         <div className={styles.formPane}>
           {/* Mobile Brand Header (visible when left visualPane hides <=1080px) */}
           <div className={styles.mobileBrandHeader}>
-            <span className={styles.mobileBrandBadge}>N</span>
-            <span className={styles.mobileBrandName}>NexLab</span>
+            <img src="/logo-full.png" alt="NexLab" style={{ height: 32, width: 'auto', display: 'block', objectFit: 'contain' }} />
           </div>
           {/* Form Header */}
           <div className={styles.formHeader}>
@@ -829,13 +855,13 @@ export default function LoginPageClient() {
               <ShieldCheck size={18} />
             </div>
             <div>
-              <h4 className={styles.trustTitle}>Secure · Reliable · Built for Learners</h4>
+              <h3 className={styles.trustTitle}>Secure · Reliable · Built for Learners</h3>
               <p className={styles.trustDesc}>Authenticated access with role-scoped permissions and session controls.</p>
             </div>
           </div>
         </div>
 
       </div>
-    </div>
+    </main>
   );
 }

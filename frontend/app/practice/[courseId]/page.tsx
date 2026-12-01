@@ -7,7 +7,6 @@ import { useAuthStore } from '@/store/auth-store';
 import { useEffect, useState } from 'react';
 import Cookies from 'js-cookie';
 import { authService } from '@/services/auth.service';
-import { platformUserService } from '@/services/platform-user.service';
 
 export default function CoursePage() {
   const { courseId } = useParams<{ courseId: string }>();
@@ -24,7 +23,7 @@ export default function CoursePage() {
   useEffect(() => {
     if (!isReady) return;
 
-    const token = Cookies.get('access_token') || (typeof window !== 'undefined' ? localStorage.getItem('access_token') : null);
+    const token = Boolean(Cookies.get('csrf_access_token') || Cookies.get('access_token') || (typeof window !== 'undefined' && localStorage.getItem('access_token')));
 
     if (!token && !isAuthenticated) {
       router.replace(`/login?next=${encodeURIComponent(typeof window !== 'undefined' ? window.location.pathname : '/practice')}`);
@@ -39,14 +38,6 @@ export default function CoursePage() {
   }, [isReady, isAuthenticated, user, router, setUser]);
 
   const [courseTitle, setCourseTitle] = useState<string>('');
-
-  useEffect(() => {
-    if (courseId) {
-      platformUserService.getCourse(courseId)
-        .then((d: { course?: { title?: string } }) => setCourseTitle(d.course?.title || ''))
-        .catch(() => setCourseTitle(courseId.replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase())));
-    }
-  }, [courseId]);
 
   if (!isReady) {
     return (
@@ -70,10 +61,10 @@ export default function CoursePage() {
       breadcrumbs={[
         { label: 'Practice', href: '/practice' },
         { label: 'Courses', href: '/practice' },
-        { label: courseTitle || courseId.replace(/-/g, ' ').replace(/\b\w/g, l => l.toUpperCase()) },
+        ...(courseTitle ? [{ label: courseTitle }] : []),
       ]}
     >
-      <CourseDetailPage courseId={courseId} basePath="/practice" />
+      <CourseDetailPage courseId={courseId} basePath="/practice" onCourseLoaded={setCourseTitle} />
     </IndividualShell>
   );
 }

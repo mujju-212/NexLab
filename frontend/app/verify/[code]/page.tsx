@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { CheckCircle2, ShieldAlert, SearchX, Copy, Check, Printer, Loader2 } from 'lucide-react';
 import CertificateCanvas from '@/components/certificates/CertificateCanvas';
+import { NexLabLogo } from '@/components/shared/NexLabLogo';
 import styles from './page.module.css';
 
 interface VerifyPayload {
@@ -28,10 +29,20 @@ interface VerifyPayload {
 
 const fmtDate = (iso: string | null | undefined) => {
   if (!iso) return '—';
-  const d = new Date(iso);
+  const normalized = iso.replace(/\+00:00Z$/i, 'Z');
+  const d = new Date(normalized);
   return Number.isNaN(d.getTime())
     ? '—'
     : d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+};
+
+const safeDecode = (value?: string | null): string => {
+  if (!value) return '';
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 };
 
 export default function VerifyCertificatePage() {
@@ -43,7 +54,7 @@ export default function VerifyCertificatePage() {
   useEffect(() => {
     document.title = 'Verify Certificate | NexLab';
     let cancelled = false;
-    const rawCode = decodeURIComponent(code || '').trim();
+    const rawCode = safeDecode(code).trim();
     if (!rawCode) {
       setData({ valid: false, status: 'not_found', error: 'No verification code provided.' });
       setLoading(false);
@@ -80,23 +91,56 @@ export default function VerifyCertificatePage() {
     };
   }, [code]);
 
-  const handleCopyLink = () => {
+  const handleCopyLink = async () => {
     if (typeof window === 'undefined') return;
-    void navigator.clipboard.writeText(window.location.href);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    try {
+      await navigator.clipboard?.writeText(window.location.href);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore clipboard denial
+    }
   };
 
-  const accent = data?.accent_color || '#4f46e5';
+  const accent = data?.accent_color || '#7c3aed';
 
   return (
-    <main className={styles.page}>
-      <header className={styles.brandBar}>
-        <Link href="/" className={styles.brand}>
-          <span className={styles.brandMark}>N</span>
-          <span>NexLab</span>
+    <main className={styles.page} style={{ padding: '20px 16px 32px' }}>
+      <header
+        className={styles.brandBar}
+        style={{
+          marginBottom: 16,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          padding: '10px 14px',
+          borderRadius: 12,
+          background: '#ffffff',
+          border: '1px solid #e2e8f0',
+        }}
+      >
+        <Link
+          href="/"
+          className={styles.brand}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 10, textDecoration: 'none' }}
+        >
+          <NexLabLogo size="md" />
         </Link>
-        <span className={styles.brandTag}>Credential Verification</span>
+        <span
+          className={styles.brandTag}
+          style={{
+            padding: '4px 10px',
+            borderRadius: 999,
+            background: '#f5f3ff',
+            color: '#6d28d9',
+            border: '1px solid #ddd6fe',
+            fontSize: 11.5,
+            fontWeight: 700,
+          }}
+        >
+          Credential Verification
+        </span>
       </header>
 
       <section className={styles.card} aria-live="polite">
@@ -104,7 +148,7 @@ export default function VerifyCertificatePage() {
 
         {loading ? (
           <div className={styles.emptyState}>
-            <Loader2 size={28} color="#4f46e5" className="spin" style={{ marginBottom: 12 }} />
+            <Loader2 size={28} color="#7c3aed" className="spin" style={{ marginBottom: 12 }} />
             <p style={{ margin: 0, color: '#475569', fontWeight: 600 }}>Verifying credential authenticity…</p>
           </div>
         ) : !data || data.status === 'not_found' ? (
@@ -116,8 +160,10 @@ export default function VerifyCertificatePage() {
             <h1 style={{ margin: '0 0 8px', fontSize: 22, fontWeight: 800, color: '#0f172a' }}>
               Certificate not found
             </h1>
-            <p style={{ margin: 0, fontSize: 14, color: '#475569' }}>
-              {data?.error || 'We could not find a certificate matching this verification code.'}
+            <p style={{ margin: '0 auto', maxWidth: 460, fontSize: 14, color: '#475569', lineHeight: 1.55 }}>
+              {data?.error && data.error.toLowerCase() !== 'certificate not found.'
+                ? data.error
+                : `We couldn't find a credential matching "${safeDecode(code).trim()}". Double-check the ID on the certificate or contact the issuing organization.`}
             </p>
             <div className={styles.noPrint} style={{ marginTop: 22 }}>
               <Link href="/" className={styles.btnSecondary} style={{ textDecoration: 'none' }}>
@@ -146,6 +192,7 @@ export default function VerifyCertificatePage() {
               </h1>
               <div style={{ margin: '12px 0 18px' }}>
                 <CertificateCanvas
+                  hideMonogram
                   variant={data.layout_style || 'executive_parchment'}
                   recipientName={data.recipient_name || 'Learner'}
                   courseTitle={data.course_title || 'Credential Track'}
@@ -154,12 +201,15 @@ export default function VerifyCertificatePage() {
                   issuerName={data.issuer_name || 'NexLab Academy'}
                   signatoryName={data.signatory_name || 'NexLab Academic Team'}
                   signatoryTitle={data.signatory_title || 'Director of Curriculum'}
+                  revoked={!data.valid}
                 />
               </div>
 
               {!data.valid && (
                 <div className={styles.revokedBanner}>
-                  This credential was revoked on {fmtDate(data.revoked_at)}
+                  {data.revoked_at
+                    ? `This credential was revoked on ${fmtDate(data.revoked_at)}`
+                    : 'This credential has been revoked'}
                   {data.revocation_reason ? ` — Reason: ${data.revocation_reason}` : '.'}
                 </div>
               )}

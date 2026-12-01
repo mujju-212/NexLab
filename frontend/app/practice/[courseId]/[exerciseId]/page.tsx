@@ -25,7 +25,7 @@ export default function ExercisePage() {
   useEffect(() => {
     if (!isReady) return;
 
-    const token = Cookies.get('access_token') || (typeof window !== 'undefined' ? localStorage.getItem('access_token') : null);
+    const token = Boolean(Cookies.get('csrf_access_token') || Cookies.get('access_token') || (typeof window !== 'undefined' && localStorage.getItem('access_token')));
 
     if (!token && !isAuthenticated) {
       router.replace(`/login?next=${encodeURIComponent(typeof window !== 'undefined' ? window.location.pathname : '/practice')}`);
@@ -71,7 +71,7 @@ export default function ExercisePage() {
       breadcrumbs={[
         { label: 'Practice', href: '/practice' },
         { label: 'Courses', href: '/practice' },
-        { label: courseTitle },
+        ...(courseTitle ? [{ label: courseTitle, href: `/practice/${courseId}` }] : []),
       ]}
     >
       <ExerciseWorkspace

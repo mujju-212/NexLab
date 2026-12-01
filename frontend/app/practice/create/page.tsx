@@ -1,12 +1,13 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Plus, Lock, BookOpen, Code2, HelpCircle, FlaskConical,
   Trash2, Save, Eye, History, Send, FileText, Loader2, CheckCircle2, AlertCircle,
 } from 'lucide-react';
 import IndividualShell from '@/components/layout/IndividualShell';
+import { confirmDialog } from '@/components/ui/confirm';
 import { useAuthStore } from '@/store/auth-store';
 import { apiClient } from '@/services/api-client';
 import styles from './create.module.css';
@@ -105,10 +106,21 @@ export default function CreatorWorkspacePage() {
   // Editable lesson draft
   const [lessonDraft, setLessonDraft] = useState<PersonalLesson | null>(null);
 
+  const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const selectedLessonIdRef = useRef<string | null>(selectedLessonId);
+  selectedLessonIdRef.current = selectedLessonId;
+
+  useEffect(() => {
+    return () => {
+      if (successTimerRef.current) clearTimeout(successTimerRef.current);
+    };
+  }, []);
+
   const flashSuccess = (msg: string) => {
     setErrorMsg(null);
     setSuccessMsg(msg);
-    setTimeout(() => setSuccessMsg(null), 4000);
+    if (successTimerRef.current) clearTimeout(successTimerRef.current);
+    successTimerRef.current = setTimeout(() => setSuccessMsg(null), 4000);
   };
 
   const fetchCourses = useCallback(async () => {
@@ -123,7 +135,7 @@ export default function CreatorWorkspacePage() {
     } catch (err: unknown) {
       const status = (err as { response?: { status?: number } })?.response?.status;
       if (status === 401) {
-        router.push('/login?redirect=/practice/create');
+        router.push('/login?next=/practice/create');
         return;
       }
       setErrorMsg('Failed to load your private courses.');
@@ -132,7 +144,7 @@ export default function CreatorWorkspacePage() {
     }
   }, [router, selectedId]);
 
-  const fetchCourseDetail = useCallback(async (courseId: string) => {
+  const fetchCourseDetail = useCallback(async (courseId: string, preserveLessonId?: string | null) => {
     setLoadingCourse(true);
     setErrorMsg(null);
     try {
@@ -145,7 +157,8 @@ export default function CreatorWorkspacePage() {
       setEditObjectives((c.objectives || []).join('\n'));
       const lessons = c.lessons || [];
       if (lessons.length > 0) {
-        const keep = lessons.find((l) => l.id === selectedLessonId) || lessons[0];
+        const targetId = preserveLessonId !== undefined ? preserveLessonId : selectedLessonIdRef.current;
+        const keep = lessons.find((l) => l.id === targetId) || lessons[0];
         setSelectedLessonId(keep.id);
         setLessonDraft({ ...keep });
       } else {
@@ -157,7 +170,7 @@ export default function CreatorWorkspacePage() {
     } finally {
       setLoadingCourse(false);
     }
-  }, [selectedLessonId]);
+  }, []);
 
   useEffect(() => {
     fetchCourses();
@@ -165,7 +178,7 @@ export default function CreatorWorkspacePage() {
 
   useEffect(() => {
     if (selectedId) {
-      fetchCourseDetail(selectedId);
+      fetchCourseDetail(selectedId, null);
     }
   }, [selectedId, fetchCourseDetail]);
 
@@ -245,7 +258,13 @@ export default function CreatorWorkspacePage() {
 
   const handleDeleteCourse = async () => {
     if (!activeCourse) return;
-    if (!confirm(`Delete "${activeCourse.title}" and all its lessons/revisions?`)) return;
+    const confirmed = await confirmDialog({
+      title: 'Delete private course?',
+      message: `Delete "${activeCourse.title}" and all its lessons and revisions? This cannot be undone.`,
+      confirmLabel: 'Delete Course',
+      danger: true,
+    });
+    if (!confirmed) return;
     setBusy(true);
     try {
       await apiClient.delete(`/practice/creator/courses/${activeCourse.id}`);
@@ -364,7 +383,7 @@ export default function CreatorWorkspacePage() {
         <div className={styles.emptyState}>
           <Lock size={32} />
           <p>Please sign in to access your private Creator Workspace.</p>
-          <button className={styles.primaryBtn} onClick={() => router.push('/login?redirect=/practice/create')}>
+          <button className={styles.primaryBtn} onClick={() => router.push('/login?next=/practice/create')}>
             Sign In
           </button>
         </div>
@@ -391,61 +410,6 @@ export default function CreatorWorkspacePage() {
             </button>
           </div>
 
-          {showNewForm && (
-            <form onSubmit={handleCreateCourse} className={styles.lessonEditor}>
-              <div>
-                <label className={styles.label}>Title</label>
-                <input
-                  className={styles.input}
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                  placeholder="e.g. Graph Theory Practice"
-                  required
-                />
-              </div>
-              <div>
-                <label className={styles.label}>Language</label>
-                <select
-                  className={styles.select}
-                  value={newLanguage}
-                  onChange={(e) => setNewLanguage(e.target.value)}
-                >
-                  {LANGUAGES.map((lang) => (
-                    <option key={lang} value={lang}>
-                      {lang}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className={styles.label}>Description</label>
-                <textarea
-                  className={styles.textarea}
-                  value={newDescription}
-                  onChange={(e) => setNewDescription(e.target.value)}
-                  placeholder="What will you practice in this course?"
-                />
-              </div>
-              <div>
-                <label className={styles.label}>Learning Objectives (one per line)</label>
-                <textarea
-                  className={styles.textarea}
-                  value={newObjectives}
-                  onChange={(e) => setNewObjectives(e.target.value)}
-                  placeholder={'Master BFS/DFS\nSolve shortest path problems'}
-                />
-              </div>
-              <div className={styles.inlineRow}>
-                <button type="submit" className={styles.primaryBtn} disabled={busy}>
-                  {busy ? <Loader2 size={14} /> : <Plus size={14} />} Create Private Course
-                </button>
-                <button type="button" className={styles.secondaryBtn} onClick={() => setShowNewForm(false)}>
-                  Cancel
-                </button>
-              </div>
-            </form>
-          )}
-
           {loadingList ? (
             <div className={styles.emptyState}>
               <Loader2 size={20} /> Loading courses...
@@ -462,10 +426,11 @@ export default function CreatorWorkspacePage() {
                   key={course.id}
                   type="button"
                   onClick={() => {
+                    setShowNewForm(false);
                     setSelectedId(course.id);
                     setTab('editor');
                   }}
-                  className={`${styles.courseItem} ${course.id === selectedId ? styles.courseItemActive : ''}`}
+                  className={`${styles.courseItem} ${course.id === selectedId && !showNewForm ? styles.courseItemActive : ''}`}
                 >
                   <p className={styles.courseItemTitle}>{course.title}</p>
                   <div className={styles.courseItemMeta}>
@@ -501,6 +466,69 @@ export default function CreatorWorkspacePage() {
             <div className={styles.emptyState}>
               <Loader2 size={24} /> Loading course workspace...
             </div>
+          ) : showNewForm ? (
+            <form onSubmit={handleCreateCourse} className={styles.lessonEditor}>
+              <div className={styles.topBar}>
+                <div>
+                  <h2 style={{ margin: '0 0 4px', fontSize: 20, color: '#0f172a' }}>New Private Course</h2>
+                  <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>
+                    Strictly private to your account. Add lessons, challenges, and quizzes after creation.
+                  </p>
+                </div>
+              </div>
+              <div className={styles.formGrid}>
+                <div>
+                  <label className={styles.label}>Title</label>
+                  <input
+                    className={styles.input}
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    placeholder="e.g. Graph Theory Practice"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className={styles.label}>Language</label>
+                  <select
+                    className={styles.select}
+                    value={newLanguage}
+                    onChange={(e) => setNewLanguage(e.target.value)}
+                  >
+                    {LANGUAGES.map((lang) => (
+                      <option key={lang} value={lang}>
+                        {lang}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className={styles.label}>Description</label>
+                  <textarea
+                    className={styles.textarea}
+                    value={newDescription}
+                    onChange={(e) => setNewDescription(e.target.value)}
+                    placeholder="What will you practice in this course?"
+                  />
+                </div>
+                <div>
+                  <label className={styles.label}>Learning Objectives (one per line)</label>
+                  <textarea
+                    className={styles.textarea}
+                    value={newObjectives}
+                    onChange={(e) => setNewObjectives(e.target.value)}
+                    placeholder={'Master BFS/DFS\nSolve shortest path problems'}
+                  />
+                </div>
+              </div>
+              <div className={styles.inlineRow}>
+                <button type="submit" className={styles.primaryBtn} disabled={busy}>
+                  {busy ? <Loader2 size={14} /> : <Plus size={14} />} Create Private Course
+                </button>
+                <button type="button" className={styles.secondaryBtn} onClick={() => setShowNewForm(false)}>
+                  Cancel
+                </button>
+              </div>
+            </form>
           ) : !activeCourse ? (
             <div className={styles.emptyState}>
               <BookOpen size={36} />
@@ -894,20 +922,24 @@ export default function CreatorWorkspacePage() {
                                     />
                                     <div className={styles.inlineRow}>
                                       <label className={styles.label} style={{ margin: 0 }}>
-                                        Correct option index (0-based):
+                                        Correct option:
                                       </label>
-                                      <input
-                                        type="number"
-                                        className={styles.input}
-                                        style={{ width: 80 }}
-                                        min={0}
-                                        value={q.answer}
+                                      <select
+                                        className={styles.select}
+                                        style={{ width: 'auto', minWidth: 160, maxWidth: '100%' }}
+                                        value={Math.min(Math.max(0, q.answer), Math.max(0, (q.options?.length || 1) - 1))}
                                         onChange={(e) => {
                                           const next = [...lessonDraft.quiz_questions];
                                           next[qi] = { ...q, answer: Number(e.target.value) || 0 };
                                           setLessonDraft({ ...lessonDraft, quiz_questions: next });
                                         }}
-                                      />
+                                      >
+                                        {(q.options?.length ? q.options : ['Option A']).map((opt, oi) => (
+                                          <option key={oi} value={oi}>
+                                            {oi + 1}. {opt.trim() || `Option ${oi + 1}`}
+                                          </option>
+                                        ))}
+                                      </select>
                                     </div>
                                   </div>
                                 ))}

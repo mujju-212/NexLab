@@ -1,4 +1,5 @@
 'use client';
+import { practiceExtraService } from '@/services/practice-extra.service';
 const safeUrl = (value: string): string => {
   const url = (value || '').trim();
   if (!url) return '';
@@ -29,6 +30,7 @@ import {
 } from 'lucide-react';
 import { ProfileSkeleton } from '@/components/practice/PracticeSkeletons';
 import Cookies from 'js-cookie';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 type TabKey = 'Overview' | 'Achievements' | 'Activity' | 'Preferences' | 'Security' | 'Billing';
 
@@ -37,6 +39,10 @@ export default function ProfilePage() {
   const { user, setUser, clearAuth, isAuthenticated, hasHydrated } = useAuthStore();
   const [mounted, setMounted] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('Overview');
+
+  useEffect(() => {
+    document.title = 'Profile | NexLab';
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -55,6 +61,8 @@ export default function ProfilePage() {
   }, []);
 
   // Overview / Backend Data
+  const [fallbackXp, setFallbackXp] = useState<number>(0);
+  const [meterPlanKey, setMeterPlanKey] = useState<string | null>(null);
   const [analytics, setAnalytics] = useState<PlatformAnalyticsOverview | null>(null);
   const [courseCertificates, setCourseCertificates] = useState<
     { course_id: string; course_title?: string; title?: string; certificate_id?: string; completed_at?: string; download_url?: string }[]
@@ -166,7 +174,7 @@ export default function ProfilePage() {
   // Auth gate
   useEffect(() => {
     if (!isReady) return;
-    const token = Cookies.get('access_token') || (typeof window !== 'undefined' ? localStorage.getItem('access_token') : null);
+    const token = Boolean(Cookies.get('csrf_access_token') || Cookies.get('access_token') || (typeof window !== 'undefined' && localStorage.getItem('access_token')));
 
     if (!token && !isAuthenticated) {
       router.replace('/login');
@@ -221,7 +229,16 @@ export default function ProfilePage() {
       platformUserService.getMyShowcase().catch(() => null),
       platformUserService.getCoursesAnalytics().catch(() => null),
       apiClient.get('/platform-user/billing/invoices').then((r) => r.data).catch(() => null),
-    ]).then(([overviewData, subsData, showcaseData, coursesData, billingData]) => {
+      platformUserService.getProgress().catch(() => null),
+      apiClient.get('/practice/quest/stats').then((r) => r.data).catch(() => null),
+      practiceExtraService.aiMeter().catch(() => null),
+    ]).then(([overviewData, subsData, showcaseData, coursesData, billingData, progressData, questStats, aiMeterData]) => {
+      const qXp = (questStats as { total_xp?: number } | null)?.total_xp ?? 0;
+      const pXp = (progressData as { total_xp?: number } | null)?.total_xp ?? 0;
+      setFallbackXp(Math.max(qXp, pXp));
+      if (aiMeterData && typeof (aiMeterData as { plan_key?: string }).plan_key === 'string') {
+        setMeterPlanKey((aiMeterData as { plan_key?: string }).plan_key || null);
+      }
       if (overviewData) {
         setAnalytics(overviewData);
       }
@@ -387,15 +404,10 @@ export default function ProfilePage() {
   };
 
   // Format initials
-  const initials = useMemo(() => {
-    if (!user?.full_name) return '?';
-    const parts = user.full_name.trim().split(/\s+/);
-    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-  }, [user]);
+  const initials = useMemo(() => getAvatarInitials(user?.full_name, '?'), [user]);
 
   // Real telemetry only — zero until the API answers. No invented numbers.
-  const totalXp = analytics?.standing?.total_xp ?? 0;
+  const totalXp = Math.max(analytics?.standing?.total_xp ?? 0, fallbackXp);
   const problemsSolved = analytics?.standing?.problems_solved ?? 0;
   const problemsAttempted = analytics?.difficulty_mix?.total_attempted ? Math.max(0, analytics.difficulty_mix.total_attempted - problemsSolved) : 0;
   const totalSubmissions = analytics?.activity?.summary?.total_submissions ?? 0;
@@ -461,11 +473,11 @@ export default function ProfilePage() {
       case 'hard_5':
         return <Gem size={22} color={earned ? '#8b5cf6' : '#94a3b8'} />;
       case 'centurion':
-        return <Award size={22} color={earned ? '#4f46e5' : '#94a3b8'} />;
+        return <Award size={22} color={earned ? '#7c3aed' : '#94a3b8'} />;
       case 'speed_demon':
         return <Timer size={22} color={earned ? '#06b6d4' : '#94a3b8'} />;
       default:
-        return <Trophy size={22} color={earned ? '#6366f1' : '#94a3b8'} />;
+        return <Trophy size={22} color={earned ? '#7c3aed' : '#94a3b8'} />;
     }
   };
   const earnedBadges = analytics?.standing?.badges || [];
@@ -477,7 +489,7 @@ export default function ProfilePage() {
   );
 
   // Derived plan & billing helpers (Basic default, Pro, Ultimate)
-  const rawPlanKey = (subscription?.plan_key || 'basic').toLowerCase();
+  const rawPlanKey = (subscription?.plan_key || meterPlanKey || 'basic').toLowerCase();
   const normalizedPlanKey =
     rawPlanKey === 'individual_ultra' || rawPlanKey === 'ultimate'
       ? 'ultimate'
@@ -485,6 +497,12 @@ export default function ProfilePage() {
       ? 'pro'
       : 'basic';
   const isPro = (normalizedPlanKey === 'pro' || normalizedPlanKey === 'ultimate') && (subscription?.status === 'active' || subscription?.status === 'trialing' || !subscription?.status);
+  const activePlanLabel =
+    normalizedPlanKey === 'ultimate'
+      ? 'NexLab Ultimate'
+      : normalizedPlanKey === 'pro'
+      ? 'NexLab Pro'
+      : 'NexLab Platform Free';
   const basicPlan = availablePlans.find((p) => ['basic', 'individual_free', 'free'].includes((p.plan_key || p.key || '').toLowerCase()));
   const proPlan = availablePlans.find((p) => ['pro', 'individual_pro'].includes((p.plan_key || p.key || '').toLowerCase()));
   const ultimatePlan = availablePlans.find((p) => ['ultimate', 'individual_ultra'].includes((p.plan_key || p.key || '').toLowerCase()));
@@ -570,6 +588,15 @@ export default function ProfilePage() {
     return weeks;
   }, [analytics, heatmapWeekCount]);
 
+  const heatmapTotal = useMemo(
+    () =>
+      heatmapWeeks.reduce(
+        (sum, week) => sum + week.reduce((wSum, day) => wSum + (day.count || 0), 0),
+        0,
+      ),
+    [heatmapWeeks],
+  );
+
   const allMonthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const monthLabels = heatmapRange === 'Past 6 Months' ? allMonthLabels.slice(-6) : allMonthLabels;
   const dayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -625,7 +652,7 @@ export default function ProfilePage() {
             <div className={styles.avatarWrapper}>
               <div className={styles.avatar}>
                 {user.profile_pic_url ? (
-                  <img src={user.profile_pic_url} alt={user.full_name} className={styles.avatarImg} />
+                  <img src={safeUrl(user.profile_pic_url)} alt={user.full_name} className={styles.avatarImg} onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />
                 ) : (
                   <span>{initials}</span>
                 )}
@@ -645,10 +672,10 @@ export default function ProfilePage() {
                 <h1 className={styles.heroName}>{user.full_name || 'Platform Learner'}</h1>
                 <span
                   className={isPro ? styles.proPlanBadge : styles.freePlanBadge}
-                  title={isPro ? 'Active NexLab Pro Subscription' : 'Free Plan'}
+                  title={isPro ? `Active ${activePlanLabel} Subscription` : activePlanLabel}
                 >
                   {isPro ? <Crown size={12} /> : <Sparkles size={12} />}
-                  <span>{isPro ? 'Pro Plan' : 'Free Plan'}</span>
+                  <span>{activePlanLabel}</span>
                 </span>
                 <button
                   type="button"
@@ -662,7 +689,7 @@ export default function ProfilePage() {
 
               <div className={styles.handleBadgeRow}>
                 <span className={styles.username}>
-                  @{user.email ? user.email.split('@')[0] : 'learner'}
+                  @{(showcase?.profile_slug || (user as { username?: string | null })?.username || user?.full_name || user?.email?.split('@')[0] || 'learner').toLowerCase().replace(/[^a-z0-9]/g, '') || 'learner'}
                 </span>
                 <span className={styles.roleBadge}>
                   <Sparkles size={12} />
@@ -708,7 +735,7 @@ export default function ProfilePage() {
               className={styles.bannerBg}
               aria-hidden="true"
               style={{
-                background: 'radial-gradient(circle at 80% 20%, rgba(124, 58, 237, 0.14), transparent 55%), radial-gradient(circle at 20% 80%, rgba(79, 70, 229, 0.10), transparent 55%)',
+                background: 'radial-gradient(circle at 80% 20%, rgba(124, 58, 237, 0.14), transparent 55%), radial-gradient(circle at 20% 80%, rgba(124, 58, 237, 0.10), transparent 55%)',
               }}
             />
 
@@ -733,59 +760,61 @@ export default function ProfilePage() {
         {/* ══════════════════════════════════════════════════════════════════════
             2. TOP QUICK STATS ROW
             ══════════════════════════════════════════════════════════════════════ */}
-        <section className={styles.statsGrid}>
-          {/* Card 1: Total XP */}
-          <div className={styles.statCard}>
-            <div className={`${styles.statIconBox} ${styles.statIconBoxYellow}`}>
-              <Zap size={22} />
-            </div>
-            <div className={styles.statInfo}>
-              <div className={styles.statTopRow}>
-                <span className={styles.statValue}>{totalXp.toLocaleString()}</span>
+        {activeTab !== 'Billing' && (
+          <section className={styles.statsGrid}>
+            {/* Card 1: Total XP */}
+            <div className={styles.statCard}>
+              <div className={`${styles.statIconBox} ${styles.statIconBoxYellow}`}>
+                <Zap size={22} />
               </div>
-              <span className={styles.statLabel}>Total XP</span>
+              <div className={styles.statInfo}>
+                <div className={styles.statTopRow}>
+                  <span className={styles.statValue}>{totalXp.toLocaleString()}</span>
+                </div>
+                <span className={styles.statLabel}>Total XP</span>
+              </div>
             </div>
-          </div>
 
-          {/* Card 2: Problems Solved */}
-          <div className={styles.statCard}>
-            <div className={`${styles.statIconBox} ${styles.statIconBoxGreen}`}>
-              <CheckCircle2 size={22} />
-            </div>
-            <div className={styles.statInfo}>
-              <div className={styles.statTopRow}>
-                <span className={styles.statValue}>{problemsSolved}</span>
+            {/* Card 2: Problems Solved */}
+            <div className={styles.statCard}>
+              <div className={`${styles.statIconBox} ${styles.statIconBoxGreen}`}>
+                <CheckCircle2 size={22} />
               </div>
-              <span className={styles.statLabel}>Unique Problems Solved</span>
+              <div className={styles.statInfo}>
+                <div className={styles.statTopRow}>
+                  <span className={styles.statValue}>{problemsSolved}</span>
+                </div>
+                <span className={styles.statLabel}>Unique Problems Solved</span>
+              </div>
             </div>
-          </div>
 
-          {/* Card 3: In Progress / Attempted */}
-          <div className={styles.statCard}>
-            <div className={`${styles.statIconBox} ${styles.statIconBoxPurple}`}>
-              <Target size={22} />
-            </div>
-            <div className={styles.statInfo}>
-              <div className={styles.statTopRow}>
-                <span className={styles.statValue}>{problemsAttempted}</span>
+            {/* Card 3: In Progress / Attempted */}
+            <div className={styles.statCard}>
+              <div className={`${styles.statIconBox} ${styles.statIconBoxPurple}`}>
+                <Target size={22} />
               </div>
-              <span className={styles.statLabel}>Unsolved Attempts</span>
+              <div className={styles.statInfo}>
+                <div className={styles.statTopRow}>
+                  <span className={styles.statValue}>{problemsAttempted}</span>
+                </div>
+                <span className={styles.statLabel}>Unsolved Attempts</span>
+              </div>
             </div>
-          </div>
 
-          {/* Card 4: Practice Submissions */}
-          <div className={styles.statCard}>
-            <div className={`${styles.statIconBox} ${styles.statIconBoxBlue}`}>
-              <TrendingUp size={22} />
-            </div>
-            <div className={styles.statInfo}>
-              <div className={styles.statTopRow}>
-                <span className={styles.statValue}>{totalSubmissions}</span>
+            {/* Card 4: Practice Submissions */}
+            <div className={styles.statCard}>
+              <div className={`${styles.statIconBox} ${styles.statIconBoxBlue}`}>
+                <TrendingUp size={22} />
               </div>
-              <span className={styles.statLabel}>Practice Submissions</span>
+              <div className={styles.statInfo}>
+                <div className={styles.statTopRow}>
+                  <span className={styles.statValue}>{totalSubmissions}</span>
+                </div>
+                <span className={styles.statLabel}>Practice Submissions</span>
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
 
         {/* ══════════════════════════════════════════════════════════════════════
             3. SUB-TABS NAVIGATION
@@ -819,7 +848,11 @@ export default function ProfilePage() {
                     </div>
                     <div className={styles.cardHeaderText}>
                       <h3 className={styles.cardTitle}>Progress Overview</h3>
-                      <p className={styles.cardSubtitle}>Your overall learning progress and performance</p>
+                      <p className={styles.cardSubtitle}>
+                        {overviewRange === 'All Time'
+                          ? 'Your all-time learning progress and performance'
+                          : `Snapshot from your latest ${submissions.length} submissions (${overviewRange.toLowerCase()})`}
+                      </p>
                     </div>
                   </div>
                   <select
@@ -838,7 +871,7 @@ export default function ProfilePage() {
                   {renderCircleGauge(overviewShare(overviewMetrics.easy), '#10b981', 'Easy', `${overviewMetrics.easy} solved`)}
                   {renderCircleGauge(overviewShare(overviewMetrics.med), '#f59e0b', 'Medium', `${overviewMetrics.med} solved`)}
                   {renderCircleGauge(overviewShare(overviewMetrics.hard), '#ef4444', 'Hard', `${overviewMetrics.hard} solved`)}
-                  {renderCircleGauge(overviewMetrics.acceptance, '#6366f1', 'Acceptance Rate', `${overviewMetrics.submissionsCount} submissions`)}
+                  {renderCircleGauge(overviewMetrics.acceptance, '#7c3aed', 'Acceptance Rate', `${overviewMetrics.submissionsCount} submissions`)}
                 </div>
               </div>
 
@@ -921,7 +954,10 @@ export default function ProfilePage() {
                       </div>
                       <span>More</span>
                     </div>
-                    <span>{problemsSolved} problems solved</span>
+                    <span>
+                      {heatmapTotal} {heatmapTotal === 1 ? 'activity' : 'activities'} in{' '}
+                      {heatmapRange === 'Past 6 Months' ? 'past 6 months' : 'past 12 months'}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -965,7 +1001,7 @@ export default function ProfilePage() {
                           <XCircle size={16} className={styles.statusIconAttempted} />
                         )}
                         <a
-                          href={`/practice/library/${item.slug || 'two-sum'}`}
+                          href={item.slug ? `/practice/library/${item.slug}` : '/practice/library'}
                           className={styles.problemTitleLink}
                         >
                           {item.title}
@@ -1011,7 +1047,7 @@ export default function ProfilePage() {
                 <div className={styles.infoRows}>
                   <div className={styles.infoRow}>
                     <div className={styles.infoRowLeft}>
-                      <Mail size={15} />
+                      <User size={15} />
                       <span>Full Name</span>
                     </div>
                     <span className={styles.infoRowValue}>{user.full_name || 'Platform Learner'}</span>
@@ -1030,7 +1066,7 @@ export default function ProfilePage() {
                       <User size={15} />
                       <span>Username</span>
                     </div>
-                    <span className={styles.infoRowValue}>@{user.email ? user.email.split('@')[0] : 'learner'}</span>
+                    <span className={styles.infoRowValue}>@{(showcase?.profile_slug || (user as { username?: string | null })?.username || user?.full_name || user?.email?.split('@')[0] || 'learner').toLowerCase().replace(/[^a-z0-9]/g, '') || 'learner'}</span>
                   </div>
 
                   <div className={styles.infoRow}>
@@ -1051,7 +1087,7 @@ export default function ProfilePage() {
                     </div>
                     <span className={isPro ? styles.proPlanBadge : styles.freePlanBadge}>
                       {isPro ? <Crown size={11} /> : <Sparkles size={11} />}
-                      <span>{isPro ? 'Pro Plan' : 'Free Plan'}</span>
+                      <span>{activePlanLabel}</span>
                     </span>
                   </div>
 
@@ -1289,7 +1325,7 @@ export default function ProfilePage() {
                         fontSize: 12.5,
                         fontWeight: 600,
                         border: '1px solid #e5e7eb',
-                        background: activityFilter === filterKey ? '#6366f1' : '#ffffff',
+                        background: activityFilter === filterKey ? '#7c3aed' : '#ffffff',
                         color: activityFilter === filterKey ? '#ffffff' : '#4b5563',
                         cursor: 'pointer'
                       }}
@@ -1344,7 +1380,7 @@ export default function ProfilePage() {
                               )}
                             </td>
                             <td>
-                              <a href={`/practice/library/${sub.slug || 'two-sum'}`} style={{ color: '#111827', fontWeight: 600, textDecoration: 'none' }}>
+                              <a href={sub.slug ? `/practice/library/${sub.slug}` : '/practice/library'} style={{ color: '#111827', fontWeight: 600, textDecoration: 'none' }}>
                                 {sub.title}
                               </a>
                             </td>
@@ -1409,7 +1445,7 @@ export default function ProfilePage() {
                   value={prefTheme}
                   onChange={(e) => setPrefTheme(e.target.value)}
                 >
-                  <option value="dark">NexLab Dark (Deep Indigo)</option>
+                  <option value="dark">NexLab Dark</option>
                   <option value="light">Sleek Clean Light</option>
                   <option value="monokai">Monokai Pro</option>
                 </select>
@@ -1522,7 +1558,7 @@ export default function ProfilePage() {
 
               <form onSubmit={handleChangePassword}>
                 <div className={styles.formGrid}>
-                  <div className={styles.formGroup}>
+                  <div className={`${styles.formGroup} ${styles.formSpanFull}`}>
                     <label className={styles.formLabel}>Current Password</label>
                     <div style={{ position: 'relative' }}>
                       <input
@@ -1536,7 +1572,8 @@ export default function ProfilePage() {
                       />
                       <button
                         type="button"
-                        style={{ position: 'absolute', right: 12, top: 12, background: 'none', border: 'none', cursor: 'pointer', color: '#9ca3af' }}
+                        aria-label={showCurrentPw ? 'Hide current password' : 'Show current password'}
+                        style={{ position: 'absolute', right: 12, top: 12, background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
                         onClick={() => setShowCurrentPw(!showCurrentPw)}
                       >
                         {showCurrentPw ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -1558,7 +1595,8 @@ export default function ProfilePage() {
                       />
                       <button
                         type="button"
-                        style={{ position: 'absolute', right: 12, top: 12, background: 'none', border: 'none', cursor: 'pointer', color: '#9ca3af' }}
+                        aria-label={showNewPw ? 'Hide new password' : 'Show new password'}
+                        style={{ position: 'absolute', right: 12, top: 12, background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
                         onClick={() => setShowNewPw(!showNewPw)}
                       >
                         {showNewPw ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -1566,7 +1604,7 @@ export default function ProfilePage() {
                     </div>
                   </div>
 
-                  <div className={`${styles.formGroup} ${styles.formSpanFull}`}>
+                  <div className={styles.formGroup}>
                     <label className={styles.formLabel}>Confirm New Password</label>
                     <div style={{ position: 'relative' }}>
                       <input
@@ -1750,10 +1788,10 @@ export default function ProfilePage() {
                 </div>
                 <div style={{ fontSize: 12.5, color: '#64748b', marginTop: 2 }}>
                   Current plan:{' '}
-                  <strong style={{ color: '#4f46e5', textTransform: 'capitalize' }}>
-                    NexLab {normalizedPlanKey}
+                  <strong style={{ color: '#7c3aed' }}>
+                    {activePlanLabel}
                   </strong>
-                  {renewalDateLabel ? ` · Renews ${renewalDateLabel}` : ' · Free Forever on Basic'}
+                  {renewalDateLabel ? ` · Renews ${renewalDateLabel}` : ' · Free Forever'}
                 </div>
               </div>
               <div className={styles.billingCycleToggle} role="group" aria-label="Billing cycle">
@@ -1795,7 +1833,7 @@ export default function ProfilePage() {
               {[
                 {
                   key: 'basic',
-                  name: basicPlan?.name || 'NexLab Basic',
+                  name: (basicPlan?.name && !/basic/i.test(basicPlan.name)) ? basicPlan.name : 'NexLab Platform Free',
                   badge: normalizedPlanKey === 'basic' ? 'Active Plan' : 'Free Tier',
                   sub: 'Free Forever',
                   monthly: 0,
@@ -1830,7 +1868,7 @@ export default function ProfilePage() {
                         'Priority sandbox execution & 300 runs/day',
                         'All 4 executive certificate styles & QR verification',
                       ],
-                  accent: '#4f46e5',
+                  accent: '#7c3aed',
                   highlight: true,
                 },
                 {
@@ -1868,7 +1906,7 @@ export default function ProfilePage() {
                     style={{
                       display: 'flex',
                       flexDirection: 'column',
-                      border: tier.highlight && !isCurrent ? '1.5px solid #6366f1' : undefined,
+                      border: tier.highlight && !isCurrent ? '1.5px solid #7c3aed' : undefined,
                       background: tier.highlight ? 'linear-gradient(155deg, #ffffff 0%, #f5f3ff 100%)' : '#ffffff',
                     }}
                   >
@@ -1877,7 +1915,7 @@ export default function ProfilePage() {
                         className={styles.roleBadge}
                         style={
                           isCurrent
-                            ? { background: '#4f46e5', color: '#ffffff', border: 'none' }
+                            ? { background: '#7c3aed', color: '#ffffff', border: 'none' }
                             : tier.highlight
                             ? { background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a' }
                             : { background: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1' }
@@ -1901,7 +1939,7 @@ export default function ProfilePage() {
                     )}
 
                     <div style={{ display: 'flex', gap: 8, margin: '8px 0 12px', flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 999, background: '#eef2ff', color: '#4338ca' }}>
+                      <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 999, background: '#f5f3ff', color: '#6d28d9' }}>
                         {tier.aiQuota} AI calls/day
                       </span>
                       <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 999, background: '#f1f5f9', color: '#334155' }}>
@@ -1912,7 +1950,7 @@ export default function ProfilePage() {
                     <ul className={styles.planFeatures} style={{ flex: 1 }}>
                       {tier.features.slice(0, 5).map((feat, idx) => (
                         <li key={idx}>
-                          <Check size={15} color={tier.highlight ? '#4f46e5' : '#16a34a'} /> {feat}
+                          <Check size={15} color={tier.highlight ? '#7c3aed' : '#16a34a'} /> {feat}
                         </li>
                       ))}
                     </ul>
@@ -1925,7 +1963,7 @@ export default function ProfilePage() {
                           padding: '10px 14px',
                           borderRadius: 10,
                           background: '#ede9fe',
-                          color: '#4f46e5',
+                          color: '#7c3aed',
                           border: 'none',
                           fontWeight: 700,
                           cursor: 'default',
@@ -2104,6 +2142,7 @@ export default function ProfilePage() {
                 <button
                   type="button"
                   className={styles.modalCloseBtn}
+                  aria-label="Close edit profile modal"
                   onClick={() => setIsEditModalOpen(false)}
                 >
                   <X size={18} />

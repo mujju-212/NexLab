@@ -18,7 +18,14 @@ export default function IndividualProblemSolverPage({
     return () => clearTimeout(t);
   }, [prettyTitle]);
   return (
-    <IndividualShell activePage="library">
+    <IndividualShell
+      activePage="library"
+      breadcrumbs={[
+        { label: 'Practice', href: '/practice/dashboard' },
+        { label: 'Practice Library', href: '/practice/library' },
+        { label: prettyTitle },
+      ]}
+    >
       <ProblemSolverPage slug={slug} baseRoute="/practice/library" />
     </IndividualShell>
   );

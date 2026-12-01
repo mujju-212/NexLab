@@ -111,6 +111,9 @@ export default function SharedPlaygroundPage() {
         if (res && res.session) {
           setSession(res.session);
           setAuthor(res.session.author_name || res.author || 'NexLab Developer');
+          if (res.session.title) {
+            document.title = `${res.session.title} | Shared Playground | NexLab`;
+          }
         } else {
           setError(true);
         }
@@ -159,8 +162,8 @@ export default function SharedPlaygroundPage() {
       <main
         style={{
           minHeight: '100vh',
-          background: '#090d16',
-          color: '#f8fafc',
+          background: '#f8fafc',
+          color: '#0f172a',
           fontFamily: "'Inter', -apple-system, sans-serif",
           display: 'flex',
           flexDirection: 'column',
@@ -174,7 +177,7 @@ export default function SharedPlaygroundPage() {
             100% { background-position: 200% 0; }
           }
           .nexlab-skel {
-            background: linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(255,255,255,0.1) 50%, rgba(255,255,255,0.04) 75%);
+            background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
             background-size: 200% 100%;
             animation: nexlabShimmer 1.4s ease-in-out infinite;
             border-radius: 10px;
@@ -186,8 +189,8 @@ export default function SharedPlaygroundPage() {
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '14px 24px',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
-            background: 'rgba(15, 23, 42, 0.8)',
+            borderBottom: '1px solid #e2e8f0',
+            background: 'rgba(255, 255, 255, 0.94)',
           }}
         >
           <div className="nexlab-skel" style={{ width: 160, height: 28 }} />
@@ -199,8 +202,8 @@ export default function SharedPlaygroundPage() {
         <div style={{ flex: 1, maxWidth: 1100, width: '100%', margin: '0 auto', padding: '28px 24px', boxSizing: 'border-box' }}>
           <div
             style={{
-              background: 'rgba(30, 41, 59, 0.45)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
+              background: '#ffffff',
+              border: '1px solid #e2e8f0',
               borderRadius: 16,
               padding: '20px 24px',
               marginBottom: 20,
@@ -218,7 +221,7 @@ export default function SharedPlaygroundPage() {
           <div
             style={{
               background: '#0d1117',
-              border: '1px solid rgba(255, 255, 255, 0.1)',
+              border: '1px solid #e2e8f0',
               borderRadius: 16,
               overflow: 'hidden',
               padding: 20,
@@ -243,67 +246,121 @@ export default function SharedPlaygroundPage() {
 
   if (error || !session) {
     return (
-      <main
+      <div
         style={{
           minHeight: '100vh',
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: 'linear-gradient(135deg, #0b0f19 0%, #1e1b4b 100%)',
-          color: '#fff',
+          flexDirection: 'column',
+          background: '#f8fafc',
+          color: '#0f172a',
           fontFamily: "'Inter', -apple-system, sans-serif",
-          padding: 24,
-          textAlign: 'center',
         }}
       >
-        <div
+        <header
           style={{
-            maxWidth: 420,
-            background: 'rgba(255, 255, 255, 0.04)',
-            backdropFilter: 'blur(16px)',
-            border: '1px solid rgba(255, 255, 255, 0.1)',
-            borderRadius: 24,
-            padding: '2.5rem 2rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '14px 24px',
+            borderBottom: '1px solid #e2e8f0',
+            background: 'rgba(255, 255, 255, 0.94)',
+            backdropFilter: 'blur(12px)',
           }}
         >
-          <div
+          <Link
+            href="/practice/playground"
             style={{
-              width: 56,
-              height: 56,
-              borderRadius: '50%',
-              background: 'rgba(239, 68, 68, 0.1)',
-              color: '#ef4444',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'center',
-              margin: '0 auto 1.25rem',
+              gap: 9,
+              textDecoration: 'none',
+              color: '#fff',
+              fontWeight: 800,
+              fontSize: '1rem',
+              whiteSpace: 'nowrap',
             }}
           >
-            <Lock size={26} />
-          </div>
-          <h2 style={{ fontSize: '1.25rem', fontWeight: 800, margin: '0 0 0.5rem' }}>Session Not Found or Private</h2>
-          <p style={{ fontSize: '0.875rem', color: '#94a3b8', lineHeight: 1.5, margin: '0 0 1.5rem' }}>
-            This playground code session may have been deleted, unshared by the author, or never existed.
-          </p>
+            <img src="/logo-full.png" alt="NexLab" style={{ height: 28, width: "auto", objectFit: "contain", display: "block" }} />
+          </Link>
           <Link
             href="/practice/playground"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 8,
-              padding: '10px 20px',
-              borderRadius: 12,
-              background: '#7c3aed',
-              color: '#fff',
-              fontSize: '0.875rem',
-              fontWeight: 700,
+              gap: 6,
+              minHeight: 40,
+              padding: '7px 14px',
+              borderRadius: 10,
+              background: '#ffffff',
+              border: '1px solid #e2e8f0',
+              color: '#334155',
+              fontSize: '0.82rem',
+              fontWeight: 600,
               textDecoration: 'none',
             }}
           >
-            <Terminal size={15} /> Open NexLab Playground
+            Open Playground
           </Link>
-        </div>
-      </main>
+        </header>
+        <main
+          style={{
+            flex: 1,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 24,
+            textAlign: 'center',
+          }}
+        >
+          <div
+            style={{
+              maxWidth: 420,
+              background: '#ffffff',
+              backdropFilter: 'blur(16px)',
+              border: '1px solid #e2e8f0',
+              borderRadius: 24,
+              padding: '2.5rem 2rem',
+            }}
+          >
+            <div
+              style={{
+                width: 56,
+                height: 56,
+                borderRadius: '50%',
+                background: 'rgba(239, 68, 68, 0.1)',
+                color: '#ef4444',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                margin: '0 auto 1.25rem',
+              }}
+            >
+              <Lock size={26} />
+            </div>
+            <h1 style={{ fontSize: '1.25rem', fontWeight: 800, margin: '0 0 0.5rem' }}>Session Not Found or Private</h1>
+            <p style={{ fontSize: '0.875rem', color: '#94a3b8', lineHeight: 1.5, margin: '0 0 1.5rem' }}>
+              This playground code session may have been deleted, unshared by the author, or never existed.
+            </p>
+            <Link
+              href="/practice/playground"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '10px 20px',
+                borderRadius: 12,
+                background: '#7c3aed',
+                color: '#fff',
+                fontSize: '0.875rem',
+                fontWeight: 700,
+                textDecoration: 'none',
+              }}
+            >
+              <Terminal size={15} /> Open NexLab Playground
+            </Link>
+          </div>
+        </main>
+      </div>
     );
   }
 
@@ -313,60 +370,142 @@ export default function SharedPlaygroundPage() {
     <main
       style={{
         minHeight: '100vh',
-        background: '#090d16',
-        color: '#f8fafc',
+        background: '#f8fafc',
+        color: '#0f172a',
         fontFamily: "'Inter', -apple-system, sans-serif",
         display: 'flex',
         flexDirection: 'column',
       }}
     >
+      <style>{`
+        @media (max-width: 640px) {
+          .pg-header {
+            padding: 10px 12px !important;
+            gap: 8px !important;
+          }
+          .pg-breadcrumb {
+            display: none !important;
+          }
+          .pg-actions {
+            gap: 6px !important;
+            flex-shrink: 0 !important;
+          }
+          .pg-action-btn {
+            min-height: 40px !important;
+            padding: 0 10px !important;
+            font-size: 0.78rem !important;
+            white-space: nowrap !important;
+          }
+          .pg-main-container {
+            padding: 16px 12px !important;
+          }
+          .pg-editor-header {
+            padding: 10px 12px !important;
+            gap: 8px !important;
+          }
+          .pg-preview-badge {
+            font-size: 0.68rem !important;
+          }
+          .pg-meta-sep {
+            display: none !important;
+          }
+        }
+        @media (max-width: 440px) {
+          .pg-header {
+            padding: 10px 12px !important;
+            gap: 12px !important;
+          }
+          .pg-brand-link {
+            min-width: 40px !important;
+            min-height: 40px !important;
+            justify-content: center !important;
+          }
+          .pg-brand-text {
+            display: inline !important;
+            font-size: 0.92rem !important;
+          }
+          .pg-action-btn {
+            padding: 0 9px !important;
+            font-size: 0.74rem !important;
+            gap: 5px !important;
+          }
+        }
+        .pg-code-surface .cm-editor,
+        .pg-code-surface .cm-editor.cm-focused {
+          border: none !important;
+          outline: none !important;
+          box-shadow: none !important;
+          background: #0d1117 !important;
+        }
+        .pg-code-surface .cm-gutters {
+          background: #0d1117 !important;
+          border-right: 1px solid #21262d !important;
+          color: #6e7681 !important;
+        }
+        .pg-code-surface > div,
+        .pg-code-surface > div [class*="wrap"] {
+          border: none !important;
+          border-radius: 0 !important;
+          box-shadow: none !important;
+          background: #0d1117 !important;
+        }
+        .pg-code-surface [class*="gutter"] {
+          background: #0d1117 !important;
+          border-right: 1px solid rgba(148, 163, 184, 0.14) !important;
+          color: #6e7681 !important;
+        }
+      `}</style>
       {/* Top Navbar */}
       <header
+        className="pg-header"
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           padding: '14px 24px',
-          borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
-          background: 'rgba(15, 23, 42, 0.8)',
+          borderBottom: '1px solid #e2e8f0',
+          background: 'rgba(255, 255, 255, 0.94)',
           backdropFilter: 'blur(12px)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
           <Link
             href="/practice/playground"
+            className="pg-brand-link"
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: 8,
+              gap: 9,
               textDecoration: 'none',
               color: '#fff',
               fontWeight: 800,
               fontSize: '1rem',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
             }}
           >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo.png" alt="NexLab" style={{ width: 28, height: 28, borderRadius: 6 }} />
-            <span>NexLab</span>
+            <img src="/logo-full.png" alt="NexLab" style={{ height: 28, width: "auto", objectFit: "contain", display: "block" }} />
           </Link>
-          <span style={{ color: 'rgba(255,255,255,0.2)', fontSize: '0.9rem' }}>/</span>
-          <span style={{ color: '#94a3b8', fontSize: '0.875rem', fontWeight: 600 }}>Shared Playground</span>
+          <span className="pg-breadcrumb" style={{ color: '#cbd5e1', fontSize: '0.9rem' }}>/</span>
+          <span className="pg-breadcrumb" style={{ color: '#64748b', fontSize: '0.875rem', fontWeight: 600 }}>Shared Playground</span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div className="pg-actions" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <button
+            className="pg-action-btn"
             onClick={handleCopyLink}
             style={{
               display: 'flex',
               alignItems: 'center',
               gap: 6,
-              background: 'rgba(255, 255, 255, 0.06)',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              color: '#f1f5f9',
+              background: '#ffffff',
+              border: '1px solid #e2e8f0',
+              color: '#334155',
               padding: '7px 14px',
               borderRadius: 10,
               fontSize: '0.82rem',
               fontWeight: 600,
+              whiteSpace: 'nowrap',
               cursor: 'pointer',
               transition: 'all 0.15s ease',
             }}
@@ -376,6 +515,7 @@ export default function SharedPlaygroundPage() {
           </button>
 
           <button
+            className="pg-action-btn"
             onClick={handleForkInPlayground}
             style={{
               display: 'flex',
@@ -388,6 +528,7 @@ export default function SharedPlaygroundPage() {
               borderRadius: 10,
               fontSize: '0.82rem',
               fontWeight: 700,
+              whiteSpace: 'nowrap',
               cursor: 'pointer',
               boxShadow: '0 2px 10px rgba(124, 58, 237, 0.35)',
             }}
@@ -399,12 +540,12 @@ export default function SharedPlaygroundPage() {
       </header>
 
       {/* Main Content Area */}
-      <div style={{ flex: 1, maxWidth: 1100, width: '100%', margin: '0 auto', padding: '28px 24px' }}>
+      <div className="pg-main-container" style={{ flex: 1, maxWidth: 1100, width: '100%', margin: '0 auto', padding: '28px 24px' }}>
         {/* Session Metadata Card */}
         <div
           style={{
-            background: 'rgba(30, 41, 59, 0.45)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
+            background: '#ffffff',
+            border: '1px solid #e2e8f0',
             borderRadius: 16,
             padding: '20px 24px',
             marginBottom: 20,
@@ -416,15 +557,15 @@ export default function SharedPlaygroundPage() {
           }}
         >
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-              <h1 style={{ fontSize: '1.35rem', fontWeight: 800, margin: 0, color: '#fff' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6, flexWrap: 'wrap' }}>
+              <h1 style={{ fontSize: '1.35rem', fontWeight: 800, margin: 0, color: '#0f172a' }}>
                 {session.title || 'Untitled Session'}
               </h1>
               <span
                 style={{
-                  background: 'rgba(124, 58, 237, 0.18)',
-                  color: '#c4b5fd',
-                  border: '1px solid rgba(124, 58, 237, 0.3)',
+                  background: '#f5f3ff',
+                  color: '#6d28d9',
+                  border: '1px solid #ddd6fe',
                   padding: '3px 10px',
                   borderRadius: 20,
                   fontSize: '0.75rem',
@@ -435,16 +576,29 @@ export default function SharedPlaygroundPage() {
                 {session.language || 'python'}
               </span>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 16, fontSize: '0.82rem', color: '#94a3b8' }}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px 14px', fontSize: '0.82rem', color: '#64748b' }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                 <User size={13} />
-                Shared by <strong style={{ color: '#e2e8f0' }}>{author}</strong>
+                Shared by <strong style={{ color: '#0f172a' }}>{author}</strong>
               </span>
-              <span>•</span>
+              <span className="pg-meta-sep">•</span>
               <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                 <Code2 size={13} />
                 {lines.length} lines ({((session.code?.length || 0) / 1024).toFixed(1)} KB)
               </span>
+              {session.updated_at && (() => {
+                const d = new Date(session.updated_at.replace(/\+00:00Z$/i, 'Z'));
+                if (Number.isNaN(d.getTime())) return null;
+                return (
+                  <>
+                    <span className="pg-meta-sep">•</span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <Calendar size={13} />
+                      Updated {d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                    </span>
+                  </>
+                );
+              })()}
             </div>
           </div>
 
@@ -454,9 +608,9 @@ export default function SharedPlaygroundPage() {
               display: 'flex',
               alignItems: 'center',
               gap: 6,
-              background: 'rgba(255, 255, 255, 0.08)',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              color: '#f8fafc',
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              color: '#334155',
               padding: '8px 16px',
               borderRadius: 10,
               fontSize: '0.82rem',
@@ -473,7 +627,7 @@ export default function SharedPlaygroundPage() {
         <div
           style={{
             background: '#0d1117',
-            border: '1px solid rgba(255, 255, 255, 0.1)',
+            border: '1px solid rgba(148, 163, 184, 0.18)',
             borderRadius: 16,
             overflow: 'hidden',
             boxShadow: '0 8px 32px rgba(0, 0, 0, 0.35)',
@@ -481,33 +635,47 @@ export default function SharedPlaygroundPage() {
         >
           {/* Editor Header Bar */}
           <div
+            className="pg-editor-header"
             style={{
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
+              gap: 12,
               padding: '10px 18px',
               background: '#161b22',
-              borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+              borderBottom: '1px solid #21262d',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <div style={{ display: 'flex', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
                 <div style={{ width: 10, height: 10, borderRadius: '50%', background: '#ff5f56' }} />
                 <div style={{ width: 10, height: 10, borderRadius: '50%', background: '#ffbd2e' }} />
                 <div style={{ width: 10, height: 10, borderRadius: '50%', background: '#27c93f' }} />
               </div>
-              <span style={{ fontSize: '0.8rem', color: '#a6adc8', marginLeft: 8, fontFamily: 'monospace' }}>
+              <span
+                style={{
+                  fontSize: '0.8rem',
+                  color: '#a6adc8',
+                  marginLeft: 8,
+                  fontFamily: 'monospace',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  minWidth: 0,
+                }}
+              >
                 {slugifyFilename(session.title, session.language)}
               </span>
             </div>
 
-            <span style={{ fontSize: '0.75rem', color: '#8b949e', fontWeight: 600 }}>READ-ONLY PREVIEW</span>
+            <span className="pg-preview-badge" style={{ fontSize: '0.75rem', color: '#8b949e', fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0 }}>READ-ONLY PREVIEW</span>
           </div>
 
           {/* Syntax-highlighted read-only code display */}
           <div
+            className="pg-code-surface"
             style={{
-              height: Math.max(240, Math.min(720, lines.length * 22 + 40)),
+              height: Math.max(120, Math.min(720, lines.length * 22 + 32)),
               width: '100%',
             }}
           >
@@ -526,20 +694,21 @@ export default function SharedPlaygroundPage() {
           <div
             style={{
               marginTop: 20,
-              background: '#0d1117',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
+              background: '#ffffff',
+              border: '1px solid #e2e8f0',
               borderRadius: 14,
               padding: 16,
             }}
           >
-            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#8b949e', textTransform: 'uppercase' }}>
+            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
               Standard Input (stdin)
             </span>
             <pre
               style={{
                 margin: '8px 0 0',
                 padding: '10px 14px',
-                background: 'rgba(255, 255, 255, 0.03)',
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
                 borderRadius: 8,
                 fontSize: '0.85rem',
                 color: '#94a3b8',

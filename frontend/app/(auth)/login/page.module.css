@@ -10,10 +10,18 @@
   align-items: center;
   justify-content: center;
   background: radial-gradient(circle at 10% 20%, #f7f3ff 0%, #ffffff 50%, #f3ebff 100%);
-  overflow: hidden;
+  overflow: clip;
   padding: 24px;
   font-family: var(--font-display);
   box-sizing: border-box;
+}
+
+.blobLayer {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
 }
 
 /* Ambient Floating Blobs */
@@ -127,7 +135,7 @@
   width: 44px;
   height: 44px;
   border-radius: 12px;
-  background: linear-gradient(135deg, #7c3aed, #9333ea);
+  background: #ffffff; padding: 3px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -198,7 +206,7 @@
 }
 
 .heroTitleGradient {
-  background: linear-gradient(135deg, #7c3aed 20%, #a855f7 70%, #d946ef 100%);
+  background: linear-gradient(135deg, #6d28d9 0%, #7c3aed 45%, #a855f7 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
 }
@@ -230,7 +238,7 @@
   align-items: center;
   text-align: center;
   gap: 6px;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.02);
 }
 
@@ -594,7 +602,7 @@
   border: 1px solid #ede9fe;
   padding: 6px 14px;
   border-radius: 999px;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
 
 .institutionLink:hover {
@@ -649,7 +657,7 @@
 .inputIcon {
   position: absolute;
   left: 14px;
-  color: #94a3b8;
+  color: #475569;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -666,7 +674,7 @@
   color: #0f172a;
   background: #f8fafc;
   outline: none;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
   box-sizing: border-box;
 }
 
@@ -677,7 +685,7 @@
 }
 
 .textInput[type="password"],
-.inputWrap .textInput {
+.inputWrapper .textInput {
   padding-right: 48px;
 }
 
@@ -700,6 +708,7 @@
   align-items: center;
   justify-content: center;
   padding: 0;
+  z-index: 2;
   transition: color 0.15s ease;
 }
 
@@ -773,7 +782,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
   box-shadow: 0 4px 14px rgba(124, 58, 237, 0.28);
 }
 
@@ -828,7 +837,7 @@
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
 
 .socialBtn:hover {
@@ -863,6 +872,8 @@
   color: #7c3aed;
   font-weight: 700;
   text-decoration: none;
+  white-space: nowrap;
+  display: inline-block;
   transition: color 0.15s ease;
 }
 
@@ -918,7 +929,7 @@
   width: 32px;
   height: 32px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #7c3aed, #6366f1);
+  background: linear-gradient(135deg, #7c3aed, #6d28d9);
   color: #ffffff;
   font-weight: 800;
   font-size: 15px;
@@ -929,7 +940,7 @@
 .mobileBrandName {
   font-size: 18px;
   font-weight: 800;
-  color: #1e1b4b;
+  color: #0f172a;
   letter-spacing: -0.02em;
 }
 .inputWrapper:focus-within {
@@ -951,5 +962,14 @@
   }
   .formPane {
     padding: 36px 30px;
+  }
+}
+
+@media (max-width: 540px) {
+  .forgotPwLink {
+    padding: 6px 2px;
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
   }
 }

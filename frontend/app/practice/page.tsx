@@ -8,7 +8,7 @@ import { platformUserService, type PlatformCourse, type Progress } from '@/servi
 import styles from './practice.content.module.css';
 import { CourseIcon } from '@/components/courses/CourseIcon';
 import {
-  BookOpen, Code2, Trophy, Search, RefreshCw, ChevronRight,
+  BookOpen, Code2, Trophy, Search, ChevronRight,
   BarChart2, LayoutGrid, Sparkles, ChevronDown, Check,
   Layers, Database, FileText, X
 } from 'lucide-react';
@@ -31,12 +31,12 @@ function CardMiniArt({ slug, language }: { slug: string; language: string }) {
   if (s.includes('python-foundations') || s.includes('python-basics')) {
     return (
       <svg width="68" height="50" viewBox="0 0 68 50" fill="none">
-        <rect x="12" y="8" width="44" height="28" rx="3" fill="#1e1b4b" stroke="#334155" strokeWidth="1.5"/>
+        <rect x="12" y="8" width="44" height="28" rx="3" fill="#0f172a" stroke="#334155" strokeWidth="1.5"/>
         <rect x="8" y="36" width="52" height="4" rx="2" fill="#cbd5e1"/>
         <circle cx="34" cy="22" r="7" fill="#3776AB"/>
         <circle cx="37" cy="23" r="6" fill="#FFD43B"/>
         <circle cx="32" cy="19" r="1" fill="#ffffff"/>
-        <circle cx="39" cy="26" r="1" fill="#1e1b4b"/>
+        <circle cx="39" cy="26" r="1" fill="#0f172a"/>
       </svg>
     );
   }
@@ -45,13 +45,13 @@ function CardMiniArt({ slug, language }: { slug: string; language: string }) {
   if (s.includes('algo')) {
     return (
       <svg width="68" height="50" viewBox="0 0 68 50" fill="none">
-        <rect x="14" y="6" width="40" height="38" rx="4" fill="#ffffff" stroke="#c7d2fe" strokeWidth="1.5"/>
+        <rect x="14" y="6" width="40" height="38" rx="4" fill="#ffffff" stroke="#ddd6fe" strokeWidth="1.5"/>
         <circle cx="26" cy="18" r="3.5" fill="#38bdf8"/>
-        <circle cx="42" cy="22" r="3.5" fill="#818cf8"/>
-        <circle cx="30" cy="34" r="3.5" fill="#4f46e5"/>
+        <circle cx="42" cy="22" r="3.5" fill="#a78bfa"/>
+        <circle cx="30" cy="34" r="3.5" fill="#7c3aed"/>
         <line x1="26" y1="18" x2="42" y2="22" stroke="#93c5fd" strokeWidth="2"/>
         <line x1="26" y1="18" x2="30" y2="34" stroke="#93c5fd" strokeWidth="2"/>
-        <line x1="42" y1="22" x2="30" y2="34" stroke="#c7d2fe" strokeWidth="2"/>
+        <line x1="42" y1="22" x2="30" y2="34" stroke="#ddd6fe" strokeWidth="2"/>
       </svg>
     );
   }
@@ -86,9 +86,9 @@ function CardMiniArt({ slug, language }: { slug: string; language: string }) {
   if (s.includes('sql')) {
     return (
       <svg width="68" height="50" viewBox="0 0 68 50" fill="none">
-        <ellipse cx="34" cy="15" rx="18" ry="6" fill="#a5b4fc" stroke="#6366f1" strokeWidth="1.5"/>
-        <path d="M16 15V25C16 28.3 24 31 34 31C44 31 52 28.3 52 25V15" fill="#818cf8" stroke="#6366f1" strokeWidth="1.5"/>
-        <path d="M16 25V35C16 38.3 24 41 34 41C44 41 52 38.3 52 35V25" fill="#6366f1" stroke="#4f46e5" strokeWidth="1.5"/>
+        <ellipse cx="34" cy="15" rx="18" ry="6" fill="#c4b5fd" stroke="#7c3aed" strokeWidth="1.5"/>
+        <path d="M16 15V25C16 28.3 24 31 34 31C44 31 52 28.3 52 25V15" fill="#a78bfa" stroke="#7c3aed" strokeWidth="1.5"/>
+        <path d="M16 25V35C16 38.3 24 41 34 41C44 41 52 38.3 52 35V25" fill="#7c3aed" stroke="#7c3aed" strokeWidth="1.5"/>
       </svg>
     );
   }
@@ -137,7 +137,7 @@ function CardMiniArt({ slug, language }: { slug: string; language: string }) {
   // Fallback: IDE window
   return (
     <svg width="68" height="50" viewBox="0 0 68 50" fill="none">
-      <rect x="12" y="8" width="44" height="32" rx="4" fill="#1e1b4b" stroke="#334155" strokeWidth="1.5"/>
+      <rect x="12" y="8" width="44" height="32" rx="4" fill="#0f172a" stroke="#334155" strokeWidth="1.5"/>
       <rect x="12" y="8" width="44" height="7" rx="3" fill="#334155"/>
       <circle cx="16" cy="11.5" r="1.2" fill="#ef4444"/>
       <circle cx="20" cy="11.5" r="1.2" fill="#f59e0b"/>
@@ -172,7 +172,7 @@ function HeroDeskArtwork() {
 
       {/* Stack of 4 Books */}
       {/* Book 1 (Bottom - Navy) */}
-      <rect x="52" y="112" width="56" height="8" rx="2" fill="#1e1b4b"/>
+      <rect x="52" y="112" width="56" height="8" rx="2" fill="#0f172a"/>
       <rect x="54" y="114" width="4" height="4" fill="#e2e8f0"/>
       {/* Book 2 (Teal) */}
       <rect x="50" y="104" width="54" height="8" rx="2" fill="#0d9488"/>
@@ -188,7 +188,7 @@ function HeroDeskArtwork() {
       <rect x="105" y="115" width="76" height="5" rx="2" fill="#64748b"/>
       <rect x="134" y="115" width="18" height="2" rx="1" fill="#94a3b8"/>
       {/* Laptop screen body */}
-      <rect x="110" y="66" width="66" height="49" rx="4" fill="#1e1b4b" stroke="#334155" strokeWidth="1.5"/>
+      <rect x="110" y="66" width="66" height="49" rx="4" fill="#0f172a" stroke="#334155" strokeWidth="1.5"/>
       {/* Glowing screen display */}
       <rect x="113" y="69" width="60" height="42" rx="2" fill="#0f172a"/>
       {/* Screen code symbols </> */}
@@ -231,8 +231,11 @@ export default function PracticePage() {
       platformUserService.getProgress().catch(() => null),
     ])
       .then(([coursesData, progressData]) => {
-        setCourses(coursesData);
+        setCourses(Array.isArray(coursesData) ? coursesData : []);
         setProgress(progressData);
+      })
+      .catch(() => {
+        setCourses([]);
       })
       .finally(() => setLoading(false));
   }, []);
@@ -252,7 +255,7 @@ export default function PracticePage() {
         }
 
         // Level
-        if (diffFilter !== 'all' && c.difficulty !== diffFilter) {
+        if (diffFilter !== 'all' && (c.difficulty || '').toLowerCase() !== diffFilter) {
           return false;
         }
 
@@ -335,12 +338,13 @@ export default function PracticePage() {
   const resetAllFilters = () => {
     setSearch('');
     setDiffFilter('all');
+    setStatusFilter('all');
     setCategoryFilter('all');
     setLangFilter('all');
     setSortBy('popular');
   };
 
-  const hasActiveFilters = search || diffFilter !== 'all' || categoryFilter !== 'all' || langFilter !== 'all' || sortBy !== 'popular';
+  const hasActiveFilters = search || diffFilter !== 'all' || statusFilter !== 'all' || categoryFilter !== 'all' || langFilter !== 'all' || sortBy !== 'popular';
 
   if (loading) {
     return (
@@ -396,7 +400,7 @@ export default function PracticePage() {
               <Search size={17} className={styles.searchIcon} />
               <input
                 className={styles.searchInput}
-                placeholder="Search courses or topics (e.g. Python, DSA, SQL, Web...)"
+                placeholder="Search courses or topics…"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
               />
@@ -422,26 +426,35 @@ export default function PracticePage() {
                 </button>
               ))}
             </div>
-            <div className={styles.levelFilterGroup}>
-              {([
-                { id: 'all', label: 'All Status' },
-                { id: 'in_progress', label: 'In Progress' },
-                { id: 'completed', label: 'Completed' },
-                { id: 'not_started', label: 'Not Started' },
-              ] as const).map(st => (
-                <button
-                  key={st.id}
-                  className={`${styles.levelBtn} ${statusFilter === st.id ? styles.levelBtnActive : ''}`}
-                  onClick={() => setStatusFilter(st.id)}
-                >
-                  {st.label}
-                </button>
-              ))}
-            </div>
           </div>
 
-          {/* Bottom Row: 3 Dropdown Filters */}
+          {/* Bottom Row: Dropdown Filters */}
           <div className={styles.filterRowBottom}>
+
+            {/* Status Dropdown */}
+            <div className={styles.dropdownWrapper}>
+              <div className={`${styles.selectBox} ${statusFilter !== 'all' ? styles.selectBoxActive : ''}`}>
+                <Check size={15} className={styles.selectIcon} />
+                <span className={styles.selectLabel}>
+                  {statusFilter === 'all' && 'All Status'}
+                  {statusFilter === 'in_progress' && 'In Progress'}
+                  {statusFilter === 'completed' && 'Completed'}
+                  {statusFilter === 'not_started' && 'Not Started'}
+                </span>
+                <ChevronDown size={14} className={styles.selectChevron} />
+                <select
+                  className={styles.nativeSelect}
+                  value={statusFilter}
+                  onChange={e => setStatusFilter(e.target.value as 'all' | 'in_progress' | 'completed' | 'not_started')}
+                  aria-label="Filter by Status"
+                >
+                  <option value="all">All Status</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="completed">Completed</option>
+                  <option value="not_started">Not Started</option>
+                </select>
+              </div>
+            </div>
             
             {/* Category Dropdown */}
             <div className={styles.dropdownWrapper}>
@@ -541,12 +554,7 @@ export default function PracticePage() {
         </div>
 
         {/* ══ 3. COURSE CARDS GRID ══ */}
-        {loading ? (
-          <div className={styles.loadingContainer}>
-            <RefreshCw size={26} className={styles.spinAnimation} />
-            <span>Loading courses catalog…</span>
-          </div>
-        ) : filteredCourses.length === 0 ? (
+        {filteredCourses.length === 0 ? (
           <div className={styles.emptyContainer}>
             <p className={styles.emptyTitle}>No courses match your search or filter</p>
             <p className={styles.emptySubtitle}>
@@ -559,7 +567,8 @@ export default function PracticePage() {
         ) : (
           <div className={styles.coursesGrid}>
             {filteredCourses.map(course => {
-              const diffConfig = DIFF_CONFIG[course.difficulty] ?? DIFF_CONFIG.beginner;
+              const diffKey = (course.difficulty || '').toLowerCase() as keyof typeof DIFF_CONFIG;
+              const diffConfig = DIFF_CONFIG[diffKey] ?? DIFF_CONFIG.beginner;
               const courseProgress = progress?.by_course?.[course.id];
               const solvedCount = courseProgress?.solved ?? 0;
               const totalCount = course.exercise_count || 1;
@@ -605,9 +614,14 @@ export default function PracticePage() {
 
                   {/* Topic Tags */}
                   <div className={styles.tagsRow}>
-                    {(course.tags || []).slice(0, 4).map(t => (
+                    {(course.tags || []).slice(0, 3).map(t => (
                       <span key={t} className={styles.tagPill}>{t}</span>
                     ))}
+                    {(course.tags || []).length > 3 && (
+                      <span className={styles.tagPill} style={{ opacity: 0.78 }}>
+                        +{(course.tags || []).length - 3}
+                      </span>
+                    )}
                   </div>
 
                   {/* Footer Stats & View course link */}
@@ -647,13 +661,56 @@ export default function PracticePage() {
                         <span className={styles.progressText}>{percent}% complete</span>
                       </>
                     ) : (
-                      <span className={styles.notStartedText}>Not started</span>
+                      <>
+                        <div className={styles.progressTrackMuted} role="progressbar" aria-valuenow={0} aria-valuemin={0} aria-valuemax={100} aria-label={`${course.title} progress`}>
+                          <div className={styles.progressFillMuted} style={{ width: '0%' }} />
+                        </div>
+                        <span className={styles.notStartedText}>0% · Not started</span>
+                      </>
                     )}
                   </div>
 
                 </div>
               );
             })}
+            {filteredCourses.length % 3 === 1 && (
+              <div
+                role="link"
+                tabIndex={0}
+                className={`${styles.courseCard} ${styles.createCourseCta}`}
+                onClick={() => router.push('/practice/create')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    router.push('/practice/create');
+                  }
+                }}
+              >
+                <div
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 12,
+                    background: 'rgba(124, 58, 237, 0.1)',
+                    color: '#7c3aed',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Sparkles size={18} />
+                </div>
+                <h2 className={styles.cardTitle} style={{ margin: 0 }}>
+                  Create your own course
+                </h2>
+                <p className={styles.cardDesc} style={{ maxWidth: 360, margin: 0 }}>
+                  Turn your syllabus, notes, or practice set into an interactive coding track with live labs.
+                </p>
+                <span className={styles.viewCourseLink} style={{ marginTop: 4 }}>
+                  Open Course Builder <ChevronRight size={14} />
+                </span>
+              </div>
+            )}
           </div>
         )}
 

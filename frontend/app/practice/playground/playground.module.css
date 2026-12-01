@@ -197,7 +197,8 @@
 }
 
 .primaryRunBtn:disabled {
-  opacity: 0.65;
+  background: #94a3b8;
+  opacity: 0.85;
   cursor: not-allowed;
   box-shadow: none;
 }
@@ -492,7 +493,7 @@
   box-shadow: 0 4px 16px rgba(15, 23, 42, 0.03);
   min-width: 0;
   box-sizing: border-box;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .filesHeader {
@@ -574,6 +575,7 @@
 }
 
 .fileItemRow {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -895,6 +897,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
   font-family: var(--font-mono);
   font-size: 11px;
   color: #a6adc8;
@@ -904,6 +908,7 @@
   display: flex;
   align-items: center;
   gap: 16px;
+  flex-wrap: wrap;
 }
 
 .editorStatusRight {
@@ -962,13 +967,13 @@
 }
 
 .terminalBody {
-  padding: 14px;
-  min-height: 150px;
-  max-height: 240px;
+  padding: 10px 14px;
+  min-height: 112px;
+  max-height: 180px;
   overflow-y: auto;
   font-family: var(--font-mono);
   font-size: 12.5px;
-  line-height: 1.6;
+  line-height: 1.5;
   color: #f1f5f9;
 }
 
@@ -1758,14 +1763,114 @@
   .topToolbar {
     flex-wrap: wrap;
     align-items: stretch;
+    gap: 6px;
+    padding: 8px 10px;
   }
-  .toolbarLeft,
+  .toolbarLeft {
+    width: 100%;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .langSelectorWrap {
+    flex: 1;
+    min-width: 0;
+  }
+  .langDropdown {
+    width: 100%;
+    min-width: 0;
+    text-overflow: ellipsis;
+    padding: 6px 10px;
+    font-size: 12.5px;
+  }
+  .primaryRunBtn {
+    min-height: 36px;
+    padding: 6px 12px;
+    font-size: 12.5px;
+  }
+  .stopBtn:disabled {
+    display: none;
+  }
   .toolbarRight {
     width: 100%;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+  }
+  .toolbarRight::-webkit-scrollbar {
+    display: none;
+  }
+  .toolbarRight .secondaryToolBtn,
+  .toolbarRight .toolActionBtn {
+    flex-shrink: 0;
+    white-space: nowrap;
+    min-height: 36px;
+    padding: 6px 9px;
+    font-size: 11.5px;
+    gap: 5px;
+  }
+  .moreOptionsBtn {
+    min-width: 36px;
+    min-height: 36px;
+    flex-shrink: 0;
+  }
+  .ideCompactHeader {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .ideCompactLeft {
+    gap: 6px;
+    min-width: 0;
+  }
+  .ideCompactTitle {
+    font-size: 15px;
+    white-space: nowrap;
+  }
+  .ideLangCountBadge {
+    display: none;
+  }
+  .ideCompactRight {
+    flex-shrink: 0;
+  }
+  .ideSavedPill,
+  .ideDirtyPill {
+    font-size: 10.5px;
+    padding: 3px 8px;
+    white-space: nowrap;
+  }
+  .sessionRenameInput {
+    min-height: 32px;
+  }
+  .stdinClearBtn {
+    min-height: 36px;
+    min-width: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .terminalClearBtn {
+    min-height: 36px !important;
+    min-width: 44px;
   }
   .ctrlKbd {
     display: none;
+  }
+  .editorStatusLeft {
+    gap: 10px;
+  }
+  .inspectorHeaderActions {
+    display: none;
+  }
+  .tabCloseBtn,
+  .addTabBtn,
+  .tabIconAction,
+  .filesAddBtn {
+    min-width: 36px;
+    min-height: 36px;
+  }
+  .inspectorTabBtn {
+    min-height: 36px;
   }
   .workspaceLayout,
   .workspaceLayout[data-files-collapsed='true'],
@@ -1796,6 +1901,12 @@
   }
   .inspectorRightCol {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .statusHideMobile {
+    display: none !important;
   }
 }
 
@@ -1858,9 +1969,9 @@
 .ideLangCountBadge {
   font-size: 11.5px;
   font-weight: 600;
-  color: #4f46e5;
-  background: #eef2ff;
-  border: 1px solid #c7d2fe;
+  color: #7c3aed;
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
   padding: 3px 9px;
   border-radius: 999px;
 }
@@ -1893,17 +2004,17 @@
   gap: 6px;
   padding: 6px 12px;
   border-radius: 8px;
-  border: 1px solid #c7d2fe;
-  background: #eef2ff;
-  color: #4338ca;
+  border: 1px solid #ddd6fe;
+  background: #f5f3ff;
+  color: #6d28d9;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
   transition: all 0.15s ease;
 }
 .ideAiToolbarBtn:hover {
-  background: #4f46e5;
-  border-color: #4f46e5;
+  background: #7c3aed;
+  border-color: #7c3aed;
   color: #ffffff;
 }
 .mobileFilesToggle {
@@ -1938,19 +2049,79 @@
   transition: background 0.15s ease, width 0.15s ease;
 }
 .verticalSplitHandle:hover::after {
-  background: #6366f1;
+  background: #7c3aed;
   width: 68px;
 }
+.mobileFilesBackdrop {
+  display: none;
+}
 @media (max-width: 860px) {
-  .mobileFilesToggle { display: inline-flex; }
+  .mobileFilesToggle {
+    display: inline-flex;
+    min-height: 36px;
+  }
+  .mobileFilesBackdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.4);
+    z-index: 255;
+  }
   .filesSidebarMobileOpen {
     display: flex !important;
     position: fixed;
-    left: 12px;
-    top: 108px;
-    bottom: 70px;
-    width: 260px !important;
-    z-index: 160;
-    box-shadow: 0 18px 48px rgba(15, 23, 42, 0.2);
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(290px, 84vw) !important;
+    border-radius: 0 16px 16px 0;
+    z-index: 260;
+    box-shadow: 0 18px 48px rgba(15, 23, 42, 0.25);
   }
 }
+
+@media (max-width: 768px) {
+  .workspaceGrid,
+  .ideContainer,
+  .editorPanel,
+  .mainWorkspace {
+    padding-bottom: 112px;
+  }
+  .offlineBannerCompact {
+    margin: 4px 8px 2px !important;
+    padding: 6px 10px !important;
+    font-size: 11.5px !important;
+    white-space: normal !important;
+    line-height: 1.35 !important;
+    text-overflow: clip !important;
+  }
+  .offlineBannerText {
+    white-space: normal;
+    line-height: 1.35;
+    text-overflow: clip;
+  }
+}
+
+.tabCloseBtn {
+  min-width: 28px !important;
+  min-height: 28px !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.terminalClearBtn {
+  min-height: 32px !important;
+  padding: 4px 10px !important;
+}
+@media (max-width: 768px) {
+  .tabCloseBtn {
+    min-width: 36px !important;
+    min-height: 36px !important;
+  }
+  .terminalClearBtn {
+    min-height: 36px !important;
+  }
+}
+
+.spin { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

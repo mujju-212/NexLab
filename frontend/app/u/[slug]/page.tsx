@@ -3,7 +3,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import Image from 'next/image';
 import {
   Award,
   BookOpen,
@@ -20,11 +19,12 @@ import {
   Printer,
   Share2,
   ShieldCheck,
-  User,
   Sparkles,
   Trophy,
   Zap,
 } from 'lucide-react';
+import { getAvatarInitials } from '@/lib/name-utils';
+import { NexLabLogo } from '@/components/shared/NexLabLogo';
 import { platformUserService, type PublicShowcaseProfile } from '@/services/platform-user.service';
 import styles from './profile-showcase.module.css';
 
@@ -90,6 +90,15 @@ function heatClass(count: number) {
   return styles.heatCell;
 }
 
+function safeUrl(value?: string | null): string {
+  const url = (value || '').trim();
+  if (!url) return '';
+  if (url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\') && !url.split('/').includes('..')) {
+    return url;
+  }
+  return /^https?:\/\//i.test(url) ? url : '';
+}
+
 export default function PublicProfileShowcasePage() {
   const params = useParams();
   const slug = typeof params?.slug === 'string' ? params.slug : '';
@@ -100,7 +109,7 @@ export default function PublicProfileShowcasePage() {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!slug) return;
+    if (!slug) { setErrorStatus('not_found'); setLoading(false); return; }
     let active = true;
     setLoading(true);
     setErrorStatus('none');
@@ -109,7 +118,11 @@ export default function PublicProfileShowcasePage() {
       .getPublicShowcase(slug)
       .then((data) => {
         if (!active) return;
-        setProfile(data as EnrichedShowcaseProfile);
+        const enriched = data as EnrichedShowcaseProfile;
+        setProfile(enriched);
+        if (enriched?.display_name) {
+          document.title = `${enriched.display_name} (@${enriched.slug || slug}) | NexLab`;
+        }
         setLoading(false);
       })
       .catch((err) => {
@@ -150,10 +163,13 @@ export default function PublicProfileShowcasePage() {
 
   const handleCopy = () => {
     if (typeof window === 'undefined') return;
-    navigator.clipboard?.writeText(window.location.href).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
+    navigator.clipboard
+      ?.writeText(window.location.href)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      })
+      .catch(() => {});
   };
 
   const handlePrint = () => {
@@ -166,24 +182,14 @@ export default function PublicProfileShowcasePage() {
         <header className={styles.topBar}>
           <div className={styles.topBarInner}>
             <Link href="/" className={styles.brandLink}>
-              <svg className={styles.brandLogo} viewBox="0 0 32 32" fill="none" aria-hidden="true">
-              <defs>
-                <linearGradient id="nlBrandGrad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-                  <stop stopColor="#6366f1" />
-                  <stop offset="1" stopColor="#7c3aed" />
-                </linearGradient>
-              </defs>
-              <rect width="32" height="32" rx="8" fill="url(#nlBrandGrad)" />
-              <path d="M9 22V10h2.8l7.4 8.6V10H22v12h-2.8l-7.4-8.6V22H9z" fill="#ffffff" />
-            </svg>
-              <span>NexLab</span>
-              <span className={styles.brandBadge}>Verified Portfolio</span>
+              <NexLabLogo size="md" showWordmark />
+              <span className={styles.brandBadge}>Public Portfolio</span>
             </Link>
           </div>
         </header>
         <div className={styles.stateWrap}>
           <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a', marginBottom: 6 }}>
-            Loading verified developer profile…
+            Loading public profile…
           </div>
           <div style={{ fontSize: 13, color: '#64748b' }}>Fetching standing, activity, and credentials</div>
         </div>
@@ -197,17 +203,7 @@ export default function PublicProfileShowcasePage() {
         <header className={styles.topBar}>
           <div className={styles.topBarInner}>
             <Link href="/" className={styles.brandLink}>
-              <svg className={styles.brandLogo} viewBox="0 0 32 32" fill="none" aria-hidden="true">
-              <defs>
-                <linearGradient id="nlBrandGrad" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-                  <stop stopColor="#6366f1" />
-                  <stop offset="1" stopColor="#7c3aed" />
-                </linearGradient>
-              </defs>
-              <rect width="32" height="32" rx="8" fill="url(#nlBrandGrad)" />
-              <path d="M9 22V10h2.8l7.4 8.6V10H22v12h-2.8l-7.4-8.6V22H9z" fill="#ffffff" />
-            </svg>
-              <span>NexLab</span>
+              <NexLabLogo size="md" showWordmark />
             </Link>
             <Link href="/register" className={styles.ctaBtn}>
               Join NexLab Free
@@ -247,36 +243,39 @@ export default function PublicProfileShowcasePage() {
   }
 
   const standing = profile.standing;
-  const initials = (profile.display_name || 'NL')
-    .trim()
-    .split(/\s+/)
-    .map((w: string) => w[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
+  const initials = getAvatarInitials(profile.display_name, 'NL');
 
-  const totalSolved = Math.max(
-    standing.problems_solved || 0,
-    (standing.easy_solved || 0) + (standing.medium_solved || 0) + (standing.hard_solved || 0)
-  );
-  const easyPct = totalSolved > 0 ? Math.round(((standing.easy_solved || 0) / totalSolved) * 100) : 0;
-  const medPct = totalSolved > 0 ? Math.round(((standing.medium_solved || 0) / totalSolved) * 100) : 0;
-  const hardPct = totalSolved > 0 ? Math.max(0, 100 - easyPct - medPct) : 0;
+  const diffTotal = (standing.easy_solved || 0) + (standing.medium_solved || 0) + (standing.hard_solved || 0);
+  const totalSolved = Math.max(standing.problems_solved || 0, diffTotal);
+  const isVerifiedCoder = totalSolved > 0;
+  const easyPct = diffTotal > 0 ? Math.round(((standing.easy_solved || 0) / diffTotal) * 100) : 0;
+  const medPct = diffTotal > 0 ? Math.round(((standing.medium_solved || 0) / diffTotal) * 100) : 0;
+  const hardPct = diffTotal > 0 ? Math.max(0, 100 - easyPct - medPct) : 0;
 
   const cohortSize = standing.cohort_size ?? 0;
   const rankLabel =
     standing.global_percentile != null && cohortSize >= 20
       ? `Top ${Math.max(1, 100 - Math.round(standing.global_percentile))}% Globally`
       : standing.global_rank
-        ? `Rank #${standing.global_rank}${cohortSize > 0 ? ` of ${cohortSize}` : ''}`
-        : 'Verified Coder';
+        ? cohortSize >= 10
+          ? `Rank #${standing.global_rank} of ${cohortSize}`
+          : standing.global_rank === 1
+            ? 'Top Performer'
+            : `Rank #${standing.global_rank}`
+        : isVerifiedCoder
+          ? 'Verified Coder'
+          : 'NexLab Member';
 
   const curBandStart = standing.current_level_xp ?? 0;
   const nextBandEnd = standing.next_level_xp ?? Math.max(curBandStart + 100, (standing.total_xp || 0) + 100);
   const xpInBand = Math.max(0, (standing.total_xp || 0) - curBandStart);
   const xpBandSpan = Math.max(1, nextBandEnd - curBandStart);
-  const xpPct = Math.min(100, Math.max(4, Math.round((xpInBand / xpBandSpan) * 100)));
+  const xpPct = Math.min(100, Math.max(0, Math.round((xpInBand / xpBandSpan) * 100)));
   const xpRemaining = Math.max(0, nextBandEnd - (standing.total_xp || 0));
+
+  const ringRadius = 40;
+  const ringCirc = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCirc * (1 - xpPct / 100);
 
   const topics = profile.top_topics || [];
   const certs = profile.certificates || [];
@@ -287,26 +286,25 @@ export default function PublicProfileShowcasePage() {
 
   return (
     <div className={styles.pageShell}>
-      {/* Sticky Glass Header */}
+      {/* Sticky Clean Header */}
       <header className={styles.topBar}>
         <div className={styles.topBarInner}>
           <Link href="/" className={styles.brandLink}>
-            <Image
-              src="/logo.png"
-              alt="NexLab"
-              width={92}
-              height={32}
-              className={styles.brandLogoImg}
-              priority
-            />
-            <span className={styles.brandBadge}>Verified Portfolio</span>
+            <NexLabLogo size="md" showWordmark />
+            <span className={styles.brandBadge}>{isVerifiedCoder ? 'Verified Portfolio' : 'Public Portfolio'}</span>
           </Link>
           <div className={styles.topActions}>
             <button type="button" onClick={handleCopy} className={styles.ghostBtn}>
               {copied ? <Check size={14} color="#16a34a" /> : <Share2 size={14} />}
               <span>{copied ? 'Copied' : 'Copy Link'}</span>
             </button>
-            <button type="button" onClick={handlePrint} className={styles.ghostBtn} aria-label="Export PDF" title="Export PDF">
+            <button
+              type="button"
+              onClick={handlePrint}
+              className={`${styles.ghostBtn} ${styles.iconOnlyMobileBtn}`}
+              aria-label="Export PDF"
+              title="Export PDF"
+            >
               <Printer size={14} />
               <span className={styles.hideMobileText}>Export PDF</span>
             </button>
@@ -318,47 +316,53 @@ export default function PublicProfileShowcasePage() {
         </div>
       </header>
 
-      {/* Bento Grid 2.0 Developer Portfolio */}
       <main className={styles.mainContainer}>
-        {/* 1. Full-Width Hero Identity Bento */}
-        <section className={styles.heroCard}>
-          <div className={styles.heroAccentBar} />
-          <div className={styles.heroInner}>
+        {/* 1. Top Hero Row: Soft Lavender Identity Banner + White XP Progress Ring */}
+        <div className={styles.heroRow}>
+          <section className={styles.heroBanner}>
+            <div className={styles.heroKickerRow}>
+              <span className={styles.heroKicker}>
+                <Sparkles size={12} />
+                {isVerifiedCoder ? 'NexLab Verified Portfolio' : 'NexLab Public Profile'}
+              </span>
+            </div>
             <div className={styles.identityLeft}>
               <div className={styles.avatarRing}>
-                {profile.avatar_url ? (
-                  <img
-                    src={profile.avatar_url}
-                    alt={profile.display_name}
-                    className={styles.avatarImg}
-                  />
+                {safeUrl(profile.avatar_url) ? (
+                  <img src={safeUrl(profile.avatar_url)} alt={profile.display_name} className={styles.avatarImg} />
                 ) : (
-                  <div className={styles.avatarIconWrap} aria-hidden="true">
-                    <User size={28} strokeWidth={2.1} />
-                    <span className={styles.avatarInitialsSub}>{initials}</span>
-                  </div>
+                  <span>{initials}</span>
                 )}
-                <span className={styles.verifiedDot} title="Verified NexLab Learner">
-                  <Check size={12} strokeWidth={3} />
-                </span>
+                {isVerifiedCoder && (
+                  <span className={styles.verifiedDot} title="Verified NexLab Learner">
+                    <Check size={12} strokeWidth={3} />
+                  </span>
+                )}
               </div>
               <div className={styles.identityText}>
                 <div className={styles.nameRow}>
                   <h1 className={styles.displayName}>{profile.display_name}</h1>
-                  <span className={styles.verifiedTag}>
+                  <span
+                    className={styles.verifiedTag}
+                    style={
+                      isVerifiedCoder
+                        ? undefined
+                        : { background: '#ffffff', color: '#475569', borderColor: '#cbd5e1' }
+                    }
+                  >
                     <ShieldCheck size={13} />
-                    Verified Developer
+                    {isVerifiedCoder ? 'Verified Developer' : 'NexLab Member'}
                   </span>
                 </div>
                 <div className={styles.handleMeta}>
                   <span className={styles.handleMono}>@{profile.slug}</span>
-                  <span>·</span>
+                  <span className={styles.handleDot}>·</span>
                   <span>
                     {standing.level_name || 'Learner'} · Level {standing.level || 1}
                   </span>
                   {profile.location && (
                     <>
-                      <span>·</span>
+                      <span className={styles.handleDot}>·</span>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                         <MapPin size={12} />
                         {profile.location}
@@ -375,7 +379,8 @@ export default function PublicProfileShowcasePage() {
                   {(standing.streak_days || 0) > 0 && (
                     <span className={styles.streakBadge}>
                       <Flame size={12} />
-                      {standing.streak_days}d streak {longestStreak > (standing.streak_days || 0) ? `(Best ${longestStreak}d)` : ''}
+                      {standing.streak_days}d streak{' '}
+                      {longestStreak > (standing.streak_days || 0) ? `(Best ${longestStreak}d)` : ''}
                     </span>
                   )}
                   {(standing.courses_completed || 0) > 0 && (
@@ -387,50 +392,101 @@ export default function PublicProfileShowcasePage() {
                 </div>
               </div>
             </div>
+          </section>
 
-            <div className={styles.heroMetrics}>
-              <div className={styles.kpiTrio}>
-                <div className={styles.kpiTile}>
-                  <div className={styles.kpiLabel}>Rating</div>
-                  <div className={styles.kpiValue}>{Math.round(standing.rating || 0)}</div>
-                  <div className={styles.kpiSub}>Platform Score</div>
-                </div>
-                <div className={styles.kpiTile}>
-                  <div className={styles.kpiLabel}>Total XP</div>
-                  <div className={styles.kpiValue}>{(standing.total_xp || 0).toLocaleString()}</div>
-                  <div className={styles.kpiSub}>Level {standing.level || 1}</div>
-                </div>
-                <div className={styles.kpiTile}>
-                  <div className={styles.kpiLabel}>Solved</div>
-                  <div className={styles.kpiValue}>{totalSolved}</div>
-                  <div className={styles.kpiSub}>Verified</div>
+          <aside className={styles.xpRingCard}>
+            <div className={styles.xpRingHeader}>
+              <div>
+                <div className={styles.xpRingEyebrow}>XP Progress</div>
+                <div className={styles.xpRingLevel}>Level {standing.level || 1}</div>
+              </div>
+              <span className={styles.xpTierPill}>{standing.level_name || 'Learner'}</span>
+            </div>
+            <div className={styles.xpRingCenter}>
+              <div className={styles.xpRingWrap}>
+                <svg width="96" height="96" viewBox="0 0 96 96" aria-hidden="true">
+                  <circle cx="48" cy="48" r={ringRadius} fill="none" stroke="#ede9fe" strokeWidth="8" />
+                  <circle
+                    cx="48"
+                    cy="48"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="#7c3aed"
+                    strokeWidth="8"
+                    strokeLinecap="round"
+                    strokeDasharray={ringCirc}
+                    strokeDashoffset={ringOffset}
+                    transform="rotate(-90 48 48)"
+                  />
+                </svg>
+                <div className={styles.xpRingCenterText}>
+                  <span className={styles.xpRingPct}>{xpPct}%</span>
+                  <span className={styles.xpRingNext}>to Lv.{(standing.level || 1) + 1}</span>
                 </div>
               </div>
+            </div>
+            <div className={styles.xpRingFooter}>
+              <span>
+                {xpInBand.toLocaleString()} / {xpBandSpan.toLocaleString()} XP in Lv.{standing.level || 1}
+              </span>
+              <span style={{ color: '#64748b' }}>{xpRemaining.toLocaleString()} XP left</span>
+            </div>
+          </aside>
+        </div>
 
-              <div className={styles.xpCard}>
-                <div className={styles.xpRow}>
-                  <span>
-                    Level {standing.level || 1} Progress ({xpPct}%)
-                  </span>
-                  <span style={{ color: '#64748b' }}>
-                    {xpInBand.toLocaleString()} / {xpBandSpan.toLocaleString()} XP in Lv.{standing.level || 1} · {xpRemaining.toLocaleString()} XP to Lv.{(standing.level || 1) + 1}
-                  </span>
-                </div>
-                <div className={styles.xpTrack}>
-                  <div className={styles.xpFill} style={{ width: `${xpPct}%` }} />
-                </div>
-              </div>
+        {/* 2. 4-Column KPI Strip */}
+        <section className={styles.kpiStrip}>
+          <div className={styles.kpiCard}>
+            <div className={`${styles.kpiIconBox} ${styles.kpiIconAmber}`}>
+              <Zap size={18} />
+            </div>
+            <div className={styles.kpiBody}>
+              <div className={styles.kpiValue}>{(standing.total_xp || 0).toLocaleString()}</div>
+              <div className={styles.kpiLabel}>Total XP</div>
+              <div className={styles.kpiSub}>Level {standing.level || 1} standing</div>
+            </div>
+          </div>
+          <div className={styles.kpiCard}>
+            <div className={`${styles.kpiIconBox} ${styles.kpiIconGreen}`}>
+              <CheckCircle2 size={18} />
+            </div>
+            <div className={styles.kpiBody}>
+              <div className={styles.kpiValue}>{totalSolved}</div>
+              <div className={styles.kpiLabel}>Problems Solved</div>
+              <div className={styles.kpiSub}>{isVerifiedCoder ? 'Verified submissions' : 'Get started'}</div>
+            </div>
+          </div>
+          <div className={styles.kpiCard}>
+            <div className={`${styles.kpiIconBox} ${styles.kpiIconPurple}`}>
+              <Trophy size={18} />
+            </div>
+            <div className={styles.kpiBody}>
+              <div className={styles.kpiValue}>{Math.round(standing.rating || 0)}</div>
+              <div className={styles.kpiLabel}>Platform Rating</div>
+              <div className={styles.kpiSub}>{rankLabel}</div>
+            </div>
+          </div>
+          <div className={styles.kpiCard}>
+            <div className={`${styles.kpiIconBox} ${styles.kpiIconBlue}`}>
+              <Flame size={18} />
+            </div>
+            <div className={styles.kpiBody}>
+              <div className={styles.kpiValue}>{longestStreak}d</div>
+              <div className={styles.kpiLabel}>Best Streak</div>
+              <div className={styles.kpiSub}>{activeDays} active days (16w)</div>
             </div>
           </div>
         </section>
 
-        {/* 2. Full-Width 16-Week Coding Activity Heatmap */}
+        {/* 3. Full-Width 16-Week Coding Activity Heatmap */}
         <section className={styles.bentoCard}>
           <div className={styles.cardHeader}>
-            <h2 className={styles.cardTitle}>
-              <Calendar size={16} color="#7c3aed" />
-              Coding Activity
-            </h2>
+            <div className={styles.cardTitleGroup}>
+              <span className={styles.cardIconBox}>
+                <Calendar size={16} />
+              </span>
+              <h2 className={styles.cardTitle}>Coding Activity</h2>
+            </div>
             <span className={styles.cardMeta}>
               {activeDays} active {activeDays === 1 ? 'day' : 'days'} in the last 16 weeks · Best streak {longestStreak}d
             </span>
@@ -465,7 +521,9 @@ export default function PublicProfileShowcasePage() {
                 </div>
                 <div className={styles.heatmapStatBox}>
                   <span className={styles.heatmapStatVal}>{standing.courses_completed ?? certs.length}</span>
-                  <span className={styles.heatmapStatLbl}>{(standing.courses_completed ?? certs.length) === 1 ? 'Course Done' : 'Courses Done'}</span>
+                  <span className={styles.heatmapStatLbl}>
+                    {(standing.courses_completed ?? certs.length) === 1 ? 'Course Done' : 'Courses Done'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -484,14 +542,16 @@ export default function PublicProfileShowcasePage() {
           </div>
         </section>
 
-        {/* 3. Asymmetric Middle Bento: Problem Breakdown + Topic Proficiencies */}
+        {/* 4. Asymmetric Middle Row: Problem Breakdown + Topic Proficiencies */}
         <div className={styles.twoColBento}>
           <section className={styles.bentoCard}>
             <div className={styles.cardHeader}>
-              <h2 className={styles.cardTitle}>
-                <Sparkles size={16} color="#7c3aed" />
-                Problem Solving
-              </h2>
+              <div className={styles.cardTitleGroup}>
+                <span className={styles.cardIconBox}>
+                  <Sparkles size={16} />
+                </span>
+                <h2 className={styles.cardTitle}>Problem Solving</h2>
+              </div>
               <span className={styles.cardMeta}>{totalSolved} verified</span>
             </div>
             <div className={styles.diffStrip}>
@@ -538,10 +598,12 @@ export default function PublicProfileShowcasePage() {
 
           <section className={styles.bentoCard}>
             <div className={styles.cardHeader}>
-              <h2 className={styles.cardTitle}>
-                <Compass size={16} color="#7c3aed" />
-                Verified Topic Proficiencies
-              </h2>
+              <div className={styles.cardTitleGroup}>
+                <span className={styles.cardIconBox}>
+                  <Compass size={16} />
+                </span>
+                <h2 className={styles.cardTitle}>Verified Topic Proficiencies</h2>
+              </div>
               <span className={styles.cardMeta}>{topics.length} core topics</span>
             </div>
             {topics.length > 0 ? (
@@ -559,7 +621,7 @@ export default function PublicProfileShowcasePage() {
                         <span className={styles.topicBand}>{t.band || `${pct}%`}</span>
                       </div>
                       <div className={styles.topicTrack}>
-                        <div className={styles.topicFill} style={{ width: `${Math.min(100, Math.max(6, pct))}%` }} />
+                        <div className={styles.topicFill} style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
                       </div>
                       <div className={styles.topicSub}>
                         <span>{pct}% mastery</span>
@@ -572,19 +634,23 @@ export default function PublicProfileShowcasePage() {
                 })}
               </div>
             ) : (
-              <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>Topic mastery unlocks after solving practice problems.</p>
+              <div className={styles.emptyDashedBox}>
+                Topic mastery unlocks automatically as verified practice problems are solved.
+              </div>
             )}
           </section>
         </div>
 
-        {/* 4. Verified Credentials (Full-Width Obsidian-Violet Executive Card when 1 cert) */}
+        {/* 5. Verified Credentials */}
         {certs.length > 0 && (
           <section className={styles.bentoCard}>
             <div className={styles.cardHeader}>
-              <h2 className={styles.cardTitle}>
-                <Award size={16} color="#7c3aed" />
-                Verified Credentials
-              </h2>
+              <div className={styles.cardTitleGroup}>
+                <span className={styles.cardIconBox}>
+                  <Award size={16} />
+                </span>
+                <h2 className={styles.cardTitle}>Verified Credentials</h2>
+              </div>
               <span className={styles.cardMeta}>
                 {certs.length} authentic certificate{certs.length === 1 ? '' : 's'}
               </span>
@@ -606,14 +672,16 @@ export default function PublicProfileShowcasePage() {
                     {cert.issued_at && (
                       <span className={styles.certDate}>
                         Issued{' '}
-                        {new Date(cert.issued_at).toLocaleDateString('en-US', {
-                          month: 'short',
-                          day: 'numeric',
-                          year: 'numeric',
-                        })}
+                        {(() => {
+                          const d = new Date(String(cert.issued_at).replace(/\+00:00Z$/, 'Z'));
+                          return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+                        })()}
                       </span>
                     )}
-                    <Link href={cert.verify_url || `/verify/${cert.certificate_code}`} className={styles.certVerifyBtn}>
+                    <Link
+                      href={safeUrl(cert.verify_url) || `/verify/${cert.certificate_code}`}
+                      className={styles.certVerifyBtn}
+                    >
                       <span>Verify Credential</span>
                       <ExternalLink size={12} />
                     </Link>
@@ -624,14 +692,16 @@ export default function PublicProfileShowcasePage() {
           </section>
         )}
 
-        {/* 5. Bottom Bento: Earned Achievements + Recent Verified Solves */}
+        {/* 6. Bottom Row: Earned Achievements + Recent Verified Solves */}
         <div className={styles.bottomBento}>
           <section className={styles.bentoCard}>
             <div className={styles.cardHeader}>
-              <h2 className={styles.cardTitle}>
-                <Trophy size={16} color="#d97706" />
-                Earned Achievements
-              </h2>
+              <div className={styles.cardTitleGroup}>
+                <span className={`${styles.cardIconBox} ${styles.cardIconAmber}`}>
+                  <Trophy size={16} />
+                </span>
+                <h2 className={styles.cardTitle}>Earned Achievements</h2>
+              </div>
               <span className={styles.cardMeta}>{badges.length} unlocked</span>
             </div>
             {badges.length > 0 ? (
@@ -647,23 +717,26 @@ export default function PublicProfileShowcasePage() {
                 ))}
               </div>
             ) : (
-              <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>No badges earned yet.</p>
+              <div className={styles.emptyDashedBox}>No badges earned yet.</div>
             )}
           </section>
 
           <section className={styles.bentoCard}>
             <div className={styles.cardHeader}>
-              <h2 className={styles.cardTitle}>
-                <BookOpen size={16} color="#7c3aed" />
-                Recent Verified Solves
-              </h2>
+              <div className={styles.cardTitleGroup}>
+                <span className={styles.cardIconBox}>
+                  <BookOpen size={16} />
+                </span>
+                <h2 className={styles.cardTitle}>Recent Verified Solves</h2>
+              </div>
               <span className={styles.cardMeta}>Latest accepted submissions</span>
             </div>
             {recentSolves.length > 0 ? (
               <div className={styles.solveList}>
                 {recentSolves.map((s, i) => {
                   const d = (s.difficulty || 'Easy').toLowerCase();
-                  const pillCls = d === 'hard' ? styles.pillHard : d === 'medium' ? styles.pillMedium : styles.pillEasy;
+                  const pillCls =
+                    d === 'hard' ? styles.pillHard : d === 'medium' ? styles.pillMedium : styles.pillEasy;
                   return (
                     <div key={`${s.title}-${i}`} className={styles.solveRow}>
                       <div className={styles.solveLeft}>
@@ -680,7 +753,7 @@ export default function PublicProfileShowcasePage() {
                 })}
               </div>
             ) : (
-              <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>No recent public submissions yet.</p>
+              <div className={styles.emptyDashedBox}>No recent public submissions yet.</div>
             )}
           </section>
         </div>

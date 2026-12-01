@@ -286,15 +286,8 @@ function RegisterPageInner() {
           {/* 1. Brand Header */}
           <div className={styles.brandHeaderRow}>
             <div className={styles.brandLogoGroup}>
-              <div className={styles.logoIconWrap}>
-                <Image
-                  src="/logo.png"
-                  alt="NexLab Logo"
-                  width={32}
-                  height={32}
-                  style={{ objectFit: 'contain' }}
-                  priority
-                />
+              <div className={styles.logoIconWrap} aria-hidden="true">
+                <img src="/logo-mark.png" alt="NexLab Logo" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
               </div>
               <div className={styles.brandLogoText}>
                 <span className={styles.brandName}>NexLab</span>
@@ -339,7 +332,7 @@ function RegisterPageInner() {
               </div>
 
               <div className={styles.featureCard}>
-                <div className={styles.featureIconBox} style={{ background: '#eff6ff', color: '#2563eb' }}>
+                <div className={styles.featureIconBox} style={{ background: '#f5f3ff', color: '#7c3aed' }}>
                   <BarChart3 size={15} />
                 </div>
                 <span className={styles.featureTitle}>Track Your<br />Progress</span>
@@ -406,24 +399,41 @@ function RegisterPageInner() {
 
           {/* 5. Bottom Metrics Stats Bar */}
           <div className={styles.statsRow}>
+            {(platformStats?.active_students ?? 0) >= 100 ? (
+              <>
+                <div className={styles.statItem}>
+                  <span className={styles.statValue}>{statValue(platformStats?.active_students)}</span>
+                  <span className={styles.statLabel}>Active Students</span>
+                </div>
+                <div className={styles.statDivider} />
+                <div className={styles.statItem}>
+                  <span className={styles.statValue}>{statValue(platformStats?.experiments)}</span>
+                  <span className={styles.statLabel}>Experiments</span>
+                </div>
+                <div className={styles.statDivider} />
+                <div className={styles.statItem}>
+                  <span className={styles.statValue}>{statValue(platformStats?.institutions)}</span>
+                  <span className={styles.statLabel}>Institutions</span>
+                </div>
+                <div className={styles.statDivider} />
+              </>
+            ) : (
+              <>
+                <div className={styles.statItem}>
+                  <span className={styles.statValue}>13+</span>
+                  <span className={styles.statLabel}>Languages &amp; Sandboxes</span>
+                </div>
+                <div className={styles.statDivider} />
+                <div className={styles.statItem}>
+                  <span className={styles.statValue}>Live</span>
+                  <span className={styles.statLabel}>Proctored Lab Sessions</span>
+                </div>
+                <div className={styles.statDivider} />
+              </>
+            )}
             <div className={styles.statItem}>
-              <span className={styles.statValue}>{statValue(platformStats?.active_students)}</span>
-              <span className={styles.statLabel}>Active Students</span>
-            </div>
-            <div className={styles.statDivider} />
-            <div className={styles.statItem}>
-              <span className={styles.statValue}>{statValue(platformStats?.experiments)}</span>
-              <span className={styles.statLabel}>Experiments</span>
-            </div>
-            <div className={styles.statDivider} />
-            <div className={styles.statItem}>
-              <span className={styles.statValue}>{statValue(platformStats?.institutions)}</span>
-              <span className={styles.statLabel}>Institutions</span>
-            </div>
-            <div className={styles.statDivider} />
-            <div className={styles.statItem}>
-              <span className={styles.statValue}>∞</span>
-              <span className={styles.statLabel}>Learning Possibilities</span>
+              <span className={styles.statValue}>AI</span>
+              <span className={styles.statLabel}>Guided Code Mastery</span>
             </div>
           </div>
         </div>
@@ -435,8 +445,7 @@ function RegisterPageInner() {
           {/* Fixed Header & Switcher */}
           <div className={styles.formTop}>
             <div className={styles.mobileBrandHeader}>
-              <span className={styles.mobileBrandBadge}>N</span>
-              <span className={styles.mobileBrandName}>NexLab</span>
+              <img src="/logo-full.png" alt="NexLab" style={{ height: 32, width: 'auto', display: 'block', objectFit: 'contain' }} />
             </div>
             <div className={styles.formHeader}>
               <h2 className={styles.formTitle}>
@@ -450,9 +459,12 @@ function RegisterPageInner() {
             </div>
 
             {/* Segmented Control / Type Tabs */}
-            <div className={styles.typeToggleWrap}>
+            <div className={styles.typeToggleWrap} role="tablist" aria-label="Account type">
               <button
                 type="button"
+                role="tab"
+                aria-selected={accountType === 'individual'}
+                data-active={accountType === 'individual' ? 'true' : 'false'}
                 className={`${styles.typeBtn} ${accountType === 'individual' ? styles.typeBtnActive : ''}`}
                 onClick={() => handleTypeSwitch('individual')}
               >
@@ -461,6 +473,9 @@ function RegisterPageInner() {
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={accountType === 'institution'}
+                data-active={accountType === 'institution' ? 'true' : 'false'}
                 className={`${styles.typeBtn} ${accountType === 'institution' ? styles.typeBtnActive : ''}`}
                 onClick={() => handleTypeSwitch('institution')}
               >
@@ -472,7 +487,7 @@ function RegisterPageInner() {
 
           {/* Scrollable Form Body */}
           <div className={styles.formScroll}>
-            <form onSubmit={submit} className={styles.form} noValidate>
+            <form onSubmit={submit} className={`${styles.form} ${accountType === 'institution' ? styles.institutionForm : ''}`} noValidate>
 
               {/* ─── Institution details ─── only for institution type ─── */}
               {accountType === 'institution' && (
@@ -789,7 +804,7 @@ function RegisterPageInner() {
                       id="reg-password"
                       name="password"
                       autoComplete="new-password"
-                      className={styles.textInput}
+                      className={`${styles.textInput} ${styles.passwordInput}`}
                       type={showPw ? 'text' : 'password'}
                       placeholder="Min. 8 characters"
                       value={form.password}
@@ -830,7 +845,7 @@ function RegisterPageInner() {
                       id="reg-confirm-password"
                       name="confirm_password"
                       autoComplete="new-password"
-                      className={styles.textInput}
+                      className={`${styles.textInput} ${styles.passwordInput}`}
                       type={showConfirmPw ? 'text' : 'password'}
                       placeholder="Re-enter password"
                       value={confirmPw}
@@ -888,13 +903,21 @@ function RegisterPageInner() {
                 </div>
               )}
 
+              {/* Inline OTP helper hint */}
+              {!otpVerified && (
+                <p className={styles.otpHintText}>
+                  Verify your email with the 6-digit code to continue.
+                </p>
+              )}
+
               {/* Submit Button */}
               <button
                 type="submit"
                 className={styles.submitBtn}
                 disabled={
                   loading ||
-                  (accountType === 'individual' && !form.full_name) ||
+                  (accountType === 'individual' && !form.full_name.trim()) ||
+                  (accountType === 'institution' && (!institutionName.trim() || !institutionType || !firstName.trim() || !lastName.trim())) ||
                   !form.email ||
                   form.password.length < 8 ||
                   form.password !== confirmPw ||
@@ -937,7 +960,7 @@ function RegisterPageInner() {
                 <ShieldCheck size={16} />
               </div>
               <div>
-                <h4 className={styles.trustTitle}>Secure · Reliable · Built for Learners</h4>
+                <h3 className={styles.trustTitle}>Secure · Reliable · Built for Learners</h3>
                 <p className={styles.trustDesc}>Your data and credentials are encrypted &amp; safe.</p>
               </div>
             </div>

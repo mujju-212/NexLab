@@ -99,10 +99,15 @@ const CATEGORIES = [
   { value: 'bug', label: 'Bug Report' },
   { value: 'technical', label: 'Technical Issue' },
   { value: 'billing', label: 'Billing & Invoices' },
+  { value: 'certificates', label: 'Certificates' },
   { value: 'feature_request', label: 'Feature Request' },
   { value: 'account', label: 'Account & Access' },
   { value: 'general', label: 'General Question' },
 ] as const;
+
+const getCategoryLabel = (value: string) =>
+  CATEGORIES.find((c) => c.value === value)?.label ??
+  value.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
 
 const PRIORITIES = [
   { value: 'low', label: 'Low' },
@@ -216,9 +221,11 @@ export default function PracticeSupportPage() {
 
   useEffect(() => {
     if (!isReady) return;
-    const token =
+    const token = Boolean(
+      Cookies.get('csrf_access_token') ||
       Cookies.get('access_token') ||
-      (typeof window !== 'undefined' ? localStorage.getItem('access_token') : null);
+      (typeof window !== 'undefined' && localStorage.getItem('access_token')),
+    );
     if (!token && !isAuthenticated) {
       router.replace('/login');
       return;
@@ -245,10 +252,18 @@ export default function PracticeSupportPage() {
 
   const fetchFaqs = useCallback(async () => {
     try {
-      const { data } = await apiClient.get<{ faqs?: FaqItem[] }>('/help/faqs');
+      const { data } = await apiClient.get<{ faqs?: FaqItem[] }>('/help/faqs', {
+        params: { audience: 'platform_user' },
+      });
       if (Array.isArray(data?.faqs) && data.faqs.length > 0) {
-        setFaqs(data.faqs);
-        setOpenFaqId(data.faqs[0].id);
+        const adminOnlyRe = /bulk\s+(?:upload|add|import)|students?\s+in\s+bulk|user\s+management|institution\s+admin|csv\s+template|manage\s+faculty/i;
+        const filtered = data.faqs.filter(
+          (f) => !adminOnlyRe.test(`${f.question} ${f.answer} ${f.category || ''}`)
+        );
+        if (filtered.length > 0) {
+          setFaqs(filtered);
+          setOpenFaqId(filtered[0].id);
+        }
       }
     } catch {
       // keep graceful fallback FAQs
@@ -260,6 +275,18 @@ export default function PracticeSupportPage() {
     void fetchTickets();
     void fetchFaqs();
   }, [user, fetchTickets, fetchFaqs]);
+
+  useEffect(() => {
+    if (!selectedTicketId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedTicketId(null);
+        setSelectedTicket(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedTicketId]);
 
   const openTicketDetail = useCallback(async (ticketId: string) => {
     setSelectedTicketId(ticketId);
@@ -392,6 +419,7 @@ export default function PracticeSupportPage() {
       <div style={{ maxWidth: 1180, margin: '0 auto', padding: '20px 20px 48px', display: 'grid', gap: 20 }}>
         {/* Header */}
         <div
+          className="supportHeaderCard"
           style={{
             display: 'flex',
             justifyContent: 'space-between',
@@ -421,7 +449,7 @@ export default function PracticeSupportPage() {
             >
               <LifeBuoy size={22} />
             </div>
-            <div>
+            <div style={{ minWidth: 0 }}>
               <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em' }}>
                 Help, Support &amp; Bug Reporting
               </h1>
@@ -432,6 +460,7 @@ export default function PracticeSupportPage() {
           </div>
           <button
             type="button"
+            className="supportRefreshBtn"
             onClick={() => void fetchTickets()}
             style={{
               display: 'inline-flex',
@@ -445,6 +474,7 @@ export default function PracticeSupportPage() {
               fontSize: 13,
               fontWeight: 600,
               cursor: 'pointer',
+              flexShrink: 0,
             }}
           >
             <RefreshCw size={14} /> Refresh
@@ -456,6 +486,20 @@ export default function PracticeSupportPage() {
           <style>{`
             @media (max-width: 1023px) {
               .supportMainGrid {
+                grid-template-columns: 1fr !important;
+              }
+            }
+            @media (max-width: 640px) {
+              .supportHeaderCard {
+                flex-direction: column !important;
+                align-items: stretch !important;
+              }
+              .supportRefreshBtn {
+                align-self: flex-start !important;
+              }
+            }
+            @media (max-width: 480px) {
+              .supportCategoryPriorityGrid {
                 grid-template-columns: 1fr !important;
               }
             }
@@ -504,7 +548,7 @@ export default function PracticeSupportPage() {
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div className="supportCategoryPriorityGrid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div>
                   <label htmlFor="support-category" style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#334155', marginBottom: 5 }}>
                     Category
@@ -521,6 +565,7 @@ export default function PracticeSupportPage() {
                       fontSize: 13,
                       color: '#0f172a',
                       background: '#ffffff',
+                      boxSizing: 'border-box',
                     }}
                   >
                     {CATEGORIES.map((c) => (
@@ -547,6 +592,7 @@ export default function PracticeSupportPage() {
                       fontSize: 13,
                       color: '#0f172a',
                       background: '#ffffff',
+                      boxSizing: 'border-box',
                     }}
                   >
                     {PRIORITIES.map((p) => (
@@ -581,6 +627,7 @@ export default function PracticeSupportPage() {
                     resize: 'vertical',
                     boxSizing: 'border-box',
                     fontFamily: 'inherit',
+                    minHeight: 100,
                   }}
                 />
               </div>
@@ -648,14 +695,14 @@ export default function PracticeSupportPage() {
               <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
                 My Tickets ({filteredTickets.length})
               </h2>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, border: '1px solid #e2e8f0', borderRadius: 9, padding: '6px 10px', background: '#f8fafc' }}>
-                <Search size={14} color="#64748b" />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, border: '1px solid #e2e8f0', borderRadius: 9, padding: '6px 10px', background: '#f8fafc', flex: '1 1 180px', maxWidth: 260, boxSizing: 'border-box' }}>
+                <Search size={14} color="#64748b" style={{ flexShrink: 0 }} />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search tickets…"
-                  style={{ border: 'none', background: 'transparent', fontSize: 12.5, color: '#0f172a', outline: 'none', width: 160 }}
+                  style={{ border: 'none', background: 'transparent', fontSize: 12.5, color: '#0f172a', outline: 'none', width: '100%', minWidth: 0 }}
                 />
               </div>
             </div>
@@ -766,7 +813,7 @@ export default function PracticeSupportPage() {
                       </div>
 
                       <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', fontSize: 12, color: '#64748b' }}>
-                        <span style={{ textTransform: 'capitalize' }}>Category: {t.category.replace('_', ' ')}</span>
+                        <span>Category: {getCategoryLabel(t.category)}</span>
                         {typeof t.reply_count === 'number' && (
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                             <MessageSquare size={12} /> {t.reply_count}
@@ -810,7 +857,7 @@ export default function PracticeSupportPage() {
               background: 'rgba(15, 23, 42, 0.35)',
               display: 'flex',
               justifyContent: 'flex-end',
-              zIndex: 60,
+              zIndex: 120,
             }}
           >
             <div
@@ -906,7 +953,7 @@ export default function PracticeSupportPage() {
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#6d28d9', fontWeight: 700, marginBottom: 6 }}>
-                        <span>You ({selectedTicket.category.replace('_', ' ')})</span>
+                        <span>You ({getCategoryLabel(selectedTicket.category)})</span>
                         <span style={{ fontWeight: 500 }}>{formatDateTime(selectedTicket.created_at)}</span>
                       </div>
                       <div style={{ fontSize: 13.5, color: '#0f172a', whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
@@ -969,6 +1016,7 @@ export default function PracticeSupportPage() {
                         resize: 'vertical',
                         boxSizing: 'border-box',
                         fontFamily: 'inherit',
+                        minHeight: 72,
                       }}
                     />
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

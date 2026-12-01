@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -45,6 +45,7 @@ import styles from '@/components/platform-analytics/platform-analytics.module.cs
 
 import Cookies from 'js-cookie';
 import { authService } from '@/services/auth.service';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 const VALID_TABS = ['overview', 'ladder', 'skills', 'activity', 'courses'] as const;
 type TabKey = (typeof VALID_TABS)[number];
@@ -65,7 +66,7 @@ function ProgressPageContent() {
   useEffect(() => {
     if (!isReady) return;
 
-    const token = Cookies.get('access_token') || (typeof window !== 'undefined' ? localStorage.getItem('access_token') : null);
+    const token = Boolean(Cookies.get('csrf_access_token') || Cookies.get('access_token') || (typeof window !== 'undefined' && localStorage.getItem('access_token')));
 
     if (!token && !isAuthenticated) {
       router.replace('/login');
@@ -85,12 +86,24 @@ function ProgressPageContent() {
     VALID_TABS.includes(currentTab) ? currentTab : 'overview'
   );
 
+  const tabRefs = useRef<Partial<Record<TabKey, HTMLButtonElement | null>>>({});
+
   useEffect(() => {
     const urlTab = searchParams?.get('tab') as TabKey;
-    if (urlTab && VALID_TABS.includes(urlTab) && urlTab !== activeTab) {
-      setActiveTab(urlTab);
+    if (urlTab && VALID_TABS.includes(urlTab)) {
+      setActiveTab((prev) => (prev === urlTab ? prev : urlTab));
     }
-  }, [searchParams, activeTab]);
+  }, [searchParams]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      const el = tabRefs.current[activeTab];
+      if (el) {
+        el.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'auto' });
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [activeTab]);
 
   const handleTabChange = (tab: string) => {
     const validTab = (VALID_TABS.includes(tab as TabKey) ? tab : 'overview') as TabKey;
@@ -170,6 +183,9 @@ function ProgressPageContent() {
               return (
                 <button
                   key={tab.id}
+                  ref={(el) => {
+                    tabRefs.current[tab.id as TabKey] = el;
+                  }}
                   onClick={() => handleTabChange(tab.id)}
                   role="tab" aria-selected={isActive} tabIndex={isActive ? 0 : -1} className={`${styles.tabPillBtn} ${isActive ? styles.tabPillBtnActive : ''}`}
                 >
@@ -182,19 +198,23 @@ function ProgressPageContent() {
 
           <div className={styles.userProfilePillHeader}>
             <div className={styles.userAvatarSm}>
-              {user?.full_name
-                ? user.full_name
-                    .trim()
-                    .split(/\s+/)
-                    .map((n) => n[0])
-                    .join('')
-                    .toUpperCase()
-                    .slice(0, 2) || 'NL'
-                : 'NL'}
+              {getAvatarInitials(user?.full_name, 'NL')}
             </div>
             <div className={styles.userNameBlock}>
               <span className={styles.userFullNameText}>{user?.full_name || 'Platform Learner'}</span>
-              <span className={styles.userHandleText}>@{(user?.full_name || "learner").toLowerCase().replace(/\s+/g, "")}</span>
+              <span className={styles.userHandleText}>
+                @{
+                  (
+                    showcaseMe?.profile_slug ||
+                    (user as { username?: string | null })?.username ||
+                    user?.full_name ||
+                    user?.email?.split('@')[0] ||
+                    'learner'
+                  )
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]/g, '') || 'learner'
+                }
+              </span>
             </div>
             <button
               onClick={() => setShowcaseOpen(true)}
@@ -209,7 +229,17 @@ function ProgressPageContent() {
 
         {/* ══ CONTENT STATES ══ */}
         {overviewLoading ? (
-          <ProgressSkeleton />
+          <div style={{ display: 'grid', gap: 16 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 14 }}>
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} style={{ height: 104, borderRadius: 16, background: 'linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%)', border: '1px solid #e2e8f0' }} />
+              ))}
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
+              <div style={{ height: 220, borderRadius: 18, background: '#f8fafc', border: '1px solid #e2e8f0' }} />
+              <div style={{ height: 220, borderRadius: 18, background: '#f8fafc', border: '1px solid #e2e8f0' }} />
+            </div>
+          </div>
         ) : overviewError || !overview ? (
           <div
             style={{
@@ -274,7 +304,10 @@ function ProgressPageContent() {
 
             {/* ══ 4. Activity & Trends Tab ══ */}
             {activeTab === 'activity' && (
-              <PlatformActivityTab activity={overview.activity} />
+              <PlatformActivityTab
+                activity={overview.activity}
+                standingStreak={overview.standing.streak_days ?? 0}
+              />
             )}
 
             {/* ══ 5. Courses & Certs Tab ══ */}

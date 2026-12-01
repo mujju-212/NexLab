@@ -1,13 +1,6 @@
-// /practice/library/study-plans — list redirect (IndividualShell nav points here)
-// Redirects to main library page with the Study Plans tab pre-selected
-'use client';
-import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { redirect } from 'next/navigation';
 
+/** List redirect (IndividualShell nav points here) to main library page with Study Plans tab pre-selected. */
 export default function IndividualStudyPlansListPage() {
-  const router = useRouter();
-  useEffect(() => {
-    router.replace('/practice/library?tab=plans');
-  }, [router]);
-  return null;
+  redirect('/practice/library?tab=plans');
 }

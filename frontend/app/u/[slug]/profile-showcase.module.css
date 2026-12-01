@@ -1,27 +1,23 @@
+/* ── NexLab Public Portfolio Showcase — Unified Light UI Theme ─────────────── */
 .pageShell {
   min-height: 100vh;
-  background-color: #f8f7ff;
-  background-image:
-    radial-gradient(rgba(124, 58, 237, 0.085) 1px, transparent 1px),
-    radial-gradient(circle at 12% 0%, rgba(124, 58, 237, 0.09), transparent 44%),
-    radial-gradient(circle at 88% 8%, rgba(79, 70, 229, 0.07), transparent 40%);
-  background-size: 24px 24px, 100% 100%, 100% 100%;
+  background-color: #f8fafc;
   color: #0f172a;
-  font-family: var(--font-sans, 'Inter', -apple-system, BlinkMacSystemFont, sans-serif);
+  font-family: var(--font-sans, 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif);
 }
 
-/* Sticky Glass Header */
+/* Sticky Clean Header */
 .topBar {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(14px);
-  border-bottom: 1px solid rgba(124, 58, 237, 0.12);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid #e2e8f0;
 }
 
 .topBarInner {
-  max-width: 1120px;
+  max-width: 1180px;
   margin: 0 auto;
   padding: 12px 24px;
   display: flex;
@@ -36,31 +32,17 @@
   gap: 10px;
   text-decoration: none;
   color: #0f172a;
-  font-family: var(--font-display, 'Space Grotesk', sans-serif);
-  font-weight: 700;
-  font-size: 16px;
-  letter-spacing: -0.02em;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
-.brandLogo {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  object-fit: contain;
-  background: linear-gradient(135deg, #7c3aed, #4f46e5);
-  padding: 3px;
-  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.25);
-}
-
 .brandBadge {
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   color: #6d28d9;
   background: #f5f3ff;
-  border: 1px solid #ddd6fe;
-  padding: 2px 8px;
+  border: 1px solid #e9d5ff;
+  padding: 3px 9px;
   border-radius: 999px;
   letter-spacing: 0.01em;
 }
@@ -77,13 +59,13 @@
   align-items: center;
   gap: 6px;
   box-sizing: border-box;
-  height: 34px;
+  height: 36px;
   padding: 0 13px;
   border-radius: 10px;
   border: 1px solid #e2e8f0;
   background: #ffffff;
   color: #334155;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -91,9 +73,9 @@
 }
 
 .ghostBtn:hover {
-  border-color: #c4b5fd;
-  background: #faf8ff;
-  color: #5b21b6;
+  border-color: #cbd5e1;
+  background: #f8fafc;
+  color: #0f172a;
 }
 
 .ctaBtn {
@@ -101,91 +83,120 @@
   align-items: center;
   gap: 6px;
   box-sizing: border-box;
-  height: 34px;
+  height: 36px;
   padding: 0 15px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #7c3aed, #4f46e5);
+  background: #7c3aed;
+  border: 1px solid transparent;
   color: #ffffff;
   text-decoration: none;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
-  box-shadow: 0 2px 10px rgba(124, 58, 237, 0.28);
-  transition: transform 150ms ease, box-shadow 150ms ease;
+  transition: background 150ms ease, transform 150ms ease;
 }
 
 .ctaBtn:hover {
+  background: #6d28d9;
   transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(124, 58, 237, 0.36);
 }
 
-/* Main Bento 2.0 Container */
+/* Main Container */
 .mainContainer {
-  max-width: 1120px;
+  max-width: 1180px;
   margin: 0 auto;
-  padding: 24px 24px 56px;
+  padding: 22px 24px 52px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
-/* Hero Identity Bento Card */
-.heroCard {
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
-  border-radius: 20px;
-  overflow: hidden;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 12px 32px -12px rgba(79, 70, 229, 0.08);
-}
-
-.heroAccentBar {
-  height: 6px;
-  background: linear-gradient(90deg, #7c3aed 0%, #6366f1 50%, #4f46e5 100%);
-}
-
-.heroInner {
-  padding: 26px 28px 24px;
+/* ── 1. Top Hero Row: Soft Lavender Identity Banner + White XP Progress Ring ── */
+.heroRow {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-  gap: 28px;
+  grid-template-columns: minmax(0, 1.95fr) minmax(260px, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.heroBanner {
+  background: linear-gradient(135deg, #f5f0ff 0%, #ede6ff 55%, #f3e8ff 100%);
+  border: 1px solid rgba(124, 58, 237, 0.15);
+  border-radius: 20px;
+  padding: 24px 26px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+  min-width: 0;
+  box-shadow: 0 6px 24px rgba(124, 58, 237, 0.05);
+}
+
+.heroKickerRow {
+  display: flex;
   align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.heroKicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(124, 58, 237, 0.1);
+  color: #6d28d9;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .identityLeft {
   display: flex;
   align-items: flex-start;
-  gap: 20px;
+  gap: 18px;
   min-width: 0;
 }
 
 .avatarRing {
   position: relative;
-  width: 76px;
-  height: 76px;
-  border-radius: 20px;
-  background: linear-gradient(135deg, #7c3aed, #4f46e5);
-  color: #ffffff;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #ffffff 0%, #f5f3ff 100%);
+  border: 1.5px solid #ddd6fe;
+  color: #5b21b6;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: var(--font-display, 'Space Grotesk', sans-serif);
-  font-size: 26px;
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 24px;
   font-weight: 800;
   letter-spacing: -0.02em;
   flex-shrink: 0;
-  box-shadow: 0 8px 20px -6px rgba(124, 58, 237, 0.45);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.85), 0 4px 12px rgba(124, 58, 237, 0.1);
+}
+
+.avatarImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
 }
 
 .verifiedDot {
   position: absolute;
-  bottom: -4px;
-  right: -4px;
-  width: 24px;
-  height: 24px;
+  bottom: 0;
+  right: 0;
+  width: 22px;
+  height: 22px;
   border-radius: 999px;
   background: #10b981;
   color: #ffffff;
-  border: 3px solid #ffffff;
+  border: 2.5px solid #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -205,10 +216,10 @@
 
 .displayName {
   margin: 0;
-  font-family: var(--font-display, 'Space Grotesk', sans-serif);
-  font-size: 29px;
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 28px;
   font-weight: 800;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.025em;
   color: #0f172a;
   line-height: 1.15;
 }
@@ -220,8 +231,8 @@
   font-size: 11.5px;
   font-weight: 600;
   color: #5b21b6;
-  background: #f5f3ff;
-  border: 1px solid #ddd6fe;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(124, 58, 237, 0.22);
   padding: 3px 10px;
   border-radius: 999px;
   white-space: nowrap;
@@ -231,34 +242,53 @@
   margin: 6px 0 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
   font-size: 13px;
-  color: #64748b;
+  color: #4c1d95;
+  opacity: 0.85;
   font-weight: 500;
 }
 
 .handleMono {
   font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 12.5px;
-  color: #4f46e5;
+  color: #5b21b6;
   font-weight: 600;
 }
 
+.handleDot {
+  opacity: 0.55;
+}
+
 .bioText {
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   font-size: 13.5px;
   line-height: 1.55;
-  color: #475569;
-  max-width: 520px;
+  color: #334155;
+  max-width: 560px;
 }
 
 .pillStrip {
-  margin-top: 14px;
+  margin-top: 12px;
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.rankBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgba(124, 58, 237, 0.2);
+  color: #5b21b6;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .streakBadge {
@@ -270,20 +300,6 @@
   background: #fff7ed;
   border: 1px solid #fed7aa;
   color: #c2410c;
-  font-size: 12px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.rankBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 11px;
-  border-radius: 999px;
-  background: #eef2ff;
-  border: 1px solid #c7d2fe;
-  color: #4338ca;
   font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -302,86 +318,179 @@
   font-weight: 700;
 }
 
-/* Right side of Hero: KPI Bento Trio + Real XP Bar */
-.heroMetrics {
+/* Right Hero Card: XP Progress Ring (Matches Practice Dashboard) */
+.xpRingCard {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 20px;
+  padding: 20px 22px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  justify-content: space-between;
+  gap: 12px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
 
-.kpiTrio {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.xpRingHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 10px;
 }
 
-.kpiTile {
-  background: #fafafe;
-  border: 1px solid #e8e5f5;
-  border-radius: 14px;
-  padding: 13px 14px;
+.xpRingEyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #64748b;
 }
 
-.kpiLabel {
+.xpRingLevel {
+  margin-top: 2px;
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 20px;
+  font-weight: 800;
+  color: #0f172a;
+  letter-spacing: -0.02em;
+}
+
+.xpTierPill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #f5f3ff;
+  border: 1px solid #e9d5ff;
+  color: #6d28d9;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.xpRingCenter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 0;
+}
+
+.xpRingWrap {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.xpRingCenterText {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.xpRingPct {
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 20px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.xpRingNext {
+  margin-top: 2px;
   font-size: 11px;
   font-weight: 600;
   color: #64748b;
-  letter-spacing: 0.02em;
 }
 
-.kpiValue {
-  margin-top: 4px;
-  font-family: var(--font-display, 'Space Grotesk', sans-serif);
-  font-size: 24px;
-  font-weight: 800;
-  color: #0f172a;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.1;
-}
-
-.kpiSub {
-  margin-top: 3px;
-  font-size: 11px;
-  font-weight: 600;
-  color: #6d28d9;
-}
-
-.xpCard {
-  background: #fafafe;
-  border: 1px solid #e8e5f5;
-  border-radius: 14px;
-  padding: 12px 14px;
-}
-
-.xpRow {
+.xpRingFooter {
+  padding-top: 10px;
+  border-top: 1px solid #f1f5f9;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   font-size: 12px;
   font-weight: 600;
-  color: #334155;
-  margin-bottom: 8px;
+  color: #475569;
   font-variant-numeric: tabular-nums;
 }
 
-.xpTrack {
-  height: 8px;
-  border-radius: 999px;
-  background: #ede9fe;
-  overflow: hidden;
+/* ── 2. 4-Column KPI Strip (Matches Practice & Student Dashboards) ───────── */
+.kpiStrip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
 }
 
-.xpFill {
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #7c3aed, #4f46e5);
-}
-
-/* Shared Bento Card */
-.bentoCard {
+.kpiCard {
   background: #ffffff;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 16px 18px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  min-width: 0;
+}
+
+.kpiIconBox {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.kpiIconAmber { background: #fffbeb; color: #d97706; }
+.kpiIconGreen { background: #ecfdf5; color: #059669; }
+.kpiIconPurple { background: #f5f3ff; color: #7c3aed; }
+.kpiIconBlue { background: #eff6ff; color: #2563eb; }
+
+.kpiBody {
+  min-width: 0;
+  flex: 1;
+}
+
+.kpiValue {
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 22px;
+  font-weight: 800;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.kpiLabel {
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.kpiSub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #7c3aed;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Shared Clean Surface Card ───────────────────────────────────────────── */
+.bentoCard {
+  min-width: 0;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
   border-radius: 18px;
   padding: 20px 22px;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
@@ -396,13 +505,33 @@
   flex-wrap: wrap;
 }
 
-.cardTitle {
-  margin: 0;
+.cardTitleGroup {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-family: var(--font-display, 'Space Grotesk', sans-serif);
-  font-size: 15px;
+  gap: 10px;
+}
+
+.cardIconBox {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: #f5f3ff;
+  color: #7c3aed;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cardIconAmber {
+  background: #fffbeb;
+  color: #d97706;
+}
+
+.cardTitle {
+  margin: 0;
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 15.5px;
   font-weight: 700;
   color: #0f172a;
   letter-spacing: -0.01em;
@@ -419,7 +548,15 @@
 .heatmapWrap {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+}
+
+.heatmapLayout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
 }
 
 .heatmapGrid {
@@ -449,6 +586,41 @@
 .heatL3 { background: #7c3aed; border-color: #6d28d9; }
 .heatL4 { background: #4c1d95; border-color: #3b0764; }
 
+.heatmapStatsRail {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(120px, 1fr));
+  gap: 10px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.heatmapStatBox {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.heatmapStatVal {
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 18px;
+  font-weight: 800;
+  color: #0f172a;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.heatmapStatLbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
 .heatmapFooter {
   display: flex;
   align-items: center;
@@ -473,11 +645,11 @@
   display: inline-block;
 }
 
-/* Asymmetric 2-Column Middle Bento */
+/* Asymmetric 2-Column Middle Row */
 .twoColBento {
   display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.35fr);
-  gap: 18px;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.33fr);
+  gap: 16px;
   align-items: stretch;
 }
 
@@ -489,8 +661,8 @@
 }
 
 .diffTile {
-  border-radius: 13px;
-  padding: 14px 12px;
+  border-radius: 12px;
+  padding: 13px 10px;
   text-align: center;
   border: 1px solid transparent;
 }
@@ -501,8 +673,8 @@
 
 .diffNum {
   display: block;
-  font-family: var(--font-display, 'Space Grotesk', sans-serif);
-  font-size: 24px;
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 22px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
@@ -516,7 +688,7 @@
 }
 
 .stackedBar {
-  height: 10px;
+  height: 8px;
   border-radius: 999px;
   background: #f1f5f9;
   overflow: hidden;
@@ -525,8 +697,8 @@
 }
 
 .breakdownMeta {
-  margin-top: 14px;
-  padding-top: 14px;
+  margin-top: 12px;
+  padding-top: 12px;
   border-top: 1px solid #f1f5f9;
   display: flex;
   justify-content: space-between;
@@ -535,7 +707,40 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Topics Grid (zero orphan void via odd-last full-span) */
+.psSummaryRow {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid #f1f5f9;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.psSummaryItem {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.psSummaryLbl {
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.psSummaryVal {
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 15px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+/* Topics Grid */
 .topicsGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -543,14 +748,14 @@
 }
 
 .topicCard {
-  background: #fafafe;
-  border: 1px solid #ede9fe;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 12px;
   padding: 11px 13px;
 }
 
 .topicFullSpan {
-  /* keep uniform column width so mastery bars compare on identical scale */
+  grid-column: 1 / -1;
 }
 
 .topicTop {
@@ -572,8 +777,8 @@
   font-weight: 700;
   padding: 2px 7px;
   border-radius: 999px;
-  background: #ede9fe;
-  color: #5b21b6;
+  background: #f5f3ff;
+  color: #6d28d9;
 }
 
 .topicTrack {
@@ -587,7 +792,7 @@
 .topicFill {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #7c3aed, #4f46e5);
+  background: #7c3aed;
 }
 
 .topicSub {
@@ -599,7 +804,18 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Verified Credentials (Obsidian-Violet Executive Card) */
+.emptyDashedBox {
+  border: 1px dashed #cbd5e1;
+  border-radius: 14px;
+  background: #f8fafc;
+  padding: 28px 18px;
+  text-align: center;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Verified Credentials (Cohesive Soft-Lavender NexLab Card) */
 .certGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -613,10 +829,10 @@
 .certCard {
   position: relative;
   border-radius: 16px;
-  padding: 20px 22px;
-  background: linear-gradient(135deg, #131126 0%, #1e1b4b 60%, #2e1065 100%);
-  color: #ffffff;
-  border: 1px solid rgba(167, 139, 250, 0.28);
+  padding: 18px 20px;
+  background: linear-gradient(135deg, #faf8ff 0%, #f5f0ff 100%);
+  color: #0f172a;
+  border: 1px solid #ddd6fe;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -635,9 +851,9 @@
   width: 44px;
   height: 44px;
   border-radius: 12px;
-  background: rgba(167, 139, 250, 0.16);
-  border: 1px solid rgba(196, 181, 253, 0.35);
-  color: #c4b5fd;
+  background: #ffffff;
+  border: 1px solid #ddd6fe;
+  color: #7c3aed;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -646,16 +862,16 @@
 
 .certEyebrow {
   font-size: 11px;
-  font-weight: 600;
-  color: #c4b5fd;
+  font-weight: 700;
+  color: #6d28d9;
   letter-spacing: 0.03em;
 }
 
 .certTitle {
-  font-family: var(--font-display, 'Space Grotesk', sans-serif);
-  font-size: 17px;
+  font-family: var(--font-display, 'Space Grotesk', system-ui, sans-serif);
+  font-size: 16.5px;
   font-weight: 800;
-  color: #ffffff;
+  color: #0f172a;
   margin-top: 2px;
 }
 
@@ -663,7 +879,7 @@
   margin-top: 4px;
   font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 11.5px;
-  color: #a5b4fc;
+  color: #64748b;
 }
 
 .certRight {
@@ -674,35 +890,36 @@
 
 .certDate {
   font-size: 12px;
-  color: #cbd5e1;
+  color: #64748b;
+  font-weight: 500;
 }
 
 .certVerifyBtn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 34px;
+  height: 36px;
   padding: 0 14px;
   border-radius: 10px;
-  background: #ffffff;
-  color: #312e81;
-  font-size: 12px;
-  font-weight: 700;
+  background: #7c3aed;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
-  transition: transform 150ms ease, background 150ms ease;
+  transition: background 150ms ease, transform 150ms ease;
 }
 
 .certVerifyBtn:hover {
+  background: #6d28d9;
   transform: translateY(-1px);
-  background: #f5f3ff;
 }
 
-/* Bottom 2-Column Bento: Achievements + Recent Solves */
+/* Bottom 2-Column Row */
 .bottomBento {
   display: grid;
   grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.3fr);
-  gap: 18px;
+  gap: 16px;
 }
 
 .badgeList {
@@ -717,8 +934,8 @@
   gap: 12px;
   padding: 10px 12px;
   border-radius: 12px;
-  background: #fafafe;
-  border: 1px solid #ede9fe;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
 }
 
 .badgeIconBox {
@@ -726,7 +943,7 @@
   height: 34px;
   border-radius: 10px;
   background: #ffffff;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -758,8 +975,8 @@
   gap: 12px;
   padding: 10px 13px;
   border-radius: 12px;
-  background: #fafafe;
-  border: 1px solid #f1f5f9;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
 }
 
 .solveLeft {
@@ -781,8 +998,9 @@
 .solveTopic {
   font-size: 11px;
   font-weight: 600;
-  color: #64748b;
-  background: #f1f5f9;
+  color: #475569;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
   padding: 2px 8px;
   border-radius: 6px;
   white-space: nowrap;
@@ -815,7 +1033,7 @@
 
 /* Footer */
 .footer {
-  max-width: 1120px;
+  max-width: 1180px;
   margin: 0 auto;
   padding: 0 24px 36px;
   display: flex;
@@ -828,7 +1046,7 @@
 }
 
 .footerLink {
-  color: #5b21b6;
+  color: #7c3aed;
   font-weight: 600;
   text-decoration: none;
 }
@@ -839,21 +1057,24 @@
 
 .stateWrap {
   max-width: 460px;
-  margin: 90px auto;
+  margin: 84px auto;
   background: #ffffff;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   border-radius: 20px;
   padding: 36px 28px;
   text-align: center;
-  box-shadow: 0 8px 30px -12px rgba(79, 70, 229, 0.14);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }
 
-/* Responsive Breakpoints */
+/* ── Responsive Breakpoints ──────────────────────────────────────────────── */
 @media (max-width: 960px) {
-  .heroInner,
+  .heroRow,
   .twoColBento,
   .bottomBento {
     grid-template-columns: 1fr;
+  }
+  .kpiStrip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .certGrid {
     grid-template-columns: 1fr;
@@ -862,7 +1083,7 @@
 
 @media (max-width: 640px) {
   .topBarInner {
-    padding: 10px 12px;
+    padding: 10px 14px;
     gap: 8px;
   }
   .topActions {
@@ -870,43 +1091,69 @@
   }
   .ghostBtn,
   .ctaBtn {
+    min-height: 38px;
     padding: 0 10px;
     font-size: 12px;
   }
-  .xpRow {
-    flex-direction: column !important;
-    align-items: flex-start !important;
-    gap: 3px !important;
-  }
-  .kpiTile {
-    padding: 10px 8px !important;
-  }
-  .kpiSub {
-    white-space: nowrap;
-    font-size: 10.5px !important;
+  .iconOnlyMobileBtn {
+    min-width: 38px;
+    justify-content: center;
   }
   .brandBadge,
   .hideMobileText {
     display: none;
   }
   .mainContainer {
-    padding: 16px 14px 40px;
+    padding: 14px 14px 40px;
+    gap: 14px;
   }
-  .heroInner {
+  .heroBanner {
     padding: 18px 16px;
-    gap: 18px;
+  }
+  .xpRingCard {
+    padding: 16px;
   }
   .identityLeft {
     gap: 14px;
   }
   .avatarRing {
-    width: 60px;
-    height: 60px;
-    font-size: 21px;
-    border-radius: 16px;
+    width: 58px;
+    height: 58px;
+    font-size: 20px;
+    border-radius: 50%;
   }
   .displayName {
-    font-size: 23px;
+    font-size: 22px;
+  }
+  .handleMeta {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+  .handleDot {
+    display: none !important;
+  }
+  .kpiStrip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .kpiCard {
+    padding: 12px;
+    gap: 10px;
+  }
+  .kpiIconBox {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+  .kpiValue {
+    font-size: 18px;
+  }
+  .kpiLabel {
+    font-size: 11.5px;
+  }
+  .kpiSub {
+    font-size: 10.5px;
   }
   .topicsGrid {
     grid-template-columns: 1fr;
@@ -920,9 +1167,16 @@
   .solveTopic {
     display: none;
   }
+  .certCard {
+    padding: 16px;
+    gap: 12px;
+  }
+  .certVerifyBtn {
+    min-height: 38px;
+  }
 }
 
-/* Clean 1-page Print / Export PDF Resume Stylesheet */
+/* Clean Print / Export PDF Stylesheet */
 @media print {
   .topBar,
   .footer {
@@ -936,114 +1190,12 @@
     max-width: 100% !important;
     gap: 12px !important;
   }
-  .heroCard,
+  .heroBanner,
+  .xpRingCard,
+  .kpiCard,
   .bentoCard,
   .certCard {
     break-inside: avoid;
     box-shadow: none !important;
   }
-}
-
-.heatmapLayout {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  flex-wrap: wrap;
-}
-
-.heatmapStatsRail {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(120px, 1fr));
-  gap: 10px;
-  flex: 1;
-  min-width: 240px;
-}
-
-.heatmapStatBox {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.heatmapStatVal {
-  font-size: 18px;
-  font-weight: 800;
-  color: #0f172a;
-  letter-spacing: -0.02em;
-}
-
-.heatmapStatLbl {
-  font-size: 11px;
-  font-weight: 600;
-  color: #64748b;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.psSummaryRow {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid #f1f5f9;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.psSummaryItem {
-  background: #f8fafc;
-  border: 1px solid #eef2f6;
-  border-radius: 10px;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.psSummaryLbl {
-  white-space: nowrap;
-  font-size: 10.5px;
-  font-weight: 600;
-  color: #64748b;
-}
-
-.psSummaryVal {
-  font-size: 15px;
-  font-weight: 800;
-  color: #0f172a;
-}
-
-.brandLogoImg {
-  height: 32px;
-  width: auto;
-  object-fit: contain;
-  display: block;
-}
-
-.avatarImg {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  border-radius: 18px;
-  display: block;
-}
-
-.avatarIconWrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1px;
-  line-height: 1;
-}
-
-.avatarInitialsSub {
-  font-size: 10.5px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  opacity: 0.92;
 }

@@ -23,7 +23,6 @@ import CodeEditor from '@/components/editor/code-editor';
 import CodeVisualizer from '@/components/student/CodeVisualizer';
 import { executionService, type CompilerLanguage, type PlaygroundResult } from '@/services/execution.service';
 import { practiceExtraService, type PlaygroundSessionRow } from '@/services/practice-extra.service';
-import { aiService, type CodeAssistMode, type CodeAssistResponse } from '@/services/ai.service';
 import styles from './playground.module.css';
 
 const LANG_KEY = 'nexlab.compiler.lang';
@@ -67,7 +66,7 @@ function extOf(filename?: string): string {
 }
 
 function getLangIcon(langId: string): React.ReactNode {
-  return <Code2 size={13} color="#6366f1" />;
+  return <Code2 size={13} color="#7c3aed" />;
 }
 
 function getLangBadgeColor(langId: string): { bg: string; color: string } {
@@ -133,7 +132,7 @@ export default function PlaygroundPage() {
   const startFilesWidth = useRef<number>(200);
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.innerWidth < 1380) {
+    if (typeof window !== 'undefined' && window.innerWidth < 1460) {
       setFilesCollapsed(true);
     }
   }, []);
@@ -170,7 +169,7 @@ export default function PlaygroundPage() {
   // ── Right Inspector Panel: Tabs & Features ─────────────────────────────
   const [activeRightTab, setActiveRightTab] = useState<'visualization' | 'input' | 'performance'>('input');
   const [vizOpen, setVizOpen] = useState(false);
-  const [inspectorWidth, setInspectorWidth] = useState<number>(310);
+  const [inspectorWidth, setInspectorWidth] = useState<number>(290);
   const [inspectorCollapsed, setInspectorCollapsed] = useState<boolean>(false);
 
   // Auto-collapse right Inspector when docked AI Coach opens on < 1600px viewports so the editor stays spacious
@@ -200,7 +199,7 @@ export default function PlaygroundPage() {
   useEffect(() => () => clearCopilotScreenContext(), []);
   const [isDraggingResizer, setIsDraggingResizer] = useState<boolean>(false);
   const startDragX = useRef<number>(0);
-  const startWidth = useRef<number>(310);
+  const startWidth = useRef<number>(290);
 
   const handleMouseDownResizer = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -230,20 +229,6 @@ export default function PlaygroundPage() {
       window.removeEventListener('mouseup', onMouseUp);
     };
   }, [isDraggingResizer]);
-
-  // ── AI Assistant (Inline & Popup Drawer) ────────────────────────────────
-  const [aiPopupOpen, setAiPopupOpen] = useState(false);
-  const [assist, setAssist] = useState<CodeAssistResponse | null>(null);
-  const [assistBusy, setAssistBusy] = useState<CodeAssistMode | null>(null);
-  const [assistError, setAssistError] = useState('');
-  const [question, setQuestion] = useState('');
-  const [aiMessages, setAiMessages] = useState<Array<{ role: 'user' | 'assistant'; text: string; time: string }>>([
-    {
-      role: 'assistant',
-      text: 'Hello! I am your NexLab coding assistant. Ask me to explain code, diagnose errors, or suggest optimizations.',
-      time: 'Just now',
-    },
-  ]);
 
   // ── UI Helpers ─────────────────────────────────────────────────────────
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
@@ -284,20 +269,6 @@ export default function PlaygroundPage() {
         setDockerRunnerEnabled(docker_runner_enabled !== false);
 
         if (forkSlug) {
-          const savedLang = readLocal(LANG_KEY);
-          const localLangObj = list.find((l) => l.id === savedLang) ?? list.find((l) => l.id === 'python') ?? list[0];
-          const localDraft = localLangObj ? readLocal(draftKey(localLangObj.id)) : null;
-          const localStdin = localLangObj ? readLocal(stdinKey(localLangObj.id)) : null;
-
-          if (localLangObj && localDraft) {
-            setLangId(localLangObj.id);
-            setCode(localDraft);
-            setStdin(localStdin ?? '');
-            setDirty(true);
-            flash('Forked session loaded into playground!');
-            return;
-          }
-
           try {
             const res: any = await practiceExtraService.getSharedPlayground(forkSlug);
             if (!alive) return;
@@ -391,7 +362,6 @@ export default function PlaygroundPage() {
     setStdin(readLocal(stdinKey(next.id)) ?? '');
     setResult(null);
     setRunError('');
-    setAssist(null);
   }, [langId, languages]);
 
   // ── Diagnostics string for AI ──────────────────────────────────────────
@@ -740,40 +710,6 @@ export default function PlaygroundPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [run, saveFile]);
 
-  // ── AI Coding Assistant ────────────────────────────────────────────────
-  const askAssist = useCallback(async (mode: CodeAssistMode, customQuestion?: string) => {
-    if (!lang || assistBusy) return;
-    setAssistBusy(mode);
-    setAssistError('');
-    const promptText = customQuestion || question;
-    if (mode === 'ask' && promptText.trim()) {
-      setAiMessages(prev => [
-        ...prev,
-        { role: 'user', text: promptText.trim(), time: 'Just now' },
-      ]);
-    }
-    try {
-      const res = await aiService.codeAssist({
-        mode,
-        code,
-        language: lang.id,
-        error: diagnostics || undefined,
-        stdout: result?.stdout || undefined,
-        question: mode === 'ask' ? promptText.trim() : undefined,
-      });
-      setAssist(res);
-      setAiMessages(prev => [
-        ...prev,
-        { role: 'assistant', text: res.answer, time: 'Just now' },
-      ]);
-      if (mode === 'ask') setQuestion('');
-    } catch (e) {
-      setAssistError(errMsg(e, 'Assistant is currently unavailable.'));
-    } finally {
-      setAssistBusy(null);
-    }
-  }, [assistBusy, code, diagnostics, lang, question, result]);
-
   // Filtered files for search
   const filteredFiles = useMemo(() => {
     const q = filesSearch.trim().toLowerCase();
@@ -811,16 +747,15 @@ export default function PlaygroundPage() {
       </div>
 
       {dockerRunnerEnabled === false && !isBrowserLang && (
-        <div role="status" style={{
-          display: 'flex', alignItems: 'flex-start', gap: 11, margin: '8px 12px 4px',
-          padding: '10px 14px', borderRadius: 10, background: '#fff7ed',
-          border: '1px solid #fed7aa', color: '#7c2d12', fontSize: 12.5,
+        <div role="status" className={styles.offlineBannerCompact} style={{
+          display: 'flex', alignItems: 'center', gap: 8, margin: '6px 12px 2px',
+          padding: '6px 12px', borderRadius: 8, background: '#fff7ed',
+          border: '1px solid #fed7aa', color: '#7c2d12', fontSize: 12, lineHeight: 1.35,
         }}>
-          <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
-          <div>
-            <strong style={{ display: 'block', marginBottom: 2 }}>Server-side execution is unavailable</strong>
-            <span>The runner is disabled on this environment. You can still edit, save, or download code; HTML and CSS have browser-based live preview.</span>
-          </div>
+          <AlertTriangle size={14} style={{ flexShrink: 0 }} />
+          <span className={styles.offlineBannerText}>
+            <strong>Runner offline</strong> — editing, saving &amp; HTML/CSS preview remain available.
+          </span>
         </div>
       )}
 
@@ -832,7 +767,7 @@ export default function PlaygroundPage() {
           {/* Language Selector */}
           <div className={styles.langSelectorWrap}>
             <div className={styles.langIconBox}>
-              <span className={styles.langEmoji}>{getLangIcon(langId)}</span>
+              <span style={{ fontSize: 16, lineHeight: 1 }}>{getLangIcon(langId)}</span>
             </div>
             <select
               className={styles.langDropdown}
@@ -872,21 +807,16 @@ export default function PlaygroundPage() {
             ) : (
               <Play size={15} fill="currentColor" />
             )}
-            <span>{running ? 'Running…' : isBrowserLang ? 'Live Preview' : 'Run'}</span>
-            {!isBrowserLang && <span className={styles.ctrlKbd}>Ctrl ↵</span>}
-          </button>
-
-          {/* Visualize Button */}
-          <button
-            className={`${styles.secondaryToolBtn} ${activeRightTab === 'visualization' ? styles.toolActive : ''}`}
-            onClick={() => {
-              setActiveRightTab('visualization');
-              if (inspectorCollapsed) setInspectorCollapsed(false);
-            }}
-            title="Step-through execution visualizer"
-          >
-            <Eye size={15} />
-            <span>Visualize</span>
+            <span>
+              {running
+                ? 'Running…'
+                : isBrowserLang
+                  ? 'Live Preview'
+                  : dockerRunnerEnabled === false
+                    ? 'Runner Offline'
+                    : 'Run'}
+            </span>
+            {!isBrowserLang && dockerRunnerEnabled !== false && <span className={styles.ctrlKbd}>Ctrl ↵</span>}
           </button>
 
           {/* Stop Button */}
@@ -902,6 +832,19 @@ export default function PlaygroundPage() {
         </div>
 
         <div className={styles.toolbarRight}>
+          {/* Visualize Button */}
+          <button
+            className={`${styles.secondaryToolBtn} ${activeRightTab === 'visualization' ? styles.toolActive : ''}`}
+            onClick={() => {
+              setActiveRightTab('visualization');
+              if (inspectorCollapsed) setInspectorCollapsed(false);
+            }}
+            title="Step-through execution visualizer"
+          >
+            <Eye size={15} />
+            <span>Visualize</span>
+          </button>
+
           <button
             className={styles.toolActionBtn}
             onClick={() => shareFile()}
@@ -1011,8 +954,17 @@ export default function PlaygroundPage() {
         } as React.CSSProperties}
       >
 
+        {/* ── MOBILE FILES BACKDROP ── */}
+        {mobileFilesOpen && (
+          <div
+            className={styles.mobileFilesBackdrop}
+            onClick={() => setMobileFilesOpen(false)}
+            aria-hidden="true"
+          />
+        )}
+
         {/* ── LEFT COLUMN: COLLAPSED DOCK OR RESIZABLE MY FILES ── */}
-        {filesCollapsed ? (
+        {filesCollapsed && !mobileFilesOpen ? (
           <div
             className={styles.collapsedDock}
             onClick={() => setFilesCollapsed(false)}
@@ -1045,14 +997,25 @@ export default function PlaygroundPage() {
                 >
                   <Plus size={16} strokeWidth={2.5} />
                 </button>
-                <button
-                  className={styles.collapseToggleBtn}
-                  onClick={() => setFilesCollapsed(true)}
-                  title="Minimize My Files panel"
-                  aria-label="Minimize My Files panel"
-                >
-                  <ChevronLeft size={15} />
-                </button>
+                {mobileFilesOpen ? (
+                  <button
+                    className={styles.collapseToggleBtn}
+                    onClick={() => setMobileFilesOpen(false)}
+                    title="Close files drawer"
+                    aria-label="Close files drawer"
+                  >
+                    <X size={15} />
+                  </button>
+                ) : (
+                  <button
+                    className={styles.collapseToggleBtn}
+                    onClick={() => setFilesCollapsed(true)}
+                    title="Minimize My Files panel"
+                    aria-label="Minimize My Files panel"
+                  >
+                    <ChevronLeft size={15} />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1109,14 +1072,14 @@ export default function PlaygroundPage() {
                 className={`${styles.fileItemRow} ${!currentFileId ? styles.fileItemActive : ''}`}
                 onClick={() => {
                   setCurrentFileId(null);
-                  setFileTitle('main.py');
+                  setFileTitle(lang?.filename || 'main.py');
                 }}
               >
                 <div className={styles.fileItemLeft}>
                   <div className={styles.fileExtIcon} style={getLangBadgeColor(langId)}>
                     {getLangIcon(langId)}
                   </div>
-                  <span className={styles.fileNameText}>{fileTitle || 'main.py'}</span>
+                  <span className={styles.fileNameText}>{fileTitle || lang?.filename || 'main.py'}</span>
                 </div>
                 <span style={{ fontSize: 10, color: '#10b981', fontWeight: 700 }}>Active</span>
               </div>
@@ -1135,7 +1098,7 @@ export default function PlaygroundPage() {
                       <div className={styles.fileExtIcon} style={badge}>
                         {getLangIcon(file.language || 'python')}
                       </div>
-                      <span className={styles.fileNameText}>{file.title || 'Untitled'}</span>
+                      <span className={styles.fileNameText} title={file.title || 'Untitled'}>{file.title || 'Untitled'}</span>
                     </div>
 
                     <button
@@ -1154,12 +1117,14 @@ export default function PlaygroundPage() {
                       <div
                         style={{
                           position: 'absolute',
-                          right: 20,
+                          top: 'calc(100% + 4px)',
+                          right: 8,
+                          minWidth: 120,
                           background: '#fff',
                           border: '1px solid #e2e8f0',
                           borderRadius: 8,
-                          boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
-                          zIndex: 20,
+                          boxShadow: '0 8px 20px rgba(15, 23, 42, 0.12)',
+                          zIndex: 40,
                           padding: '4px',
                         }}
                         onClick={e => e.stopPropagation()}
@@ -1249,6 +1214,7 @@ export default function PlaygroundPage() {
                       setDirty(true);
                     }}
                     placeholder={lang?.filename || 'main.py'}
+                    className={styles.sessionRenameInput}
                     style={{
                       background: 'transparent',
                       border: 'none',
@@ -1257,6 +1223,9 @@ export default function PlaygroundPage() {
                       fontSize: 'inherit',
                       fontWeight: 'inherit',
                       width: `${Math.max(8, (fileTitle || lang?.filename || 'main.py').length + 1)}ch`,
+                      maxWidth: '220px',
+                      minWidth: 0,
+                      textOverflow: 'ellipsis',
                       cursor: 'text',
                     }}
                     title="Click to rename session"
@@ -1278,7 +1247,7 @@ export default function PlaygroundPage() {
               <div className={styles.editorTabsRight}>
                 <div className={styles.autoSavedBadge}>
                   <Check size={11} strokeWidth={3} />
-                  <span>Auto-saved</span>
+                  <span>{dirty ? 'Unsaved changes' : 'Auto-saved'}</span>
                 </div>
                 <button className={styles.tabIconAction} title="Reset starter" aria-label="Reset to starter code" onClick={() => setCode(lang?.starter || '')}>
                   <RotateCcw size={14} />
@@ -1309,14 +1278,14 @@ export default function PlaygroundPage() {
                   <span>{lang?.label ?? 'Python'}</span>
                 </span>
                 <span>Ln {code.split('\n').length}, Col {code.length > 0 ? (code.split('\n').pop()?.length ?? 1) + 1 : 1}</span>
-                <span>Spaces: 4</span>
+                <span className={styles.statusHideMobile}>Spaces: 4</span>
                 <span>UTF-8</span>
               </div>
               <div className={styles.editorStatusRight}>
                 <span title="Docker Sandbox Runner" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <Box size={12} /> Sandbox
                 </span>
-                <span title="Keyboard Shortcuts" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <span className={styles.statusHideMobile} title="Keyboard Shortcuts" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <Keyboard size={12} /> Shortcuts
                 </span>
               </div>
@@ -1362,8 +1331,12 @@ export default function PlaygroundPage() {
               <>
               {/* Idle state */}
               {!result && !runError && !running && (
-                <div style={{ color: '#64748b', fontStyle: 'italic', padding: '12px 0' }}>
-                  ▶ Press <strong style={{ color: '#c084fc' }}>Run (Ctrl ↵)</strong> to execute code — output streams here.
+                <div style={{ color: '#94a3b8', fontStyle: 'italic', padding: '12px 0' }}>
+                  {dockerRunnerEnabled === false ? (
+                    <>Server-side runner is offline on this environment. Switch to <strong style={{ color: '#c084fc' }}>HTML / CSS</strong> for live browser preview.</>
+                  ) : (
+                    <>▶ Press <strong style={{ color: '#c084fc' }}>Run (Ctrl ↵)</strong> to execute code — output streams here.</>
+                  )}
                 </div>
               )}
 
@@ -1531,6 +1504,8 @@ export default function PlaygroundPage() {
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                       <span style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>Standard Input (stdin)</span>
                       <button
+                        type="button"
+                        className={styles.stdinClearBtn}
                         onClick={() => setStdin('')}
                         style={{ background: 'none', border: 'none', color: '#64748b', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
                       >
@@ -1725,7 +1700,8 @@ export default function PlaygroundPage() {
           style={{
             position: 'fixed',
             bottom: 24,
-            left: 28,
+            left: '50%',
+            transform: 'translateX(-50%)',
             zIndex: 1000,
             background: toast.err ? '#fef2f2' : '#ecfdf5',
             border: `1.5px solid ${toast.err ? '#fca5a5' : '#a7f3d0'}`,
