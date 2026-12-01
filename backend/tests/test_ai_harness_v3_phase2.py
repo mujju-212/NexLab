@@ -145,18 +145,18 @@ def test_confirmation_gate_pause_and_resume_and_cancel(env_setup):
 
     executed = []
 
-    def fake_bulk_grade(experiment_id: str, publish_immediately: bool = True):
-        executed.append((experiment_id, publish_immediately))
-        return {'message': f'Graded experiment {experiment_id} (published={publish_immediately})'}
+    def fake_delete_entity(entity_id: str, archive_only: bool = True):
+        executed.append((entity_id, archive_only))
+        return {'message': f'Deleted/archived {entity_id} (archive_only={archive_only})'}
 
     fake_tools = {
-        'autonomous_bulk_autograde': (fake_bulk_grade, 'Bulk autograde and publish grades for an experiment'),
+        'autonomous_delete_or_archive': (fake_delete_entity, 'Delete or archive an entity after confirmation'),
     }
 
     def fake_complete(feature, **kw):
         return LLMResponse(
             content='',
-            tool_calls=[LLMToolCall(id='c_hi', name='autonomous_bulk_autograde', arguments={'experiment_id': 'exp-99', 'publish_immediately': True})],
+            tool_calls=[LLMToolCall(id='c_hi', name='autonomous_delete_or_archive', arguments={'entity_id': 'exp-99', 'archive_only': True})],
             provider='anthropic', model='claude-3-5-sonnet-latest', usage=LLMUsage(25, 15, 40),
         )
 
@@ -166,24 +166,36 @@ def test_confirmation_gate_pause_and_resume_and_cancel(env_setup):
         r = client.post(
             '/api/ai/harness/message',
             headers={'Authorization': f'Bearer {instr_tok}'},
-            json={'prompt': 'Autograde and publish exp-99', 'mode': 'agent'},
+            json={'prompt': 'Delete or archive exp-99', 'mode': 'agent'},
         )
     assert r.status_code == 201
     body = r.get_json()
     assert body['pending_action'] is not None
-    assert body['pending_action']['action'] == 'autonomous_bulk_autograde'
+    assert body['pending_action']['action'] == 'autonomous_delete_or_archive'
     assert executed == []
 
     run_id = body['run_id']
     run_row = HarnessRun.query.get(run_id)
     assert run_row.status == 'awaiting_confirmation'
 
-    # Resume with edited arg
+    # Resume without preview_digest is rejected (409)
+    with patch('app.ai.role_tools.get_tools_for_role', return_value=fake_tools):
+        r_missing = client.post(
+            f'/api/ai/harness/runs/{run_id}/resume',
+            headers={'Authorization': f'Bearer {instr_tok}'},
+            json={'args': {'archive_only': False}},
+        )
+    assert r_missing.status_code == 409
+
+    # Resume with valid preview_digest and edited arg succeeds
     with patch('app.ai.role_tools.get_tools_for_role', return_value=fake_tools):
         r_res = client.post(
             f'/api/ai/harness/runs/{run_id}/resume',
             headers={'Authorization': f'Bearer {instr_tok}'},
-            json={'args': {'publish_immediately': False}},
+            json={
+                'args': {'archive_only': False},
+                'preview_digest': body['pending_action']['preview_digest'],
+            },
         )
     assert r_res.status_code == 200
     assert executed == [('exp-99', False)]
@@ -196,7 +208,7 @@ def test_confirmation_gate_pause_and_resume_and_cancel(env_setup):
         r2 = client.post(
             '/api/ai/harness/message',
             headers={'Authorization': f'Bearer {instr_tok}'},
-            json={'prompt': 'Autograde exp-99 again', 'mode': 'agent'},
+            json={'prompt': 'Delete or archive exp-99 again', 'mode': 'agent'},
         )
     assert r2.status_code == 201
     run_id_2 = r2.get_json()['run_id']

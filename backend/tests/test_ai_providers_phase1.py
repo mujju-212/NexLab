@@ -41,9 +41,11 @@ def app_ctx():
         pass
 
 
-def test_fernet_crypto_and_masking():
+def test_fernet_crypto_and_masking(monkeypatch):
     from app.ai.providers.crypto import decrypt_api_key, encrypt_api_key, mask_api_key
 
+    monkeypatch.setenv('TESTING', '1')
+    monkeypatch.setenv('APP_ENV', 'testing')
     secret = 'sk-proj-supersecretkey9876'
     ct = encrypt_api_key(secret)
     assert ct != secret
@@ -51,6 +53,18 @@ def test_fernet_crypto_and_masking():
     assert decrypt_api_key(ct) == secret
     assert mask_api_key(secret) == 'sk-p••••9876'
     assert decrypt_api_key('not-a-valid-token') == ''
+
+    # Production mode without an explicit encryption secret MUST refuse fallback and raise RuntimeError
+    monkeypatch.setenv('APP_ENV', 'production')
+    monkeypatch.setenv('FLASK_ENV', 'production')
+    monkeypatch.setenv('ENVIRONMENT', 'production')
+    monkeypatch.delenv('TESTING', raising=False)
+    monkeypatch.delenv('FLASK_DEBUG', raising=False)
+    monkeypatch.delenv('AI_KEY_ENCRYPTION_SECRET', raising=False)
+    monkeypatch.delenv('AI_ENCRYPTION_KEY', raising=False)
+    monkeypatch.delenv('SECRET_KEY', raising=False)
+    with pytest.raises(RuntimeError):
+        encrypt_api_key(secret)
 
 
 def test_openai_compat_native_tools_and_stream():
@@ -273,14 +287,21 @@ def test_concurrency_slots_and_user_rate_limit_key(app_ctx):
     # Concurrency slot cap enforcement under 20 threads
     key = 'inst:stress-test'
     acquired = 0
+    in_flight = 0
+    peak_in_flight = 0
     lock = threading.Lock()
 
     def worker():
-        nonlocal acquired
+        nonlocal acquired, in_flight, peak_in_flight
         if acquire_concurrency_slot(key, max_concurrent=5):
             with lock:
                 acquired += 1
+                in_flight += 1
+                if in_flight > peak_in_flight:
+                    peak_in_flight = in_flight
             time.sleep(0.05)
+            with lock:
+                in_flight -= 1
             release_concurrency_slot(key)
 
     threads = [threading.Thread(target=worker) for _ in range(20)]
@@ -288,7 +309,9 @@ def test_concurrency_slots_and_user_rate_limit_key(app_ctx):
         t.start()
     for t in threads:
         t.join()
+    assert peak_in_flight <= 5
     assert acquired >= 5
+    assert in_flight == 0
     # Verify slots were cleanly released
     assert acquire_concurrency_slot(key, max_concurrent=1) is True
     release_concurrency_slot(key)
