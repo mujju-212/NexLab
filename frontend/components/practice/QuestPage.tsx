@@ -189,7 +189,8 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
       setWeeklyQuests(data.weekly_quests);
       setAchievementQuests(data.achievement_quests?.items || []);
     } catch (e) {
-      setDashboardError(e instanceof Error ? e.message : 'Could not load your quest dashboard. Please try again.');
+      console.error('Quest dashboard load error:', e);
+      setDashboardError('Could not load your quest dashboard right now. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -232,6 +233,14 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
     }
   };
 
+  const resolveActionUrl = (rawUrl?: string, fallback?: string) => {
+    const url = rawUrl || fallback || baseRoute;
+    if (baseRoute.startsWith('/student') && url.startsWith('/practice/')) {
+      return `/student${url}`;
+    }
+    return url;
+  };
+
   const handleActionClick = (item: QuestItem) => {
     if (item.is_completed && !item.is_claimed) {
       handleClaim(item.id, item.xp_reward);
@@ -239,11 +248,7 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
     }
     if (item.is_completed) return;
 
-    if (item.action_url) {
-      router.push(item.action_url);
-    } else {
-      router.push(baseRoute);
-    }
+    router.push(resolveActionUrl(item.action_url, baseRoute));
   };
 
   const handleHeroAction = () => {
@@ -253,11 +258,7 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
       handleClaim(heroQuest.id, heroQuest.xp_reward);
       return;
     }
-    if (heroQuest.action_url) {
-      router.push(heroQuest.action_url);
-    } else {
-      router.push(`${baseRoute}?topic=Array`);
-    }
+    router.push(resolveActionUrl(heroQuest.action_url, `${baseRoute}?topic=Array`));
   };
 
   const openLeaderboard = () => {
@@ -466,7 +467,7 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
                 </div>
               </div>
               <button className={styles.viewAllLink} onClick={openLeaderboard}>
-                View All
+                Leaderboard →
               </button>
             </div>
 
@@ -561,12 +562,20 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
             </div>
           </div>
 
-          {/* 5 Daily Quest Cards */}
-          <div className={styles.fiveCardsGrid}>
-            {(dailyQuests?.items ?? []).length ? dailyQuests!.items.map((item, idx) => {
-              const isHighlight = idx === 1; // Card 2 has subtle purple glow like in screenshot
-              const isFull = item.progress >= item.total;
-              const fillPct = Math.min(100, Math.round((item.progress / item.total) * 100));
+          {/* Daily Quest Cards (deduplicated against heroQuest above) */}
+          <div className={styles.fiveCardsGrid} style={{ paddingBottom: 8 }}>
+            {(() => {
+              const heroId = heroQuest?.id;
+              const heroTitle = (heroQuest?.title || '').trim().toLowerCase();
+              const visibleDailyItems = (dailyQuests?.items ?? []).filter((item) => {
+                if (heroId && item.id === heroId) return false;
+                if (heroTitle && (item.title || '').trim().toLowerCase() === heroTitle) return false;
+                return true;
+              });
+              return visibleDailyItems.length ? visibleDailyItems.map((item) => {
+              const isHighlight = Boolean(item.is_completed && !item.is_claimed);
+              const isFull = item.total > 0 && item.progress >= item.total;
+              const fillPct = item.total > 0 ? Math.min(100, Math.round((item.progress / item.total) * 100)) : 0;
 
               // Icon selection based on item icon type
               let IconComp = Check;
@@ -642,13 +651,17 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
                       </button>
                     ) : (
                       <button className={styles.btnOutline} onClick={() => handleActionClick(item)}>
-                        {(item.action_label || 'Solve').replace('Explore Problems', 'Explore').replace('Solve Now', 'Solve')}
+                        {(item.action_label || 'Solve')
+                          .replace('Explore Problems', 'Explore')
+                          .replace('Solve Now', 'Solve')
+                          .replace('Try a Problem', 'Start')}
                       </button>
                     )}
                   </div>
                 </div>
               );
-            }) : <p className={styles.sectionSubtitle}>No daily quests available.</p>}
+            }) : <p className={styles.sectionSubtitle}>No daily quests available.</p>;
+            })()}
           </div>
         </div>
       )}
@@ -680,7 +693,7 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
           {/* 5 Weekly Quest Cards */}
           <div className={styles.fiveCardsGrid}>
             {(weeklyQuests?.items ?? []).length ? weeklyQuests!.items.map((item) => {
-              const fillPct = Math.min(100, Math.round((item.progress / item.total) * 100));
+              const fillPct = item.total > 0 ? Math.min(100, Math.round((item.progress / item.total) * 100)) : 0;
 
               let IconComponent = Code;
               let iconBg = '#f5f3ff';
@@ -712,8 +725,16 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
                 <div
                   key={item.id}
                   className={styles.weeklyQuestCard}
-                  onClick={() => router.push(item.action_url || baseRoute)}
-                  title={`Click to work on: ${item.title}`}
+                  onClick={() => {
+                    if (!item.is_claimed) {
+                      router.push(resolveActionUrl(item.action_url, baseRoute));
+                    }
+                  }}
+                  style={{
+                    cursor: item.is_claimed ? 'default' : 'pointer',
+                    opacity: item.is_claimed ? 0.78 : 1,
+                  }}
+                  title={item.is_claimed ? `${item.title} (Claimed)` : `Click to work on: ${item.title}`}
                 >
                   <div className={styles.weeklyQuestCardHeader}>
                     <div className={styles.weeklyQuestLeft}>
@@ -791,14 +812,14 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
             </div>
 
             <button className={styles.viewAllLink} onClick={openLeaderboard}>
-              View All
+              View Rankings →
             </button>
           </div>
 
           {/* 5 Milestone Cards */}
           <div className={styles.achievementGrid}>
             {achievementQuests.map((item) => {
-              const fillPct = Math.min(100, Math.round((item.progress / item.total) * 100));
+              const fillPct = item.total > 0 ? Math.min(100, Math.round((item.progress / item.total) * 100)) : 0;
 
               let IconComponent = Target;
               let iconBg = '#fdf4ff';

@@ -12,7 +12,7 @@
  *   - Saved collections & starred problems manager
  */
 
-import React, { useState, useEffect, useCallback, useMemo, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Search,
@@ -41,6 +41,8 @@ import {
   Folder,
   FolderOpen,
   Lock,
+  Layers,
+  Cpu,
 } from 'lucide-react';
 import { LibrarySkeleton } from './PracticeSkeletons';
 import styles from './PracticeLibrary.module.css';
@@ -255,13 +257,28 @@ const renderStudyPlanIcon = (slug: string) => {
           />
         </svg>
       );
-    default:
-      return (
-        <svg width="34" height="34" viewBox="0 0 48 48" fill="none">
-          <rect x="10" y="10" width="28" height="28" rx="8" fill="#a78bfa" />
-          <path d="M18 24H30M24 18V30" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" />
-        </svg>
-      );
+    default: {
+      const s = slug.toLowerCase();
+      if (s.includes('interview') || s.includes('blind') || s.includes('150') || s.includes('target')) {
+        return <Target size={26} color="#7c3aed" strokeWidth={2.2} />;
+      }
+      if (s.includes('system') || s.includes('design') || s.includes('arch') || s.includes('layer')) {
+        return <Layers size={26} color="#2563eb" strokeWidth={2.2} />;
+      }
+      if (s.includes('algo') || s.includes('core') || s.includes('cpu') || s.includes('hard') || s.includes('pro')) {
+        return <Cpu size={26} color="#d97706" strokeWidth={2.2} />;
+      }
+      if (s.includes('dp') || s.includes('dynamic') || s.includes('streak') || s.includes('sprint')) {
+        return <Flame size={26} color="#ea580c" strokeWidth={2.2} />;
+      }
+      if (s.includes('sql') || s.includes('data') || s.includes('db')) {
+        return <BarChart2 size={26} color="#0284c7" strokeWidth={2.2} />;
+      }
+      if (s.includes('graph') || s.includes('tree') || s.includes('puzzle') || s.includes('backtrack')) {
+        return <Puzzle size={26} color="#16a34a" strokeWidth={2.2} />;
+      }
+      return <Code2 size={26} color="#6d28d9" strokeWidth={2.2} />;
+    }
   }
 };
 
@@ -460,7 +477,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
       setLoading(true);
       try {
         const results = await Promise.allSettled([
-          apiClient.get('/practice/problems'),
+          apiClient.get('/practice/problems?all=1'),
           apiClient.get('/practice/topics'),
           apiClient.get('/practice/quest/stats'),
           apiClient.get('/practice/daily'),
@@ -542,7 +559,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
           return next;
         });
       } catch {
-        // silent
+        showToast('Could not update bookmark. Please try again.');
       }
     },
     []
@@ -655,6 +672,14 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
     }
   }, [page, totalPages]);
 
+  const tabsListRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const activeEl = tabsListRef.current?.querySelector<HTMLButtonElement>('[data-active-tab="true"]');
+    if (activeEl) {
+      activeEl.scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
+    }
+  }, [activeTab]);
+
   const paginatedProblems = useMemo(() => {
     const start = (safePage - 1) * pageSize;
     return filteredProblems.slice(start, start + pageSize);
@@ -694,13 +719,13 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
             <Code2 size={24} strokeWidth={2.2} />
           </div>
           <div>
-            <h1 className={styles.headerTitle}>Practice Library</h1>
+            <h1 className={styles.headerTitle}>{activeTab === 'Study Plans' ? 'Study Plans' : 'Practice Library'}</h1>
             <p className={styles.headerSubtitle}>
               <span>{problems.length.toLocaleString()} Curated Coding Challenges</span>
               <span className={styles.headerSubtitleDot}>•</span>
               <span>{topics.length} Core Topics</span>
               <span className={styles.headerSubtitleDot}>•</span>
-              <span>Algorithmic &amp; Data Structures</span>
+              <span>Algorithms &amp; Data Structures</span>
             </p>
           </div>
         </div>
@@ -810,12 +835,13 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
 
       {/* ── 3. Category Tabs & View-As Bar ── */}
       <div className={styles.navRow}>
-        <div className={styles.tabsList}>
+        <div className={styles.tabsList} ref={tabsListRef}>
           {TABS.map((tab) => {
             const isActive = activeTab === tab;
             return (
               <button
                 key={tab}
+                data-active-tab={isActive ? 'true' : undefined}
                 className={`${styles.tabBtn} ${isActive ? styles.tabBtnActive : ''}`}
                 onClick={() => {
                   setActiveTab(tab);
@@ -910,7 +936,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
               setPage(1);
             }}
           >
-            <option value="">Status: All Status</option>
+            <option value="">Status: All</option>
             <option value="todo">Todo</option>
             <option value="attempted">Attempted</option>
             <option value="solved">Solved</option>
@@ -1012,8 +1038,20 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
               return (
                 <div
                   key={plan.id}
+                  role="button"
+                  tabIndex={0}
                   className={`${styles.studyPlanCard} ${isLockedPro ? styles.studyPlanCardLocked : ''}`}
-                  onClick={() => isLockedPro ? router.push('/practice/profile?tab=billing') : goToStudyPlan(plan.slug)}
+                  onClick={() => isLockedPro ? router.push(baseRoute.startsWith('/student') ? '/student/profile' : '/practice/profile?tab=billing') : goToStudyPlan(plan.slug)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      if (isLockedPro) {
+                        router.push(baseRoute.startsWith('/student') ? '/student/profile' : '/practice/profile?tab=billing');
+                      } else {
+                        goToStudyPlan(plan.slug);
+                      }
+                    }
+                  }}
                 >
                   <div>
                     <div className={styles.studyPlanTop}>
@@ -1034,13 +1072,13 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                       )}
                     </div>
 
-                    <h4 className={styles.studyPlanTitle}>{plan.title}</h4>
+                    <h4 className={styles.studyPlanTitle}>{plan.title.replace(/\s*\(\d+\s+available\)\s*$/i, '').trim()}</h4>
                     <p className={styles.studyPlanDesc}>{plan.description}</p>
                   </div>
 
                   <div>
                     <div className={styles.studyPlanMeta}>
-                      <span>{plan.total_problems} problems</span>
+                      <span>{plan.total_problems} {plan.total_problems === 1 ? 'problem' : 'problems'}</span>
                       <span className={styles.studyPlanMetaDot}>•</span>
                       <span>{plan.difficulty_mix || 'Mixed'}</span>
                     </div>
@@ -1051,7 +1089,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                       onClick={(e) => {
                         e.stopPropagation();
                         if (isLockedPro) {
-                          router.push('/practice/profile?tab=billing');
+                          router.push(baseRoute.startsWith('/student') ? '/student/profile' : '/practice/profile?tab=billing');
                         } else {
                           goToStudyPlan(plan.slug);
                         }
@@ -1092,11 +1130,13 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
           <div className={styles.plansGrid5}>
             {plans.length === 0 ? (<div style={{ gridColumn: "1 / -1", padding: "36px 24px", borderRadius: 16, border: "1px dashed #cbd5e1", background: "#f8fafc", textAlign: "center", color: "#475569" }}><p style={{ margin: "0 0 6px", fontWeight: 700, color: "#1e293b", fontSize: 15 }}>No study plans published yet</p><p style={{ margin: 0, fontSize: 13 }}>Check back soon or browse the Practice Library problems directly.</p></div>) : plans.map((plan) => {
               const isLockedPro = Boolean(plan.is_premium && plan.locked);
+              const displayTitle = plan.title.replace(/\s*\(\d+\s+available\)\s*$/i, '').trim();
               return (
               <div
                 key={plan.id}
                 className={`${styles.studyPlanCard} ${isLockedPro ? styles.studyPlanCardLocked : ''}`}
-                onClick={() => isLockedPro ? router.push('/practice/profile?tab=billing') : goToStudyPlan(plan.slug)}
+                style={{ height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
+                onClick={() => isLockedPro ? router.push(baseRoute.startsWith('/student') ? '/student/profile' : '/practice/profile?tab=billing') : goToStudyPlan(plan.slug)}
               >
                 <div>
                   <div className={styles.studyPlanTop}>
@@ -1119,13 +1159,13 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                     )}
                   </div>
 
-                  <h4 className={styles.studyPlanTitle}>{plan.title}</h4>
+                  <h4 className={styles.studyPlanTitle}>{displayTitle}</h4>
                   <p className={styles.studyPlanDesc}>{plan.description}</p>
                 </div>
 
                 <div>
                   <div className={styles.studyPlanMeta}>
-                    <span>{plan.total_problems} problems</span>
+                    <span>{plan.total_problems} {plan.total_problems === 1 ? 'problem' : 'problems'}</span>
                     <span className={styles.studyPlanMetaDot}>•</span>
                     <span>{plan.difficulty_mix}</span>
                   </div>
@@ -1152,7 +1192,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                     onClick={(e) => {
                       e.stopPropagation();
                       if (isLockedPro) {
-                        router.push('/practice/profile?tab=billing');
+                        router.push(baseRoute.startsWith('/student') ? '/student/profile' : '/practice/profile?tab=billing');
                       } else {
                         goToStudyPlan(plan.slug);
                       }
@@ -1243,7 +1283,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                   }}
                 >
                   <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Folder size={15} color="#4f46e5" /> {c.title}
+                    <Folder size={15} color="#7c3aed" /> {c.title}
                   </p>
                   <p style={{ margin: '4px 0 0', fontSize: 12, color: '#64748b' }}>{c.item_count} problem(s)</p>
                 </div>
@@ -1263,7 +1303,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                 <h4 style={{ margin: 0, fontSize: 15, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <FolderOpen size={17} color="#4f46e5" /> {selectedColl.collection.title}
+                  <FolderOpen size={17} color="#7c3aed" /> {selectedColl.collection.title}
                 </h4>
                 <button
                   className={styles.resetBtn}
@@ -1309,6 +1349,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
 
           {/* Starred problems table */}
           <div className={styles.tableCard}>
+            <div className={styles.tableScrollWrap}>
             <table className={styles.problemsTable}>
               <thead>
                 <tr>
@@ -1324,7 +1365,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
               <tbody>
                 {filteredProblems.map((p, idx) => (
                   <tr key={p.id}>
-                    <td className={styles.colNum}>{p.lc_id || idx + 1}</td>
+                    <td className={styles.colNum}>{p.lc_id != null && !['', 'none', 'null', 'undefined'].includes(String(p.lc_id).trim().toLowerCase()) ? p.lc_id : idx + 1}</td>
                     <td className={styles.colTitle}>
                       <div className={styles.probTitleWrap}>
                         <span className={styles.probTitleText} onClick={() => goToProblem(p.slug)}>
@@ -1358,8 +1399,10 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                       {p.acceptance != null ? formatAcceptancePct(p.acceptance) : (p.acceptance_pct ?? '—')}
                     </td>
                     <td className={styles.colSolved}>
-                      <Users size={12} color="#94a3b8" />
-                      <span>{p.solvers_display ?? '—'}</span>
+                      <div className={styles.solvedInner}>
+                        <Users size={12} color="#94a3b8" />
+                        <span>{p.solvers_display ?? '—'}</span>
+                      </div>
                     </td>
                     <td className={styles.colActions}>
                       <div className={styles.actionsFlex}>
@@ -1394,6 +1437,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       ) : viewMode === 'grid' ? (
@@ -1523,6 +1567,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
           </div>
 
           <div className={styles.tableCard}>
+            <div className={styles.tableScrollWrap}>
             <table className={styles.problemsTable}>
               <thead>
                 <tr>
@@ -1542,7 +1587,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
 
                   return (
                     <tr key={p.id}>
-                      <td className={styles.colNum}>{p.lc_id || rowNumber}</td>
+                      <td className={styles.colNum}>{p.lc_id != null && !['', 'none', 'null', 'undefined'].includes(String(p.lc_id).trim().toLowerCase()) ? p.lc_id : rowNumber}</td>
                       <td className={styles.colTitle}>
                         <div className={styles.probTitleWrap}>
                           <span className={styles.probTitleText} onClick={() => goToProblem(p.slug)}>
@@ -1576,8 +1621,10 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                         {p.acceptance != null ? formatAcceptancePct(p.acceptance) : (p.acceptance_pct ?? '—')}
                       </td>
                       <td className={styles.colSolved}>
-                        <Users size={12} color="#94a3b8" />
-                        <span>{p.solvers_display ?? '—'}</span>
+                        <div className={styles.solvedInner}>
+                          <Users size={12} color="#94a3b8" />
+                          <span>{p.solvers_display ?? '—'}</span>
+                        </div>
                       </td>
                       <td className={styles.colActions}>
                         <div className={styles.actionsFlex}>
@@ -1622,6 +1669,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
                 )}
               </tbody>
             </table>
+            </div>
 
             {/* Pagination Controls */}
             {filteredProblems.length > 0 && (

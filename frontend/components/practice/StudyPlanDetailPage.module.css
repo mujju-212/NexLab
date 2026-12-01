@@ -8,7 +8,7 @@
   margin: 0 auto;
   padding: 1.25rem 1.75rem 3.5rem;
   font-family: var(--font-sans);
-  color: #1e1b4b;
+  color: #0f172a;
   box-sizing: border-box;
 }
 
@@ -103,7 +103,7 @@
 
 .heroLeft {
   flex: 1;
-  min-width: 320px;
+  min-width: min(320px, 100%);
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -268,7 +268,7 @@
 .progressCurrent {
   font-size: 2.1rem;
   font-weight: 900;
-  color: #1e1b4b;
+  color: #0f172a;
   font-family: var(--font-display);
   line-height: 1;
 }
@@ -321,7 +321,7 @@
 }
 
 .startBtn {
-  background: linear-gradient(135deg, var(--primary) 0%, #6366f1 100%);
+  background: linear-gradient(135deg, var(--primary) 0%, #7c3aed 100%);
   color: #ffffff;
   box-shadow: 0 6px 18px rgba(124, 58, 237, 0.32);
 }
@@ -333,15 +333,15 @@
 }
 
 .continueBtn {
-  background: linear-gradient(135deg, #4f46e5 0%, var(--primary) 100%);
+  background: linear-gradient(135deg, #7c3aed 0%, var(--primary) 100%);
   color: #ffffff;
-  box-shadow: 0 6px 18px rgba(79, 70, 229, 0.3);
+  box-shadow: 0 6px 18px rgba(124, 58, 237, 0.3);
 }
 
 .continueBtn:hover:not(:disabled) {
   opacity: 0.95;
   transform: translateY(-2px);
-  box-shadow: 0 8px 22px rgba(79, 70, 229, 0.4);
+  box-shadow: 0 8px 22px rgba(124, 58, 237, 0.4);
 }
 
 .certBtn {
@@ -420,7 +420,7 @@
 .statStripVal {
   font-size: 1.15rem;
   font-weight: 800;
-  color: #1e1b4b;
+  color: #0f172a;
   font-family: var(--font-display);
   line-height: 1.2;
 }
@@ -437,12 +437,12 @@
   background: rgba(255, 255, 255, 0.8);
   border: 1px solid rgba(226, 232, 240, 0.9);
   border-radius: 16px;
-  padding: 0.75rem 1rem;
+  padding: 0.65rem 0.85rem;
   margin-bottom: 1.25rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.65rem;
   flex-wrap: wrap;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.02);
   backdrop-filter: blur(10px);
@@ -452,22 +452,22 @@
 .toolbarLeft {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  flex: 1;
-  min-width: 260px;
+  gap: 0.55rem;
+  flex: 1 1 auto;
+  min-width: 0;
   flex-wrap: wrap;
 }
 
 .searchBox {
   position: relative;
-  flex: 1;
-  max-width: 340px;
-  min-width: 200px;
+  flex: 1 1 240px;
+  max-width: 280px;
+  min-width: 180px;
 }
 
 .searchIcon {
   position: absolute;
-  left: 0.85rem;
+  left: 0.7rem;
   top: 50%;
   transform: translateY(-50%);
   color: #64748b;
@@ -476,12 +476,12 @@
 
 .searchInput {
   width: 100%;
-  padding: 0.55rem 0.85rem 0.55rem 2.4rem;
+  padding: 0.48rem 0.7rem 0.48rem 2.1rem;
   border-radius: 10px;
   border: 1px solid rgba(203, 213, 225, 0.8);
   background: #ffffff;
-  font-size: 0.82rem;
-  color: #1e1b4b;
+  font-size: 0.8rem;
+  color: #0f172a;
   font-family: inherit;
   transition: all 0.2s ease;
   box-sizing: border-box;
@@ -497,43 +497,38 @@
 .filterGroup {
   display: flex;
   align-items: center;
-  gap: 0.28rem;
+  gap: 0.18rem;
   background: rgba(248, 250, 252, 0.9);
   border: 1px solid rgba(226, 232, 240, 0.9);
   border-radius: 10px;
-  padding: 0.2rem 0.35rem;
-  flex-wrap: wrap;
+  padding: 0.18rem 0.25rem;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .filterGroupLabel {
-  font-size: 0.7rem;
+  font-size: 0.66rem;
   font-weight: 800;
   color: #64748b;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  padding: 0 0.35rem 0 0.25rem;
+  padding: 0 0.25rem 0 0.2rem;
   user-select: none;
-}
-
-.filterDivider {
-  display: none;
-  width: 1px;
-  height: 22px;
-  background: rgba(203, 213, 225, 0.9);
-  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .filterBtn {
   background: transparent;
   border: 1px solid transparent;
   color: #64748b;
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-weight: 700;
-  padding: 0.35rem 0.65rem;
+  padding: 0.3rem 0.5rem;
   border-radius: var(--radius-sm);
   cursor: pointer;
   transition: all 0.15s ease;
   font-family: inherit;
+  white-space: nowrap;
 }
 
 .filterBtn:hover {
@@ -550,7 +545,8 @@
 .toolbarRight {
   display: flex;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.5rem;
+  flex-shrink: 0;
 }
 
 .toggleAllBtn {
@@ -560,18 +556,19 @@
   background: rgba(241, 245, 249, 0.8);
   border: 1px solid rgba(203, 213, 225, 0.8);
   color: #475569;
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-weight: 700;
-  padding: 0.45rem 0.8rem;
+  padding: 0.42rem 0.7rem;
   border-radius: 9px;
   cursor: pointer;
   transition: all 0.15s ease;
   font-family: inherit;
+  white-space: nowrap;
 }
 
 .toggleAllBtn:hover {
   background: #ffffff;
-  color: #1e1b4b;
+  color: #0f172a;
   border-color: #cbd5e1;
 }
 
@@ -640,7 +637,7 @@
 .sectionTitle {
   font-size: 1rem;
   font-weight: 800;
-  color: #1e1b4b;
+  color: #0f172a;
   font-family: var(--font-display);
   letter-spacing: -0.015em;
   margin: 0;
@@ -758,7 +755,7 @@
 .problemTitle {
   font-size: 0.88rem;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   font-family: var(--font-display);
   transition: color 0.15s ease;
 }
@@ -794,6 +791,9 @@
   font-family: var(--font-display);
   flex-shrink: 0;
   border: 1px solid transparent;
+  min-width: 72px;
+  text-align: center;
+  box-sizing: border-box;
 }
 
 .diffEasy {
@@ -817,6 +817,7 @@
 .actionPillBtn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.35rem;
   font-size: 0.75rem;
   font-weight: 800;
@@ -829,6 +830,8 @@
   opacity: 0.85;
   transition: all 0.15s ease;
   flex-shrink: 0;
+  min-width: 88px;
+  box-sizing: border-box;
 }
 
 .problemRow:hover .actionPillBtn {
@@ -924,7 +927,7 @@
 .emptyStateTitle {
   font-size: 1rem;
   font-weight: 800;
-  color: #1e1b4b;
+  color: #0f172a;
   margin-bottom: 0.35rem;
 }
 
@@ -955,6 +958,10 @@
     padding: 1.35rem 1.25rem;
     border-radius: 20px;
   }
+  .heroLeft {
+    min-width: 0;
+    width: 100%;
+  }
   .heroTitle {
     font-size: 1.45rem;
   }
@@ -963,21 +970,78 @@
     align-items: flex-start;
   }
   .statsStrip {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem;
+  }
+  .statStripCard {
+    padding: 0.75rem 0.8rem;
+    gap: 0.6rem;
+  }
+  .statStripIcon {
+    width: 34px;
+    height: 34px;
+  }
+  .statStripVal {
+    font-size: 1.05rem;
+  }
+  .statStripLabel {
+    font-size: 0.68rem;
+    line-height: 1.25;
   }
   .toolbar {
     flex-direction: column;
     align-items: stretch;
   }
-  .filterDivider {
-    display: none;
-  }
   .searchBox {
     max-width: 100%;
   }
   .problemRow {
-    padding: 0.75rem 1rem;
-    gap: 0.65rem;
+    display: grid;
+    grid-template-columns: 22px auto 1fr auto;
+    grid-template-rows: auto auto;
+    align-items: center;
+    column-gap: 0.55rem;
+    row-gap: 0.35rem;
+    padding: 0.8rem 0.9rem;
+  }
+  .statusIconBox {
+    grid-column: 1;
+    grid-row: 1 / 3;
+    align-self: center;
+  }
+  .problemTitleCol {
+    grid-column: 2 / 4;
+    grid-row: 1;
+    min-width: 0;
+    gap: 0.35rem 0.5rem;
+    overflow-wrap: anywhere;
+  }
+  .problemIndex {
+    grid-column: 2;
+    grid-row: 2;
+    width: auto;
+  }
+  .topicTag,
+  .lcTag {
+    white-space: nowrap;
+  }
+  .diffBadge {
+    grid-column: 3;
+    grid-row: 2;
+    justify-self: start;
+    min-width: auto;
+    padding: 0.18rem 0.5rem;
+    font-size: 0.68rem;
+  }
+  .actionPillBtn {
+    grid-column: 4;
+    grid-row: 1 / 3;
+    align-self: center;
+    min-width: 36px;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: 10px;
   }
   .actionPillBtn span {
     display: none;
@@ -1034,9 +1098,13 @@
 .proUpgradeBtn {
   background: linear-gradient(135deg, #d97706 0%, #b45309 100%);
   color: #ffffff;
-  width: auto;
+  width: 100%;
   padding: 0.65rem 1.2rem;
   box-shadow: 0 6px 16px rgba(180, 83, 9, 0.28);
+}
+
+.proLockBanner .proUpgradeBtn {
+  width: auto;
 }
 
 .proUpgradeBtn:hover:not(:disabled) {

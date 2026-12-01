@@ -87,6 +87,8 @@ export default function StudyPlanDetailPage({
   const [enrolling, setEnrolling] = useState(false);
   const [downloadingCert, setDownloadingCert] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [certificateReady, setCertificateReady] = useState(false);
   const [toast, setToast] = useState<{ msg: string; kind: 'error' | 'success' } | null>(null);
 
@@ -99,6 +101,7 @@ export default function StudyPlanDetailPage({
     let isMounted = true;
     const loadPlan = async () => {
       setLoading(true);
+      setLoadError(null);
       try {
         const res = await apiClient.get(`/practice/plans/${planSlug}`);
         if (!isMounted) return;
@@ -112,8 +115,16 @@ export default function StudyPlanDetailPage({
         if (fetchedSections.length) {
           setOpenSections(new Set(fetchedSections.map((s) => s.id)));
         }
-      } catch (e) {
+      } catch (e: unknown) {
         console.error('Failed to load study plan detail:', e);
+        if (!isMounted) return;
+        const status = (e as { response?: { status?: number } })?.response?.status;
+        if (status === 404) {
+          setPlan(null);
+          setLoadError(null);
+        } else {
+          setLoadError('Could not load this study plan. Please check your connection and try again.');
+        }
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -122,7 +133,7 @@ export default function StudyPlanDetailPage({
     return () => {
       isMounted = false;
     };
-  }, [planSlug]);
+  }, [planSlug, reloadKey]);
 
   const toggleSection = (id: string) => {
     setOpenSections((prev) => {
@@ -165,6 +176,7 @@ export default function StudyPlanDetailPage({
       await practiceExtraService.downloadCertificate(plan.id);
     } catch (err) {
       console.error('Failed to download certificate:', err);
+      setToast({ msg: 'Could not download certificate — please try again.', kind: 'error' });
     } finally {
       setDownloadingCert(false);
     }
@@ -239,12 +251,39 @@ export default function StudyPlanDetailPage({
     );
   }
 
+  if (loadError) {
+    return (
+      <div className={styles.container}>
+        <button
+          className={styles.backBtn}
+          onClick={() => router.push(`${baseRoute}?tab=plans`)}
+          type="button"
+        >
+          <ArrowLeft size={15} /> Back to Study Plans
+        </button>
+        <div className={styles.emptyState}>
+          <h3 className={styles.emptyStateTitle}>Unable to Load Study Plan</h3>
+          <p className={styles.emptyStateDesc}>{loadError}</p>
+          <button
+            type="button"
+            className={`${styles.actionBtn} ${styles.startBtn}`}
+            style={{ width: 'auto', marginTop: 16 }}
+            onClick={() => setReloadKey((k) => k + 1)}
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (!plan) {
     return (
       <div className={styles.container}>
         <button
           className={styles.backBtn}
           onClick={() => router.push(`${baseRoute}?tab=plans`)}
+          type="button"
         >
           <ArrowLeft size={15} /> Back to Study Plans
         </button>
@@ -258,6 +297,7 @@ export default function StudyPlanDetailPage({
     );
   }
 
+  const displayTitle = plan.title.replace(/\s*\(\d+\s+available\)\s*$/i, '');
   const totalProblems = plan.total_problems || sections.reduce((acc, s) => acc + s.problems.length, 0);
   const totalSolved = Math.max(progress?.solved_slugs?.length || 0, sections.reduce((acc, s) => acc + (s.solved_count || 0), 0));
   const pct = totalProblems ? Math.min(100, Math.round((totalSolved / totalProblems) * 100)) : 0;
@@ -309,7 +349,7 @@ export default function StudyPlanDetailPage({
           <button
             type="button"
             className={`${styles.actionBtn} ${styles.proUpgradeBtn}`}
-            onClick={() => router.push('/practice/profile?tab=billing')}
+            onClick={() => router.push(baseRoute.startsWith('/student') ? '/student/profile' : '/practice/profile?tab=billing')}
           >
             <Lock size={14} />
             <span>Upgrade to Pro</span>
@@ -325,7 +365,7 @@ export default function StudyPlanDetailPage({
             <div>
               <h3 className={styles.completedTitle}>Plan Completed! Outstanding Work!</h3>
               <p className={styles.completedSub}>
-                You have solved all problems in {plan.title}. Your official certificate of completion is ready.
+                You have solved all problems in {displayTitle}. Your official certificate of completion is ready.
               </p>
             </div>
           </div>
@@ -364,7 +404,7 @@ export default function StudyPlanDetailPage({
                   </span>
                 )}
               </div>
-              <h1 className={styles.heroTitle}>{plan.title}</h1>
+              <h1 className={styles.heroTitle}>{displayTitle}</h1>
             </div>
           </div>
 
@@ -422,7 +462,7 @@ export default function StudyPlanDetailPage({
             {isLockedPro ? (
               <button
                 className={`${styles.actionBtn} ${styles.proUpgradeBtn}`}
-                onClick={() => router.push('/practice/profile?tab=billing')}
+                onClick={() => router.push(baseRoute.startsWith('/student') ? '/student/profile' : '/practice/profile?tab=billing')}
                 type="button"
               >
                 <Lock size={15} />
@@ -436,7 +476,7 @@ export default function StudyPlanDetailPage({
                 type="button"
               >
                 <Zap size={16} />
-                <span>{isLockedPro ? 'Upgrade to NexLab Pro' : enrolling ? 'Enrolling…' : totalSolved > 0 ? 'Continue This Plan' : 'Start This Plan'}</span>
+                <span>{enrolling ? 'Enrolling…' : totalSolved > 0 ? 'Continue This Plan' : 'Start This Plan'}</span>
               </button>
             ) : isCompleted && certificateReady ? (
               <button
@@ -518,7 +558,7 @@ export default function StudyPlanDetailPage({
             <Search size={14} className={styles.searchIcon} />
             <input
               type="text"
-              placeholder="Search problems by title, topic..."
+              placeholder="Search title or topic…"
               className={styles.searchInput}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -539,8 +579,6 @@ export default function StudyPlanDetailPage({
               </button>
             ))}
           </div>
-
-          <span className={styles.filterDivider} aria-hidden="true" />
 
           <div className={styles.filterGroup} role="group" aria-label="Filter by status">
             <span className={styles.filterGroupLabel}>Status:</span>
@@ -680,7 +718,7 @@ export default function StudyPlanDetailPage({
 
                           <div className={styles.problemTitleCol}>
                             <span className={styles.problemTitle}>{p.title}</span>
-                            {p.lc_id && (
+                            {p.lc_id && !['none', 'null', 'undefined'].includes(String(p.lc_id).trim().toLowerCase()) && (
                               <span className={styles.lcTag}>LC #{p.lc_id}</span>
                             )}
                             {p.nexlab_topic && (
@@ -697,6 +735,7 @@ export default function StudyPlanDetailPage({
                           <button
                             type="button"
                             className={styles.actionPillBtn}
+                            aria-label={isLockedPro ? `Upgrade to Pro to solve ${p.title}` : `${isSolved ? 'Review' : 'Solve'} ${p.title}`}
                             onClick={(e) => {
                               e.stopPropagation();
                               router.push(`${baseRoute}/${p.slug}`);

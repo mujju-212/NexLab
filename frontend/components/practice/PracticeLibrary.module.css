@@ -580,6 +580,8 @@
   border: none;
   cursor: pointer;
   padding: 0;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: color 0.15s ease;
 }
 
@@ -767,6 +769,12 @@
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.02);
 }
 
+.tableScrollWrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .problemsTable {
   width: 100%;
   border-collapse: collapse;
@@ -905,7 +913,11 @@
   font-size: 0.82rem;
   font-weight: 600;
   color: #64748b;
-  display: flex;
+  white-space: nowrap;
+}
+
+.solvedInner {
+  display: inline-flex;
   align-items: center;
   gap: 0.35rem;
 }
@@ -1229,6 +1241,17 @@
   .dailyArtOverlay {
     display: none;
   }
+  .tabsList {
+    mask-image: linear-gradient(to right, #000 88%, transparent);
+    -webkit-mask-image: linear-gradient(to right, #000 88%, transparent);
+  }
+  .tabBtn {
+    min-height: 40px;
+  }
+  .viewToggleBtn {
+    min-width: 40px;
+    min-height: 40px;
+  }
   .plansGrid5 {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -1236,17 +1259,47 @@
     grid-template-columns: repeat(2, 1fr);
   }
   .filterBar {
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
     align-items: stretch;
+  }
+  .searchBox {
+    grid-column: 1 / -1;
+    flex: 0 0 auto;
+    width: 100%;
+    min-width: 0;
   }
   .filterSelect,
   .sortSelect {
     max-width: none;
+    width: 100%;
     margin-left: 0;
+  }
+  .sortSelect {
+    grid-column: 1 / -1;
+  }
+  .resetBtn {
+    justify-content: center;
   }
 }
 
 @media (max-width: 640px) {
+  .sectionHeader {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+  .tabsList {
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-right: 24px;
+    mask-image: linear-gradient(to right, black 88%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, black 88%, transparent 100%);
+  }
+  .tabsList::-webkit-scrollbar {
+    display: none;
+  }
   .dailyRight {
     flex-direction: column;
     align-items: stretch;
@@ -1267,11 +1320,86 @@
   .topicsGrid30 {
     grid-template-columns: 1fr;
   }
-  .problemsTable th:nth-child(4),
-  .problemsTable td:nth-child(4),
-  .problemsTable th:nth-child(6),
-  .problemsTable td:nth-child(6) {
+
+  /* Problems table → app-list card rows */
+  .problemsTable {
+    display: block;
+    border-collapse: separate;
+  }
+  .problemsTable thead {
     display: none;
+  }
+  .problemsTable tbody {
+    display: block;
+  }
+  .problemsTable tbody tr {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 8px 10px;
+    padding: 15px 16px 13px;
+    border-bottom: 1px solid #f1f5f9;
+  }
+  .problemsTable tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .problemsTable td {
+    display: block;
+    padding: 0;
+    border: 0;
+    width: auto !important;
+    min-width: 0;
+  }
+  .problemsTable td[colspan] {
+    grid-column: 1 / -1;
+  }
+  .colNum {
+    display: none;
+  }
+  .colTitle {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .probTitleWrap {
+    flex-wrap: wrap;
+  }
+  .colDiff {
+    grid-column: 1;
+    justify-self: start;
+  }
+  .colTopics {
+    grid-column: 2;
+    min-width: 0;
+  }
+  .colAccept {
+    display: none;
+  }
+  .colSolved {
+    grid-column: 1 / -1;
+    width: auto;
+  }
+  .colActions {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+  .actionsFlex {
+    justify-content: flex-start;
+    width: 100%;
+  }
+  .actionsFlex > *:first-child {
+    margin-right: auto;
+  }
+  .paginationRow {
+    flex-direction: column;
+    gap: 10px;
+    align-items: center;
+    padding: 12px 16px;
+    text-align: center;
+  }
+  .toastNotice {
+    left: 16px;
+    right: 16px;
+    bottom: calc(var(--v-tabbar-h, 64px) + 20px);
+    text-align: center;
   }
 }
 
@@ -1294,6 +1422,17 @@
   .dailyRight {
     justify-content: flex-start;
   }
+  .tabsList {
+    mask-image: linear-gradient(to right, #000 88%, transparent);
+    -webkit-mask-image: linear-gradient(to right, #000 88%, transparent);
+  }
+  .tabBtn {
+    min-height: 40px;
+  }
+  .viewToggleBtn {
+    min-width: 40px;
+    min-height: 40px;
+  }
   .plansGrid5 {
     grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   }
@@ -1301,20 +1440,27 @@
     grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   }
   .filterBar {
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
     align-items: stretch;
   }
   .searchBox {
+    grid-column: 1 / -1;
+    flex: 0 0 auto;
+    width: 100%;
     min-width: 0;
   }
   .filterSelect,
   .resetBtn {
-    flex: 1 1 40%;
     max-width: none;
+    width: 100%;
+    justify-content: center;
   }
   .sortSelect {
+    grid-column: 1 / -1;
     margin-left: 0;
-    flex: 1 1 100%;
+    width: 100%;
     max-width: none;
   }
 }
@@ -1432,4 +1578,15 @@
 .viewAllLink:focus-visible {
   outline: 2px solid #7c3aed;
   outline-offset: 2px;
+}
+
+/* world-class mobile subtitle & tab fade */
+@media (max-width: 640px) {
+  .headerSubtitle {
+    gap: 2px 10px;
+    font-size: 0.78rem;
+  }
+  .headerSubtitleDot {
+    display: none;
+  }
 }

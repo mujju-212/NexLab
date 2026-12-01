@@ -113,6 +113,26 @@ const MONTH_NAMES = [
   'July', 'August', 'September', 'October', 'November', 'December'
 ];
 
+function parseUtcDateParts(dateStr?: string | null) {
+  if (dateStr && /^\d{4}-\d{2}-\d{2}/.test(dateStr)) {
+    const [y, m, d] = dateStr.slice(0, 10).split('-').map(Number);
+    const utcDate = new Date(Date.UTC(y, m - 1, d));
+    if (!Number.isNaN(utcDate.getTime())) {
+      return {
+        monthName: MONTH_NAMES[utcDate.getUTCMonth()],
+        day: utcDate.getUTCDate(),
+        weekday: utcDate.toLocaleDateString(undefined, { weekday: 'long', timeZone: 'UTC' }),
+      };
+    }
+  }
+  const now = new Date();
+  return {
+    monthName: MONTH_NAMES[now.getUTCMonth()],
+    day: now.getUTCDate(),
+    weekday: now.toLocaleDateString(undefined, { weekday: 'long', timeZone: 'UTC' }),
+  };
+}
+
 export default function DailyChallengePage({ baseRoute }: { baseRoute: string }) {
   const router = useRouter();
   const [data, setData] = useState<DailyChallengeData | null>(null);
@@ -297,7 +317,7 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
 
         <div className={styles.heroRight}>
           {/* Day Streak Pill */}
-          <div className={styles.streakPill}>
+          <div className={styles.streakPill} title="Consecutive daily challenges solved">
             <div className={styles.streakPillIcon}>
               <Flame size={24} color="#7c3aed" />
             </div>
@@ -402,7 +422,7 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
                 >
                   <div
                     style={{
-                      background: 'linear-gradient(135deg, #7c3aed 0%, #6366f1 100%)',
+                      background: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%)',
                       color: '#ffffff',
                       padding: '10px 12px',
                       fontSize: '0.76rem',
@@ -416,14 +436,14 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
                     }}
                   >
                     <Calendar size={14} />
-                    <span>{MONTH_NAMES[new Date().getMonth()]}</span>
+                    <span>{parseUtcDateParts(data?.date).monthName}</span>
                   </div>
                   <div style={{ padding: '14px 12px 14px', background: 'linear-gradient(180deg, #faf5ff 0%, #ffffff 100%)' }}>
-                    <div style={{ fontSize: '2.6rem', fontWeight: 900, lineHeight: 1, color: '#1e1b4b', letterSpacing: '-0.03em' }}>
-                      {new Date().getDate()}
+                    <div style={{ fontSize: '2.6rem', fontWeight: 900, lineHeight: 1, color: '#0f172a', letterSpacing: '-0.03em' }}>
+                      {parseUtcDateParts(data?.date).day}
                     </div>
                     <div style={{ marginTop: 6, fontSize: '0.7rem', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                      {new Date().toLocaleDateString(undefined, { weekday: 'long' })}
+                      {parseUtcDateParts(data?.date).weekday}
                     </div>
                     {daily?.reward_xp ? (
                       <div
@@ -441,7 +461,7 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        <Zap size={11} fill="#ca8a04" /> +{daily.reward_xp} XP Today
+                        <Zap size={11} fill="#ca8a04" /> +{daily.reward_xp} Bonus XP
                       </div>
                     ) : null}
                   </div>
@@ -463,7 +483,7 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
                     </div>
                     <div className={styles.metricInfo}>
                       <span className={styles.metricValue}>+{daily.reward_xp ?? 0} XP</span>
-                      <span className={styles.metricLabel}>Today's Reward</span>
+                      <span className={styles.metricLabel}>Daily Bonus XP</span>
                     </div>
                   </div>
 
@@ -513,16 +533,22 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
                   )}
 
                   <button
+                    type="button"
                     className={styles.editorialBtn}
+                    disabled={!solvedToday}
+                    aria-disabled={!solvedToday}
+                    title={solvedToday ? 'Open editorial solution' : 'Solve today’s challenge to unlock the editorial'}
                     onClick={() => {
                       if (solvedToday) {
                         router.push(`${baseRoute}/${daily.slug}?tab=editorial`);
-                      } else {
-                        router.push(`${baseRoute}/${daily.slug}`);
                       }
                     }}
                   >
-                    <Bookmark size={15} color="#7c3aed" />
+                    {solvedToday ? (
+                      <Bookmark size={15} color="#7c3aed" />
+                    ) : (
+                      <Lock size={14} color="#94a3b8" />
+                    )}
                     View Editorial {solvedToday ? '' : '(after solve)'}
                   </button>
                 </div>
@@ -540,7 +566,7 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
           <div>
             <div className={styles.calendarHeader}>
               <div className={styles.calendarTitleWrap}>
-                <div className={styles.calendarIconBadge}><Calendar size={16} color="#6366f1" /></div>
+                <div className={styles.calendarIconBadge}><Calendar size={16} color="#7c3aed" /></div>
                 <h3 className={styles.calendarTitle}>Challenge Calendar</h3>
               </div>
 
@@ -665,7 +691,7 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
               <div className={styles.sectionTitleWrap}>
                 <h3 className={styles.sectionTitle}>Streak Progress</h3>
                 <p className={styles.sectionDesc}>
-                  Solve daily to build your streak and earn bigger rewards.
+                  Solve daily to build your streak and earn bonus XP rewards.
                 </p>
               </div>
             </div>
@@ -707,7 +733,9 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
                   </div>
                   <span className={styles.stepperNodeLabel}>{m.label}</span>
                   {m.day >= 3 && m.xp > 0 && (
-                    <span className={styles.stepperRewardBadge}>+{m.xp} XP</span>
+                    <span className={styles.stepperRewardBadge} title={`+${m.xp} Bonus XP`}>
+                      +{m.xp}
+                    </span>
                   )}
                 </div>
               );
@@ -767,7 +795,7 @@ export default function DailyChallengePage({ baseRoute }: { baseRoute: string })
               onClick={() => router.push(baseRoute)}
               className={styles.viewAllLink}
             >
-              View All →
+              Browse Library →
             </button>
           </div>
 

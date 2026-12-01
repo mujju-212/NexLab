@@ -117,7 +117,7 @@
 .streakPillCount {
   font-size: 1.15rem;
   font-weight: 800;
-  color: #1e1b4b;
+  color: #0f172a;
   line-height: 1.1;
 }
 
@@ -150,7 +150,7 @@
 .weekDayLabel {
   font-size: 0.68rem;
   font-weight: 700;
-  color: #6366f1;
+  color: #7c3aed;
 }
 
 .weekDayDot {
@@ -467,10 +467,18 @@
   text-decoration: none;
 }
 
-.editorialBtn:hover {
+.editorialBtn:hover:not(:disabled) {
   border-color: #cbd5e1;
   background: #f8fafc;
   color: #0f172a;
+}
+
+.editorialBtn:disabled {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  color: #94a3b8;
+  cursor: not-allowed;
+  opacity: 0.9;
 }
 
 /* 3D Illustration positioned at right */
@@ -560,6 +568,8 @@
   color: #64748b;
   font-size: 14px;
   padding: 4px 6px;
+  min-width: 34px;
+  min-height: 34px;
   border-radius: var(--radius-xs);
   transition: background 0.15s, color 0.15s;
   display: flex;
@@ -693,7 +703,7 @@
    ────────────────────────────────────────────────────────────────────────── */
 .middleGrid {
   display: grid;
-  grid-template-columns: 1.15fr 0.85fr 1.3fr;
+  grid-template-columns: 1.4fr 0.95fr 1.1fr;
   gap: 1.5rem;
   align-items: stretch;
 }
@@ -706,6 +716,7 @@
   box-shadow: 0 3px 16px -2px rgba(124, 58, 237, 0.04), 0 2px 6px -2px rgba(0, 0, 0, 0.02);
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .sectionHeader {
@@ -720,6 +731,7 @@
   display: flex;
   align-items: flex-start;
   gap: 0.75rem;
+  min-width: 0;
 }
 
 .sectionIconBadge {
@@ -736,6 +748,7 @@
 .sectionTitleWrap {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .sectionTitle {
@@ -743,7 +756,6 @@
   font-weight: 800;
   color: #0f172a;
   margin: 0 0 2px;
-  white-space: nowrap;
 }
 
 .sectionDesc {
@@ -754,6 +766,11 @@
 }
 
 .viewAllLink {
+  background: none;
+  border: none;
+  padding: 6px 4px;
+  cursor: pointer;
+  font: inherit;
   font-size: 0.82rem;
   font-weight: 700;
   color: var(--primary);
@@ -762,6 +779,8 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .viewAllLink:hover {
@@ -777,6 +796,8 @@
   position: relative;
   margin-top: 1.8rem;
   width: 100%;
+  overflow-x: auto;
+  padding-bottom: 4px;
 }
 
 .stepperLineTrack {
@@ -849,10 +870,12 @@
 }
 
 .stepperRewardBadge {
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   font-weight: 800;
   color: var(--primary);
   margin-top: -2px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 /* Rewards This Week List */
@@ -860,7 +883,6 @@
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  margin-top: auto;
 }
 
 .rewardRow {
@@ -898,6 +920,8 @@
   color: #b45309;
   padding: 0.25rem 0.65rem;
   border-radius: var(--radius-sm);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 /* Recent Daily Challenges List */
@@ -1084,7 +1108,265 @@
   flex-shrink: 0;
 }
 @media (max-width: 680px) {
-  .container { padding: 1rem 1rem 2.5rem; }
-  .heroHeader { flex-direction: column; align-items: flex-start; }
-  .heroRight { width: 100%; justify-content: flex-start; }
+  .container {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 1rem 0.75rem 2.5rem;
+  }
+  .heroHeader {
+    flex-direction: column;
+    align-items: flex-start;
+    width: 100%;
+    min-width: 0;
+  }
+  .heroLeft {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .heroRight {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    justify-content: flex-start;
+  }
+  .weekProgressTracker {
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    gap: 0.35rem;
+    padding: 0.5rem 0.65rem;
+  }
+  .topGrid,
+  .middleGrid {
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .topGrid > *,
+  .middleGrid > *,
+  .challengeCard,
+  .calendarCard,
+  .sectionCard,
+  .howCard {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+  .challengeCard,
+  .calendarCard,
+  .sectionCard,
+  .howCard {
+    padding: 16px 14px;
+  }
+  .challengeHeaderSplit,
+  .challengeHeaderMain,
+  .challengeCardContent,
+  .eyebrowRow,
+  .metricsGrid,
+  .metricBox,
+  .actionsRow {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .calendarHeader {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .calendarTitleWrap {
+    min-width: 0;
+  }
+  .calendarTitle {
+    white-space: normal;
+  }
+  .calendarNav {
+    gap: 0.2rem;
+    margin-left: auto;
+  }
+  .calendarNavBtn {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 4px;
+  }
+  .calendarNavMonth {
+    min-width: 0;
+    font-size: 0.78rem;
+  }
+  .calendarDaysHeader {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .calendarDayCol {
+    min-width: 0;
+    font-size: 0.68rem;
+  }
+  .calendarGrid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .calendarDayCell {
+    width: auto;
+    height: 34px;
+    margin: 0;
+    font-size: 0.8rem;
+  }
+  .calendarLegend {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 0.5rem 0.85rem;
+  }
+  .sectionHeader,
+  .sectionHeaderLeft,
+  .sectionTitleWrap {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .sectionTitle {
+    white-space: normal;
+  }
+  .stepperWrapper {
+    overflow-x: auto;
+    max-width: 100%;
+    padding-bottom: 4px;
+  }
+  .stepperNode {
+    min-width: 0;
+  }
+  .recentRow,
+  .recentRowLeft,
+  .recentProblemInfo,
+  .rewardRow,
+  .rewardRowLeft {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .recentProblemTitle {
+    max-width: 100%;
+  }
 }
+
+@media (max-width: 440px) {
+  .container {
+    padding: 0.75rem 0.5rem 2rem;
+  }
+  .challengeCard,
+  .calendarCard,
+  .sectionCard,
+  .howCard {
+    padding: 14px;
+  }
+  .eyebrowRow {
+    gap: 0.5rem;
+  }
+  .problemTitle {
+    font-size: 1.3rem;
+  }
+  .solveBtn,
+  .editorialBtn {
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .weekProgressTracker {
+    width: 100%;
+    justify-content: space-between;
+    gap: 0.2rem;
+    padding: 0.45rem 0.55rem;
+  }
+  .weekDayDot {
+    width: 20px;
+    height: 20px;
+  }
+  .calendarDayCol {
+    font-size: 0.64rem;
+  }
+  .calendarDayCell {
+    width: auto;
+    height: 34px;
+    font-size: 0.76rem;
+  }
+  .calendarNavBtn {
+    min-width: 30px;
+    min-height: 30px;
+  }
+  .stepperCircle {
+    width: 30px;
+    height: 30px;
+  }
+  .stepperLineTrack,
+  .stepperLineFill {
+    top: 15px;
+  }
+  .stepperNodeLabel {
+    font-size: 0.66rem;
+  }
+  .stepperRewardBadge {
+    font-size: 0.62rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .heroRight {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .streakPill,
+  .bestStreakPill {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 0.55rem 0.75rem;
+    gap: 0.5rem;
+  }
+  .streakPill {
+    order: 1;
+  }
+  .bestStreakPill {
+    order: 2;
+  }
+  .weekProgressTracker {
+    order: 3;
+    grid-column: 1 / -1;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .metricsGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 1rem;
+  }
+  .metricBox {
+    padding: 0.55rem 0.65rem;
+    gap: 0.5rem;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+  .metricBox:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .metricIconCircle {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+  }
+  .metricValue {
+    font-size: 0.92rem;
+  }
+  .metricLabel {
+    font-size: 0.68rem;
+  }
+  .calendarNav {
+    width: 100%;
+    justify-content: space-between;
+    margin-left: 0;
+  }
+}
+

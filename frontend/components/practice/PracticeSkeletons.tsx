@@ -258,14 +258,15 @@ export function CoursesCatalogSkeleton() {
         style={{
           background: '#ffffff',
           borderRadius: 22,
-          padding: '28px 32px',
+          padding: '28px 24px',
           border: '1px solid #e2e8f0',
           marginBottom: 24,
+          overflow: 'hidden',
         }}
       >
-        <div className="ps-skel" style={{ width: 220, height: 28, borderRadius: 10, marginBottom: 10 }} />
-        <div className="ps-skel" style={{ width: 480, height: 16, borderRadius: 8, marginBottom: 20 }} />
-        <div style={{ display: 'flex', gap: 12 }}>
+        <div className="ps-skel" style={{ width: '100%', maxWidth: 220, height: 28, borderRadius: 10, marginBottom: 10 }} />
+        <div className="ps-skel" style={{ width: '100%', maxWidth: 480, height: 16, borderRadius: 8, marginBottom: 20 }} />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
           <div className="ps-skel" style={{ width: 100, height: 28, borderRadius: 20 }} />
           <div className="ps-skel" style={{ width: 110, height: 28, borderRadius: 20 }} />
         </div>
@@ -284,12 +285,13 @@ export function CoursesCatalogSkeleton() {
           flexWrap: 'wrap',
           alignItems: 'center',
           justifyContent: 'space-between',
+          overflow: 'hidden',
         }}
       >
-        <div className="ps-skel" style={{ width: 280, height: 40, borderRadius: 10 }} />
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div className="ps-skel" style={{ width: '100%', maxWidth: 280, height: 40, borderRadius: 10 }} />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, maxWidth: '100%' }}>
           {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="ps-skel" style={{ width: 90, height: 36, borderRadius: 10 }} />
+            <div key={i} className="ps-skel" style={{ width: 82, height: 36, borderRadius: 10 }} />
           ))}
         </div>
       </div>
@@ -298,7 +300,7 @@ export function CoursesCatalogSkeleton() {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 320px), 1fr))',
           gap: 20,
         }}
       >

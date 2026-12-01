@@ -145,16 +145,32 @@ function timeSince(iso: string): string {
 
 // Turn a backend example into displayable {input, output, explanation}. When the
 // freeform text can't be split into Input/Output, fall back to showing it raw.
-function parseExample(ex: Example): { input: string; output: string; explanation: string; raw: string } {
-  if ((ex.input && ex.input.trim()) || (ex.output && ex.output.trim())) {
+function parseExample(ex: Example | string | unknown): { input: string; output: string; explanation: string; raw: string } {
+  if (typeof ex === 'string') {
+    const text = ex.replace(/\r\n/g, '\n');
+    if (!text.trim()) return { input: '', output: '', explanation: '', raw: '' };
+    const inM  = text.match(/Input:\s*([\s\S]*?)(?=\n\s*Output:|\n\s*Explanation:|$)/i);
+    const outM = text.match(/Output:\s*([\s\S]*?)(?=\n\s*Explanation:|$)/i);
+    const expM = text.match(/Explanation:\s*([\s\S]*)$/i);
+    const input       = inM  ? inM[1].trim()  : '';
+    const output      = outM ? outM[1].trim() : '';
+    const explanation = expM ? expM[1].trim() : '';
+    if (!input && !output) return { input: '', output: '', explanation: '', raw: text.trim() };
+    return { input, output, explanation, raw: '' };
+  }
+  if (!ex || typeof ex !== 'object') {
+    return { input: '', output: '', explanation: '', raw: '' };
+  }
+  const obj = ex as Example;
+  if ((typeof obj.input === 'string' && obj.input.trim()) || (typeof obj.output === 'string' && obj.output.trim())) {
     return {
-      input: (ex.input || '').trim(),
-      output: (ex.output || '').trim(),
-      explanation: (ex.explanation || '').trim(),
+      input: (typeof obj.input === 'string' ? obj.input : String(obj.input ?? '')).trim(),
+      output: (typeof obj.output === 'string' ? obj.output : String(obj.output ?? '')).trim(),
+      explanation: (typeof obj.explanation === 'string' ? obj.explanation : '').trim(),
       raw: '',
     };
   }
-  const text = (ex.example_text || '').replace(/\r\n/g, '\n');
+  const text = (typeof obj.example_text === 'string' ? obj.example_text : '').replace(/\r\n/g, '\n');
   if (!text.trim()) return { input: '', output: '', explanation: '', raw: '' };
 
   const inM  = text.match(/Input:\s*([\s\S]*?)(?=\n\s*Output:|\n\s*Explanation:|$)/i);
@@ -168,6 +184,60 @@ function parseExample(ex: Example): { input: string; output: string; explanation
   // Couldn't parse a structured example → show the whole thing verbatim.
   if (!input && !output) return { input: '', output: '', explanation: '', raw: text.trim() };
   return { input, output, explanation, raw: '' };
+}
+
+function normalizeStringArray(val: unknown, splitOnComma = false): string[] {
+  if (Array.isArray(val)) {
+    return val
+      .map(item => (typeof item === 'string' ? item : item == null ? '' : String(item)))
+      .map(s => s.trim())
+      .filter(Boolean);
+  }
+  if (typeof val === 'string') {
+    const raw = val.replace(/\r\n/g, '\n').trim();
+    if (!raw) return [];
+    const sep = splitOnComma && !raw.includes('\n') ? ',' : '\n';
+    return raw.split(sep).map(s => s.trim()).filter(Boolean);
+  }
+  return [];
+}
+
+function normalizeExamples(val: unknown): Example[] {
+  if (!Array.isArray(val)) {
+    if (typeof val === 'string' && val.trim()) {
+      return [{ example_text: val.trim() }];
+    }
+    return [];
+  }
+  return val
+    .map((item): Example | null => {
+      if (typeof item === 'string') {
+        return item.trim() ? { example_text: item.trim() } : null;
+      }
+      if (item && typeof item === 'object') {
+        return item as Example;
+      }
+      return null;
+    })
+    .filter((item): item is Example => item !== null);
+}
+
+function normalizeProblem(raw: unknown): ProblemDetail | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Partial<ProblemDetail> & Record<string, unknown>;
+  const starterRaw = p.starter_code;
+  const starter_code: Record<string, string> =
+    starterRaw && typeof starterRaw === 'object' && !Array.isArray(starterRaw)
+      ? (starterRaw as Record<string, string>)
+      : {};
+  return {
+    ...(p as ProblemDetail),
+    topics: normalizeStringArray(p.topics, true),
+    examples: normalizeExamples(p.examples),
+    constraints: normalizeStringArray(p.constraints, false),
+    hints: normalizeStringArray(p.hints, false),
+    starter_code,
+  };
 }
 
 function formatAcceptancePct(val?: number | null): string {
@@ -264,8 +334,10 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
   });
   const [mobilePane, setMobilePane] = useState<'problem' | 'code' | 'results'>('problem');
   const [isBookmarked, setIsBookmarked] = useState(false);
+  const [bookmarkNotice, setBookmarkNotice] = useState<string | null>(null);
   // T3 — submission timeline diff: which submission is open for side-by-side
   const [diffSub, setDiffSub] = useState<Submission | null>(null);
+  const [diffLayout, setDiffLayout] = useState<'auto' | 'stacked' | 'side'>('auto');
   const [rightTab, setRightTab] = useState<'testcases' | 'custom' | 'result' | 'visualize'>('testcases');
   const [customInput, setCustomInput] = useState<string>('');
   const [hintShown, setHintShown] = useState(0);
@@ -328,14 +400,18 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
       openedAt.current = Date.now();   // reset timer for this problem
       try {
         const res = await apiClient.get(`/practice/problems/${slug}`);
-        const p: ProblemDetail = res.data.problem;
-        const sc: SampleCase[] = res.data.sample_cases || [];
-        const subs: Submission[] = res.data.my_submissions || [];
+        const p = normalizeProblem(res.data?.problem);
+        if (!p) {
+          setProblem(null);
+          return;
+        }
+        const sc: SampleCase[] = Array.isArray(res.data?.sample_cases) ? res.data.sample_cases : [];
+        const subs: Submission[] = Array.isArray(res.data?.my_submissions) ? res.data.my_submissions : [];
         setProblem(p);
         setSamples(sc);
         setMySubmissions(subs);
-        setPrevSlug(res.data.prev_slug || null);
-        setNextSlug(res.data.next_slug || null);
+        setPrevSlug(res.data?.prev_slug || null);
+        setNextSlug(res.data?.next_slug || null);
 
         // Initialise code from saved draft, starter, or default
         const starters: Record<string, string> = {};
@@ -355,7 +431,7 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
         apiClient
           .get('/practice/bookmarks/ids')
           .then((bRes) => {
-            const starred: string[] = bRes.data?.starred ?? [];
+            const starred: string[] = Array.isArray(bRes.data?.starred) ? bRes.data.starred : [];
             setIsBookmarked(starred.includes(p.id));
           })
           .catch(() => {});
@@ -425,9 +501,13 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
     if (!problem) return;
     try {
       const res = await apiClient.post('/practice/bookmarks', { problem_id: problem.id });
-      setIsBookmarked(Boolean(res.data?.starred));
+      const starred = Boolean(res.data?.starred);
+      setIsBookmarked(starred);
+      setBookmarkNotice(starred ? 'Added to bookmarks.' : 'Removed from bookmarks.');
+      window.setTimeout(() => setBookmarkNotice(null), 3000);
     } catch {
-      // silent
+      setBookmarkNotice('Could not update bookmark. Please try again.');
+      window.setTimeout(() => setBookmarkNotice(null), 3500);
     }
   };
 
@@ -435,7 +515,7 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
   const switchLang = (lang: string) => {
     setCodeByLang(prev => ({ ...prev, [language]: code }));
     setLanguage(lang);
-    setCode(codeByLang[lang] || DEFAULT_CODE[lang] || '');
+    setCode(codeByLang[lang] || problem?.starter_code?.[lang] || DEFAULT_CODE[lang] || '');
   };
 
   // Reset code with confirmation when user has unsaved edits
@@ -457,6 +537,7 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
   // Run against sample cases
   const handleRun = async () => {
     if (!problem) return;
+    const useCustom = rightTab === 'custom' && Boolean(customInput.trim());
     setRunning(true);
     setRightTab('result');
     setResultsCollapsed(false);
@@ -467,11 +548,11 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
     setSubmitError(null);
     try {
       const payload: Record<string, string> = { code, language };
-      if (rightTab === 'custom' && customInput.trim()) {
+      if (useCustom) {
         payload.custom_input = customInput;
       }
       const res = await apiClient.post(`/practice/problems/${slug}/run`, payload);
-      setRunResults(res.data.results || []);
+      setRunResults(Array.isArray(res.data?.results) ? res.data.results : []);
     } catch (e: any) {
       const msg = e?.response?.data?.error || e?.message || 'Run failed. Check the backend logs.';
       setRunError(msg);
@@ -500,7 +581,7 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
       setSubmitResult(res.data);
       // Refresh submissions list
       const detailRes = await apiClient.get(`/practice/problems/${slug}`);
-      setMySubmissions(detailRes.data.my_submissions || []);
+      setMySubmissions(Array.isArray(detailRes.data?.my_submissions) ? detailRes.data.my_submissions : []);
     } catch (e: any) {
       const msg = e?.response?.data?.error || e?.message || 'Submission failed.';
       setSubmitError(msg);
@@ -511,7 +592,16 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
   };
 
   if (loading) return <div className={styles.loadingWrap}>Loading problem…</div>;
-  if (!problem) return <div className={styles.loadingWrap}>Problem not found.</div>;
+  if (!problem) return (
+    <div className={styles.loadingWrap} style={{ flexDirection: 'column', gap: 12, textAlign: 'center', padding: '48px 24px' }}>
+      <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#0f172a' }}>Problem not found</h2>
+      <p style={{ margin: 0, fontSize: 13.5, color: '#64748b', maxWidth: 380 }}>This problem could not be loaded or may no longer be available.</p>
+      <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
+        <button type="button" onClick={() => router.push(baseRoute)} style={{ padding: '8px 16px', borderRadius: 10, border: 'none', background: '#7c3aed', color: '#fff', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>Back to Practice Library</button>
+        <button type="button" onClick={() => window.location.reload()} style={{ padding: '8px 16px', borderRadius: 10, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>Retry</button>
+      </div>
+    </div>
+  );
 
   const accepted = mySubmissions.some(s => s.status === 'Accepted');
   const activeStarter = problem.starter_code?.[language] || DEFAULT_CODE[language] || '';
@@ -615,7 +705,9 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
               <>
                 <div className={styles.probHeader}>
                   <div className={styles.probMeta}>
-                    <span className={styles.probNum}>#{problem.lc_id}</span>
+                    {problem.lc_id != null && !['', 'none', 'null', 'undefined'].includes(String(problem.lc_id).trim().toLowerCase()) && (
+                      <span className={styles.probNum}>#{problem.lc_id}</span>
+                    )}
                     <span className={`${styles.diffBadge} ${diffClass(problem.difficulty)}`}>
                       {problem.difficulty}
                     </span>
@@ -644,7 +736,19 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                     __html:
                       typeof window === 'undefined'
                         ? ''
-                        : DOMPurify.sanitize(parseDescriptionMarkdown(problem.description || '')),
+                        : DOMPurify.sanitize(
+                            parseDescriptionMarkdown(
+                              (problem.description || '')
+                                .split(/\r?\n/)
+                                .filter((line) => {
+                                  const plain = line.replace(/<[^>]+>/g, '').replace(/\*\*/g, '').trim();
+                                  if (problem.examples?.length > 0 && /^Example\s+\d+\s*:?$/i.test(plain)) return false;
+                                  if (problem.constraints?.length > 0 && /^Constraints?\s*:?$/i.test(plain)) return false;
+                                  return true;
+                                })
+                                .join('\n')
+                            )
+                          ),
                   }}
                 />
 
@@ -668,7 +772,7 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                 {/* Examples */}
                 {problem.examples?.length > 0 ? (
                   <>
-                    <div style={{ marginTop: '1rem', marginBottom: '.25rem', fontWeight: 800, color: '#201b2e', fontSize: '.85rem', fontFamily: 'Space Grotesk, sans-serif' }}>
+                    <div style={{ marginTop: '1rem', marginBottom: '.25rem', fontWeight: 800, color: '#201b2e', fontSize: '.85rem', fontFamily: 'var(--font-display)' }}>
                       Examples
                     </div>
                     {problem.examples.map((raw, i) => {
@@ -710,7 +814,7 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                 {/* Constraints */}
                 {problem.constraints?.length > 0 ? (
                   <>
-                    <div style={{ marginTop: '.85rem', marginBottom: '.35rem', fontWeight: 800, color: '#201b2e', fontSize: '.85rem', fontFamily: 'Space Grotesk, sans-serif' }}>
+                    <div style={{ marginTop: '.85rem', marginBottom: '.35rem', fontWeight: 800, color: '#201b2e', fontSize: '.85rem', fontFamily: 'var(--font-display)' }}>
                       Constraints
                     </div>
                     <ul className={styles.constraintList}>
@@ -783,29 +887,40 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                     {diffSub && (() => {
                       const idx = mySubmissions.findIndex(s => s.id === diffSub.id);
                       const prev = mySubmissions[idx + 1];
+                      const useSideBySide = Boolean(prev) && (diffLayout === 'side' || (diffLayout === 'auto' && leftWidth >= 52));
                       return (
                         <div style={{ marginTop: 10, border: '1px solid #e9e4f7', borderRadius: 10, overflow: 'hidden' }}>
-                          <div style={{ padding: '8px 12px', background: '#faf9ff', fontSize: 12, fontWeight: 700, color: '#7c3aed', display: 'flex', justifyContent: 'space-between' }}>
+                          <div style={{ padding: '8px 12px', background: '#faf9ff', fontSize: 12, fontWeight: 700, color: '#7c3aed', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                             <span>Compare attempt {mySubmissions.length - idx}</span>
-                            {prev && <span style={{ color: '#64748b', fontWeight: 600 }}>vs previous</span>}
-                            <button
-                              type="button"
-                              aria-label="Close submission comparison"
-                              onClick={e => { e.stopPropagation(); setDiffSub(null); }}
-                              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
-                            >
-                              <X size={13} />
-                            </button>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                              {prev && (
+                                <button
+                                  type="button"
+                                  onClick={e => { e.stopPropagation(); setDiffLayout(useSideBySide ? 'stacked' : 'side'); }}
+                                  style={{ background: '#ede9fe', border: '1px solid #ddd6fe', borderRadius: 6, padding: '2px 7px', fontSize: 10.5, fontWeight: 700, color: '#6d28d9', cursor: 'pointer' }}
+                                >
+                                  {useSideBySide ? 'Stacked' : 'Side-by-side'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                aria-label="Close submission comparison"
+                                onClick={e => { e.stopPropagation(); setDiffSub(null); }}
+                                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
                           </div>
-                          <div style={{ display: prev ? 'grid' : 'block', gridTemplateColumns: prev ? '1fr 1fr' : undefined }}>
-                            <div style={{ padding: 10, borderRight: prev ? '1px solid #f1ecfb' : undefined }}>
+                          <div style={{ display: prev ? 'grid' : 'block', gridTemplateColumns: prev ? (useSideBySide ? '1fr 1fr' : '1fr') : undefined }}>
+                            <div style={{ padding: 10, minWidth: 0, borderRight: prev && useSideBySide ? '1px solid #f1ecfb' : undefined, borderBottom: prev && !useSideBySide ? '1px solid #f1ecfb' : undefined }}>
                               <p style={{ margin: '0 0 6px', fontSize: 11, fontWeight: 700, color: '#64748b' }}>SELECTED ({diffSub.language})</p>
-                              <pre style={{ margin: 0, fontSize: 11, lineHeight: 1.5, whiteSpace: 'pre-wrap', maxHeight: 220, overflowY: 'auto', color: '#374151' }}>{diffSub.code ?? '(code not available)'}</pre>
+                              <pre style={{ margin: 0, fontSize: 11, lineHeight: 1.5, whiteSpace: 'pre', overflowX: 'auto', maxHeight: 220, overflowY: 'auto', color: '#374151', fontFamily: 'var(--font-mono)' }}>{diffSub.code ?? '(code not available)'}</pre>
                             </div>
                             {prev && (
-                              <div style={{ padding: 10, background: '#fcfbff' }}>
+                              <div style={{ padding: 10, minWidth: 0, background: '#fcfbff' }}>
                                 <p style={{ margin: '0 0 6px', fontSize: 11, fontWeight: 700, color: '#64748b' }}>PREVIOUS ({prev.language})</p>
-                                <pre style={{ margin: 0, fontSize: 11, lineHeight: 1.5, whiteSpace: 'pre-wrap', maxHeight: 220, overflowY: 'auto', color: '#374151' }}>{prev.code ?? '(code not available)'}</pre>
+                                <pre style={{ margin: 0, fontSize: 11, lineHeight: 1.5, whiteSpace: 'pre', overflowX: 'auto', maxHeight: 220, overflowY: 'auto', color: '#374151', fontFamily: 'var(--font-mono)' }}>{prev.code ?? '(code not available)'}</pre>
                               </div>
                             )}
                           </div>
@@ -824,9 +939,18 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
         <div
           className={styles.splitter}
           onMouseDown={startColDrag}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft') { e.preventDefault(); setLeftWidth(w => Math.max(26, w - 2)); }
+            if (e.key === 'ArrowRight') { e.preventDefault(); setLeftWidth(w => Math.min(70, w + 2)); }
+          }}
           role="separator"
+          tabIndex={0}
           aria-orientation="vertical"
-          title="Drag to resize panels"
+          aria-valuemin={26}
+          aria-valuemax={70}
+          aria-valuenow={Math.round(leftWidth)}
+          aria-label="Resize problem and editor panels"
+          title="Drag or use Left/Right arrows to resize panels"
         />
 
         {/* ════ RIGHT PANEL ════ */}
@@ -915,9 +1039,19 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
               <div
                 className={styles.resultsResizer}
                 onMouseDown={startRowDrag}
+                onKeyDown={(e) => {
+                  const maxH = rightPanelRef.current ? Math.max(90, rightPanelRef.current.getBoundingClientRect().height - 140) : 520;
+                  if (e.key === 'ArrowUp') { e.preventDefault(); setResultsHeight(h => Math.min(maxH, h + 16)); }
+                  if (e.key === 'ArrowDown') { e.preventDefault(); setResultsHeight(h => Math.max(90, h - 16)); }
+                }}
                 role="separator"
+                tabIndex={0}
                 aria-orientation="horizontal"
-                title="Drag to resize"
+                aria-valuemin={90}
+                aria-valuemax={520}
+                aria-valuenow={Math.round(resultsHeight)}
+                aria-label="Resize editor and results dock"
+                title="Drag or use Up/Down arrows to resize"
               />
             )}
             <div className={styles.resultsTabs}>
@@ -1000,7 +1134,7 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                       <button
                         type="button"
                         onClick={() => setCustomInput(samples[0].input_data)}
-                        style={{ fontSize: 11, fontWeight: 600, color: '#4f46e5', background: 'none', border: 'none', cursor: 'pointer' }}
+                        style={{ fontSize: 11, fontWeight: 600, color: '#7c3aed', background: 'none', border: 'none', cursor: 'pointer' }}
                       >
                         Load Sample 1
                       </button>
@@ -1013,7 +1147,7 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                     rows={5}
                     style={{
                       width: '100%',
-                      fontFamily: "'JetBrains Mono', monospace",
+                      fontFamily: 'var(--font-mono)',
                       fontSize: 12.5,
                       padding: '10px 12px',
                       borderRadius: 10,
@@ -1044,7 +1178,7 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
                   {/* Submit result banner */}
                   {submitResult && (
                     <div className={`${styles.resultBanner} ${submitResult.status === 'Accepted' ? styles.resultBannerAccepted : styles.resultBannerWrong}`}>
-                      <div style={{ fontSize: '1.05rem', fontWeight: 800, fontFamily: 'Space Grotesk, sans-serif', marginBottom: '.5rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <div style={{ fontSize: '1.05rem', fontWeight: 800, fontFamily: 'var(--font-display)', display: 'flex', alignItems: 'center', gap: 6 }}>
                         {submitResult.status === 'Accepted' ? (
                           <>
                             <CheckCircle2 size={18} color="#16a34a" /> Accepted!
@@ -1107,11 +1241,11 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
 
                       {/* First failing test case */}
                       {submitResult.fail_case && (
-                        <div style={{ marginTop: '.65rem', background: 'rgba(0,0,0,.05)', borderRadius: '10px', padding: '.6rem .8rem', fontSize: '.78rem', fontFamily: "'JetBrains Mono', monospace" }}>
-                          <div style={{ fontWeight: 700, color: '#201b2e', marginBottom: '.3rem', fontFamily: 'Space Grotesk, sans-serif' }}>First Failing Case</div>
-                          <div style={{ color: '#6b7280', marginBottom: '.15rem' }}><span style={{ fontWeight: 700 }}>Input:</span>    {submitResult.fail_case.input || '(empty)'}</div>
+                        <div style={{ marginTop: '.25rem', background: 'rgba(255,255,255,0.82)', border: '1px solid rgba(220,38,38,0.18)', borderRadius: '10px', padding: '.65rem .85rem', fontSize: '.78rem', fontFamily: 'var(--font-mono)' }}>
+                          <div style={{ fontWeight: 700, color: '#201b2e', marginBottom: '.35rem', fontFamily: 'var(--font-display)' }}>First Failing Case</div>
+                          <div style={{ color: '#334155', marginBottom: '.15rem' }}><span style={{ fontWeight: 700 }}>Input:</span>    {submitResult.fail_case.input || '(empty)'}</div>
                           <div style={{ color: '#15803d', marginBottom: '.15rem' }}><span style={{ fontWeight: 700 }}>Expected:</span> {submitResult.fail_case.expected}</div>
-                          <div style={{ color: '#dc2626' }}><span style={{ fontWeight: 700 }}>Got:</span>      {submitResult.fail_case.output || '(empty)'}</div>
+                          <div style={{ color: '#b91c1c' }}><span style={{ fontWeight: 700 }}>Got:</span>      {submitResult.fail_case.output || '(empty)'}</div>
                         </div>
                       )}
                     </div>
@@ -1214,6 +1348,28 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
           </div>
         </div>
       </div>
+      {bookmarkNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            bottom: 20,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 60,
+            background: '#1e1b2e',
+            color: '#fff',
+            padding: '8px 16px',
+            borderRadius: 999,
+            fontSize: 12.5,
+            fontWeight: 700,
+            boxShadow: '0 8px 24px rgba(15, 23, 42, 0.2)',
+          }}
+        >
+          {bookmarkNotice}
+        </div>
+      )}
     </>
   );
 }

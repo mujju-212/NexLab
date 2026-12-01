@@ -8,7 +8,7 @@
   max-width: 1440px;
   margin: 0 auto;
   padding: 8px 4px 48px;
-  color: #1e1b4b;
+  color: #0f172a;
   font-family: inherit;
   box-sizing: border-box;
 }
@@ -355,7 +355,10 @@
   font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
-  padding: 0;
+  padding: 6px 4px;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
   transition: color 0.15s ease;
 }
 
@@ -682,6 +685,10 @@
   border: 1px solid #bbf7d0;
   border-radius: var(--radius-sm);
   padding: 5px 12px;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 11.5px;
   font-weight: 700;
   cursor: default;
@@ -694,6 +701,10 @@
   border: none;
   border-radius: var(--radius-sm);
   padding: 5px 14px;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
@@ -712,6 +723,10 @@
   border: 1px solid #c4b5fd;
   border-radius: var(--radius-sm);
   padding: 5px 12px;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
@@ -851,7 +866,7 @@
 
 .modalCloseBtn {
   position: absolute;
-  top: 32px;
+  top: 20px;
   right: 20px;
   background: #f1f5f9;
   border: none;
@@ -874,8 +889,8 @@
 /* Toast Message */
 .claimToast {
   position: fixed;
-  bottom: 24px;
-  right: 24px;
+  bottom: 32px;
+  right: 28px;
   background: #111827;
   color: #ffffff;
   padding: 12px 20px;
@@ -912,7 +927,42 @@
   gap: 10px;
 }
 
-/* Balanced 5-card grid without orphan row 2 */
-.fiveCardsGrid {
-  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)) !important;
+@media (max-width: 680px) {
+  .heroImageWrap {
+    display: none;
+  }
+
+  .filterPillsRow {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  .viewAllLink,
+  .btnCompleted,
+  .btnPrimary,
+  .btnOutline {
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 640px) {
+  .statsPills {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .statPillCard {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .statPillInfo {
+    min-width: 0;
+  }
 }
