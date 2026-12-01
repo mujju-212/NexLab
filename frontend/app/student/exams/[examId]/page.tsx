@@ -79,7 +79,7 @@ export default function StudentExamDetailPage({ params }: { params: Promise<{ ex
     );
   }
 
-  const graded = latest && (latest.status === 'submitted' || latest.status === 'expired');
+  const graded = latest && (latest.status === 'submitted' || latest.status === 'expired' || latest.status === 'grading_pending');
   const requiresCodeRunner = exam != null && exam.exam_type !== 'mcq';
   const codeRunnerBlocked = requiresCodeRunner && !codeExecutionAvailable;
 
@@ -107,37 +107,43 @@ export default function StudentExamDetailPage({ params }: { params: Promise<{ ex
           role="status"
           aria-live="polite"
           data-testid="locked-exam-banner"
-          style={{
-            display: 'flex',
-            alignItems: 'flex-start',
-            gap: 12,
-            padding: '14px 16px',
-            borderRadius: 14,
-            marginBottom: 16,
-            background: lockReason === 'upcoming' ? '#eff6ff' : lockReason === 'closed' ? '#fef2f2' : '#fffbeb',
-            border: `1px solid ${lockReason === 'upcoming' ? '#bfdbfe' : lockReason === 'closed' ? '#fecaca' : '#fde68a'}`,
-            color: lockReason === 'upcoming' ? '#1e40af' : lockReason === 'closed' ? '#991b1b' : '#92400e',
-          }}
+          className={`${styles.lockedBanner} ${
+            lockReason === 'upcoming'
+              ? styles.lockedBannerUpcoming
+              : lockReason === 'closed'
+                ? styles.lockedBannerClosed
+                : styles.lockedBannerWarn
+          }`}
         >
           <Lock size={18} style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
-            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 2 }}>
+            <div className={styles.lockedBannerTitle}>
               {lockReason === 'upcoming'
                 ? 'Exam Locked — Scheduled for Later'
                 : lockReason === 'closed'
                   ? 'Exam Locked — Submission Window Closed'
-                  : (lockReason === 'max_attempts' || lockReason === 'no_attempts')
-                    ? 'Exam Locked — Maximum Attempts Reached'
-                    : 'Exam Locked'}
+                  : lockReason === 'unpublished'
+                    ? 'Exam Locked — Unpublished by Instructor'
+                    : lockReason === 'code_runner_unavailable'
+                      ? 'Exam Locked — Code Runner Unavailable'
+                      : (lockReason === 'max_attempts' || lockReason === 'no_attempts')
+                        ? 'Exam Locked — Maximum Attempts Reached'
+                        : 'Exam Locked'}
             </div>
-            <div style={{ fontSize: 13, lineHeight: 1.45 }}>
-              {lockMessage || 'This exam is currently locked and cannot be started.'}
+            <div className={styles.lockedBannerBody}>
+              {lockMessage || (
+                lockReason === 'unpublished'
+                  ? 'This exam is currently locked by the instructor and is not open for students.'
+                  : lockReason === 'code_runner_unavailable'
+                    ? 'Code execution is temporarily unavailable for this coding exam. Please try again shortly.'
+                    : 'This exam is currently locked and cannot be started.'
+              )}
             </div>
           </div>
         </div>
       )}
       {codeRunnerBlocked && (
-        <div role="alert" className={styles.errorBox} style={{ display: 'flex', alignItems: 'flex-start', gap: 9, marginBottom: 16 }}>
+        <div role="alert" className={styles.errorBox} style={{ alignItems: 'flex-start', gap: 9, marginBottom: 16 }}>
           <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
           <span>Coding execution is unavailable on this server, so this coding assessment cannot be started or resumed here.</span>
         </div>
@@ -149,7 +155,7 @@ export default function StudentExamDetailPage({ params }: { params: Promise<{ ex
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap', marginBottom: 6 }}>
               <h2 className={styles.panelTitle} style={{ margin: 0 }}>{exam.title}</h2>
               <span className={`${styles.badge} ${exam.window_state === 'open' ? styles.greenBadge : exam.window_state === 'upcoming' ? styles.blueBadge : styles.slateBadge}`}>
-                <CalendarClock size={11} /> {exam.window_state}
+                <CalendarClock size={11} /> {exam.window_state ? exam.window_state.charAt(0).toUpperCase() + exam.window_state.slice(1) : ''}
               </span>
             </div>
             {exam.description && <p className={styles.instructions} style={{ marginBottom: 18 }}>{exam.description}</p>}
@@ -173,10 +179,10 @@ export default function StudentExamDetailPage({ params }: { params: Promise<{ ex
               </div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, color: '#475569', marginBottom: 20 }}>
+            <div className={styles.detailMeta}>
               <span><strong>Available from:</strong> {fmtDateTime(exam.available_from)}</span>
               <span><strong>Submission deadline:</strong> {fmtDateTime(exam.due_at)}</span>
-              {exam.shuffle_questions && <span style={{ color: '#9ca3af' }}>Question order is shuffled per attempt.</span>}
+              {exam.shuffle_questions && <span className={styles.detailMetaMuted}>Question order is shuffled per attempt.</span>}
             </div>
 
             {/* Countdown + Start */}
@@ -211,8 +217,8 @@ export default function StudentExamDetailPage({ params }: { params: Promise<{ ex
             </div>
 
             {canStart && !inProgress && (
-              <p style={{ display: 'flex', alignItems: 'center', gap: 7, margin: '16px 0 0', fontSize: 12.5, color: '#b45309' }}>
-                <AlertTriangle size={14} /> The {exam.duration_minutes}-minute timer starts the moment you begin and cannot be paused{graceSeconds > 0 ? ` (includes a ${graceSeconds}-second submission grace window)` : ''}.
+              <p className={styles.detailWarning}>
+                <AlertTriangle size={14} style={{ flexShrink: 0 }} /> The {exam.duration_minutes}-minute timer starts the moment you begin and cannot be paused{graceSeconds > 0 ? ` (includes a ${graceSeconds}-second submission grace window)` : ''}.
               </p>
             )}
           </div>

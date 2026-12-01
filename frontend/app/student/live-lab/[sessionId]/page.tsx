@@ -47,6 +47,7 @@ import {
 import { Track, type Participant, type TrackPublication } from 'livekit-client';
 import '@livekit/components-styles';
 import SessionFeedbackModal from '@/components/student/SessionFeedbackModal';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 type JoinStep = 'attendance' | 'permissions' | 'room' | 'video' | 'workspace';
 
@@ -140,68 +141,11 @@ function ExperimentWorkbench({
   const [activePageId, setActivePageId] = useState<string | null>(null);
   const currentTabId = activePageId ?? displayPages[0]?.id;
 
-  // Fallback if no modules authored yet in DB
+  // No mock fallback modules — render an explicit empty state when nothing is authored yet
   const resolvedModules = useMemo<ContentModule[]>(() => {
     if (expModules && expModules.length > 0) return expModules;
-    const expTitle = expDetail?.title || sessionTitleText || 'Experiment';
-    const expAim = expDetail?.aim || 'Hands-on laboratory experiment and coding exercises.';
-    return [
-      {
-        id: 'mod-intro',
-        page_id: hasAuthoredPages ? expPages[0]?.id : 'p-intro',
-        title: `${expTitle} — Overview`,
-        type: 'markdown',
-        display_order: 1,
-        completed: false,
-        score: null,
-        content_data: {
-          md: `# ${expTitle}\n\n**Aim:** ${expAim}\n\n### Core Concepts\nWelcome to this live laboratory experiment. Follow along with your instructor's guidance to study theoretical mechanics and test implementation code.\n\n- Read the problem requirements and constraints.\n- Implement operations and analyze performance.\n- Verify test cases before completing the milestone.`,
-        },
-      },
-      {
-        id: 'mod-code',
-        page_id: hasAuthoredPages ? (expPages[1]?.id || expPages[0]?.id) : 'p-code',
-        title: `${expTitle} — Implementation Sandbox`,
-        type: 'code',
-        display_order: 2,
-        completed: false,
-        score: null,
-        content_data: {
-          code: `# ${expTitle} Solution\n# Write your solution below\n\ndef solution():\n    print("Running test solution for ${expTitle}...")\n\nif __name__ == "__main__":\n    solution()\n`,
-          language: 'python',
-        },
-      },
-      {
-        id: 'mod-practice',
-        page_id: hasAuthoredPages ? (expPages[2]?.id || expPages[0]?.id) : 'p-practice',
-        title: `${expTitle} — Practice Exercise`,
-        type: 'assign',
-        display_order: 3,
-        completed: false,
-        score: null,
-        content_data: {
-          starter_code: `# Practice task for ${expTitle}\n# Complete the function below\n\ndef solve():\n    pass\n`,
-        },
-      },
-      {
-        id: 'mod-quiz',
-        page_id: hasAuthoredPages ? (expPages[3]?.id || expPages[0]?.id) : 'p-assessment',
-        title: `${expTitle} — Checkpoint Verification`,
-        type: 'quiz',
-        display_order: 4,
-        completed: false,
-        score: null,
-        quiz_config: {
-          pass_threshold: 70,
-          max_attempts: 3,
-          cooldown_minutes: 0,
-          shuffle: false,
-          attempts_used: 0,
-          last_attempt_at: null,
-        },
-      },
-    ];
-  }, [expModules, expDetail, sessionTitleText, hasAuthoredPages, expPages]);
+    return [];
+  }, [expModules]);
 
   const pageModulesMap = useMemo(() => {
     if (hasAuthoredPages) {
@@ -269,9 +213,11 @@ function ExperimentWorkbench({
   const [quizAnswers, setQuizAnswers] = useState<Record<string, string>>({});
   const [quizSubmitting, setQuizSubmitting] = useState(false);
   const [quizResult, setQuizResult] = useState<any>(null);
+  const [quizStartedAt, setQuizStartedAt] = useState<string | null>(null);
 
   // Completed modules tracking
   const [completedModIds, setCompletedModIds] = useState<string[]>([]);
+  const [markCompleteError, setMarkCompleteError] = useState('');
 
   // Timeline resize & minimization states
   const [timelineWidth, setTimelineWidth] = useState(280);
@@ -323,9 +269,13 @@ function ExperimentWorkbench({
       setQuizResult(null);
       setQuizAnswers({});
       setQuestions([]);
+      setQuizStartedAt(null);
       setQuizLoading(true);
       studentService.getQuizQuestions(activeModule.id)
-        .then(res => { setQuestions(res.questions); })
+        .then(res => {
+          setQuestions(res.questions);
+          setQuizStartedAt(res.started_at || res.server_now || null);
+        })
         .catch(e => setQuizError(e instanceof Error ? e.message : 'Could not load quiz questions'))
         .finally(() => setQuizLoading(false));
     }
@@ -364,11 +314,15 @@ function ExperimentWorkbench({
   };
 
   const markCompleteAndContinue = async () => {
+    setMarkCompleteError('');
     if (activeModule) {
       try {
         await studentService.markModuleComplete(activeModule.id);
         setCompletedModIds(prev => [...prev, activeModule.id]);
-      } catch {}
+      } catch (e) {
+        setMarkCompleteError(e instanceof Error ? e.message : 'Failed to mark module complete. Please try again.');
+        return;
+      }
     }
     goToNextModule();
   };
@@ -460,7 +414,7 @@ function ExperimentWorkbench({
     setQuizSubmitting(true);
     setQuizError('');
     try {
-      const res = await studentService.submitQuiz(activeModule.id, quizAnswers);
+      const res = await studentService.submitQuiz(activeModule.id, quizAnswers, quizStartedAt);
       setQuizResult(res);
       if (res.passed) {
         setCompletedModIds(prev => [...prev, activeModule.id]);
@@ -486,8 +440,29 @@ function ExperimentWorkbench({
   const isCompleted = activeModule ? (activeModule.completed || completedModIds.includes(activeModule.id)) : false;
   const ActiveIcon = activeModule ? (MODULE_ICONS[activeModule.type] || BookOpen) : BookOpen;
 
+  if (resolvedModules.length === 0) {
+    return (
+      <div className={`${styles.expContainerWrapper} ${expFullscreen ? styles.expFullscreenOverlay : ''}`}>
+        <div style={{ padding: '48px 24px', textAlign: 'center', color: '#64748b' }}>
+          <BookOpen size={36} style={{ margin: '0 auto 12px', opacity: 0.45 }} />
+          <h3 style={{ margin: '0 0 6px', fontSize: 16, fontWeight: 600, color: '#0f172a' }}>
+            No experiment modules authored yet
+          </h3>
+          <p style={{ margin: 0, fontSize: 13 }}>
+            Your instructor has not published interactive modules for this experiment yet.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={`${styles.expContainerWrapper} ${expFullscreen ? styles.expFullscreenOverlay : ''}`}>
+      {markCompleteError && (
+        <div role="alert" style={{ padding: '8px 14px', margin: '0 0 10px', borderRadius: 8, background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca', fontSize: 13 }}>
+          {markCompleteError}
+        </div>
+      )}
       {/* 1. Horizontal Numbered Page Tabs Bar at the top */}
       <div className={styles.pageTabsBar}>
         {displayPages.map(p => {
@@ -510,9 +485,12 @@ function ExperimentWorkbench({
       {/* 2. Main Grid: Left Timeline + Right Workbench */}
       <div
         className={styles.expMainGrid}
-        style={{
-          gridTemplateColumns: timelineMinimized ? '48px 1fr' : `${timelineWidth}px 8px 1fr`,
-        }}
+        style={
+          {
+            '--exp-grid-cols': timelineMinimized ? '48px 1fr' : `${timelineWidth}px 8px 1fr`,
+            '--timeline-w': `${timelineWidth}px`,
+          } as React.CSSProperties
+        }
       >
         {/* Left Column: Modules in this page timeline */}
         {timelineMinimized ? (
@@ -542,7 +520,7 @@ function ExperimentWorkbench({
           </div>
         ) : (
           <>
-            <div className={styles.expLeftCol} style={{ width: timelineWidth }}>
+            <div className={styles.expLeftCol}>
               <div className={styles.modulesHeader}>
                 <h3 className={styles.modulesTitle}>Modules in this page</h3>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -743,9 +721,10 @@ function ExperimentWorkbench({
                       <button
                         className={styles.copyCodeBtn}
                         onClick={() => {
-                          navigator.clipboard.writeText(expCode);
-                          setExpCopied(true);
-                          setTimeout(() => setExpCopied(false), 2000);
+                          navigator.clipboard?.writeText(expCode).then(() => {
+                            setExpCopied(true);
+                            setTimeout(() => setExpCopied(false), 2000);
+                          }).catch(() => {});
                         }}
                       >
                         {expCopied ? <Check size={12} color="#22c55e" /> : <Copy size={12} />}
@@ -907,7 +886,10 @@ function ExperimentWorkbench({
                       onClick={() => {
                         setQuizLoading(true);
                         studentService.getQuizQuestions(activeModule.id)
-                          .then(res => setQuestions(res.questions))
+                          .then(res => {
+                            setQuestions(res.questions);
+                            setQuizStartedAt(res.started_at || res.server_now || null);
+                          })
                           .catch(e => setQuizError(e instanceof Error ? e.message : 'Could not load quiz'))
                           .finally(() => setQuizLoading(false));
                       }}
@@ -1004,19 +986,15 @@ function ExperimentWorkbench({
                           type="button"
                           className={styles.htmlUtilityBtn}
                           onClick={() => {
-                            const safeHtmlUrl = safeUrl(htmlUrl);
-                            if (safeHtmlUrl) {
-                              window.open(safeHtmlUrl, '_blank', 'noopener,noreferrer');
-                            } else if (htmlContent) {
-                              const frame = document.querySelector(`.${styles.htmlIframe}`) as HTMLElement | null;
-                              if (frame && frame.requestFullscreen) {
-                                frame.requestFullscreen().catch(() => {});
-                              }
+                            const frame = document.querySelector(`.${styles.htmlIframe}`) as HTMLElement | null;
+                            if (frame && frame.requestFullscreen) {
+                              frame.requestFullscreen().catch(() => {});
                             }
                           }}
+                          title="View simulation fullscreen"
                         >
                           <ExternalLink size={12} />
-                          <span>{safeUrl(htmlUrl) ? 'Open in Tab' : 'Fullscreen'}</span>
+                          <span>Fullscreen</span>
                         </button>
                       </div>
                     </div>
@@ -1029,7 +1007,7 @@ function ExperimentWorkbench({
                           title={activeModule.title}
                           srcDoc={htmlContent || undefined}
                           src={!htmlContent && safeUrl(htmlUrl) ? safeUrl(htmlUrl) : undefined}
-                          sandbox="allow-scripts allow-forms allow-popups allow-modals"
+                          sandbox="allow-scripts"
                         />
                       </div>
                     )}
@@ -1104,15 +1082,11 @@ function ExperimentWorkbench({
   );
 }
 
-const initials = (name?: string | null): string => {
-  if (!name) return 'ST';
-  return name.split(' ').filter(Boolean).map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'ST';
-};
+const initials = (name?: string | null): string => getAvatarInitials(name, 'ST');
 
 const getAvatarStyle = (name: string) => {
-  if (!name) return { bg: '#818cf8', initials: 'ST' };
-  if (name.includes('Priya Sharma') || name.includes('Instructor') || name.includes('Dr.')) return { bg: '#7c3aed', initials: 'DP' };
-  return { bg: '#818cf8', initials: initials(name) };
+  if (!name) return { bg: '#ede9fe', initials: 'ST' };
+  return { bg: '#ede9fe', initials: getAvatarInitials(name, 'ST') };
 };
 
 export default function LiveLabRoomPage() {
@@ -1218,6 +1192,7 @@ export default function LiveLabRoomPage() {
   const [proctorPolicy, setProctorPolicy] = useState<ProctorPolicyPayload['policy'] | null>(null);
   const [broadcastMsg, setBroadcastMsg] = useState<{ text: string; ts: string } | null>(null);
   const [forcedSubmit, setForcedSubmit] = useState<ForceSubmitPayload | null>(null);
+  const forceSubmittedForTsRef = useRef<string | null>(null);
   const [launchedPage, setLaunchedPage] = useState<PageLaunchedPayload | null>(null);
   const [launchedQuiz, setLaunchedQuiz] = useState<QuizLaunchedPayload | null>(null);
   const [launchedExam, setLaunchedExam] = useState<{ exam_id: string; title: string; duration_minutes?: number; url?: string } | null>(null);
@@ -1227,7 +1202,7 @@ export default function LiveLabRoomPage() {
   // ── Redesigned Room states (Matching Reference Images 1 & 2) ───────────────
   const [roomTab, setRoomTab] = useState<'live_class' | 'experiment'>('live_class');
   const [sidebarTab, setSidebarTab] = useState<'chat' | 'participants'>('chat');
-  const [sessionTimer, setSessionTimer] = useState(1455); // 00:24:15 default
+  const [sessionTimer, setSessionTimer] = useState(0);
   const [showReactions, setShowReactions] = useState(false);
   const [floatingReaction, setFloatingReaction] = useState<string | null>(null);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
@@ -1242,9 +1217,18 @@ export default function LiveLabRoomPage() {
   const [expCode, setExpCode] = useState('');
 
   // Stack visualization items (Top to bottom)
-  const [stackVisualItems, setStackVisualItems] = useState<string[]>(['30', '20', '10']);
+  const [stackVisualItems, setStackVisualItems] = useState<string[]>([]);
 
-  // Clock ticker for the 00:24:15 timer
+  // Sync elapsed timer from session.started_at when gate loads
+  useEffect(() => {
+    const startedAt = gate?.session?.started_at;
+    if (!startedAt) return;
+    const ms = new Date(startedAt).getTime();
+    if (!Number.isFinite(ms)) return;
+    setSessionTimer(Math.max(0, Math.floor((Date.now() - ms) / 1000)));
+  }, [gate?.session?.started_at]);
+
+  // Clock ticker for the session timer
   useEffect(() => {
     const timer = setInterval(() => {
       setSessionTimer(t => t + 1);
@@ -1344,9 +1328,10 @@ export default function LiveLabRoomPage() {
   };
 
   const copyExpCode = () => {
-    navigator.clipboard.writeText(expCode);
-    setExpCopied(true);
-    setTimeout(() => setExpCopied(false), 2000);
+    navigator.clipboard?.writeText(expCode).then(() => {
+      setExpCopied(true);
+      setTimeout(() => setExpCopied(false), 2000);
+    }).catch(() => {});
   };
 
   // ── Socket — heartbeat, screenshot, focus + ALL conductor listeners ────────
@@ -1378,8 +1363,10 @@ export default function LiveLabRoomPage() {
       setBroadcastMsg({ text: d.message, ts: d.timestamp }), []),
     onForceSubmit: useCallback((d: ForceSubmitPayload) => {
       setForcedSubmit(d);
-      // Auto-submit the current code so the session-end grade has a final attempt
-      if (gate) {
+      const fsKey = d.timestamp || d.reason || 'force_submit';
+      // Auto-submit the current code once per force-submit event
+      if (gate && forceSubmittedForTsRef.current !== fsKey) {
+        forceSubmittedForTsRef.current = fsKey;
         const payload = {
           files: { main: codeRef.current },
           language, stdin: stdin || undefined,
@@ -1452,7 +1439,9 @@ export default function LiveLabRoomPage() {
           timestamp: d.force_submit.timestamp || '',
         } as ForceSubmitPayload;
         setForcedSubmit(fsPayload);
-        if (gate) {
+        const fsKey = fsPayload.timestamp || fsPayload.reason || 'force_submit';
+        if (gate && forceSubmittedForTsRef.current !== fsKey) {
+          forceSubmittedForTsRef.current = fsKey;
           executionService.runCode({
             files: { main: codeRef.current },
             language, stdin: stdin || undefined,
@@ -1477,7 +1466,7 @@ export default function LiveLabRoomPage() {
       if (lastFromInstructor) {
         setBroadcastMsg({ text: lastFromInstructor.text, ts: lastFromInstructor.created_at || '' });
       }
-    }, []),
+    }, [gate, language, stdin, sessionId]),
     onScreenShareRequest: useCallback(() => {
       setSharePrompt('instructor');
     }, []),
@@ -1636,7 +1625,9 @@ export default function LiveLabRoomPage() {
       }
     };
     const onFullscreenChange = () => {
-      if (!document.fullscreenElement) emitFullscreenExit();
+      if (!document.fullscreenElement && (gate?.lockdown_enabled || proctorPolicy?.lockdown_fullscreen)) {
+        emitFullscreenExit();
+      }
     };
     document.addEventListener('visibilitychange', onVis);
     document.addEventListener('copy', onCopy);
@@ -1646,7 +1637,7 @@ export default function LiveLabRoomPage() {
       document.removeEventListener('copy', onCopy);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
     };
-  }, [isConnected, joinStep, gate?.lockdown_enabled, proctorPolicy?.block_copy_paste, emitTabSwitch, emitLockdownViolation, emitFullscreenExit]);
+  }, [isConnected, joinStep, gate?.lockdown_enabled, proctorPolicy?.block_copy_paste, proctorPolicy?.lockdown_fullscreen, emitTabSwitch, emitLockdownViolation, emitFullscreenExit]);
 
   // Checkpoint self-report: emit on each successful run (claimed)
   const selfReportCheckpoint = useCallback((checkpointNumber: number, passed: number) => {
@@ -1739,7 +1730,7 @@ export default function LiveLabRoomPage() {
           }
         }
       })
-      .catch(e => setGateError(e instanceof Error ? e.message : 'Gate check failed'))
+      .catch(e => setGateError((e as { response?: { data?: { error?: string } } })?.response?.data?.error || (e instanceof Error ? e.message : 'Gate check failed')))
       .finally(() => setGateLoading(false));
   }, [sessionId]);
 
@@ -2340,11 +2331,9 @@ export default function LiveLabRoomPage() {
 
         {/* ── Broadcast and Conductor Notices ── */}
         {sessionEnded && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px',
-                        borderRadius: 10, background: 'rgba(107,114,128,.1)',
-                        border: '1px solid rgba(107,114,128,.28)', fontSize: 13.5 }}>
+          <div className={`${styles.roomBanner} ${styles.roomBannerEnded}`}>
             <CheckCircle2 size={15} color="#4b5563" />
-            <span style={{ flex: 1 }}>
+            <span style={{ flex: '1 1 200px' }}>
               <b>The instructor ended this session.</b> Your screen has stopped being shared and
               your work is saved.
             </span>
@@ -2363,16 +2352,16 @@ export default function LiveLabRoomPage() {
           </div>
         )}
         {broadcastMsg && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 10, background: 'rgba(124,58,237,.1)', border: '1px solid rgba(124,58,237,.25)', fontSize: 13.5 }}>
+          <div className={`${styles.roomBanner} ${styles.roomBannerBroadcast}`}>
             <Bell size={15} color="#7c3aed" />
-            <span style={{ flex: 1 }}><b>Instructor:</b> {broadcastMsg.text}</span>
+            <span style={{ flex: '1 1 200px' }}><b>Instructor:</b> {broadcastMsg.text}</span>
             <button className={styles.checkBtn} onClick={() => setBroadcastMsg(null)}><X size={13} /> Dismiss</button>
           </div>
         )}
         {forcedSubmit && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 10, background: 'rgba(239,68,68,.1)', border: '1px solid rgba(239,68,68,.3)', fontSize: 13.5 }}>
+          <div className={`${styles.roomBanner} ${styles.roomBannerForced}`}>
             <FileDown size={15} color="#ef4444" />
-            <span style={{ flex: 1 }}>{forcedSubmit.reason || 'Session ended by instructor — your code was auto-submitted.'}</span>
+            <span style={{ flex: '1 1 200px' }}>{forcedSubmit.reason || 'Session ended by instructor — your code was auto-submitted.'}</span>
             {gate?.feedback_submitted ? (
               <span style={{ color: '#15803d', fontWeight: 700, fontSize: 12.5 }}>Feedback submitted</span>
             ) : (
@@ -2419,8 +2408,8 @@ export default function LiveLabRoomPage() {
               onClick={() => setRoomTab('experiment')}
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 999,
-                fontSize: 12, fontWeight: 700, background: '#eff6ff', color: '#1d4ed8',
-                border: '1px solid #bfdbfe', cursor: 'pointer',
+                fontSize: 12, fontWeight: 700, background: '#f5f3ff', color: '#6d28d9',
+                border: '1px solid #ddd6fe', cursor: 'pointer',
               }}
             >
               Live Page: {launchedPage.page_title} → Open Lab
@@ -2586,7 +2575,7 @@ export default function LiveLabRoomPage() {
           {toastMsg && (
             <div style={{
               position: 'fixed', top: 20, right: 20, zIndex: 99999,
-              background: '#1e1b4b', color: '#fff', border: '1px solid #7c3aed',
+              background: '#0f172a', color: '#fff', border: '1px solid #7c3aed',
               borderRadius: 10, padding: '10px 18px', fontSize: 13, fontWeight: 600,
               boxShadow: '0 8px 24px rgba(0,0,0,0.25)',
             }}>
@@ -2951,11 +2940,15 @@ function StudentLiveConference({
           const cap = new ImageCapture(track);
           const bitmap = await (cap as unknown as { grabFrame(): Promise<ImageBitmap> }).grabFrame();
           const canvas = document.createElement('canvas');
-          const W = Math.min(bitmap.width || 640, 640);
-          const H = Math.min(bitmap.height || 360, 360);
-          canvas.width = W;
-          canvas.height = H;
-          canvas.getContext('2d')!.drawImage(bitmap, 0, 0, W, H);
+          try {
+            const W = Math.min(bitmap.width || 640, 640);
+            const H = Math.min(bitmap.height || 360, 360);
+            canvas.width = W;
+            canvas.height = H;
+            canvas.getContext('2d')!.drawImage(bitmap, 0, 0, W, H);
+          } finally {
+            bitmap.close();
+          }
           canvas.toBlob(blob => {
             if (!blob || cancelled) return;
             const reader = new FileReader();
@@ -2971,6 +2964,19 @@ function StudentLiveConference({
           video.srcObject = new MediaStream([track]);
           video.muted = true;
           await video.play().catch(() => {});
+          if (video.readyState < 2) {
+            await new Promise<void>(resolve => {
+              const onLoaded = () => {
+                video.removeEventListener('loadeddata', onLoaded);
+                resolve();
+              };
+              video.addEventListener('loadeddata', onLoaded, { once: true });
+              setTimeout(() => {
+                video.removeEventListener('loadeddata', onLoaded);
+                resolve();
+              }, 2000);
+            });
+          }
           const canvas = document.createElement('canvas');
           const vW = Math.min(video.videoWidth || 640, 640);
           const vH = Math.min(video.videoHeight || 360, 360);
@@ -3041,16 +3047,10 @@ function StudentLiveConference({
           the browser's own Stop-sharing control is the only exit, and that trips
           the gate. */}
       {sharingLive && (
-        <div style={{
-          position: 'fixed', bottom: 18, left: 18, zIndex: 9000,
-          display: 'flex', alignItems: 'center', gap: 8, padding: '8px 13px', borderRadius: 999,
-          background: 'rgba(17,24,39,.9)', color: '#fff', fontSize: 12, fontWeight: 600,
-          boxShadow: '0 6px 20px rgba(0,0,0,.25)', backdropFilter: 'blur(6px)',
-        }}>
-          <span style={{ width: 8, height: 8, borderRadius: 4, background: '#4ade80',
-                         boxShadow: '0 0 0 3px rgba(74,222,128,.25)' }} />
+        <div className={styles.screenSharePill}>
+          <span className={styles.screenShareDot} />
           Your screen is being shared
-          <span style={{ fontWeight: 400, opacity: .65 }}>· instructor only</span>
+          <span className={styles.screenShareSub}>· instructor only</span>
         </div>
       )}
       {shareGate}
@@ -3406,10 +3406,11 @@ function StudentLiveConference({
       {/* Right Column: Chat & Participants Sidebar (SAME IN BOTH LIVE CLASS & EXPERIMENT) */}
       <div
         className={`${styles.sessionRightSidebar} ${sidebarMinimized ? styles.sidebarMinimized : ''}`}
-        style={{
-          width: sidebarMinimized ? 48 : sidebarWidth,
-          minWidth: sidebarMinimized ? 48 : sidebarWidth,
-        }}
+        style={
+          {
+            '--sidebar-w': `${sidebarMinimized ? 48 : sidebarWidth}px`,
+          } as React.CSSProperties
+        }
       >
         {sidebarMinimized ? (
           <div className={styles.sidebarMinimizedRail}>
@@ -3511,9 +3512,7 @@ function StudentLiveConference({
                   ) : (
                     filteredMessages.map((m: ChatMessagePayload, idx: number) => {
                       const own = m.from_id === user?.id || m.from_name === user?.full_name;
-                      const isInst =
-                        (m.from_name || '').includes('Dr.') ||
-                        (m.from_name || '').includes('Instructor');
+                      const isInst = (m as any).from_role === 'instructor' || (m as any).sender_role === 'instructor';
                       const msgInitials = initials(m.from_name || (own ? 'You' : 'Student'));
                       return (
                         <div
@@ -3523,7 +3522,9 @@ function StudentLiveConference({
                           <div
                             className={styles.chatAvatarBubble}
                             style={{
-                              background: own ? '#7c3aed' : isInst ? '#9333ea' : '#3b82f6',
+                              background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)',
+                              color: '#5b21b6',
+                              border: '1.5px solid #ddd6fe',
                             }}
                           >
                             {msgInitials}
@@ -3611,7 +3612,7 @@ function StudentLiveConference({
 
                 <div className={styles.participantItem}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <div className={styles.chatAvatarBubble} style={{ background: '#3b82f6' }}>
+                    <div className={styles.chatAvatarBubble} style={{ background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)', color: '#5b21b6', border: '1.5px solid #ddd6fe' }}>
                       {userInitials}
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -4152,10 +4153,11 @@ function StudentLiveConferenceStandalone({
       {/* Right Column: Chat & Participants Sidebar (SAME IN BOTH LIVE CLASS & EXPERIMENT) */}
       <div
         className={`${styles.sessionRightSidebar} ${sidebarMinimized ? styles.sidebarMinimized : ''}`}
-        style={{
-          width: sidebarMinimized ? 48 : sidebarWidth,
-          minWidth: sidebarMinimized ? 48 : sidebarWidth,
-        }}
+        style={
+          {
+            '--sidebar-w': `${sidebarMinimized ? 48 : sidebarWidth}px`,
+          } as React.CSSProperties
+        }
       >
         {sidebarMinimized ? (
           <div className={styles.sidebarMinimizedRail}>
@@ -4183,10 +4185,9 @@ function StudentLiveConferenceStandalone({
                 setSidebarTab('participants');
                 setSidebarMinimized(false);
               }}
-              title="Participants (2)"
+              title="Participants"
             >
               <Users size={16} />
-              <span className={styles.railBadge}>2</span>
             </button>
           </div>
         ) : (
@@ -4205,7 +4206,7 @@ function StudentLiveConferenceStandalone({
                   onClick={() => setSidebarTab('participants')}
                 >
                   <Users size={15} />
-                  <span>Participants (2)</span>
+                  <span>Participants</span>
                 </button>
               </div>
               <button
@@ -4257,9 +4258,7 @@ function StudentLiveConferenceStandalone({
                   ) : (
                     filteredMessages.map((m: ChatMessagePayload, idx: number) => {
                       const own = m.from_id === user?.id || m.from_name === user?.full_name;
-                      const isInst =
-                        (m.from_name || '').includes('Dr.') ||
-                        (m.from_name || '').includes('Instructor');
+                      const isInst = (m as any).from_role === 'instructor' || (m as any).sender_role === 'instructor';
                       const msgInitials = initials(m.from_name || (own ? 'You' : 'Student'));
                       return (
                         <div
@@ -4269,7 +4268,9 @@ function StudentLiveConferenceStandalone({
                           <div
                             className={styles.chatAvatarBubble}
                             style={{
-                              background: own ? '#7c3aed' : isInst ? '#9333ea' : '#3b82f6',
+                              background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)',
+                              color: '#5b21b6',
+                              border: '1.5px solid #ddd6fe',
                             }}
                           >
                             {msgInitials}
@@ -4357,7 +4358,7 @@ function StudentLiveConferenceStandalone({
 
                 <div className={styles.participantItem}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <div className={styles.chatAvatarBubble} style={{ background: '#3b82f6' }}>
+                    <div className={styles.chatAvatarBubble} style={{ background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)', color: '#5b21b6', border: '1.5px solid #ddd6fe' }}>
                       {userInitials}
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column' }}>

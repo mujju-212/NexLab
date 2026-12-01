@@ -11,7 +11,6 @@ import {
   GraduationCap,
   Trophy,
   Network,
-  Lightbulb,
 } from 'lucide-react';
 
 import StudentShell from '@/components/layout/StudentShell';
@@ -31,7 +30,7 @@ function StudentAnalyticsDashboard() {
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
 
-  const currentTab = searchParams.get('tab') || 'academic';
+  const currentTab = searchParams.get('tab') || 'overview';
   const selectedSubjectId = searchParams.get('subject') || null;
   const [dateRange, setDateRange] = useState('30');
 
@@ -52,6 +51,7 @@ function StudentAnalyticsDashboard() {
   };
 
   // ── TanStack Queries ───────────────────────────────────────────────────────
+  const needsOverview = currentTab === 'overview' || currentTab === 'academic' || currentTab === 'knowledge';
   const {
     data: overview,
     isLoading: overviewLoading,
@@ -62,12 +62,14 @@ function StudentAnalyticsDashboard() {
   } = useQuery({
     queryKey: ['student-analytics-overview', user?.id ?? 'anonymous', dateRange],
     queryFn: () => studentAnalyticsService.getOverview({ period: dateRange }),
+    enabled: needsOverview,
     staleTime: 60 * 1000,
   });
 
   const { data: subjects } = useQuery({
     queryKey: ['student-analytics-subjects', user?.id ?? 'anonymous'],
     queryFn: () => studentAnalyticsService.getSubjects(),
+    enabled: needsOverview,
     staleTime: 60 * 1000,
   });
 
@@ -89,7 +91,7 @@ function StudentAnalyticsDashboard() {
         {/* ── Top Header Row: Title, Subtitle, and Date Range Dropdown ── */}
         <div className={growthStyles.topHeaderBar}>
           <div className={growthStyles.headerTitleGroup}>
-            <h1>My Growth</h1>
+            <h1>Performance Analytics</h1>
             <p>Track your academic progress, practice journey, and build a stronger you.</p>
           </div>
 
@@ -99,6 +101,7 @@ function StudentAnalyticsDashboard() {
               <select
                 value={dateRange}
                 onChange={(e) => setDateRange(e.target.value)}
+                aria-label="Filter analytics date range"
                 className={growthStyles.dateFilterSelect}
               >
                 <option value="30">Last 30 Days</option>
@@ -133,33 +136,45 @@ function StudentAnalyticsDashboard() {
         </div>
 
         {/* ── 4 Primary Navigation Tabs ── */}
-        <div className={growthStyles.mainTabNav}>
+        <div
+          className={growthStyles.mainTabNav}
+          style={{
+            flexWrap: 'nowrap',
+            overflowX: 'auto',
+            scrollbarWidth: 'none',
+            gap: '0.35rem',
+          }}
+        >
           <button
             onClick={() => handleTabChange('overview')}
             className={`${growthStyles.mainTabBtn} ${currentTab === 'overview' ? growthStyles.mainTabActive : ''}`}
+            style={{ flexShrink: 0, padding: '0.45rem 0.8rem', minHeight: 38 }}
           >
-            <Sparkles size={16} />
+            <Sparkles size={15} />
             <span>Overview</span>
           </button>
           <button
             onClick={() => handleTabChange('academic')}
             className={`${growthStyles.mainTabBtn} ${currentTab === 'academic' ? growthStyles.mainTabActive : ''}`}
+            style={{ flexShrink: 0, padding: '0.45rem 0.8rem', minHeight: 38 }}
           >
-            <GraduationCap size={16} />
+            <GraduationCap size={15} />
             <span>Academic</span>
           </button>
           <button
             onClick={() => handleTabChange('platform')}
             className={`${growthStyles.mainTabBtn} ${currentTab === 'platform' ? growthStyles.mainTabActive : ''}`}
+            style={{ flexShrink: 0, padding: '0.45rem 0.8rem', minHeight: 38 }}
           >
-            <Trophy size={16} />
+            <Trophy size={15} />
             <span>Platform</span>
           </button>
           <button
             onClick={() => handleTabChange('knowledge')}
             className={`${growthStyles.mainTabBtn} ${currentTab === 'knowledge' ? growthStyles.mainTabActive : ''}`}
+            style={{ flexShrink: 0, padding: '0.45rem 0.8rem', minHeight: 38 }}
           >
-            <Network size={16} />
+            <Network size={15} />
             <span>Knowledge Map</span>
           </button>
         </div>

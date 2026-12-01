@@ -75,29 +75,32 @@ export default function StudentLiveLabPage() {
       ]);
       setSubjects(subjs);
 
-      const expLists = await Promise.all(
-        subjs.map(s => studentService.getExperiments(s.subject_id).catch(() => [] as Experiment[]))
-      );
-
+      const rawSessions = sess as (SessionWithMeta & { subject_name?: string; subject_code?: string; experiment_title?: string })[];
       const titles: Record<string, string> = {};
       const aims: Record<string, string> = {};
       const expToSubjectMap: Record<string, SectionSubject> = {};
+      const needsExpFetch = rawSessions.some(s => s.experiment_id && !s.experiment_title);
 
-      subjs.forEach((s, idx) => {
-        const exps = expLists[idx] || [];
-        exps.forEach(e => {
-          titles[e.id] = e.title;
-          aims[e.id] = e.aim || '';
-          expToSubjectMap[e.id] = s;
+      if (needsExpFetch && subjs.length > 0) {
+        const expLists = await Promise.all(
+          subjs.map(s => studentService.getExperiments(s.subject_id).catch(() => [] as Experiment[]))
+        );
+        subjs.forEach((s, idx) => {
+          const exps = expLists[idx] || [];
+          exps.forEach(e => {
+            titles[e.id] = e.title;
+            aims[e.id] = e.aim || '';
+            expToSubjectMap[e.id] = s;
+          });
         });
-      });
+      }
 
       setExpTitles(titles);
       setExpAims(aims);
 
-      const enriched = (sess as SessionWithMeta[]).map(s => {
-        const sub = expToSubjectMap[s.experiment_id];
-        const raw = s as SessionWithMeta & { subject_name?: string; subject_code?: string; experiment_title?: string };
+      const enriched = rawSessions.map(s => {
+        const sub = expToSubjectMap[s.experiment_id] || subjs.find(sj => sj.section_subject_id === s.section_subject_id);
+        const raw = s;
         return {
           ...s,
           experiment_title: raw.experiment_title || titles[s.experiment_id] || s.title || 'Scheduled Lab Session',
@@ -145,7 +148,20 @@ export default function StudentLiveLabPage() {
     };
   }, [fetchData]);
 
+  const isCatchupOpen = (s: SessionWithMeta) => {
+    const attended = s.my_attendance && ['present', 'late', 'partial'].includes(s.my_attendance.status);
+    if (!(s.status === 'ended' && s.catchup_enabled && !attended)) return false;
+    const dl = (s as SessionWithMeta & { catchup_deadline?: string | null }).catchup_deadline;
+    if (dl && new Date(dl).getTime() <= Date.now()) return false;
+    return true;
+  };
+
   const startCatchup = async (session: SessionWithMeta) => {
+    const dl = (session as SessionWithMeta & { catchup_deadline?: string | null }).catchup_deadline;
+    if (dl && new Date(dl).getTime() <= Date.now()) {
+      setNotice('Catch-up deadline has passed for this session.');
+      return;
+    }
     setCatchupBusy(session.id);
     setNotice('');
     try {
@@ -158,15 +174,23 @@ export default function StudentLiveLabPage() {
     }
   };
 
+  const isCompletedOrAttended = (s: SessionWithMeta) => {
+    const status = String(s.status || '').toLowerCase();
+    if (status === 'active' || status === 'scheduled') return false;
+    const attStatus = String(s.my_attendance?.status || '').toLowerCase();
+    return (
+      status === 'ended' ||
+      status === 'completed' ||
+      ['present', 'late', 'partial'].includes(attStatus)
+    );
+  };
+
   // KPI Metrics calculation
   const totalCount = sessions.length;
   const liveCount = sessions.filter(s => s.status === 'active').length;
   const upcomingCount = sessions.filter(s => s.status === 'scheduled').length;
-  const completedCount = sessions.filter(s => s.status === 'ended').length;
-  const catchupCount = sessions.filter(s => {
-    const attended = s.my_attendance && ['present', 'late', 'partial'].includes(s.my_attendance.status);
-    return s.status === 'ended' && s.catchup_enabled && !attended;
-  }).length;
+  const completedCount = sessions.filter(isCompletedOrAttended).length;
+  const catchupCount = sessions.filter(isCatchupOpen).length;
 
   // Filtered sessions
   const filteredSessions = useMemo(() => {
@@ -174,11 +198,8 @@ export default function StudentLiveLabPage() {
       // Tab filter
       if (activeTab === 'Live' && s.status !== 'active') return false;
       if (activeTab === 'Upcoming' && s.status !== 'scheduled') return false;
-      if (activeTab === 'Completed' && s.status !== 'ended') return false;
-      if (activeTab === 'Catch-Up') {
-        const attended = s.my_attendance && ['present', 'late', 'partial'].includes(s.my_attendance.status);
-        if (!(s.status === 'ended' && s.catchup_enabled && !attended)) return false;
-      }
+      if (activeTab === 'Completed' && !isCompletedOrAttended(s)) return false;
+      if (activeTab === 'Catch-Up' && !isCatchupOpen(s)) return false;
 
       // Search query filter
       if (searchQuery.trim()) {
@@ -191,7 +212,8 @@ export default function StudentLiveLabPage() {
 
       // Subject dropdown filter
       if (subjectFilter !== 'all') {
-        if (s.subject_name !== subjectFilter && s.section_subject_id !== subjectFilter) {
+        const sSubjId = (s as SessionWithMeta & { subject_id?: string }).subject_id;
+        if (s.section_subject_id !== subjectFilter && sSubjId !== subjectFilter && s.subject_name !== subjectFilter) {
           return false;
         }
       }
@@ -264,10 +286,13 @@ export default function StudentLiveLabPage() {
         {/* ═══ 2. Top-Level KPI Metrics Cards (Matching Instructor Overview) ═══ */}
         <div className={styles.metricsGrid}>
           {/* Total Sessions */}
-          <div className={styles.metricCard} onClick={() => setActiveTab('All Sessions')} style={{ cursor: 'pointer' }}>
+          <div
+            className={`${styles.metricCard} ${activeTab === 'All Sessions' ? styles.metricCardActive : ''}`}
+            onClick={() => setActiveTab('All Sessions')}
+          >
             <div className={styles.metricHeader}>
               <div className={`${styles.iconBox} ${styles.iconPurple}`}>
-                <Calendar size={20} strokeWidth={2} />
+                <Calendar size={18} strokeWidth={2} />
               </div>
             </div>
             <div className={styles.metricVal}>{totalCount}</div>
@@ -278,10 +303,13 @@ export default function StudentLiveLabPage() {
           </div>
 
           {/* Live Now */}
-          <div className={styles.metricCard} onClick={() => setActiveTab('Live')} style={{ cursor: 'pointer' }}>
+          <div
+            className={`${styles.metricCard} ${activeTab === 'Live' ? styles.metricCardActive : ''}`}
+            onClick={() => setActiveTab('Live')}
+          >
             <div className={styles.metricHeader}>
               <div className={`${styles.iconBox} ${styles.iconRed}`}>
-                <Radio size={20} strokeWidth={2} />
+                <Radio size={18} strokeWidth={2} />
               </div>
               {liveCount > 0 && <span className={styles.livePulse} />}
             </div>
@@ -293,10 +321,13 @@ export default function StudentLiveLabPage() {
           </div>
 
           {/* Upcoming */}
-          <div className={styles.metricCard} onClick={() => setActiveTab('Upcoming')} style={{ cursor: 'pointer' }}>
+          <div
+            className={`${styles.metricCard} ${activeTab === 'Upcoming' ? styles.metricCardActive : ''}`}
+            onClick={() => setActiveTab('Upcoming')}
+          >
             <div className={styles.metricHeader}>
               <div className={`${styles.iconBox} ${styles.iconBlue}`}>
-                <Clock size={20} strokeWidth={2} />
+                <Clock size={18} strokeWidth={2} />
               </div>
             </div>
             <div className={styles.metricVal}>{upcomingCount}</div>
@@ -307,10 +338,13 @@ export default function StudentLiveLabPage() {
           </div>
 
           {/* Completed */}
-          <div className={styles.metricCard} onClick={() => setActiveTab('Completed')} style={{ cursor: 'pointer' }}>
+          <div
+            className={`${styles.metricCard} ${activeTab === 'Completed' ? styles.metricCardActive : ''}`}
+            onClick={() => setActiveTab('Completed')}
+          >
             <div className={styles.metricHeader}>
               <div className={`${styles.iconBox} ${styles.iconGreen}`}>
-                <CheckCircle2 size={20} strokeWidth={2} />
+                <CheckCircle2 size={18} strokeWidth={2} />
               </div>
             </div>
             <div className={styles.metricVal}>{completedCount}</div>
@@ -321,10 +355,13 @@ export default function StudentLiveLabPage() {
           </div>
 
           {/* Catch-Up Available */}
-          <div className={styles.metricCard} onClick={() => setActiveTab('Catch-Up')} style={{ cursor: 'pointer' }}>
+          <div
+            className={`${styles.metricCard} ${activeTab === 'Catch-Up' ? styles.metricCardActive : ''}`}
+            onClick={() => setActiveTab('Catch-Up')}
+          >
             <div className={styles.metricHeader}>
               <div className={`${styles.iconBox} ${styles.iconOrange}`}>
-                <RotateCcw size={20} strokeWidth={2} />
+                <RotateCcw size={18} strokeWidth={2} />
               </div>
             </div>
             <div className={styles.metricVal}>{catchupCount}</div>
@@ -399,7 +436,7 @@ export default function StudentLiveLabPage() {
             >
               <option value="all">All Subjects</option>
               {subjects.map(s => (
-                <option key={s.section_subject_id || s.subject_id} value={s.subject_name}>
+                <option key={s.section_subject_id || s.subject_id} value={s.section_subject_id || s.subject_id}>
                   {s.subject_name} ({s.subject_code})
                 </option>
               ))}
@@ -453,7 +490,7 @@ export default function StudentLiveLabPage() {
                 const isUpcoming = s.status === 'scheduled';
                 const isEnded = s.status === 'ended';
                 const attended = s.my_attendance && ['present', 'late', 'partial'].includes(s.my_attendance.status);
-                const catchupAvailable = isEnded && s.catchup_enabled && !attended;
+                const catchupAvailable = isCatchupOpen(s);
 
                 return (
                   <div
@@ -491,9 +528,16 @@ export default function StudentLiveLabPage() {
                               <RotateCcw size={12} /> CATCH-UP READY
                             </span>
                           )}
-                          {s.my_attendance && !['absent', 'not_recorded'].includes(s.my_attendance.status) && (
-                            <span className={styles.attendanceBadgePresent}>
-                              <Check size={11} strokeWidth={3} /> {s.my_attendance.status.toUpperCase()}
+                          {s.my_attendance?.status === 'removed' ? (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999, fontSize: 10.5, fontWeight: 700, background: '#fee2e2', color: '#dc2626' }}>
+                              <X size={11} strokeWidth={3} /> REMOVED
+                            </span>
+                          ) : s.my_attendance && !['absent', 'not_recorded'].includes(s.my_attendance.status) && (
+                            <span
+                              className={styles.attendanceBadgePresent}
+                              style={s.my_attendance.status === 'partial' ? { background: '#fef3c7', color: '#b45309', borderColor: '#fde68a' } : undefined}
+                            >
+                              {s.my_attendance.status === 'partial' ? <Clock size={11} strokeWidth={2.5} /> : <Check size={11} strokeWidth={3} />} ATTENDANCE: {s.my_attendance.status.toUpperCase()}
                             </span>
                           )}
                         </div>
@@ -862,7 +906,7 @@ export default function StudentLiveLabPage() {
               ) : (
                 <button
                   className={styles.drawerFooterBtn}
-                  style={{ background: '#0f172a' }}
+                  style={{ background: '#7c3aed' }}
                   onClick={() => setSelectedDrawerSession(null)}
                 >
                   <span>Close Details</span>

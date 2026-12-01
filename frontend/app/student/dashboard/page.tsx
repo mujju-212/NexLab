@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import Image from 'next/image';
 import StudentShell from '@/components/layout/StudentShell';
 import { studentService } from '@/services/student.service';
@@ -14,7 +15,7 @@ import {
   ChevronRight, TrendingUp, Code2, Cpu, Crosshair, Beaker,
   Calendar as CalendarIcon, Sparkles, Loader2, ArrowRight,
   Play, FolderGit2, Zap, BarChart3, Megaphone,
-  FileCheck, Clock, Award
+  FileCheck, Clock, Award, AlertTriangle
 } from 'lucide-react';
 import styles from './page.module.css';
 
@@ -93,12 +94,23 @@ export default function StudentDashboardPage() {
       setDash(d);
       setSessions(sess as SessionWithMeta[]);
 
-      // Build experiment title lookup
-      const expLists = await Promise.all(
-        subjects.map(s => studentService.getExperiments(s.subject_id).catch(() => [] as Experiment[]))
-      );
+      // Build experiment title lookup only when sessions lack title metadata
       const titles: Record<string, string> = {};
-      expLists.flat().forEach(e => { titles[e.id] = e.title; });
+      let needsExpLookup = false;
+      (sess as SessionWithMeta[]).forEach(s => {
+        const expTitle = (s as SessionWithMeta & { experiment_title?: string }).experiment_title;
+        if (s.experiment_id && expTitle) {
+          titles[s.experiment_id] = expTitle;
+        } else if (s.experiment_id && !s.title) {
+          needsExpLookup = true;
+        }
+      });
+      if (needsExpLookup && subjects.length > 0) {
+        const expLists = await Promise.all(
+          subjects.map(s => studentService.getExperiments(s.subject_id).catch(() => [] as Experiment[]))
+        );
+        expLists.flat().forEach(e => { titles[e.id] = e.title; });
+      }
       setExpTitles(titles);
       // Fetch announcements for top urgent notice
       studentService.getAnnouncements().then(res => {
@@ -188,8 +200,11 @@ export default function StudentDashboardPage() {
     return (
       <StudentShell activePage="Dashboard">
         <div className={styles.errorBox}>
-          <p>⚠️ {error || 'Unable to load dashboard. Please refresh or try again.'}</p>
-          <button className={styles.retryBtn} onClick={fetchData}>Retry</button>
+          <p className={styles.errorText}>
+            <AlertTriangle size={18} strokeWidth={2.2} className={styles.errorIcon} />
+            <span>{error || 'Unable to load dashboard. Please refresh or try again.'}</span>
+          </p>
+          <button type="button" className={styles.retryBtn} onClick={fetchData}>Retry</button>
         </div>
       </StudentShell>
     );
@@ -216,31 +231,35 @@ export default function StudentDashboardPage() {
 
         {/* ══ URGENT ANNOUNCEMENT ALERT BANNER ══ */}
         {urgentAnnouncement && (
-          <div style={{
-            background: urgentAnnouncement.priority === 'urgent' ? '#fee2e2' : '#fef3c7',
-            border: urgentAnnouncement.priority === 'urgent' ? '1px solid #fca5a5' : '1px solid #fde68a',
-            borderRadius: 14, padding: '12px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap',
-            boxShadow: '0 2px 8px rgba(0,0,0,0.03)'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <Megaphone size={20} color={urgentAnnouncement.priority === 'urgent' ? '#dc2626' : '#d97706'} />
-              <div>
-                <strong style={{ fontSize: 13.5, color: '#111827' }}>{urgentAnnouncement.title}: </strong>
-                <span style={{ fontSize: 13, color: '#4b5563' }}>
-                  {urgentAnnouncement.message.length > 130 ? urgentAnnouncement.message.slice(0, 130) + '…' : urgentAnnouncement.message}
+          <div
+            className={`${styles.urgentBanner} ${
+              urgentAnnouncement.priority === 'urgent'
+                ? styles.urgentBannerCritical
+                : styles.urgentBannerImportant
+            }`}
+          >
+            <div className={styles.urgentBannerBody}>
+              <Megaphone
+                size={20}
+                strokeWidth={2.2}
+                className={
+                  urgentAnnouncement.priority === 'urgent'
+                    ? styles.urgentIconCritical
+                    : styles.urgentIconImportant
+                }
+              />
+              <div className={styles.urgentBannerText}>
+                <strong className={styles.urgentBannerTitle}>{urgentAnnouncement.title}: </strong>
+                <span className={styles.urgentBannerMsg}>
+                  {(urgentAnnouncement.message || '').length > 130
+                    ? (urgentAnnouncement.message || '').slice(0, 130) + '…'
+                    : (urgentAnnouncement.message || '')}
                 </span>
               </div>
             </div>
-            <button
-              onClick={() => router.push('/student/announcements')}
-              style={{
-                background: '#ffffff', border: '1px solid #d1d5db', borderRadius: 8,
-                padding: '6px 14px', fontSize: 12, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap',
-                color: '#111827'
-              }}
-            >
+            <Link href="/student/announcements" className={styles.urgentBannerBtn}>
               View Notice →
-            </button>
+            </Link>
           </div>
         )}
 
@@ -255,7 +274,7 @@ export default function StudentDashboardPage() {
                 {studentDisplayName} <span className={styles.waveEmoji}>👋</span>
               </h1>
               <p className={styles.motivationText}>
-                {overallProgress != null ? <> <strong className={styles.highlightProgress}>{overallProgress}%</strong> of published lab experiments have a final submission.</> : 'No published lab experiments are assigned yet.'}
+                {overallProgress != null ? <> <strong className={styles.highlightProgress}>{overallProgress}%</strong> of published lab experiments are completed.</> : 'No published lab experiments are assigned yet.'}
               </p>
 
               {/* Action Buttons Row */}
@@ -294,12 +313,6 @@ export default function StudentDashboardPage() {
 
             {/* 3D Student Character Graphic */}
             <div className={styles.heroGraphicWrap}>
-              <div className={styles.badgeCloud}>
-                <span>Code</span>
-                <span>Practice</span>
-                <span>Learn</span>
-                <span>Grow</span>
-              </div>
               <Image
                 src="/student_hero_3d.jpg"
                 alt="Student 3D Character"
@@ -312,12 +325,9 @@ export default function StudentDashboardPage() {
           </div>
 
           {/* Right: Overall Progress Card */}
-          <div
+          <Link
+            href="/student/subjects"
             className={`${styles.progressCard} ${styles.progressCardClickable}`}
-            role="button"
-            tabIndex={0}
-            onClick={() => router.push('/student/subjects')}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); router.push('/student/subjects'); } }}
             title="View your enrolled subjects and lab completion"
           >
             <div className={styles.progressTop}>
@@ -356,27 +366,22 @@ export default function StudentDashboardPage() {
               </div>
 
               <div className={styles.progressLabels}>
-                <h3 className={styles.progressTitle}>Published Lab Completion</h3>
+                <h2 className={styles.progressTitle}>Published Lab Completion</h2>
                 <p className={styles.progressSubtitle}>
                   {overallProgress != null
-                    ? `Based on final submissions${dash.avg_grade != null ? ` · Avg grade ${Math.round(dash.avg_grade)}%` : ''}.`
+                    ? `Based on graded work, submissions, or modules${dash.avg_grade != null ? ` · Avg grade ${Math.round(dash.avg_grade)}%` : ''}.`
                     : 'Completion is unavailable until experiments are assigned.'}
                 </p>
               </div>
             </div>
 
-          </div>
+          </Link>
         </section>
 
         {/* ══ ROW 2: 4 METRIC CARDS ══ */}
         <section className={styles.metricGrid}>
           {/* Card 1: Subjects Enrolled */}
-          <div
-            className={styles.metricCard}
-            onClick={() => router.push('/student/subjects')}
-            role="button"
-            tabIndex={0}
-          >
+          <Link href="/student/subjects" className={styles.metricCard}>
             <div className={styles.metricHeader}>
               <div className={`${styles.metricIconBox} ${styles.iconPurple}`}>
                 <BookOpen size={18} strokeWidth={2.2} />
@@ -386,17 +391,12 @@ export default function StudentDashboardPage() {
             <div className={styles.metricBody}>
               <span className={styles.metricLabel}>Subjects Enrolled</span>
               <div className={styles.metricValue}>{dash.subjects_enrolled}</div>
-              <span className={styles.metricSub}>{dash.total_submissions} submissions total</span>
+              <span className={styles.metricSub}>{dash.total_submissions} final {(dash.total_submissions) === 1 ? 'submission' : 'submissions'}</span>
             </div>
-          </div>
+          </Link>
 
           {/* Card 2: Best Rank Score */}
-          <div
-            className={styles.metricCard}
-            onClick={() => router.push('/student/rankings')}
-            role="button"
-            tabIndex={0}
-          >
+          <Link href="/student/rankings" className={styles.metricCard}>
             <div className={styles.metricHeader}>
               <div className={`${styles.metricIconBox} ${styles.iconAmber}`}>
                 <Trophy size={18} strokeWidth={2.2} />
@@ -412,16 +412,10 @@ export default function StudentDashboardPage() {
                 {dash.best_rank?.rank_position != null ? `Rank #${dash.best_rank.rank_position} in an enrolled section` : 'No section rank available'}
               </span>
             </div>
-          </div>
+          </Link>
 
           {/* Card 3: Unread Notifications */}
-          <div
-            className={styles.metricCard}
-            role="button"
-            tabIndex={0}
-            onClick={() => router.push('/student/announcements')}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); router.push('/student/announcements'); } }}
-          >
+          <Link href="/student/announcements" className={styles.metricCard}>
             <div className={styles.metricHeader}>
               <div className={`${styles.metricIconBox} ${styles.iconRose}`}>
                 <Bell size={18} strokeWidth={2.2} />
@@ -435,15 +429,10 @@ export default function StudentDashboardPage() {
                 {dash.unread_notifications > 0 ? 'Click to review unread alerts' : 'All caught up'}
               </span>
             </div>
-          </div>
+          </Link>
 
           {/* Card 4: Daily Streak */}
-          <div
-            className={styles.metricCard}
-            onClick={() => router.push('/student/practice/quest')}
-            role="button"
-            tabIndex={0}
-          >
+          <Link href="/student/practice/quest" className={styles.metricCard}>
             <div className={styles.metricHeader}>
               <div className={`${styles.metricIconBox} ${styles.iconEmerald}`}>
                 <Target size={18} strokeWidth={2.2} />
@@ -455,7 +444,7 @@ export default function StudentDashboardPage() {
               <div className={styles.metricValue}>{dash.daily_streak != null ? `${dash.daily_streak} ${dash.daily_streak === 1 ? "Day" : "Days"}` : '—'}</div>
               <span className={styles.metricSub}>{dash.daily_streak == null ? 'Streak unavailable' : dash.daily_streak > 0 ? 'Recorded platform streak' : 'No active streak recorded'}</span>
             </div>
-          </div>
+          </Link>
         </section>
 
         {/* ══ ROW 3: MIDDLE 3-COLUMN SECTION ══ */}
@@ -518,16 +507,14 @@ export default function StudentDashboardPage() {
                 const targetRoute = s.status === 'active'
                   ? `/student/live-lab/${s.id}`
                   : s.status === 'scheduled'
-                    ? `/student/pre-lab`
+                    ? (s.experiment_id ? `/student/pre-lab/${s.experiment_id}` : '/student/pre-lab')
                     : `/student/submissions`;
 
                 return (
-                  <div
+                  <Link
                     key={s.id}
+                    href={targetRoute}
                     className={styles.sessionItem}
-                    onClick={() => router.push(targetRoute)}
-                    role="button"
-                    tabIndex={0}
                   >
                     <div
                       className={styles.sessionIconWrap}
@@ -537,7 +524,7 @@ export default function StudentDashboardPage() {
                     </div>
 
                     <div className={styles.sessionMeta}>
-                      <h4 className={styles.sessionTitle} title={title}>{title}</h4>
+                      <h3 className={styles.sessionTitle} title={title}>{title}</h3>
                       <p className={styles.sessionTime}>
                         {dateFormatted} • {duration} • {s.status === 'active' ? 'Live Now' : s.status === 'scheduled' ? 'Scheduled' : 'Ended'}
                       </p>
@@ -549,7 +536,7 @@ export default function StudentDashboardPage() {
                       </span>
                       <ChevronRight size={14} className={styles.sessionChevron} />
                     </div>
-                  </div>
+                  </Link>
                 );
               })}
 
@@ -608,13 +595,10 @@ export default function StudentDashboardPage() {
                 const score = Math.round(c.mastery_score);
                 const isStrong = conceptTab === 'strongest';
                 return (
-                  <div
+                  <Link
                     key={c.concept}
+                    href={`/student/practice?topic=${encodeURIComponent(c.concept)}`}
                     className={styles.conceptItem}
-                    onClick={() => router.push(`/student/practice?topic=${encodeURIComponent(c.concept)}`)}
-                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); router.push(`/student/practice?topic=${encodeURIComponent(c.concept)}`); } }}
-                    role="button"
-                    tabIndex={0}
                   >
                     <div className={styles.conceptHeaderRow}>
                       <span className={styles.conceptName}>{c.concept}</span>
@@ -628,14 +612,14 @@ export default function StudentDashboardPage() {
                       <div
                         className={styles.progressBarFill}
                         style={{
-                          width: `${Math.max(4, score)}%`,
+                          width: `${Math.max(0, Math.min(100, score))}%`,
                           background: isStrong
                             ? 'linear-gradient(90deg, #10b981 0%, #22c55e 100%)'
                             : 'linear-gradient(90deg, #f59e0b 0%, #ef4444 100%)',
                         }}
                       />
                     </div>
-                  </div>
+                  </Link>
                 );
               })}
 
@@ -691,15 +675,12 @@ export default function StudentDashboardPage() {
                         ? `/student/live-lab/${s.id}`
                         : s.status === 'ended' || (s.status as string) === 'completed'
                           ? '/student/submissions'
-                          : '/student/pre-lab';
+                          : (s.experiment_id ? `/student/pre-lab/${s.experiment_id}` : '/student/pre-lab');
                     return (
-                      <div
+                      <Link
                         key={s.id}
-                        role="button"
-                        tabIndex={0}
+                        href={targetHref}
                         className={styles.agendaItem}
-                        onClick={() => router.push(targetHref)}
-                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); router.push(targetHref); } }}
                       >
                         <div className={styles.agendaDot} />
                         <div className={styles.agendaInfo}>
@@ -709,7 +690,7 @@ export default function StudentDashboardPage() {
                           </p>
                         </div>
                         <ChevronRight size={14} className={styles.agendaChevron} />
-                      </div>
+                      </Link>
                     );
                   })}
                 </div>
@@ -718,11 +699,11 @@ export default function StudentDashboardPage() {
                   <div className={styles.calendarOutlineIcon}>
                     <CalendarIcon size={26} strokeWidth={1.8} />
                   </div>
-                  <h4 className={styles.noSessionsTitle}>
+                  <h3 className={styles.noSessionsTitle}>
                     {weekDays.find((d) => d.dayIndex === selectedDayOffset)?.isToday
                       ? 'No sessions today'
                       : `No sessions on ${(weekDays.find((d) => d.dayIndex === selectedDayOffset)?.dateObj || new Date()).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}`}
-                  </h4>
+                  </h3>
                   <p className={styles.noSessionsSub}>
                     Take some time to practice or explore new experiments!
                   </p>
@@ -759,12 +740,10 @@ export default function StudentDashboardPage() {
                 const typeLabel = exam.exam_type === 'mcq' ? 'MCQ' : exam.exam_type === 'coding' ? 'Coding' : 'Mixed';
 
                 return (
-                  <div
+                  <Link
                     key={exam.id}
+                    href={`/student/exams/${exam.id}`}
                     className={`${styles.examCard} ${isOpen ? styles.examCardOpen : styles.examCardUpcoming}`}
-                    onClick={() => router.push(`/student/exams/${exam.id}`)}
-                    role="button"
-                    tabIndex={0}
                   >
                     <div className={styles.examCardTop}>
                       <div className={styles.examTypeBadge}>
@@ -811,7 +790,7 @@ export default function StudentDashboardPage() {
                       </span>
                     </div>
 
-                    {exam.best_score !== null && (
+                    {exam.best_score != null && (
                       <div className={styles.examScoreBar}>
                         <div className={styles.examScoreTrack}>
                           <div
@@ -827,7 +806,7 @@ export default function StudentDashboardPage() {
                         <span className={styles.examScoreLabel}>Best: {exam.best_score.toFixed(0)}%</span>
                       </div>
                     )}
-                  </div>
+                  </Link>
                 );
               })}
             </div>
@@ -841,65 +820,40 @@ export default function StudentDashboardPage() {
           <div className={styles.quickActionsCard}>
             <h3 className={styles.bottomSectionTitle}>Quick Actions</h3>
             <div className={styles.actionTilesRow}>
-              <div
-                className={styles.actionTile}
-                onClick={() => router.push('/student/compiler')}
-                role="button"
-                tabIndex={0}
-              >
+              <Link href="/student/compiler" className={styles.actionTile}>
                 <div className={styles.tileIcon}>
                   <Code2 size={20} strokeWidth={2.2} />
                 </div>
                 <span className={styles.tileLabel}>Open Compiler</span>
-              </div>
+              </Link>
 
-              <div
-                className={styles.actionTile}
-                onClick={() => router.push('/student/practice')}
-                role="button"
-                tabIndex={0}
-              >
+              <Link href="/student/practice" className={styles.actionTile}>
                 <div className={styles.tileIcon}>
                   <BookOpen size={20} strokeWidth={2.2} />
                 </div>
                 <span className={styles.tileLabel}>Practice Library</span>
-              </div>
+              </Link>
 
-              <div
-                className={styles.actionTile}
-                onClick={() => router.push('/student/subjects')}
-                role="button"
-                tabIndex={0}
-              >
+              <Link href="/student/subjects" className={styles.actionTile}>
                 <div className={styles.tileIcon}>
                   <FolderGit2 size={20} strokeWidth={2.2} />
                 </div>
                 <span className={styles.tileLabel}>My Subjects</span>
-              </div>
+              </Link>
 
-              <div
-                className={styles.actionTile}
-                onClick={() => router.push('/student/practice/daily')}
-                role="button"
-                tabIndex={0}
-              >
+              <Link href="/student/practice/daily" className={styles.actionTile}>
                 <div className={styles.tileIcon}>
                   <Zap size={20} strokeWidth={2.2} />
                 </div>
                 <span className={styles.tileLabel}>Daily Challenge</span>
-              </div>
+              </Link>
 
-              <div
-                className={styles.actionTile}
-                onClick={() => router.push('/student/analytics')}
-                role="button"
-                tabIndex={0}
-              >
+              <Link href="/student/analytics" className={styles.actionTile}>
                 <div className={styles.tileIcon}>
                   <BarChart3 size={20} strokeWidth={2.2} />
                 </div>
                 <span className={styles.tileLabel}>View Progress</span>
-              </div>
+              </Link>
             </div>
           </div>
 

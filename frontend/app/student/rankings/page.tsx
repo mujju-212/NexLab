@@ -17,23 +17,30 @@ import {
   BookOpen,
   Users,
   Building,
-  Globe,
   Sparkles,
   Loader2,
   ChevronLeft,
   ChevronRight,
-  TrendingUp,
   GraduationCap,
   CheckCircle2,
+  AlertTriangle,
+  Zap,
+  Globe,
+  Calendar,
 } from 'lucide-react';
 import styles from './page.module.css';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 interface EnrichedStudentRanking extends StudentRanking {
+  subject_id?: string;
   subject_name?: string;
   subject_code?: string;
   subject_color?: string;
   subject_icon?: string;
   cohort_size?: number;
+  academic_basis?: 'mastery' | 'grade' | null;
+  mastery_score?: number | null;
+  grade_score?: number | null;
 }
 
 const COMPONENT_META = [
@@ -41,10 +48,12 @@ const COMPONENT_META = [
   { key: 'engagement' as const,  label: 'Engagement',  weight: '20%', color: '#10b981' },
   { key: 'effort' as const,      label: 'Effort',      weight: '20%', color: '#f59e0b' },
   { key: 'efficiency' as const,  label: 'Efficiency',  weight: '15%', color: '#ec4899' },
-  { key: 'consistency' as const, label: 'Consistency', weight: '15%', color: '#6366f1' },
+  { key: 'consistency' as const, label: 'Consistency', weight: '15%', color: '#7c3aed' },
 ];
 
 type ScopeLevel = 'section' | 'subject' | 'department' | 'institution';
+type PlatformScope = 'global' | 'institution';
+type PlatformPeriod = 'all_time' | 'monthly' | 'weekly';
 
 const SCOPES: Array<{
   key: ScopeLevel;
@@ -57,8 +66,26 @@ const SCOPES: Array<{
   { key: 'institution', label: 'Institution', icon: <GraduationCap size={14} /> },
 ];
 
+const PLATFORM_SCOPES: Array<{
+  key: PlatformScope;
+  label: string;
+  icon: React.ReactNode;
+}> = [
+  { key: 'global',      label: 'Global',      icon: <Globe size={14} /> },
+  { key: 'institution', label: 'Institution', icon: <GraduationCap size={14} /> },
+];
+
+const PLATFORM_PERIODS: Array<{
+  key: PlatformPeriod;
+  label: string;
+}> = [
+  { key: 'all_time', label: 'All Time' },
+  { key: 'monthly',  label: 'This Month' },
+  { key: 'weekly',   label: 'This Week' },
+];
+
 const AVATAR_COLORS = [
-  'linear-gradient(135deg, #7c3aed, #4f46e5)',
+  'linear-gradient(135deg, #7c3aed, #6d28d9)',
   'linear-gradient(135deg, #059669, #10b981)',
   'linear-gradient(135deg, #d97706, #f59e0b)',
   'linear-gradient(135deg, #dc2626, #ef4444)',
@@ -89,15 +116,15 @@ function cohortText(cohort: number): string {
 }
 
 function getInitials(name: string) {
-  if (!name) return 'ST';
-  const parts = name.trim().split(/\s+/);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return name.slice(0, 2).toUpperCase();
+  return getAvatarInitials(name, 'ST');
 }
 
 export default function StudentRankingsPage() {
   const [track, setTrack] = useState<'academic' | 'competitive'>('academic');
   const [scope, setScope] = useState<ScopeLevel>('section');
+  const [platformScope, setPlatformScope] = useState<PlatformScope>('global');
+  const [platformPeriod, setPlatformPeriod] = useState<PlatformPeriod>('all_time');
+  const [platformSearch, setPlatformSearch] = useState('');
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('');
 
   // Student's personal rankings across enrolled subjects
@@ -116,6 +143,11 @@ export default function StudentRankingsPage() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const pageSize = 10;
+
+  // Map subjects for quick lookup (by section_subject_id)
+  const subjectMap = useMemo(() => {
+    return new Map(subjects.map((s) => [s.section_subject_id, s]));
+  }, [subjects]);
 
   // 1. Initial Load: Load personal rankings and enrolled subjects
   useEffect(() => {
@@ -147,7 +179,7 @@ export default function StudentRankingsPage() {
     loadInitial();
   }, []);
 
-  // 2. Load Cohort Leaderboard whenever scope, selectedSubjectId, or track changes
+  // 2. Load Cohort Leaderboard whenever scope, selectedSubjectId, platform filters, or track changes
   useEffect(() => {
     let isCancelled = false;
 
@@ -163,7 +195,12 @@ export default function StudentRankingsPage() {
             limit: 100,
           };
           if (scope === 'subject' && selectedSubjectId) {
-            params.scope_id = selectedSubjectId;
+            const resolvedSubjectId =
+              subjectMap.get(selectedSubjectId)?.subject_id ||
+              myRankings.find((r) => r.section_subject_id === selectedSubjectId)?.subject_id;
+            if (resolvedSubjectId) {
+              params.scope_id = resolvedSubjectId;
+            }
           }
 
           const res = await studentAnalyticsService.getAcademicLeaderboard(params);
@@ -175,8 +212,9 @@ export default function StudentRankingsPage() {
         } else {
           // Competitive platform track
           const res = await studentAnalyticsService.getPlatformLeaderboard({
-            scope: 'global',
-            period: 'all_time',
+            scope: platformScope,
+            period: platformPeriod,
+            limit: 100,
           });
           if (isCancelled) return;
 
@@ -196,28 +234,37 @@ export default function StudentRankingsPage() {
     return () => {
       isCancelled = true;
     };
-  }, [track, scope, selectedSubjectId, loadingInitial]);
+  }, [track, scope, selectedSubjectId, platformScope, platformPeriod, loadingInitial, subjectMap, myRankings]);
 
   // Reset pagination on search or scope change
   useEffect(() => {
     setPage(1);
-  }, [search, scope, track, selectedSubjectId]);
+  }, [search, scope, track, selectedSubjectId, platformScope, platformPeriod, platformSearch]);
 
-  // Map subjects for quick lookup
-  const subjectMap = useMemo(() => {
-    return new Map(subjects.map((s) => [s.section_subject_id, s]));
-  }, [subjects]);
-
-  // Filtered leaderboard rows
+  // Filtered academic leaderboard rows
   const filteredAcademicItems = useMemo(() => {
     if (!search.trim()) return academicItems;
     const q = search.toLowerCase();
     return academicItems.filter(
       (item) =>
         (item.name && item.name.toLowerCase().includes(q)) ||
-        (item.student_id && item.student_id.toLowerCase().includes(q))
+        (item.student_id && item.student_id.toLowerCase().includes(q)) ||
+        ((item as any).roll_number && String((item as any).roll_number).toLowerCase().includes(q)) ||
+        ((item as any).usn && String((item as any).usn).toLowerCase().includes(q))
     );
   }, [academicItems, search]);
+
+  // Filtered competitive platform leaderboard rows
+  const filteredPlatformItems = useMemo(() => {
+    const items = platformData?.leaderboard || [];
+    if (!platformSearch.trim()) return items;
+    const q = platformSearch.toLowerCase();
+    return items.filter((item) => {
+      const name = (item.full_name || (item as any).name || '').toLowerCase();
+      const sid = (item.student_id || '').toLowerCase();
+      return name.includes(q) || sid.includes(q);
+    });
+  }, [platformData, platformSearch]);
 
   const totalPages = Math.max(1, Math.ceil(filteredAcademicItems.length / pageSize));
   const pagedItems = useMemo(() => {
@@ -233,9 +280,9 @@ export default function StudentRankingsPage() {
     const second = academicItems[1];
     const third = academicItems[2];
     return [
-      { ...second, medal: '🥈', title: 'Silver - Rank 2', isFirst: false },
-      { ...first,  medal: '🥇', title: 'Gold - Rank 1',   isFirst: true },
-      { ...third,  medal: '🥉', title: 'Bronze - Rank 3', isFirst: false },
+      { ...second, medal: <Medal size={26} color="#94a3b8" aria-label="Silver rank 2" />, title: 'Silver - Rank 2', isFirst: false },
+      { ...first,  medal: <Trophy size={28} color="#f59e0b" aria-label="Gold rank 1" />, title: 'Gold - Rank 1',   isFirst: true },
+      { ...third,  medal: <Award size={26} color="#b45309" aria-label="Bronze rank 3" />, title: 'Bronze - Rank 3', isFirst: false },
     ];
   }, [academicItems, search]);
 
@@ -265,9 +312,18 @@ export default function StudentRankingsPage() {
     <StudentShell
       activePage="Ranking"
       title="Leaderboard & Rankings"
-      subtitle="Live academic cohort rankings and performance across enrolled subjects"
+      subtitle={
+        track === 'competitive'
+          ? 'Global and campus competitive coding rankings across NexLab'
+          : 'Live academic cohort rankings and performance across enrolled subjects'
+      }
     >
-      {error && <div className={styles.errorBox}>⚠️ {error}</div>}
+      {error && (
+        <div className={styles.errorBox}>
+          <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+          <span>{error}</span>
+        </div>
+      )}
 
       {/* ── Track Selector Tabs ── */}
       <div className={styles.trackSelector}>
@@ -289,115 +345,145 @@ export default function StudentRankingsPage() {
         </button>
       </div>
 
-      {/* ── 1. My Standing Across Enrolled Subjects ── */}
-      <section className={styles.myStandingsSection}>
-        <div className={styles.sectionHeader}>
-          <div>
-            <h2 className={styles.sectionTitle}>
-              <Trophy size={18} style={{ color: '#f59e0b' }} />
-              My Standings Across Enrolled Subjects
-            </h2>
-            <p className={styles.sectionSubtitle}>
-              Your official rank and 5-factor holistic performance in each enrolled subject
-            </p>
+      {/* ── 1. My Standing Across Enrolled Subjects (Academic Track Only) ── */}
+      {track === 'academic' && (
+        <section className={styles.myStandingsSection}>
+          <div className={styles.sectionHeader}>
+            <div>
+              <h2 className={styles.sectionTitle}>
+                <Trophy size={18} style={{ color: '#f59e0b' }} />
+                My Standings Across Enrolled Subjects
+              </h2>
+              <p className={styles.sectionSubtitle}>
+                Your official rank and 5-factor holistic performance in each enrolled subject
+              </p>
+            </div>
           </div>
-        </div>
 
-        {myRankings.length === 0 ? (
-          <div className={styles.emptyCohortNotice} style={{ background: '#fff', borderRadius: 16 }}>
-            No subject rankings computed yet. Your rank will update after your next graded activity.
-          </div>
-        ) : (
-          <div className={styles.myStandingsGrid}>
-            {myRankings.map((r) => {
-              const sub = subjectMap.get(r.section_subject_id);
-              const subjectName = r.subject_name || sub?.subject_name || 'Enrolled Subject';
-              const subjectCode = r.subject_code || sub?.subject_code || 'CS';
-              const cohort = r.cohort_size || 0;
-              const isSelected = selectedSubjectId === r.section_subject_id;
+          {myRankings.length === 0 ? (
+            <div className={styles.emptyCohortNotice} style={{ background: '#fff', borderRadius: 16 }}>
+              No subject rankings computed yet. Your rank will update after your next graded activity.
+            </div>
+          ) : (
+            <div className={styles.myStandingsGrid}>
+              {myRankings.map((r) => {
+                const sub = subjectMap.get(r.section_subject_id);
+                const subjectName = r.subject_name || sub?.subject_name || 'Enrolled Subject';
+                const subjectCode = r.subject_code || sub?.subject_code || 'CS';
+                const cohort = r.cohort_size || 0;
+                const isSelected = selectedSubjectId === r.section_subject_id;
 
-              return (
-                <div
-                  key={r.section_subject_id}
-                  className={`${styles.standingCard} ${isSelected ? styles.standingCardActive : ''}`}
-                  onClick={() => {
-                    setSelectedSubjectId(r.section_subject_id);
-                    setScope('subject');
-                  }}
-                  title="Click to view full cohort leaderboard for this subject"
-                >
-                  <div className={styles.standingCardTop}>
-                    <div className={styles.standingSubjectInfo}>
-                      <span className={styles.standingCode}>{subjectCode}</span>
-                      <h3 className={styles.standingSubjectName}>{subjectName}</h3>
+                return (
+                  <div
+                    key={r.section_subject_id}
+                    className={`${styles.standingCard} ${isSelected ? styles.standingCardActive : ''}`}
+                    onClick={() => {
+                      setSelectedSubjectId(r.section_subject_id);
+                      setScope('subject');
+                    }}
+                    title="Click to view full cohort leaderboard for this subject"
+                  >
+                    <div className={styles.standingCardTop}>
+                      <div className={styles.standingSubjectInfo}>
+                        <span className={styles.standingCode}>{subjectCode}</span>
+                        <h3 className={styles.standingSubjectName}>{subjectName}</h3>
+                      </div>
+                      <div className={styles.standingRankBadge}>
+                        <span className={styles.standingRankNumber}>
+                          {r.rank_position != null ? `#${r.rank_position}` : '—'}
+                        </span>
+                        <span className={styles.standingRankCohort}>{cohortText(cohort)}</span>
+                      </div>
                     </div>
-                    <div className={styles.standingRankBadge}>
-                      <span className={styles.standingRankNumber}>
-                        {r.rank_position != null ? `#${r.rank_position}` : '—'}
-                      </span>
-                      <span className={styles.standingRankCohort}>{cohortText(cohort)}</span>
-                    </div>
-                  </div>
 
-                  <div className={styles.standingScoreBox}>
-                    <span className={styles.standingScoreLabel}>Holistic Composite Score</span>
-                    <span className={styles.standingScoreValue}>
-                      {r.rank_score === null || r.rank_score === undefined ? '—' : `${r.rank_score} pts`}
-                    </span>
-                  </div>
-
-                  <div className={styles.componentsGrid}>
-                    {COMPONENT_META.map((c) => {
-                      // A missing factor is unmeasured -> no bar, em dash
-                      const raw = r.components ? (r.components as any)[c.key] : null;
-                      const val = typeof raw === 'number' ? raw : null;
-                      return (
-                        <div key={c.key} className={styles.componentRow}>
-                          <span className={styles.componentName}>
-                            {c.label} <em style={{ fontSize: '10px', color: '#94a3b8' }}>({c.weight})</em>
-                          </span>
-                          <div className={styles.componentBar}>
-                            <div
-                              className={styles.componentFill}
-                              style={{ width: `${val === null ? 0 : Math.min(val, 100)}%`, background: c.color, opacity: val === null ? 0 : 1 }}
-                            />
+                    <div className={styles.standingScoreBox}>
+                      <div>
+                        <span className={styles.standingScoreLabel}>Holistic Composite Score</span>
+                        {r.academic_basis && (
+                          <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: 2 }}>
+                            Academic basis:{' '}
+                            <strong style={{ color: '#6d28d9' }}>
+                              {r.academic_basis === 'grade' ? 'Grade' : 'Mastery'}
+                            </strong>
                           </div>
-                          <span className={styles.componentVal}>{val === null ? '—' : val}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div className={styles.standingCardFooter}>
-                    {isSelected ? (
-                      <span className={styles.standingActiveIndicator}>
-                        <CheckCircle2 size={14} /> Active in Leaderboard
+                        )}
+                      </div>
+                      <span className={styles.standingScoreValue}>
+                        {r.rank_score === null || r.rank_score === undefined ? '—' : `${r.rank_score} pts`}
                       </span>
-                    ) : (
-                      <button
-                        type="button"
-                        className={styles.standingSelectBtn}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedSubjectId(r.section_subject_id);
-                          setScope('subject');
-                        }}
-                      >
-                        View Subject Board <ChevronRight size={14} />
-                      </button>
-                    )}
-                    <span style={{ fontSize: '11px', color: '#94a3b8' }}>
-                      {r.rank_position && cohort >= 5
-                        ? `Top ${Math.max(1, Math.round((r.rank_position / cohort) * 100))}%`
-                        : cohort >= 2 ? 'Cohort too small for a percentile' : 'Only student in cohort'}
-                    </span>
+                    </div>
+
+                    <div className={styles.componentsGrid}>
+                      {COMPONENT_META.map((c) => {
+                        // A missing factor is unmeasured -> no bar, em dash
+                        const isAcademicRow = c.key === 'mastery';
+                        const rowLabel = isAcademicRow
+                          ? r.academic_basis === 'grade'
+                            ? 'Grade'
+                            : r.academic_basis === 'mastery'
+                              ? 'Mastery'
+                              : c.label
+                          : c.label;
+                        const fallbackAcademic =
+                          r.academic_basis === 'grade'
+                            ? r.grade_score
+                            : r.academic_basis === 'mastery'
+                              ? r.mastery_score
+                              : null;
+                        const raw = r.components ? (r.components as Record<string, unknown>)[c.key] : null;
+                        const val = typeof raw === 'number'
+                          ? raw
+                          : isAcademicRow && typeof fallbackAcademic === 'number'
+                            ? fallbackAcademic
+                            : null;
+                        return (
+                          <div key={c.key} className={styles.componentRow}>
+                            <span className={styles.componentName}>
+                              {rowLabel} <em style={{ fontSize: '10px', color: '#94a3b8' }}>({c.weight})</em>
+                            </span>
+                            <div className={styles.componentBar}>
+                              <div
+                                className={styles.componentFill}
+                                style={{ width: `${val === null ? 0 : Math.min(val, 100)}%`, background: c.color, opacity: val === null ? 0 : 1 }}
+                              />
+                            </div>
+                            <span className={styles.componentVal}>{val === null ? '—' : val}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className={styles.standingCardFooter}>
+                      {isSelected ? (
+                        <span className={styles.standingActiveIndicator}>
+                          <CheckCircle2 size={14} /> Active in Leaderboard
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className={styles.standingSelectBtn}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedSubjectId(r.section_subject_id);
+                            setScope('subject');
+                          }}
+                        >
+                          View Subject Board <ChevronRight size={14} />
+                        </button>
+                      )}
+                      <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+                        {r.rank_position && cohort >= 5
+                          ? `Top ${Math.max(1, Math.round((r.rank_position / cohort) * 100))}%`
+                          : cohort >= 2 ? 'Cohort too small for a percentile' : 'Only student in cohort'}
+                      </span>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* ── 2. Real Cohort Leaderboard ── */}
       {track === 'academic' ? (
@@ -421,8 +507,8 @@ export default function StudentRankingsPage() {
               </div>
             </div>
 
-            {/* If Subject or Section Scope is chosen, provide Quick Subject Pills */}
-            {(scope === 'subject' || scope === 'section') && subjects.length > 0 && (
+            {/* If Subject Scope is chosen, provide Quick Subject Pills */}
+            {scope === 'subject' && subjects.length > 0 && (
               <div className={styles.subjectSelectorBar}>
                 <div className={styles.subjectSelectorHeader}>
                   <div className={styles.subjectSelectorTitle}>
@@ -517,6 +603,31 @@ export default function StudentRankingsPage() {
                 </div>
               )}
 
+              {/* Inline Current User Position Card (above table, never overlaps bottom bar) */}
+              {currentUserEntry && (
+                <div className={styles.stickyUserBar}>
+                  <div className={styles.stickyLeft}>
+                    <div className={styles.stickyRankCircle}>
+                      #{currentUserEntry.position}
+                    </div>
+                    <div>
+                      <p className={styles.stickyTitle}>Your Position in Current Scope</p>
+                      <p className={styles.stickySub}>
+                        Rank #{currentUserEntry.position} of {cohortSize} {cohortSize === 1 ? 'student' : 'students'} ·{' '}
+                        {percentileText(currentUserEntry.percentile, cohortSize, currentUserEntry.position)}
+                        {scope === 'subject' && ` · ${activeSubjectName}`}
+                      </p>
+                    </div>
+                  </div>
+                  <div className={styles.stickyRight}>
+                    <div style={{ textAlign: 'right' }}>
+                      <div style={{ fontSize: '11px', color: '#c4b5fd', fontWeight: 600 }}>COMPOSITE SCORE</div>
+                      <div className={styles.stickyScore}>{currentUserEntry.rank_score} pts</div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Ranked Cohort Table */}
               <div className={styles.tableCard}>
                 {pagedItems.length === 0 ? (
@@ -544,7 +655,11 @@ export default function StudentRankingsPage() {
                           const isCurrentUser = item.is_current_user;
                           const pos = item.position;
                           const isMedal = pos <= 3;
-                          const medalEmoji = pos === 1 ? '🥇' : pos === 2 ? '🥈' : pos === 3 ? '🥉' : null;
+                          const medalIcon =
+                            pos === 1 ? <Trophy size={15} color="#b45309" aria-label="Rank 1" /> :
+                            pos === 2 ? <Medal size={15} color="#64748b" aria-label="Rank 2" /> :
+                            pos === 3 ? <Award size={15} color="#b45309" aria-label="Rank 3" /> :
+                            null;
 
                           return (
                             <tr
@@ -553,7 +668,7 @@ export default function StudentRankingsPage() {
                             >
                               <td>
                                 <span className={`${styles.rankPill} ${isMedal ? styles.rankTop : ''}`}>
-                                  {medalEmoji || `#${pos}`}
+                                  {medalIcon || `#${pos}`}
                                 </span>
                               </td>
                               <td>
@@ -570,7 +685,7 @@ export default function StudentRankingsPage() {
                                       {isCurrentUser && <span className={styles.youTag}>YOU</span>}
                                     </div>
                                     <div className={styles.studentRoll}>
-                                      {item.student_id ? `ID: ${item.student_id.slice(0, 8)}…` : 'Student'}
+                                      {item.roll_number || (item.student_id ? `ID: ${item.student_id.slice(0, 8)}…` : 'Student')}
                                     </div>
                                   </div>
                                 </div>
@@ -615,7 +730,7 @@ export default function StudentRankingsPage() {
                                 <div className={styles.progressBar} title={`Consistency: ${item.consistency}`}>
                                   <div
                                     className={styles.progressFill}
-                                    style={{ width: `${Math.min(item.consistency || 0, 100)}%`, background: '#6366f1' }}
+                                    style={{ width: `${Math.min(item.consistency || 0, 100)}%`, background: '#7c3aed' }}
                                   />
                                 </div>
                               </td>
@@ -662,120 +777,198 @@ export default function StudentRankingsPage() {
             </>
           )}
 
-          {/* Sticky Student Bar */}
-          {currentUserEntry && (
-            <div className={styles.stickyUserBar}>
-              <div className={styles.stickyLeft}>
-                <div className={styles.stickyRankCircle}>
-                  #{currentUserEntry.position}
-                </div>
-                <div>
-                  <p className={styles.stickyTitle}>Your Position in Current Scope</p>
-                  <p className={styles.stickySub}>
-                    Rank #{currentUserEntry.position} of {cohortSize} {cohortSize === 1 ? 'student' : 'students'} ·{' '}
-                    {percentileText(currentUserEntry.percentile, cohortSize, currentUserEntry.position)}
-                    {scope === 'subject' && ` · ${activeSubjectName}`}
-                  </p>
-                </div>
-              </div>
-              <div className={styles.stickyRight}>
-                <div style={{ textAlign: 'right' }}>
-                  <div style={{ fontSize: '11px', color: '#c4b5fd', fontWeight: 600 }}>COMPOSITE SCORE</div>
-                  <div className={styles.stickyScore}>{currentUserEntry.rank_score} pts</div>
-                </div>
-              </div>
-            </div>
-          )}
         </>
       ) : (
         /* ── Competitive Platform Track ── */
-        <div className={styles.tableCard}>
-          <div style={{ marginBottom: 16 }}>
-            <h3 style={{ fontSize: '16px', fontWeight: 800, color: '#1e1b4b', margin: '0 0 4px' }}>
-              ⚡ Global Competitive Arena
-            </h3>
-            <p style={{ fontSize: '13px', color: '#64748b', margin: 0 }}>
-              Real-time problem-solving leaderboard based on platform rating and solve velocity
-            </p>
+        <>
+          <div className={styles.filterCard}>
+            <div className={styles.scopeGroup}>
+              <span className={styles.scopeLabel}>Scope:</span>
+              <div className={styles.scopePills}>
+                {PLATFORM_SCOPES.map((sc) => (
+                  <button
+                    key={sc.key}
+                    type="button"
+                    onClick={() => setPlatformScope(sc.key)}
+                    className={`${styles.scopePill} ${platformScope === sc.key ? styles.scopePillActive : ''}`}
+                  >
+                    {sc.icon}
+                    {sc.label}
+                  </button>
+                ))}
+              </div>
+
+              <span className={styles.scopeLabel} style={{ marginLeft: 12 }}>
+                <Calendar size={13} style={{ display: 'inline', marginRight: 4, verticalAlign: '-2px' }} />
+                Period:
+              </span>
+              <div className={styles.scopePills}>
+                {PLATFORM_PERIODS.map((p) => (
+                  <button
+                    key={p.key}
+                    type="button"
+                    onClick={() => setPlatformPeriod(p.key)}
+                    className={`${styles.scopePill} ${platformPeriod === p.key ? styles.scopePillActive : ''}`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className={styles.searchRow}>
+              <div className={styles.searchBox}>
+                <Search size={16} style={{ color: '#94a3b8' }} />
+                <input
+                  type="text"
+                  placeholder="Search competitors by name or ID…"
+                  value={platformSearch}
+                  onChange={(e) => setPlatformSearch(e.target.value)}
+                  className={styles.searchInput}
+                />
+              </div>
+              <div style={{ fontSize: '13px', fontWeight: 600, color: '#64748b' }}>
+                Showing {filteredPlatformItems.length} of {cohortSize} competitors ·{' '}
+                {platformScope === 'institution' ? 'Institution' : 'Global'} ·{' '}
+                {PLATFORM_PERIODS.find((p) => p.key === platformPeriod)?.label}
+              </div>
+            </div>
           </div>
 
-          {loadingCohort ? (
-            <div className={styles.loadingBox}>
-              <Loader2 size={22} className={styles.spinner} />
-              <span>Loading platform leaderboard…</span>
+          {(() => {
+            const myPlatformStanding =
+              platformData?.my_standing || platformData?.current_user || null;
+            if (!myPlatformStanding || myPlatformStanding.position == null) return null;
+            return (
+              <div className={styles.stickyUserBar}>
+                <div className={styles.stickyLeft}>
+                  <div className={styles.stickyRankCircle}>
+                    #{myPlatformStanding.position}
+                  </div>
+                  <div>
+                    <p className={styles.stickyTitle}>Your Competitive Standing</p>
+                    <p className={styles.stickySub}>
+                      Rank #{myPlatformStanding.position} of {cohortSize}{' '}
+                      {cohortSize === 1 ? 'competitor' : 'competitors'} ·{' '}
+                      {percentileText(myPlatformStanding.percentile, cohortSize, myPlatformStanding.position)} ·{' '}
+                      {platformScope === 'institution' ? 'Campus Peers' : 'Global Arena'}
+                    </p>
+                  </div>
+                </div>
+                <div className={styles.stickyRight}>
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ fontSize: '11px', color: '#c4b5fd', fontWeight: 600 }}>PLATFORM RATING</div>
+                    <div className={styles.stickyScore}>
+                      {myPlatformStanding.rating != null ? Math.round(myPlatformStanding.rating) : '—'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          <div className={styles.tableCard}>
+            <div style={{ marginBottom: 16 }}>
+              <h3 style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a', margin: '0 0 4px', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Zap size={16} style={{ color: '#f59e0b' }} />
+                {platformScope === 'institution' ? 'Campus Competitive Arena' : 'Global Competitive Arena'}
+              </h3>
+              <p style={{ fontSize: '13px', color: '#64748b', margin: 0 }}>
+                Real-time problem-solving leaderboard based on platform rating and solve velocity
+              </p>
             </div>
-          ) : platformData?.leaderboard && platformData.leaderboard.length > 0 ? (
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th style={{ width: 60 }}>Rank</th>
-                  <th>Coder</th>
-                  <th>Rating</th>
-                  <th>Level</th>
-                  <th>Solved</th>
-                  <th>Difficulty Breakdown</th>
-                </tr>
-              </thead>
-              <tbody>
-                {platformData.leaderboard.map((item) => (
-                  <tr
-                    key={item.student_id}
-                    className={item.is_current_user ? styles.myRow : ''}
-                  >
-                    <td>
-                      <span
-                        className={`${styles.rankPill} ${item.position <= 3 ? styles.rankTop : ''}`}
-                      >
-                        {item.position === 1 ? '🥇' : item.position === 2 ? '🥈' : item.position === 3 ? '🥉' : `#${item.position}`}
-                      </span>
-                    </td>
-                    <td>
-                      <div className={styles.studentCell}>
-                        <div
-                          className={styles.studentAvatar}
-                          style={{ background: getAvatarColor(item.full_name) }}
-                        >
-                          {getInitials(item.full_name)}
-                        </div>
-                        <div>
-                          <div className={styles.studentName}>
-                            {item.full_name}
-                            {item.is_current_user && <span className={styles.youTag}>YOU</span>}
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className={styles.scoreTd}>{Math.round(item.rating)}</td>
-                    <td>
-                      <span
-                        style={{
-                          fontSize: '11.5px',
-                          fontWeight: 700,
-                          padding: '3px 8px',
-                          borderRadius: 6,
-                          background: '#ede9fe',
-                          color: '#6d28d9',
-                        }}
-                      >
-                        Lv.{item.level} {item.level_name}
-                      </span>
-                    </td>
-                    <td style={{ fontWeight: 600 }}>{item.problems_solved}</td>
-                    <td style={{ fontWeight: 600, color: '#64748b', fontSize: '12px' }}>
-                      <span style={{ color: '#10b981' }}>{item.easy_solved} Easy</span> ·{' '}
-                      <span style={{ color: '#f59e0b' }}>{item.medium_solved} Med</span> ·{' '}
-                      <span style={{ color: '#ef4444' }}>{item.hard_solved} Hard</span>
-                    </td>
+
+            {loadingCohort ? (
+              <div className={styles.loadingBox}>
+                <Loader2 size={22} className={styles.spinner} />
+                <span>Loading platform leaderboard…</span>
+              </div>
+            ) : filteredPlatformItems.length > 0 ? (
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th style={{ width: 60 }}>Rank</th>
+                    <th>Coder</th>
+                    <th>Rating</th>
+                    <th>Level</th>
+                    <th>Solved</th>
+                    <th>Difficulty Breakdown</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <div className={styles.emptyCohortNotice}>
-              No platform leaderboard data found.
-            </div>
-          )}
-        </div>
+                </thead>
+                <tbody>
+                  {filteredPlatformItems.map((item) => {
+                    const displayName = item.full_name || (item as any).name || 'Anonymous Coder';
+                    return (
+                      <tr
+                        key={`${item.student_id}-${item.position}`}
+                        className={item.is_current_user ? styles.myRow : ''}
+                      >
+                        <td>
+                          <span
+                            className={`${styles.rankPill} ${item.position <= 3 ? styles.rankTop : ''}`}
+                          >
+                            {item.position === 1 ? (
+                              <Trophy size={15} color="#b45309" aria-label="Rank 1" />
+                            ) : item.position === 2 ? (
+                              <Medal size={15} color="#64748b" aria-label="Rank 2" />
+                            ) : item.position === 3 ? (
+                              <Award size={15} color="#b45309" aria-label="Rank 3" />
+                            ) : (
+                              `#${item.position}`
+                            )}
+                          </span>
+                        </td>
+                        <td>
+                          <div className={styles.studentCell}>
+                            <div
+                              className={styles.studentAvatar}
+                              style={{ background: getAvatarColor(displayName) }}
+                            >
+                              {getInitials(displayName)}
+                            </div>
+                            <div>
+                              <div className={styles.studentName}>
+                                {displayName}
+                                {item.is_current_user && <span className={styles.youTag}>YOU</span>}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className={styles.scoreTd}>{Math.round(item.rating)}</td>
+                        <td>
+                          <span
+                            style={{
+                              fontSize: '11.5px',
+                              fontWeight: 700,
+                              padding: '3px 8px',
+                              borderRadius: 6,
+                              background: '#ede9fe',
+                              color: '#6d28d9',
+                            }}
+                          >
+                            Lv.{item.level} {item.level_name}
+                          </span>
+                        </td>
+                        <td style={{ fontWeight: 600 }}>{item.problems_solved}</td>
+                        <td style={{ fontWeight: 600, color: '#64748b', fontSize: '12px' }}>
+                          <span style={{ color: '#10b981' }}>{item.easy_solved ?? 0} Easy</span> ·{' '}
+                          <span style={{ color: '#f59e0b' }}>{item.medium_solved ?? 0} Med</span> ·{' '}
+                          <span style={{ color: '#ef4444' }}>{item.hard_solved ?? 0} Hard</span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ) : (
+              <div className={styles.emptyCohortNotice}>
+                {platformSearch.trim()
+                  ? `No competitors found matching "${platformSearch}".`
+                  : 'No platform leaderboard data found for this scope and period.'}
+              </div>
+            )}
+          </div>
+        </>
       )}
     </StudentShell>
   );

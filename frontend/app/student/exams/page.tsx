@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import {
   FileClock, Loader2, Clock, CalendarClock, HelpCircle, Code2, Layers,
   ChevronRight, CheckCircle2, Timer, Search, X, BookOpen,
-  Filter, ArrowUpDown, AlertCircle, RotateCcw
+  Filter, ArrowUpDown, AlertCircle, AlertTriangle,
 } from 'lucide-react';
 import StudentShell from '@/components/layout/StudentShell';
 import styles from './exams.module.css';
@@ -19,6 +19,16 @@ const fmtDateTime = (iso: string | null) => {
     day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true,
   });
 };
+
+const fmtWindow = (from: string | null, due: string | null) => {
+  if (from && due) return `Window: ${fmtDateTime(from)} → ${fmtDateTime(due)}`;
+  if (from) return `Opens ${fmtDateTime(from)}`;
+  if (due) return `Due ${fmtDateTime(due)}`;
+  return 'Always open · Self-paced';
+};
+
+const formatWindowState = (state: string) =>
+  state ? state.charAt(0).toUpperCase() + state.slice(1) : '';
 
 const TYPE_META: Record<string, { label: string; Icon: typeof HelpCircle }> = {
   mcq: { label: 'MCQ', Icon: HelpCircle },
@@ -79,10 +89,10 @@ export default function StudentExamsPage() {
   }, [exams]);
 
   const buckets = useMemo(() => ({
-    open: exams.filter(e => e.window_state === 'open'),
+    open: exams.filter(e => e.window_state === 'open' && (e.attempts_remaining > 0 || e.has_in_progress)),
     upcoming: exams.filter(e => e.window_state === 'upcoming'),
     closed: exams.filter(e => e.window_state === 'closed'),
-    results: exams.filter(e => e.best_score != null || e.latest_status === 'submitted' || e.latest_status === 'expired'),
+    results: exams.filter(e => e.best_score != null || e.latest_status === 'submitted' || e.latest_status === 'expired' || e.latest_status === 'grading_pending'),
   }), [exams]);
 
   // If there are no open exams on first load, fall back to the most relevant tab.
@@ -160,11 +170,11 @@ export default function StudentExamsPage() {
 
   const ctaFor = (e: StudentExamItem): { label: string; href: string; disabled: boolean } => {
     if (e.has_in_progress) return { label: 'Resume Attempt', href: `/student/exams/${e.id}/take`, disabled: false };
-    if (tab === 'results' && (e.best_score != null || e.latest_status === 'submitted' || e.latest_status === 'expired')) {
+    if (tab === 'results' && (e.best_score != null || e.latest_status === 'submitted' || e.latest_status === 'expired' || e.latest_status === 'grading_pending')) {
       return { label: 'Review Result', href: `/student/exams/${e.id}/result`, disabled: false };
     }
     if (e.window_state === 'open' && e.attempts_remaining > 0) return { label: e.best_score != null ? 'View Result / Retake' : 'View & Start', href: `/student/exams/${e.id}`, disabled: false };
-    if (e.best_score != null || e.latest_status === 'submitted' || e.latest_status === 'expired') {
+    if (e.best_score != null || e.latest_status === 'submitted' || e.latest_status === 'expired' || e.latest_status === 'grading_pending') {
       return { label: 'Review Result', href: `/student/exams/${e.id}/result`, disabled: false };
     }
     return { label: 'View Details', href: `/student/exams/${e.id}`, disabled: false };
@@ -172,7 +182,12 @@ export default function StudentExamsPage() {
 
   return (
     <StudentShell activePage="Exams" title="My Exams" subtitle="Track and take timed assessments across all your enrolled subjects">
-      {error && <div className={styles.errorBox}>⚠️ {error}</div>}
+      {error && (
+        <div role="alert" className={styles.errorBox}>
+          <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+          <span>{error}</span>
+        </div>
+      )}
 
       {/* ── Status Tab Navigation ─────────────────────────────────────── */}
       <div className={styles.tabRow}>
@@ -196,6 +211,7 @@ export default function StudentExamsPage() {
             <Search size={15} color="#94a3b8" />
             <input
               type="text"
+              aria-label="Search exams"
               placeholder="Search by title, subject or code…"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
@@ -204,8 +220,9 @@ export default function StudentExamsPage() {
             {searchQuery && (
               <button
                 type="button"
+                aria-label="Clear search"
                 onClick={() => setSearchQuery('')}
-                style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}
+                style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center' }}
               >
                 <X size={14} color="#94a3b8" />
               </button>
@@ -216,6 +233,7 @@ export default function StudentExamsPage() {
           <div className={styles.selectControl}>
             <BookOpen size={14} color="#7c3aed" />
             <select
+              aria-label="Filter by subject"
               value={selectedSubject}
               onChange={e => setSelectedSubject(e.target.value)}
               className={styles.selectInput}
@@ -233,6 +251,7 @@ export default function StudentExamsPage() {
           <div className={styles.selectControl}>
             <Filter size={13} color="#64748b" />
             <select
+              aria-label="Filter by exam type"
               value={selectedType}
               onChange={e => setSelectedType(e.target.value)}
               className={styles.selectInput}
@@ -248,6 +267,7 @@ export default function StudentExamsPage() {
           <div className={styles.selectControl}>
             <ArrowUpDown size={13} color="#64748b" />
             <select
+              aria-label="Sort exams"
               value={sortBy}
               onChange={e => setSortBy(e.target.value as SortKey)}
               className={styles.selectInput}
@@ -312,10 +332,13 @@ export default function StudentExamsPage() {
             const tm = TYPE_META[e.exam_type] || TYPE_META.mcq;
             const TypeIcon = tm.Icon;
             const cta = ctaFor(e);
-            const stateBadge =
-              e.window_state === 'open' ? styles.greenBadge
+            const isCompleted = e.attempts_remaining === 0 && !e.has_in_progress;
+            const stateBadge = isCompleted
+              ? styles.slateBadge
+              : e.window_state === 'open' ? styles.greenBadge
                 : e.window_state === 'upcoming' ? styles.blueBadge
                   : styles.slateBadge;
+            const stateLabel = isCompleted ? 'Completed' : formatWindowState(e.window_state);
 
             const isPassed = e.best_score != null && e.best_score >= e.pass_threshold;
             const isFailed = e.best_score != null && e.best_score < e.pass_threshold;
@@ -343,7 +366,7 @@ export default function StudentExamsPage() {
                     {e.description && <p className={styles.cardDesc}>{e.description}</p>}
                   </div>
                   <span className={`${styles.badge} ${stateBadge}`}>
-                    <CalendarClock size={11} /> {e.window_state}
+                    <CalendarClock size={11} /> {stateLabel}
                   </span>
                 </div>
 
@@ -362,7 +385,7 @@ export default function StudentExamsPage() {
                   {e.window_state === 'upcoming' && (
                     <CountdownChip target={e.available_from} serverNow={serverNow} prefix="Opens in" />
                   )}
-                  {e.window_state === 'open' && e.due_at && (
+                  {e.window_state === 'open' && e.due_at && !isCompleted && (
                     <CountdownChip target={e.due_at} serverNow={serverNow} prefix="Closes in" />
                   )}
 
@@ -394,30 +417,33 @@ export default function StudentExamsPage() {
                   </span>
                 </div>
 
-                {/* Window or Submission Timestamps */}
-                <div className={styles.scoreRow}>
-                  <span style={{ color: '#64748b' }}>
-                    {e.submitted_at
-                      ? `Last submitted: ${fmtDateTime(e.submitted_at)}`
-                      : `Window: ${fmtDateTime(e.available_from)} → ${fmtDateTime(e.due_at)}`}
-                  </span>
-                  {e.best_score != null && (
-                    <span style={{ fontWeight: 700, color: isPassed ? '#059669' : '#b45309' }}>
-                      Best: {Math.round(e.best_score)}%
-                    </span>
-                  )}
-                </div>
+                {/* Structured Footer: Window/Score + Right-aligned CTA */}
+                <div className={styles.cardFooter}>
+                  <div className={styles.cardFooterInfo}>
+                    {e.submitted_at ? (
+                      <span>Submitted {fmtDateTime(e.submitted_at)}</span>
+                    ) : !e.available_from && !e.due_at ? (
+                      <span className={styles.alwaysOpenPill}>Always open · Self-paced</span>
+                    ) : (
+                      <span>{fmtWindow(e.available_from, e.due_at)}</span>
+                    )}
+                    {e.best_score != null && (
+                      <span style={{ fontWeight: 700, color: isPassed ? '#059669' : '#b45309' }}>
+                        Best score: {Math.round(e.best_score)}%
+                      </span>
+                    )}
+                  </div>
 
-                {/* Call to Action Button */}
-                <div className={styles.cardActions}>
-                  <button
-                    type="button"
-                    className={e.has_in_progress ? styles.primaryBtn : (e.window_state === 'open' ? styles.primaryBtn : styles.secondaryBtn)}
-                    disabled={cta.disabled}
-                    onClick={() => router.push(cta.href)}
-                  >
-                    {cta.label} <ChevronRight size={16} />
-                  </button>
+                  <div className={styles.cardActions}>
+                    <button
+                      type="button"
+                      className={e.has_in_progress ? styles.primaryBtn : (e.window_state === 'open' && e.attempts_remaining > 0 ? styles.primaryBtn : styles.secondaryBtn)}
+                      disabled={cta.disabled}
+                      onClick={() => router.push(cta.href)}
+                    >
+                      {cta.label} <ChevronRight size={15} />
+                    </button>
+                  </div>
                 </div>
               </div>
             );

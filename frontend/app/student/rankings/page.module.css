@@ -89,7 +89,7 @@
 }
 
 .scopePill:hover {
-  color: #1e1b4b;
+  color: #0f172a;
   background: rgba(255, 255, 255, 0.6);
 }
 
@@ -150,7 +150,7 @@
   gap: 8px;
   font-size: 13px;
   font-weight: 700;
-  color: #4338ca;
+  color: #6d28d9;
 }
 
 .subjectSelectorIcon {
@@ -186,7 +186,7 @@
   background: #ffffff;
   font-size: 13px;
   font-weight: 600;
-  color: #1e1b4b;
+  color: #0f172a;
   outline: none;
   cursor: pointer;
   font-family: inherit;
@@ -272,6 +272,7 @@
   padding: 0 14px;
   height: 38px;
   flex: 1;
+  min-width: 240px;
   max-width: 360px;
   transition: all 0.18s ease;
 }
@@ -366,7 +367,7 @@
   margin: 0;
   font-size: 14.5px;
   font-weight: 800;
-  color: #1e1b4b;
+  color: #0f172a;
   font-family: inherit;
   text-align: center;
 }
@@ -386,7 +387,8 @@
   backdrop-filter: blur(14px);
   border-radius: 22px;
   padding: 22px 24px;
-  overflow: hidden;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   box-shadow: 0 6px 24px rgba(20, 20, 30, 0.04);
 }
 
@@ -473,7 +475,7 @@
 .studentName {
   font-size: 14px;
   font-weight: 700;
-  color: #1e1b4b;
+  color: #0f172a;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -500,7 +502,7 @@
   background: #e2e8f0;
   border-radius: 999px;
   overflow: hidden;
-  width: 120px;
+  width: 82px;
 }
 
 .progressFill {
@@ -509,23 +511,19 @@
   transition: width 0.3s ease;
 }
 
-/* ── Sticky Bottom Bar: Student's Personal Rank ──────────────────────── */
+/* ── Inline Banner: Student's Personal Rank (Above Leaderboard) ──────── */
 .stickyUserBar {
-  position: sticky;
-  bottom: 16px;
-  z-index: 20;
-  background: linear-gradient(135deg, #1e1b4b, #2e1065);
-  border: 1.5px solid rgba(167, 139, 250, 0.35);
+  background: linear-gradient(135deg, #f5f3ff, #ede9fe);
+  border: 1.5px solid #ddd6fe;
   border-radius: 18px;
   padding: 14px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.3);
-  color: #ffffff;
-  animation: slideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1);
-  margin-top: 24px;
+  box-shadow: 0 4px 16px rgba(124, 58, 237, 0.08);
+  color: #0f172a;
+  margin-bottom: 18px;
 }
 
 @keyframes slideUp {
@@ -549,26 +547,28 @@
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #9333ea, #7c3aed);
+  background: #ffffff;
+  border: 1.5px solid #ddd6fe;
+  color: #5b21b6;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 16px;
   font-weight: 800;
-  box-shadow: 0 4px 14px rgba(124, 58, 237, 0.4);
+  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.12);
 }
 
 .stickyTitle {
   margin: 0 0 2px;
   font-size: 14.5px;
   font-weight: 700;
-  color: #ffffff;
+  color: #0f172a;
 }
 
 .stickySub {
   margin: 0;
   font-size: 12px;
-  color: #c4b5fd;
+  color: #64748b;
 }
 
 .stickyRight {
@@ -580,7 +580,7 @@
 .stickyScore {
   font-size: 20px;
   font-weight: 800;
-  color: #c084fc;
+  color: #6d28d9;
 }
 
 /* ── Loading / Error States ──────────────────────────────────────────── */
@@ -607,6 +607,9 @@
 }
 
 .errorBox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   background: rgba(239, 68, 68, 0.08);
   border: 1px solid rgba(239, 68, 68, 0.25);
   color: #b91c1c;
@@ -698,7 +701,7 @@
   gap: 10px;
   font-size: 16px;
   font-weight: 800;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 0;
 }
 
@@ -710,7 +713,7 @@
 
 .myStandingsGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
   gap: 18px;
 }
 
@@ -767,7 +770,7 @@
 .standingSubjectName {
   font-size: 15.5px;
   font-weight: 800;
-  color: #1e1b4b;
+  color: #0f172a;
   margin: 3px 0 0;
 }
 
@@ -916,6 +919,12 @@
   .scopePills {
     width: 100%;
   }
+  .searchBox {
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
   .tableCard {
     padding: 16px;
     overflow-x: auto;
@@ -927,5 +936,17 @@
     flex-direction: column;
     align-items: flex-start;
     padding: 14px 18px;
+  }
+  .myStandingsGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .subjectPillsQuickList {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .subjectPillsQuickList::-webkit-scrollbar {
+    display: none;
   }
 }

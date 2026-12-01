@@ -1,15 +1,17 @@
 'use client';
 
-import { useCallback, useEffect, useState, useMemo } from 'react';
+import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
 import StudentShell from '@/components/layout/StudentShell';
 import AttachmentPreview from '@/components/announcements/AttachmentPreview';
 import { studentService } from '@/services/student.service';
 import { getGlobalSocket } from '@/lib/socket';
 import {
   Megaphone, Check, CheckCheck, ThumbsUp, Paperclip,
-  Sparkles, Loader2, Search, Pin, AlertCircle, AlertTriangle, Flame, Eye, X, Users
+  Loader2, Search, Pin, AlertCircle, AlertTriangle, Flame, Eye, X, Users
 } from 'lucide-react';
+import { toast } from '@/components/ui/toast';
 import styles from './page.module.css';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 interface Announcement {
   id: string;
@@ -47,12 +49,6 @@ export default function StudentAnnouncementsPage() {
   const [sourceFilter, setSourceFilter] = useState<SourceKey>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedNotice, setSelectedNotice] = useState<Announcement | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
-
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3500);
-  };
 
   const loadData = useCallback(async () => {
     setLoadError(null);
@@ -74,7 +70,7 @@ export default function StudentAnnouncementsPage() {
     const socket = getGlobalSocket();
     if (socket) {
       const handleNew = (data: any) => {
-        showToast(`New Announcement: ${data?.title || 'Update received'}`);
+        toast.info(`New Announcement: ${data?.title || 'Update received'}`);
         void loadData();
       };
       socket.on('new_announcement', handleNew);
@@ -93,9 +89,12 @@ export default function StudentAnnouncementsPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [selectedNotice]);
 
+  const inFlightReadRef = useRef<Set<string>>(new Set());
+
   const handleMarkRead = async (id: string) => {
     const previous = announcements.find(a => a.id === id);
-    if (!previous || previous.is_read) return;
+    if (!previous || previous.is_read || inFlightReadRef.current.has(id)) return;
+    inFlightReadRef.current.add(id);
     setAnnouncements(prev => prev.map(a => a.id === id ? { ...a, is_read: true } : a));
     setSelectedNotice(prev => prev && prev.id === id ? { ...prev, is_read: true } : prev);
     setUnreadCount(prev => Math.max(0, prev - 1));
@@ -105,7 +104,9 @@ export default function StudentAnnouncementsPage() {
       setAnnouncements(prev => prev.map(a => a.id === id ? { ...a, is_read: false } : a));
       setSelectedNotice(prev => prev && prev.id === id ? { ...prev, is_read: false } : prev);
       setUnreadCount(prev => prev + 1);
-      showToast('Could not mark this announcement as read.');
+      toast.error('Could not mark this announcement as read.');
+    } finally {
+      inFlightReadRef.current.delete(id);
     }
   };
 
@@ -116,9 +117,9 @@ export default function StudentAnnouncementsPage() {
       await studentService.markAllAnnouncementsRead();
       setAnnouncements(prev => prev.map(a => ({ ...a, is_read: true })));
       setUnreadCount(0);
-      showToast('All announcements marked as read.');
+      toast.success('All announcements marked as read.');
     } catch {
-      showToast('Could not mark all announcements as read.');
+      toast.error('Could not mark all announcements as read.');
     } finally {
       setMarkingAll(false);
     }
@@ -138,7 +139,7 @@ export default function StudentAnnouncementsPage() {
     } catch {
       setAnnouncements(prev => prev.map(a => a.id === id ? { ...a, is_liked: previous.is_liked, likes_count: previous.likes_count } : a));
       setSelectedNotice(prev => prev && prev.id === id ? { ...prev, is_liked: previous.is_liked, likes_count: previous.likes_count } : prev);
-      showToast('Could not update the announcement like.');
+      toast.error('Could not update the announcement like.');
     }
   };
 
@@ -157,8 +158,10 @@ export default function StudentAnnouncementsPage() {
       if (filter === 'schedule' && cat !== 'schedule' && cat !== 'cancellation') return false;
       if (filter === 'event' && cat !== 'event') return false;
 
+      const isPlatform = a.source === 'platform' || a.scope === 'platform' || role === 'platform_admin';
+      if (sourceFilter === 'platform' && !isPlatform) return false;
       if (sourceFilter === 'instructor' && role !== 'instructor') return false;
-      if (sourceFilter === 'institution' && role === 'instructor') return false;
+      if (sourceFilter === 'institution' && (role === 'instructor' || isPlatform)) return false;
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -175,19 +178,6 @@ export default function StudentAnnouncementsPage() {
 
   return (
     <StudentShell activePage="Announcements">
-      {toast && (
-        <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 1100,
-          background: '#1a1528', color: '#fff', padding: '12px 20px',
-          borderRadius: 12, fontSize: 13.5, fontWeight: 600,
-          boxShadow: '0 10px 25px -5px rgba(0,0,0,0.3)',
-          display: 'flex', alignItems: 'center', gap: 8, maxWidth: 'calc(100vw - 32px)',
-        }}>
-          <Sparkles size={16} color="#c084fc" />
-          <span>{toast}</span>
-        </div>
-      )}
-
       <div className={styles.container}>
         <div className={styles.headerRow}>
           <div>
@@ -226,6 +216,7 @@ export default function StudentAnnouncementsPage() {
           <div className={styles.sourceGroup}>
             {([
               { id: 'all', label: 'All Sources' },
+              { id: 'platform', label: 'Platform' },
               { id: 'institution', label: 'Institution' },
               { id: 'instructor', label: 'Instructors' },
             ] as const).map(s => (
@@ -299,13 +290,16 @@ export default function StudentAnnouncementsPage() {
                 : 'General';
 
               return (
-                <article key={ann.id} className={styles.announcementCard}>
+                <article
+                  key={ann.id}
+                  className={`${styles.announcementCard} ${!ann.is_read ? styles.announcementCardUnread : ''}`}
+                >
                   {!ann.is_read && <div className={styles.unreadDot} title="Unread" />}
 
                   <div className={styles.cardTopRow}>
                     <div className={styles.authorMeta}>
                       <div className={styles.authorAvatar}>
-                        {ann.author_name ? ann.author_name.slice(0, 2).toUpperCase() : 'NL'}
+                        {getAvatarInitials(ann.author_name, 'NL')}
                       </div>
                       <div>
                         <p className={styles.authorName}>{ann.author_name || 'NexLab Admin'}</p>
@@ -412,9 +406,11 @@ export default function StudentAnnouncementsPage() {
             <div className={styles.modalHeader}>
               <div>
                 <h2 className={styles.modalTitle}>{selectedNotice.title}</h2>
-                <p className={styles.sentTime} style={{ marginTop: 4 }}>
+                <p className={styles.sentTime} style={{ marginTop: 6 }}>
                   {selectedNotice.author_name || 'NexLab Admin'} • {(selectedNotice.author_role || 'admin').replace(/_/g, ' ')}
-                  {selectedNotice.audience_label ? ` • ${selectedNotice.audience_label}` : ''}
+                  {selectedNotice.sent_at || selectedNotice.created_at
+                    ? ` • ${new Date(selectedNotice.sent_at || selectedNotice.created_at || '').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`
+                    : ''}
                 </p>
               </div>
               <button
@@ -427,44 +423,48 @@ export default function StudentAnnouncementsPage() {
               </button>
             </div>
 
-            <div className={styles.badgeRow} style={{ flexWrap: 'wrap' }}>
-              {selectedNotice.is_pinned && (
-                <span className={`${styles.priorityBadge} ${styles.pinBadge}`}><Pin size={10} /> Pinned</span>
-              )}
-              {selectedNotice.priority === 'urgent' && (
-                <span className={`${styles.priorityBadge} ${styles.priorityUrgent}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Flame size={10} /> Urgent</span>
-              )}
-              {selectedNotice.priority === 'important' && (
-                <span className={`${styles.priorityBadge} ${styles.priorityImportant}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><AlertTriangle size={10} /> Important</span>
-              )}
-              {selectedNotice.category && (
-                <span className={`${styles.priorityBadge} ${styles.priorityNormal}`}>
-                  {selectedNotice.category.charAt(0).toUpperCase() + selectedNotice.category.slice(1)}
-                </span>
-              )}
-              {selectedNotice.audience_label && (
-                <span className={`${styles.priorityBadge} ${styles.priorityNormal}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <Users size={11} /> {selectedNotice.audience_label}
-                </span>
+            <div className={styles.modalMetaStrip}>
+              <div className={styles.badgeRow} style={{ flexWrap: 'wrap' }}>
+                {selectedNotice.is_pinned && (
+                  <span className={`${styles.priorityBadge} ${styles.pinBadge}`}><Pin size={10} /> Pinned</span>
+                )}
+                {selectedNotice.priority === 'urgent' && (
+                  <span className={`${styles.priorityBadge} ${styles.priorityUrgent}`}><Flame size={10} /> Urgent</span>
+                )}
+                {selectedNotice.priority === 'important' && (
+                  <span className={`${styles.priorityBadge} ${styles.priorityImportant}`}><AlertTriangle size={10} /> Important</span>
+                )}
+                {selectedNotice.category && (
+                  <span className={`${styles.priorityBadge} ${styles.priorityNormal}`}>
+                    {selectedNotice.category.charAt(0).toUpperCase() + selectedNotice.category.slice(1)}
+                  </span>
+                )}
+                {selectedNotice.audience_label && (
+                  <span className={`${styles.priorityBadge} ${styles.priorityNormal}`}>
+                    <Users size={11} /> {selectedNotice.audience_label}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className={styles.modalContentWrap}>
+              <p className={styles.modalBody}>{selectedNotice.message}</p>
+
+              {selectedNotice.attachment_name && selectedNotice.attachment_url && (
+                <div className={styles.modalAttachmentSection}>
+                  <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', margin: '0 0 8px', display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <Paperclip size={13} /> Attachment
+                  </p>
+                  <AttachmentPreview
+                    name={selectedNotice.attachment_name}
+                    url={selectedNotice.attachment_url}
+                    size={selectedNotice.attachment_size}
+                  />
+                </div>
               )}
             </div>
 
-            <div className={styles.modalBody}>{selectedNotice.message}</div>
-
-            {selectedNotice.attachment_name && selectedNotice.attachment_url && (
-              <div>
-                <p style={{ fontSize: 12, fontWeight: 700, color: '#374151', margin: '0 0 8px', display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <Paperclip size={13} /> Attachment
-                </p>
-                <AttachmentPreview
-                  name={selectedNotice.attachment_name}
-                  url={selectedNotice.attachment_url}
-                  size={selectedNotice.attachment_size}
-                />
-              </div>
-            )}
-
-            <div className={styles.cardBottomRow}>
+            <div className={styles.modalFooter}>
               <div className={styles.bottomActions}>
                 <button
                   type="button"
@@ -474,10 +474,17 @@ export default function StudentAnnouncementsPage() {
                   <ThumbsUp size={13} fill={selectedNotice.is_liked ? '#dc2626' : 'none'} />
                   <span>{selectedNotice.likes_count > 0 ? selectedNotice.likes_count : 'Like'}</span>
                 </button>
-                <span className={`${styles.actionBtn} ${styles.actionBtnActive}`} style={{ cursor: 'default' }}>
-                  <Check size={13} /> Read
+                <span className={`${styles.actionBtn} ${selectedNotice.is_read ? styles.actionBtnActive : ''}`} style={{ cursor: 'default' }}>
+                  <Check size={13} /> {selectedNotice.is_read ? 'Read' : 'Marking…'}
                 </span>
               </div>
+              <button
+                type="button"
+                className={styles.closeActionBtn}
+                onClick={() => setSelectedNotice(null)}
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>

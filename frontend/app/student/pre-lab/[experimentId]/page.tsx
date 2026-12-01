@@ -22,7 +22,7 @@ import {
   Loader2, ArrowLeft, ArrowRight, CheckCircle2, Circle, FileText, PlayCircle,
   HelpCircle, BookOpen, Code2, Image as ImageIcon, FileCode, Play, Globe,
   Link2, Download, ExternalLink, ClipboardCheck, Mic2, Maximize2, Minimize2,
-  ChevronLeft, ChevronRight, Copy, Check, Lightbulb, Plus, X, Sparkles,
+  ChevronLeft, ChevronRight, ChevronDown, Copy, Check, Plus, X, Sparkles,
   Layers, Compass, Info, FileEdit, Timer, CalendarClock
 } from 'lucide-react';
 import styles from '../page.module.css';
@@ -58,10 +58,12 @@ interface VivaResult {
 
 const MODULE_ICONS: Record<string, typeof BookOpen> = {
   text: BookOpen,
+  theory: BookOpen,
   video: PlayCircle,
   pdf: FileText,
   quiz: HelpCircle,
   markdown: FileCode,
+  reading: BookOpen,
   code: Code2,
   image: ImageIcon,
   html: Globe,
@@ -112,6 +114,7 @@ export default function PreLabDetailPage() {
   const [userNotes, setUserNotes] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showHtmlSource, setShowHtmlSource] = useState(false);
+  const [modulesOpen, setModulesOpen] = useState(false);
 
   // Navigate back to the subject's experiment list (or /student/subjects fallback)
   const handleBackToSubject = useCallback(() => {
@@ -156,7 +159,16 @@ export default function PreLabDetailPage() {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isFullscreen) {
+      if (e.key !== 'Escape') return;
+      if (showGuideModal) {
+        setShowGuideModal(false);
+        return;
+      }
+      if (showNotesModal) {
+        setShowNotesModal(false);
+        return;
+      }
+      if (isFullscreen) {
         if (document.fullscreenElement) {
           document.exitFullscreen().catch(() => {});
         }
@@ -165,7 +177,7 @@ export default function PreLabDetailPage() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isFullscreen]);
+  }, [isFullscreen, showGuideModal, showNotesModal]);
 
   // Quiz state
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
@@ -184,14 +196,15 @@ export default function PreLabDetailPage() {
   const [quizDeadlineIso, setQuizDeadlineIso] = useState<string | null>(null);
   const quizAutoSubmitted = useRef(false);
 
-  const applyQuizTiming = useCallback((limitMin: number | null, sNow: string | null) => {
+  const applyQuizTiming = useCallback((limitMin: number | null, sNow: string | null, startedAt?: string | null) => {
     const nowIso = sNow || new Date().toISOString();
+    const startIso = startedAt || nowIso;
     quizAutoSubmitted.current = false;
-    setQuizStartedAt(nowIso);
+    setQuizStartedAt(startIso);
     setQuizServerNow(nowIso);
     setQuizLimitMin(limitMin ?? null);
     setQuizDeadlineIso(limitMin
-      ? new Date(new Date(nowIso).getTime() + limitMin * 60000).toISOString()
+      ? new Date(new Date(startIso).getTime() + limitMin * 60000).toISOString()
       : null);
   }, []);
 
@@ -310,7 +323,7 @@ export default function PreLabDetailPage() {
       setQuestions([]);
       setQuizLoading(true);
       studentService.getQuizQuestions(active.id)
-        .then(res => { setQuestions(res.questions); applyQuizTiming(res.time_limit_minutes, res.server_now); })
+        .then(res => { setQuestions(res.questions); applyQuizTiming(res.time_limit_minutes, res.server_now, res.started_at); })
         .catch(e => setQuizError(e instanceof Error ? e.message : 'Could not load quiz questions'))
         .finally(() => setQuizLoading(false));
     }
@@ -406,7 +419,8 @@ export default function PreLabDetailPage() {
     };
 
     modules.forEach(m => {
-      if (m.type === 'text' || m.type === 'markdown' || m.type === 'video' || m.type === 'pdf' || m.type === 'image' || m.type === 'link') {
+      const t = m.type as string;
+      if (t === 'text' || t === 'theory' || t === 'markdown' || t === 'reading' || t === 'video' || t === 'pdf' || t === 'image' || t === 'link') {
         map['p-intro'].push(m);
       } else if (m.type === 'code' || m.type === 'html') {
         map['p-code'].push(m);
@@ -484,31 +498,42 @@ export default function PreLabDetailPage() {
     }
   };
 
-  // Sanitize HTML / Markdown
+  const currentTabIdx = displayPages.findIndex(p => p.id === currentTabId);
+  const canGoPrev = currentModuleIndex > 0 || currentTabIdx > 0;
+  const canGoNext = (currentModuleIndex >= 0 && currentModuleIndex < activeTabModules.length - 1) || (currentTabIdx >= 0 && currentTabIdx < displayPages.length - 1);
+
+  // Sanitize HTML / Markdown (gracefully support text, theory, markdown, reading, html)
   const safeHtml = useMemo(() => {
     if (!active) return '';
-    if (active.type === 'text' || active.type === 'html') {
-      const raw = String(
-        (active.content_data as { html?: string; content?: string })?.html ||
-        (active.content_data as { html?: string; content?: string })?.content ||
-        '<p>No content available.</p>'
-      );
-      return DOMPurify.sanitize(raw);
+    const t = active.type as string;
+    if (t === 'text' || t === 'theory' || t === 'html') {
+      const cd = (active.content_data || {}) as Record<string, unknown>;
+      const raw = String(cd.html || cd.body || cd.markdown || cd.md || cd.content || cd.text || '').trim();
+      if (!raw) return '<p>No content available for this module yet.</p>';
+      if (t === 'html') return DOMPurify.sanitize(raw);
+      const looksLikeHtml = /<\/?[a-z][\s\S]*>/i.test(raw);
+      return looksLikeHtml ? DOMPurify.sanitize(raw) : renderMarkdown(raw);
     }
     return '';
   }, [active]);
 
   const safeMd = useMemo(() => {
-    if (!active || ((active.type as string) !== 'markdown' && (active.type as string) !== 'reading')) return '';
+    if (!active) return '';
+    const t = active.type as string;
+    if (t !== 'markdown' && t !== 'reading') return '';
     const cd = (active.content_data || {}) as Record<string, unknown>;
-    return renderMarkdown(String(cd.markdown || cd.md || cd.text || cd.content || cd.body || ''));
+    const raw = String(cd.html || cd.body || cd.markdown || cd.md || cd.content || cd.text || '').trim();
+    if (!raw) return '<p>No content available for this module yet.</p>';
+    const looksLikeHtml = /<\/?[a-z][\s\S]*>/i.test(raw);
+    return looksLikeHtml ? DOMPurify.sanitize(raw) : renderMarkdown(raw);
   }, [active]);
 
   // Copy code helper
   const handleCopyCode = (codeStr: string) => {
-    navigator.clipboard.writeText(codeStr);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
+    navigator.clipboard?.writeText(codeStr).then(() => {
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 2000);
+    }).catch(() => {});
   };
 
   // Run code playground
@@ -556,9 +581,12 @@ export default function PreLabDetailPage() {
     setAssignSubmitting(true);
     setAssignError('');
     try {
-      const lang = String((active.content_data as { language?: string })?.language || 'python');
-      const pkgs = (active.content_data as { packages?: string | string[] })?.packages;
-      const res = await studentService.submitAssignment(active.id, { code: assignCode, language: lang, packages: pkgs });
+      const allowed = (experiment as { allowed_languages?: string[] } | null)?.allowed_languages;
+      const requestedLang = String((active.content_data as { language?: string })?.language || 'python');
+      const lang = Array.isArray(allowed) && allowed.length > 0 && !allowed.includes(requestedLang)
+        ? allowed[0]
+        : requestedLang;
+      const res = await studentService.submitAssignment(active.id, { code: assignCode, language: lang });
       setAssignResult(res);
       setModules(ms => ms.map(m => m.id === active.id
         ? {
@@ -637,7 +665,7 @@ export default function PreLabDetailPage() {
     try {
       const res = await studentService.getQuizQuestions(quizModule.id);
       setQuestions(res.questions);
-      applyQuizTiming(res.time_limit_minutes, res.server_now);
+      applyQuizTiming(res.time_limit_minutes, res.server_now, res.started_at);
     } catch (e) {
       setQuizError(e instanceof Error ? e.message : 'Could not start quiz');
     } finally {
@@ -724,7 +752,7 @@ export default function PreLabDetailPage() {
             <button
               type="button"
               className={styles.backSubjectBtn}
-              onClick={() => router.push('/student/experiments')}
+              onClick={() => router.push('/student/pre-lab')}
               style={{ margin: '0 auto' }}
             >
               <ArrowLeft size={15} />
@@ -864,10 +892,6 @@ export default function PreLabDetailPage() {
                 <span className={styles.progressLabel}>Modules Completed</span>
               </div>
             </div>
-
-            <div className={styles.heroQuote}>
-              &ldquo;Experiment. Learn. Build Confidence.&rdquo;
-            </div>
           </div>
         </div>
 
@@ -895,102 +919,100 @@ export default function PreLabDetailPage() {
 
           {/* LEFT COLUMN: MODULES IN THIS PAGE TIMELINE */}
           <div className={styles.leftCol}>
-            <div className={styles.modulesHeader}>
-              <h3 className={styles.modulesTitle}>Modules in this page</h3>
-              <span className={styles.modulesCountBadge}>
-                {activeTabModules.length} modules
-              </span>
-            </div>
-
-            {/* Vertical Timeline Track */}
-            <div className={styles.timelineContainer}>
-              <div className={styles.timelineTrack} />
-
-              {activeTabModules.map((m, idx) => {
-                const isSelected = activeId === m.id;
-                const IconComp = MODULE_ICONS[m.type] || BookOpen;
-
-                return (
-                  <div key={m.id} className={styles.timelineRow}>
-                    {/* Step Node */}
-                    <div
-                      className={`${styles.stepNode} ${
-                        isSelected
-                          ? styles.stepNodeActive
-                          : m.completed
-                          ? styles.stepNodeDone
-                          : ''
-                      }`}
-                    >
-                      {idx + 1}
-                    </div>
-
-                    {/* Module Item Card */}
-                    <div
-                      className={`${styles.moduleCard} ${isSelected ? styles.moduleCardActive : ''}`}
-                      onClick={() => {
-                        if (m.type === 'quiz') {
-                          openQuiz(m);
-                        } else {
-                          setActiveId(m.id);
-                          setResult(null);
-                          setQuizError('');
-                          vivaSeeded.current = '';
-                          setVivaError('');
-                        }
-                      }}
-                    >
-                      <div className={styles.moduleCardLeft}>
-                        <div className={styles.moduleIconWrapper}>
-                          <IconComp size={16} />
-                        </div>
-                        <div>
-                          <h4 className={styles.moduleTitleText}>{m.title}</h4>
-                          <p className={styles.moduleSubText}>
-                            {m.type === 'text' ? 'Interactive explanation'
-                              : m.type === 'markdown' ? 'Study Notes'
-                              : m.type === 'code' ? 'Visual & Code Snippet'
-                              : m.type === 'assign' ? 'Hands-on practice'
-                              : m.type === 'quiz' ? 'Knowledge check'
-                              : m.type === 'viva' ? 'Voice Viva Evaluation'
-                              : 'Core module'}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className={styles.statusIndicator}>
-                        {m.completed ? (
-                          <CheckCircle2 size={18} color="#7c3aed" fill="#f5f3ff" />
-                        ) : (
-                          <Circle size={14} color="#cbd5e1" />
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Interactive Notes Button */}
             <button
-              className={styles.addNotesBtn}
-              onClick={() => setShowNotesModal(true)}
+              type="button"
+              className={styles.modulesToggleBtn}
+              onClick={() => setModulesOpen(o => !o)}
+              aria-expanded={modulesOpen}
             >
-              <Plus size={15} />
-              <span>{userNotes ? 'Edit My Module Notes' : 'Module notes'}</span>
+              <span className={styles.modulesTitle}>
+                Modules · {activeTabModules.filter(m => m.completed).length}/{activeTabModules.length} done
+              </span>
+              <span className={styles.modulesChevron}>
+                {modulesOpen ? <ChevronDown size={18} style={{ transform: 'rotate(180deg)', transition: 'transform 0.15s ease' }} /> : <ChevronDown size={18} style={{ transition: 'transform 0.15s ease' }} />}
+              </span>
             </button>
 
-            {/* Pro Tip Card */}
-            <div className={styles.proTipCard}>
-              <div className={styles.proTipIconBox}>
-                <Lightbulb size={16} />
+            <div className={`${styles.modulesPanel} ${!modulesOpen ? styles.modulesPanelCollapsed : ''}`}>
+              {/* Vertical Timeline Track */}
+              <div className={styles.timelineContainer}>
+                <div className={styles.timelineTrack} />
+
+                {activeTabModules.map((m, idx) => {
+                  const isSelected = activeId === m.id;
+                  const IconComp = MODULE_ICONS[m.type] || BookOpen;
+
+                  return (
+                    <div key={m.id} className={styles.timelineRow}>
+                      {/* Step Node */}
+                      <div
+                        className={`${styles.stepNode} ${
+                          isSelected
+                            ? styles.stepNodeActive
+                            : m.completed
+                            ? styles.stepNodeDone
+                            : ''
+                        }`}
+                      >
+                        {idx + 1}
+                      </div>
+
+                      {/* Module Item Card */}
+                      <div
+                        className={`${styles.moduleCard} ${isSelected ? styles.moduleCardActive : ''}`}
+                        onClick={() => {
+                          if (m.type === 'quiz') {
+                            openQuiz(m);
+                          } else {
+                            setActiveId(m.id);
+                            setResult(null);
+                            setQuizError('');
+                            vivaSeeded.current = '';
+                            setVivaError('');
+                          }
+                          setModulesOpen(false);
+                        }}
+                      >
+                        <div className={styles.moduleCardLeft}>
+                          <div className={styles.moduleIconWrapper}>
+                            <IconComp size={16} />
+                          </div>
+                          <div>
+                            <h4 className={styles.moduleTitleText}>{m.title}</h4>
+                            <p className={styles.moduleSubText}>
+                              {m.type === 'text' ? 'Interactive explanation'
+                                : (m.type as string) === 'theory' ? 'Theory & Concepts'
+                                : m.type === 'markdown' || (m.type as string) === 'reading' ? 'Study Notes'
+                                : m.type === 'code' ? 'Visual & Code Snippet'
+                                : m.type === 'assign' ? 'Hands-on practice'
+                                : m.type === 'quiz' ? 'Knowledge check'
+                                : m.type === 'viva' ? 'Voice Viva Evaluation'
+                                : 'Core module'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className={styles.statusIndicator}>
+                          {m.completed ? (
+                            <CheckCircle2 size={18} color="#7c3aed" fill="#f5f3ff" />
+                          ) : (
+                            <Circle size={14} color="#cbd5e1" />
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-              <div>
-                <h5 className={styles.proTipTitle}>Pro Tip</h5>
-                <p className={styles.proTipDesc}>
-                  Recommended: work through these modules at your own pace to prepare for your live lab session.
-                </p>
-              </div>
+
+              {/* Interactive Notes Button */}
+              <button
+                className={styles.addNotesBtn}
+                onClick={() => setShowNotesModal(true)}
+              >
+                <Plus size={15} />
+                <span>{userNotes ? 'Edit My Module Notes' : 'Module notes'}</span>
+              </button>
             </div>
           </div>
 
@@ -1018,7 +1040,7 @@ export default function PreLabDetailPage() {
                   <button
                     className={styles.navChevronBtn}
                     onClick={goToPrevModule}
-                    disabled={currentModuleIndex <= 0}
+                    disabled={!canGoPrev}
                     title="Previous Module"
                   >
                     <ChevronLeft size={16} />
@@ -1026,7 +1048,7 @@ export default function PreLabDetailPage() {
                   <button
                     className={styles.navChevronBtn}
                     onClick={goToNextModule}
-                    disabled={currentModuleIndex >= activeTabModules.length - 1}
+                    disabled={!canGoNext}
                     title="Next Module"
                   >
                     <ChevronRight size={16} />
@@ -1048,41 +1070,20 @@ export default function PreLabDetailPage() {
                 </div>
               )}
 
-              {/* TEXT MODULE */}
-              {active && active.type === 'text' && (
-                <div>
+              {/* TEXT / THEORY MODULE */}
+              {active && (active.type === 'text' || (active.type as string) === 'theory') && (
+                <article className={styles.proseBody}>
                   <h2 className={styles.contentH1}>{active.title}</h2>
-                  <div dangerouslySetInnerHTML={{ __html: safeHtml }} />
-
-                  {/* Why It Matters Callout Box */}
-                  <div className={styles.calloutBox}>
-                    <Info size={20} className={styles.calloutIcon} />
-                    <div>
-                      <h4 className={styles.calloutTitle}>Why it matters?</h4>
-                      <p className={styles.calloutText}>
-                        Fundamental concepts and data structures power production-grade software architectures, compilers, and browser navigation models.
-                      </p>
-                    </div>
-                  </div>
-                </div>
+                  <div className={styles.proseContent} dangerouslySetInnerHTML={{ __html: safeHtml }} />
+                </article>
               )}
 
-              {/* MARKDOWN MODULE */}
+              {/* MARKDOWN / READING MODULE */}
               {active && ((active.type as string) === 'markdown' || (active.type as string) === 'reading') && (
-                <div>
+                <article className={styles.proseBody}>
                   <h2 className={styles.contentH1}>{active.title}</h2>
-                  <div dangerouslySetInnerHTML={{ __html: safeMd }} />
-
-                  <div className={styles.calloutBox}>
-                    <Info size={20} className={styles.calloutIcon} />
-                    <div>
-                      <h4 className={styles.calloutTitle}>Key Concept</h4>
-                      <p className={styles.calloutText}>
-                        Review each section of theory carefully before testing your understanding in the interactive labs.
-                      </p>
-                    </div>
-                  </div>
-                </div>
+                  <div className={styles.proseContent} dangerouslySetInnerHTML={{ __html: safeMd }} />
+                </article>
               )}
 
               {/* INTERACTIVE HTML SIMULATION MODULE */}
@@ -1121,20 +1122,15 @@ export default function PreLabDetailPage() {
                             type="button"
                             className={styles.htmlUtilityBtn}
                             onClick={() => {
-                              const safeHtmlUrl = safeUrl(htmlUrl);
-                              if (safeHtmlUrl) {
-                                window.open(safeHtmlUrl, '_blank', 'noopener,noreferrer');
-                              } else if (htmlContent) {
-                                const frame = document.querySelector(`.${styles.htmlIframe}`) as HTMLElement | null;
-                                if (frame && frame.requestFullscreen) {
-                                  frame.requestFullscreen().catch(() => {});
-                                }
+                              const frame = document.querySelector(`.${styles.htmlIframe}`) as HTMLElement | null;
+                              if (frame && frame.requestFullscreen) {
+                                frame.requestFullscreen().catch(() => {});
                               }
                             }}
-                            title={safeUrl(htmlUrl) ? 'Open simulation in a dedicated full window' : 'View simulation fullscreen'}
+                            title="View simulation fullscreen"
                           >
                             <ExternalLink size={13} />
-                            <span>{safeUrl(htmlUrl) ? 'Open in New Tab' : 'Fullscreen'}</span>
+                            <span>Fullscreen</span>
                           </button>
                         </div>
                       </div>
@@ -1148,7 +1144,7 @@ export default function PreLabDetailPage() {
                             title={active.title || 'HTML Simulation'}
                             srcDoc={htmlContent || undefined}
                             src={!htmlContent && safeUrl(htmlUrl) ? safeUrl(htmlUrl) : undefined}
-                            sandbox="allow-scripts allow-forms allow-popups allow-modals"
+                            sandbox="allow-scripts"
                           />
                         </div>
                       )}
@@ -1175,7 +1171,7 @@ export default function PreLabDetailPage() {
                 const fileKind = (cd.kind || '').toLowerCase();
                 const isHtml = fileName.toLowerCase().endsWith('.html') || fileName.toLowerCase().endsWith('.htm') || fileUrl.toLowerCase().endsWith('.html') || fileKind === 'html';
                 const isPdf = fileName.toLowerCase().endsWith('.pdf') || fileUrl.toLowerCase().endsWith('.pdf') || fileKind === 'pdf';
-                const isImage = /\.(png|jpe?g|svg|webp|gif)$/i.test(fileName) || /\.(png|jpe?g|svg|webp|gif)$/i.test(fileUrl) || fileKind === 'image';
+                const isImage = /\.(png|jpe?g|webp|gif)$/i.test(fileName) || /\.(png|jpe?g|webp|gif)$/i.test(fileUrl) || fileKind === 'image';
 
                 return (
                   <div>
@@ -1194,15 +1190,20 @@ export default function PreLabDetailPage() {
                             <span className={styles.htmlBadge}>Live Simulation</span>
                           </div>
                           <div className={styles.htmlActions}>
-                            <a
-                              href={fileUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
+                            <button
+                              type="button"
                               className={styles.htmlUtilityBtn}
+                              onClick={() => {
+                                const frame = document.querySelector(`.${styles.htmlIframe}`) as HTMLElement | null;
+                                if (frame && frame.requestFullscreen) {
+                                  frame.requestFullscreen().catch(() => {});
+                                }
+                              }}
+                              title="View simulation fullscreen"
                             >
                               <ExternalLink size={13} />
-                              <span>Open in New Tab</span>
-                            </a>
+                              <span>Fullscreen</span>
+                            </button>
                             <a
                               href={fileUrl}
                               download={fileName}
@@ -1218,7 +1219,7 @@ export default function PreLabDetailPage() {
                             className={styles.htmlIframe}
                             title={fileName}
                             src={fileUrl}
-                            sandbox="allow-scripts allow-forms allow-popups allow-modals"
+                            sandbox="allow-scripts"
                           />
                         </div>
                       </div>
@@ -1230,7 +1231,7 @@ export default function PreLabDetailPage() {
                         className={styles.pdfViewerFrame}
                         src={fileUrl}
                         title={fileName}
-                        
+                        sandbox=""
                       />
                     )}
 
@@ -1308,7 +1309,7 @@ export default function PreLabDetailPage() {
                     <button
                       type="button"
                       onClick={() => setShowFeedbackCard(v => !v)}
-                      style={{ fontSize: 12, fontWeight: 600, color: '#6d28d9', background: '#fff', border: '1px solid #ddd6fe', borderRadius: 8, padding: '5px 10px', cursor: 'pointer' }}
+                      style={{ fontSize: 12, fontWeight: 600, color: '#6d28d9', background: '#fff', border: '1px solid #ddd6fe', borderRadius: 8, padding: '7px 12px', minHeight: 34, whiteSpace: 'nowrap', cursor: 'pointer' }}
                     >
                       {showFeedbackCard ? 'Hide Breakdown' : 'View Rubric & Comments'}
                     </button>
@@ -1325,7 +1326,7 @@ export default function PreLabDetailPage() {
                         ].filter(c => c.w > 0 || c.score != null).map(c => (
                           <div key={c.label} style={{ background: '#fff', border: '1px solid #e9d5ff', borderRadius: 8, padding: '8px 10px' }}>
                             <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>{c.label} ({c.w}%)</div>
-                            <div style={{ fontSize: 15, fontWeight: 700, color: '#1e1b4b', marginTop: 2 }}>
+                            <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a', marginTop: 2 }}>
                               {c.score != null ? `${Math.round(c.score)}%` : '—'}
                             </div>
                           </div>
@@ -1475,6 +1476,19 @@ export default function PreLabDetailPage() {
                       className={styles.codeEditor}
                       value={assignCode}
                       onChange={e => setAssignCode(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Tab') {
+                          e.preventDefault();
+                          const el = e.currentTarget;
+                          const start = el.selectionStart;
+                          const end = el.selectionEnd;
+                          const next = assignCode.slice(0, start) + '  ' + assignCode.slice(end);
+                          setAssignCode(next);
+                          requestAnimationFrame(() => {
+                            el.selectionStart = el.selectionEnd = start + 2;
+                          });
+                        }
+                      }}
                       placeholder="# Write your solution here..."
                     />
                     <div className={styles.editorActions}>
@@ -1532,9 +1546,16 @@ export default function PreLabDetailPage() {
                 <div className={styles.quizBox}>
                   <div className={styles.quizHeader}>
                     <h2 className={styles.quizTitle}>{active.title}</h2>
-                    <span className={styles.quizThreshold}>
-                      Pass Mark ≥ {active.quiz_config?.pass_threshold ?? 70}%
-                    </span>
+                    <div className={styles.quizMetaGroup}>
+                      {questions.length > 0 && (
+                        <span className={styles.quizAnsweredBadge}>
+                          {Object.keys(answers).filter(id => questions.some(q => q.id === id)).length}/{questions.length} answered
+                        </span>
+                      )}
+                      <span className={styles.quizThreshold}>
+                        Pass Mark ≥ {active.quiz_config?.pass_threshold ?? 70}%
+                      </span>
+                    </div>
                   </div>
 
                   {quizLimitMin != null && questions.length > 0 && !result && (
@@ -1585,11 +1606,24 @@ export default function PreLabDetailPage() {
                             <div className={styles.options}>
                               {normalizedOpts.map(({ letter, text }) => {
                                 const isSelected = answers[q.id] === letter;
+                                const isSubmitted = !!result;
+                                const isCorrectOpt = isSubmitted && qFb?.correct_answer === letter;
+                                const isWrongSelected = isSubmitted && isSelected && qFb && !qFb.is_correct;
+                                const isRightSelected = isSubmitted && isSelected && qFb?.is_correct;
                                 return (
                                   <button
                                     key={letter}
                                     type="button"
-                                    className={`${styles.optBtn} ${isSelected ? styles.optSelected : ''}`}
+                                    disabled={isSubmitted || submitting}
+                                    className={`${styles.optBtn} ${
+                                      isCorrectOpt || isRightSelected
+                                        ? styles.optCorrect
+                                        : isWrongSelected
+                                        ? styles.optIncorrect
+                                        : isSelected
+                                        ? styles.optSelected
+                                        : ''
+                                    }`}
                                     onClick={() => setAnswers(prev => ({ ...prev, [q.id]: letter }))}
                                   >
                                     <span className={styles.optLetter}>{letter}</span>
@@ -1677,11 +1711,15 @@ export default function PreLabDetailPage() {
                                 onChange={e => setVivaAnswers(prev => ({ ...prev, [q.index]: e.target.value }))}
                                 disabled={vivaSubmitting}
                               />
-                              {fb && (
-                                <div className={styles.vivaFeedbackBox} style={{ borderLeft: `3px solid ${fb.score >= 7 ? '#10b981' : '#ef4444'}` }}>
-                                  <strong>AI Score: {fb.score > 10 ? `${Math.round(fb.score)}%` : `${fb.score}/10`}</strong> — {fb.feedback}
-                                </div>
-                              )}
+                              {fb && (() => {
+                                const pct = fb.score > 10 ? fb.score : fb.score * 10;
+                                const pass = pct >= (active.viva_config?.pass_threshold ?? 70);
+                                return (
+                                  <div className={styles.vivaFeedbackBox} style={{ borderLeft: `3px solid ${pass ? '#10b981' : '#ef4444'}` }}>
+                                    <strong>AI Score: {fb.score > 10 ? `${Math.round(fb.score)}%` : `${fb.score}/10`}</strong> — {fb.feedback}
+                                  </div>
+                                );
+                              })()}
                             </div>
                           );
                         })}
@@ -1738,7 +1776,11 @@ export default function PreLabDetailPage() {
                         className={styles.videoFrame}
                         src={parsed.src}
                         title={active.title || 'Video'}
-                        sandbox="allow-scripts allow-same-origin allow-popups allow-presentation"
+                        sandbox={
+                          parsed.provider === 'youtube' || parsed.provider === 'vimeo'
+                            ? 'allow-scripts allow-same-origin allow-popups allow-presentation'
+                            : 'allow-scripts allow-popups allow-presentation'
+                        }
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                         allowFullScreen
                       />
@@ -1774,7 +1816,7 @@ export default function PreLabDetailPage() {
                           className={styles.pdfViewerFrame}
                           src={pdfUrl}
                           title={active.title}
-                          
+                          sandbox=""
                         />
                       </>
                     ) : (
@@ -1840,7 +1882,7 @@ export default function PreLabDetailPage() {
               <button
                 className={styles.prevBtn}
                 onClick={goToPrevModule}
-                disabled={currentModuleIndex <= 0 && displayPages.findIndex(p => p.id === currentTabId) <= 0}
+                disabled={!canGoPrev}
               >
                 <ChevronLeft size={16} />
                 <span>Previous</span>
@@ -1859,7 +1901,14 @@ export default function PreLabDetailPage() {
                   }
                 }}
               >
-                <span>{(active?.completed || active?.type === 'quiz' || active?.type === 'assign' || active?.type === 'viva') ? 'Next Module' : 'Mark as Complete & Continue'}</span>
+                {(active?.completed || active?.type === 'quiz' || active?.type === 'assign' || active?.type === 'viva') ? (
+                  <span>Next Module</span>
+                ) : (
+                  <>
+                    <span className={styles.nextLabelFull}>Mark as Complete &amp; Continue</span>
+                    <span className={styles.nextLabelCompact}>Complete &amp; Next</span>
+                  </>
+                )}
                 <ArrowRight size={16} />
               </button>
             </div>
@@ -1883,6 +1932,9 @@ export default function PreLabDetailPage() {
             onClick={() => setShowGuideModal(false)}
           >
             <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Lab Experiment Guide"
               style={{
                 background: '#ffffff',
                 borderRadius: 20,
@@ -1928,7 +1980,7 @@ export default function PreLabDetailPage() {
                   width: '100%',
                   marginTop: 20,
                   padding: 12,
-                  background: '#0f172a',
+                  background: '#7c3aed',
                   color: '#fff',
                   border: 'none',
                   borderRadius: 10,
@@ -1961,6 +2013,9 @@ export default function PreLabDetailPage() {
             onClick={() => setShowNotesModal(false)}
           >
             <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="My Experiment Notes"
               style={{
                 background: '#ffffff',
                 borderRadius: 20,

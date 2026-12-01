@@ -12,7 +12,23 @@ import { studentService } from '@/services/student.service';
 import { platformUserService, type PlatformCoursesAnalytics, type PlatformCourseItem } from '@/services/platform-user.service';
 import { practiceExtraService } from '@/services/practice-extra.service';
 import type { SectionSubject } from '@/types';
-import { Loader2, Download, ExternalLink, ShieldCheck, Award, BookOpen, CheckCircle2, Copy } from 'lucide-react';
+import {
+  Loader2,
+  Download,
+  ExternalLink,
+  ShieldCheck,
+  Award,
+  BookOpen,
+  CheckCircle2,
+  Copy,
+  FlaskConical,
+  ScrollText,
+  Zap,
+  Target,
+  Trophy,
+  Calendar,
+  Check,
+} from 'lucide-react';
 import styles from './page.module.css';
 
 interface HistoryRow {
@@ -118,10 +134,31 @@ export default function CertificatesPage() {
     }
   };
 
-  const copyCredential = (id: string) => {
-    navigator.clipboard.writeText(id);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+  const copyCredential = async (id: string) => {
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(id);
+      } else {
+        throw new Error('Clipboard API unavailable');
+      }
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = id;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        setCopiedId(id);
+        setTimeout(() => setCopiedId(null), 2000);
+      } catch {
+        setRecordMsg('Could not copy credential ID to clipboard.');
+      }
+    }
   };
 
   const earnedCerts = coursesAnalytics?.certificates || [];
@@ -232,7 +269,9 @@ export default function CertificatesPage() {
             </div>
             {historyRows.length === 0 ? (
               <div className={styles.emptyState}>
-                <div style={{ fontSize: 44 }}>🧪</div>
+                <div style={{ display: 'flex', justifyContent: 'center', color: '#7c3aed' }}>
+                  <FlaskConical size={42} />
+                </div>
                 <h3>No graded experiments yet</h3>
                 <p>Complete lab sessions and obtain teacher grades to generate verified experiment receipts.</p>
               </div>
@@ -316,28 +355,28 @@ export default function CertificatesPage() {
           {/* Quick Summary Numbers */}
           <div className={styles.summaryBanner}>
             <div className={styles.summaryCard}>
-              <div className={styles.summaryIcon}>📜</div>
+              <div className={styles.summaryIcon} style={{ color: '#7c3aed' }}><ScrollText size={24} /></div>
               <div>
                 <p className={styles.summaryNum}>{totalPlatformCerts}</p>
                 <p className={styles.summaryLabel}>Certificates Earned</p>
               </div>
             </div>
             <div className={styles.summaryCard}>
-              <div className={styles.summaryIcon}>⚡</div>
+              <div className={styles.summaryIcon} style={{ color: '#f59e0b' }}><Zap size={24} /></div>
               <div>
                 <p className={styles.summaryNum}>{coursesAnalytics?.total_course_xp?.toLocaleString() || 0}</p>
                 <p className={styles.summaryLabel}>Course XP Mastered</p>
               </div>
             </div>
             <div className={styles.summaryCard}>
-              <div className={styles.summaryIcon}>🎯</div>
+              <div className={styles.summaryIcon} style={{ color: '#10b981' }}><Target size={24} /></div>
               <div>
                 <p className={styles.summaryNum}>{coursesAnalytics?.total_exercises_solved || 0}</p>
                 <p className={styles.summaryLabel}>Exercises Cracked</p>
               </div>
             </div>
             <div className={styles.summaryCard}>
-              <div className={styles.summaryIcon}>📚</div>
+              <div className={styles.summaryIcon} style={{ color: '#7c3aed' }}><BookOpen size={24} /></div>
               <div>
                 <p className={styles.summaryNum}>{coursesAnalytics?.completed_courses || 0} / {coursesAnalytics?.total_courses || 0}</p>
                 <p className={styles.summaryLabel}>Catalog Tracks Finished</p>
@@ -352,7 +391,9 @@ export default function CertificatesPage() {
 
           {totalPlatformCerts === 0 ? (
             <div className={styles.emptyState}>
-              <div style={{ fontSize: 48 }}>🏆</div>
+              <div style={{ display: 'flex', justifyContent: 'center', color: '#f59e0b' }}>
+                <Trophy size={44} />
+              </div>
               <h3>No platform certificates earned yet</h3>
               <p>Complete all exercises in any track or practice study plan to unlock verified certificates.</p>
             </div>
@@ -361,8 +402,8 @@ export default function CertificatesPage() {
               {/* Platform Course Certificates */}
               {earnedCerts.map(cert => (
                 <div key={cert.certificate_id} className={styles.certCard}>
-                  <div className={styles.certBanner} style={{ background: 'linear-gradient(135deg, #1e1b4b, #4338ca)' }}>
-                    <div className={styles.certSeal}>🏅</div>
+                  <div className={styles.certBanner} style={{ background: 'linear-gradient(135deg, #5b21b6, #7c3aed)' }}>
+                    <div className={styles.certSeal}><Award size={36} /></div>
                     <p className={styles.certTitle}>NexLab Verified Credential</p>
                     <p className={styles.certSub}>Open Competency Certification</p>
                   </div>
@@ -370,8 +411,8 @@ export default function CertificatesPage() {
                     <p className={styles.certExp}>{cert.course_title}</p>
                     <div className={styles.credId}>ID: {cert.certificate_id}</div>
                     <div className={styles.certMeta}>
-                      <span>📅 Issued: {fmtDate(cert.completed_at)}</span>
-                      <span>✓ 100% Solved</span>
+                      <span><Calendar size={13} /> Issued: {fmtDate(cert.completed_at)}</span>
+                      <span><Check size={13} /> 100% Solved</span>
                     </div>
                     <div className={styles.certActions}>
                       <button
@@ -400,8 +441,8 @@ export default function CertificatesPage() {
               {/* Study Plan Completion Certificates */}
               {completedPlans.map(plan => (
                 <div key={plan.id} className={styles.certCard}>
-                  <div className={styles.certBanner} style={{ background: 'linear-gradient(135deg, #0f172a, #2563eb)' }}>
-                    <div className={styles.certSeal}>🏅</div>
+                  <div className={styles.certBanner} style={{ background: 'linear-gradient(135deg, #5b21b6, #7c3aed)' }}>
+                    <div className={styles.certSeal}><Award size={36} /></div>
                     <p className={styles.certTitle}>NexLab Study Plan Credential</p>
                     <p className={styles.certSub}>Practice Curriculum Certification</p>
                   </div>
@@ -409,8 +450,8 @@ export default function CertificatesPage() {
                     <p className={styles.certExp}>{plan.title}</p>
                     <div className={styles.credId}>PLAN: {plan.slug.toUpperCase()}</div>
                     <div className={styles.certMeta}>
-                      <span>🎯 {plan.total_problems} Problems Solved</span>
-                      <span>✓ 100% Completed</span>
+                      <span><Target size={13} /> {plan.total_problems} Problems Solved</span>
+                      <span><Check size={13} /> 100% Completed</span>
                     </div>
                     <div className={styles.certActions}>
                       <button

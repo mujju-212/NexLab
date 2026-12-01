@@ -13,6 +13,13 @@ import {
   examService, type Exam, type ExamQuestion, type ExamAttempt, type ProctorConfig,
 } from '@/services/exam.service';
 import { useServerCountdown } from '@/lib/countdown';
+import {
+  clearLocalExamDraft,
+  loadLocalExamDraft,
+  markLocalExamDraftSynced,
+  saveLocalExamDraft,
+  shouldRestoreLocalDraft,
+} from '@/lib/exam-offline-queue';
 
 type Answers = Record<string, unknown>;
 
@@ -35,7 +42,7 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
   const [graceSeconds, setGraceSeconds] = useState<number>(15);
 
   const [submitting, setSubmitting] = useState(false);
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'offline'>('idle');
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   // Coding execution states
@@ -58,6 +65,7 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
   const answersRef = useRef<Answers>({});
   const attemptRef = useRef<ExamAttempt | null>(null);
   const dirtyRef = useRef(false);
+  const editVersionRef = useRef(0);
   const submittedRef = useRef(false);
 
   // ── Start (or resume) the attempt ────────────────────────────────────────
@@ -74,6 +82,11 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
         // Seed coding answers with starter code so a submit without edits still runs it.
         for (const q of res.questions) {
           if (q.question_type === 'coding' && init[q.id] == null) init[q.id] = q.starter_code ?? '';
+        }
+        const localDraft = loadLocalExamDraft<Answers>(id, res.attempt.id);
+        if (shouldRestoreLocalDraft(localDraft, (res.attempt as any).updated_at || res.attempt.started_at)) {
+          Object.assign(init, localDraft!.answers);
+          dirtyRef.current = true;
         }
         answersRef.current = init;
         attemptRef.current = res.attempt;
@@ -101,13 +114,15 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
   const cd = useServerCountdown(expiresAt, serverNow, graceSeconds);
 
   const setAnswer = useCallback((qid: string, value: unknown) => {
-    setAnswers(prev => {
-      const next = { ...prev, [qid]: value };
-      answersRef.current = next;
-      return next;
-    });
+    const next = { ...answersRef.current, [qid]: value };
+    answersRef.current = next;
+    editVersionRef.current += 1;
     dirtyRef.current = true;
-  }, []);
+    setAnswers(next);
+    if (examId && attemptRef.current?.id) {
+      saveLocalExamDraft(examId, attemptRef.current.id, next, true);
+    }
+  }, [examId]);
 
   // ── Debounced auto-save (1.2s after the last edit) ───────────────────────
   useEffect(() => {
@@ -115,21 +130,77 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
     setSaveState('saving');
     const t = setTimeout(() => {
       if (submittedRef.current || cd.expired) return;
-      examService.saveAttempt(examId!, attempt.id, answersRef.current)
-        .then(() => { setSaveState('saved'); dirtyRef.current = false; })
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        saveLocalExamDraft(examId!, attempt.id, answersRef.current, true);
+        setSaveState('offline');
+        return;
+      }
+      const version = editVersionRef.current;
+      const snapshot = { ...answersRef.current };
+      examService.saveAttempt(examId!, attempt.id, snapshot)
+        .then(() => {
+          if (editVersionRef.current === version) {
+            setSaveState('saved');
+            dirtyRef.current = false;
+            markLocalExamDraftSynced(examId!, attempt.id, snapshot);
+          }
+        })
         .catch((err: unknown) => {
           const res = (err as { response?: { status?: number; data?: { error?: string } } })?.response;
+          if (!res) {
+            saveLocalExamDraft(examId!, attempt.id, answersRef.current, true);
+            setSaveState('offline');
+            return;
+          }
           setSaveState('idle');
-          // 403 = the attempt clock has run out. Say so instead of letting the
-          // student keep typing into a form that is no longer being saved.
+          // 403 = the attempt clock has run out or attempt is finalized. Lock editing
+          // and navigate to the result page instead of letting the student keep typing.
           if (res?.status === 403) {
+            submittedRef.current = true;
+            dirtyRef.current = false;
+            clearLocalExamDraft(examId!, attempt.id);
             setError(res.data?.error || 'Time is up for this attempt.');
+            router.replace(`/student/exams/${examId}/result`);
           }
         });
     }, 1200);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [answers, attempt, submitting]);
+
+  // ── Flush locally buffered exam draft immediately when network reconnects ──
+  useEffect(() => {
+    if (!attempt || !examId) return;
+    const handleOnline = () => {
+      if (submittedRef.current || cd.expired || !dirtyRef.current) return;
+      setSaveState('saving');
+      const version = editVersionRef.current;
+      const snapshot = { ...answersRef.current };
+      examService.saveAttempt(examId, attempt.id, snapshot)
+        .then(() => {
+          if (editVersionRef.current === version) {
+            setSaveState('saved');
+            dirtyRef.current = false;
+            markLocalExamDraftSynced(examId, attempt.id, snapshot);
+          }
+        })
+        .catch(() => {
+          setSaveState('offline');
+        });
+    };
+    const handleOffline = () => {
+      if (dirtyRef.current) {
+        saveLocalExamDraft(examId, attempt.id, answersRef.current, true);
+      }
+      setSaveState('offline');
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [attempt, examId, cd.expired]);
 
   const doSubmit = useCallback(async () => {
     if (!attempt || !examId || submittedRef.current) return;
@@ -139,6 +210,7 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
     try {
       // Flush any pending edits, then submit the full answer set.
       await examService.submitAttempt(examId, attempt.id, answersRef.current);
+      clearLocalExamDraft(examId, attempt.id);
       router.replace(`/student/exams/${examId}/result`);
     } catch (e) {
       const msg = (e as { response?: { data?: { error?: string } } })?.response?.data?.error;
@@ -171,10 +243,19 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
           );
           if (res.auto_submitted) {
             submittedRef.current = true;
+            clearLocalExamDraft(examId, attempt.id);
             router.replace(`/student/exams/${examId}/result`);
           }
         })
-        .catch(() => { /* never block the exam on a reporting failure */ });
+        .catch((err: unknown) => {
+          const resp = (err as { response?: { status?: number; data?: { finalized?: boolean } } })?.response;
+          if (resp?.status === 409 || resp?.data?.finalized) {
+            submittedRef.current = true;
+            clearLocalExamDraft(examId, attempt.id);
+            setViolationNotice('This exam attempt has already been submitted.');
+            router.replace(`/student/exams/${examId}/result`);
+          }
+        });
     };
 
     let lastFocusEventAt = 0;
@@ -266,7 +347,7 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
       doSubmit();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cd.expired, attempt, expiresAt]);
+  }, [cd.ready, cd.expired, attempt, expiresAt, submitting]);
 
   const isAnswered = useCallback((qq: ExamQuestion): boolean => {
     const a = answers[qq.id];
@@ -362,6 +443,7 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
             Question {questions.length ? current + 1 : 0} of {questions.length} · {answeredCount} answered
             {saveState === 'saving' && <span style={{ color: '#b45309' }}> · Saving…</span>}
             {saveState === 'saved' && <span className={styles.savedStatus}><Check size={12} /> Saved</span>}
+            {saveState === 'offline' && <span style={{ color: '#b91c1c', fontWeight: 600 }}> · Offline — saved locally</span>}
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -390,18 +472,20 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
           <div className={styles.navGrid}>
             {questions.map((qq, i) => (
               <button key={qq.id} type="button"
+                aria-label={`Go to question ${i + 1}${isAnswered(qq) ? ' (answered)' : ''}`}
+                aria-current={i === current ? 'step' : undefined}
                 className={`${styles.navDot} ${i === current ? styles.navActive : isAnswered(qq) ? styles.navAnswered : ''}`}
                 onClick={() => setCurrent(i)}>
                 {i + 1}
               </button>
             ))}
           </div>
-          <div style={{ marginTop: 16, fontSize: 11.5, color: '#9ca3af', lineHeight: 1.7 }}>
+          <div style={{ marginTop: 16, fontSize: 11.5, color: 'var(--text-3)', lineHeight: 1.7 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-              <span style={{ width: 12, height: 12, borderRadius: 4, background: 'rgba(236,253,245,.9)', border: '1.5px solid rgba(16,185,129,.4)' }} /> Answered
+              <span style={{ width: 12, height: 12, borderRadius: 4, background: 'var(--success-pale)', border: '1.5px solid color-mix(in srgb, var(--success) 40%, transparent)' }} /> Answered
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-              <span style={{ width: 12, height: 12, borderRadius: 4, background: '#fff', border: '1.5px solid #e5e7eb' }} /> Not answered
+              <span style={{ width: 12, height: 12, borderRadius: 4, background: 'var(--surface-elevated)', border: '1.5px solid var(--border-default)' }} /> Not answered
             </div>
           </div>
         </aside>
@@ -409,7 +493,7 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
         {/* Active question */}
         <section className={styles.questionCard}>
           {!q ? (
-            <p style={{ margin: 0, color: '#9ca3af', fontSize: 14, textAlign: 'center', padding: '20px 0' }}>
+            <p style={{ margin: 0, color: 'var(--text-3)', fontSize: 14, textAlign: 'center', padding: '20px 0' }}>
               This exam has no questions. You can submit to finish.
             </p>
           ) : (
@@ -419,7 +503,7 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
                   {q.question_type === 'mcq' ? <HelpCircle size={11} /> : <Code2 size={11} />}
                   {q.question_type === 'mcq' ? 'Multiple Choice' : `Coding · ${q.language || 'python'}`}
                 </span>
-                <span style={{ fontSize: 12, color: '#9ca3af', fontWeight: 600 }}>
+                <span style={{ fontSize: 12, color: 'var(--text-3)', fontWeight: 600 }}>
                   {q.points} point{q.points === 1 ? '' : 's'}
                 </span>
               </div>
@@ -432,6 +516,7 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
                     const selected = answers[q.id] != null && Number(answers[q.id]) === i;
                     return (
                       <button key={i} type="button"
+                        aria-pressed={selected}
                         className={`${styles.mcqOption} ${selected ? styles.mcqOptionSelected : ''}`}
                         onClick={() => setAnswer(q.id, i)}>
                         <span className={styles.mcqLetter}>{String.fromCharCode(65 + i)}</span>
@@ -484,50 +569,45 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
 
                   {/* Real Execution Console & Results */}
                   {testResults[q.id] && testResults[q.id].length > 0 && (
-                    <div style={{ marginTop: 16, border: '1px solid #334155', borderRadius: 10, overflow: 'hidden', background: '#0f172a', color: '#f8fafc' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', background: '#1e293b', borderBottom: '1px solid #334155' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div className={styles.testConsole}>
+                      <div className={styles.testConsoleHeader}>
+                        <div className={styles.testConsoleTitle}>
                           <Terminal size={15} color="#38bdf8" />
-                          <span style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>Sample Test Cases Console</span>
+                          <span>Sample Test Cases Console</span>
                         </div>
-                        <span style={{
-                          fontSize: 12, fontWeight: 700,
-                          padding: '3px 10px', borderRadius: 999,
-                          background: testResults[q.id].every(r => r.passed) ? 'rgba(74, 222, 128, 0.15)' : 'rgba(245, 158, 11, 0.15)',
-                          color: testResults[q.id].every(r => r.passed) ? '#4ade80' : '#fbbf24'
-                        }}>
+                        <span className={`${styles.testConsoleSummary} ${testResults[q.id].every(r => r.passed) ? styles.testConsoleSummaryPass : styles.testConsoleSummaryWarn}`}>
                           {testResults[q.id].filter(r => r.passed).length} / {testResults[q.id].length} Passed
                         </span>
                       </div>
-                      <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      <div className={styles.testConsoleBody}>
                         {testResults[q.id].map((r, i) => (
-                          <div key={i} style={{ background: '#1e293b', borderRadius: 8, padding: 12, border: `1px solid ${r.passed ? 'rgba(74, 222, 128, 0.3)' : 'rgba(239, 68, 68, 0.3)'}` }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                              <span style={{ fontSize: 12, fontWeight: 700, color: '#94a3b8' }}>Sample Case #{r.index}</span>
-                              <span style={{
-                                fontSize: 11, fontWeight: 800, padding: '2px 8px', borderRadius: 999,
-                                background: r.passed ? 'rgba(74, 222, 128, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                                color: r.passed ? '#4ade80' : '#f87171'
-                              }}>
-                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                  {r.passed ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
-                                  {r.passed ? 'PASSED' : 'FAILED'}{r.time_ms != null ? ` · ${r.time_ms}ms` : ''}
-                                </span>
+                          <div key={i} className={`${styles.testCaseCard} ${r.passed ? styles.testCasePass : styles.testCaseFail}`}>
+                            <div className={styles.testCaseHead}>
+                              <span className={styles.testCaseName}>Sample Case #{r.index}</span>
+                              <span className={`${styles.testCaseBadge} ${r.passed ? styles.testCaseBadgePass : styles.testCaseBadgeFail}`}>
+                                {r.passed ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+                                {r.passed ? 'PASSED' : 'FAILED'}{r.time_ms != null ? ` · ${r.time_ms}ms` : ''}
                               </span>
                             </div>
-                            <div style={{ fontSize: 12, fontFamily: 'monospace' }}>
-                              <div style={{ color: '#94a3b8', marginBottom: 3 }}>Input: <span style={{ color: '#f8fafc' }}>{r.input || '(none)'}</span></div>
+                            <div className={styles.testCaseIO}>
+                              <div className={styles.testCaseLine}>
+                                Input: <span className={styles.testCaseVal}>{r.input || '(none)'}</span>
+                              </div>
                               {r.expected !== null && (
-                                <div style={{ color: '#94a3b8', marginBottom: 3 }}>Expected: <span style={{ color: '#4ade80' }}>{r.expected}</span></div>
+                                <div className={styles.testCaseLine}>
+                                  Expected: <span className={styles.testCaseValPass}>{r.expected}</span>
+                                </div>
                               )}
-                              <div style={{ color: '#94a3b8', marginBottom: 3 }}>Actual Output: <span style={{ color: r.passed ? '#f8fafc' : '#f87171' }}>{r.actual || '(no output)'}</span></div>
+                              <div className={styles.testCaseLine}>
+                                Actual Output: <span className={r.passed ? styles.testCaseVal : styles.testCaseValFail}>{r.actual || '(no output)'}</span>
+                              </div>
                               {r.stderr && (
-                                <div style={{ color: '#f87171', marginTop: 4, background: 'rgba(239, 68, 68, 0.1)', padding: '4px 8px', borderRadius: 4 }}>
+                                <div className={styles.testCaseStderr}>
                                   Stderr: {r.stderr}
                                 </div>
                               )}
                               {r.compile_output && (
-                                <div style={{ color: '#fbbf24', marginTop: 4, background: 'rgba(245, 158, 11, 0.1)', padding: '4px 8px', borderRadius: 4 }}>
+                                <div className={styles.testCaseCompiler}>
                                   Compiler: {r.compile_output}
                                 </div>
                               )}
@@ -579,7 +659,7 @@ export default function TakeExamPage({ params }: { params: Promise<{ examId: str
       {/* Confirm submit modal */}
       {confirmOpen && (
         <div className={styles.modalOverlay} onClick={() => !submitting && setConfirmOpen(false)}>
-          <div className={styles.modalCard} onClick={e => e.stopPropagation()} style={{ maxWidth: 440 }}>
+          <div className={styles.modalCard} role="dialog" aria-modal="true" onClick={e => e.stopPropagation()} style={{ maxWidth: 440 }}>
             <h3 style={{ margin: '0 0 8px', fontSize: 17, fontWeight: 800, color: '#111827' }}>Submit exam?</h3>
             <p style={{ margin: '0 0 20px', fontSize: 13.5, color: '#475569', lineHeight: 1.6 }}>
               You have answered <strong>{answeredCount}</strong> of <strong>{questions.length}</strong> questions.

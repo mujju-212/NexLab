@@ -6,6 +6,7 @@ import { useAuthStore } from '@/store/auth-store';
 import { studentService } from '@/services/student.service';
 import { authService } from '@/services/auth.service';
 import { platformUserService, type PlatformAnalyticsOverview } from '@/services/platform-user.service';
+import { practiceExtraService } from '@/services/practice-extra.service';
 import type { StudentDashboard, SectionSubject } from '@/types';
 import {
   Loader2,
@@ -16,16 +17,17 @@ import {
   Flame,
   CheckCircle2,
   Lock,
-  User as UserIcon,
+  Mail,
+  FlaskConical,
   Phone,
   MapPin,
   FileText,
   Save,
-  Globe,
   Github,
   Linkedin
 } from 'lucide-react';
 import styles from './page.module.css';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 const SUBJECT_COLORS = ['#9333ea', '#d946ef', '#f59e0b', '#ec4899', '#22c55e', '#06b6d4'];
 
@@ -36,6 +38,7 @@ export default function ProfilePage() {
   const [dash, setDash] = useState<StudentDashboard | null>(null);
   const [subjects, setSubjects] = useState<SectionSubject[]>([]);
   const [freeOverview, setPlatformOverview] = useState<PlatformAnalyticsOverview | null>(null);
+  const [completedPlansCount, setCompletedPlansCount] = useState<number>(0);
   const [loading, setLoading] = useState(true);
 
   // Profile Edit State
@@ -67,7 +70,7 @@ export default function ProfilePage() {
         if (storeUser) {
           setBio(storeUser.bio || '');
           setPhone(storeUser.phone || '');
-          setLocation(storeUser.location || 'Bengaluru, Karnataka');
+          setLocation(storeUser.location || '');
           setGithubUrl(storeUser.github_url || '');
           setLinkedinUrl(storeUser.linkedin_url || '');
         }
@@ -77,11 +80,16 @@ export default function ProfilePage() {
       studentService.getDashboard(),
       studentService.getSubjects(),
       platformUserService.getPlatformOverview(),
+      practiceExtraService.getPlans(),
     ])
-      .then(([dRes, sRes, fRes]) => {
+      .then(([dRes, sRes, fRes, pRes]) => {
         if (dRes.status === 'fulfilled') setDash(dRes.value);
         if (sRes.status === 'fulfilled') setSubjects(sRes.value);
         if (fRes.status === 'fulfilled') setPlatformOverview(fRes.value);
+        if (pRes.status === 'fulfilled') {
+          const plans = ((pRes.value as any)?.plans || []) as Array<{ completed?: boolean }>;
+          setCompletedPlansCount(plans.filter(p => Boolean(p.completed)).length);
+        }
       })
       .finally(() => setLoading(false));
   }, [setUser]);
@@ -131,17 +139,11 @@ export default function ProfilePage() {
   };
 
   const rawName = String(storeUser?.full_name || (storeUser as any)?.name || 'Student');
-  const initials = rawName
-    .split(' ')
-    .filter(Boolean)
-    .map((p: string) => p.charAt(0))
-    .slice(0, 2)
-    .join('')
-    .toUpperCase() || 'ST';
+  const initials = getAvatarInitials(rawName, 'ST');
 
   const institutionDisplay = storeUser?.institution_name || (storeUser?.institution_id ? 'Institution Affiliated' : 'Independent Scholar');
   const departmentDisplay = storeUser?.department_name || (storeUser?.department_code ? `Dept. of ${storeUser.department_code}` : 'Engineering & Technology');
-  const sectionDisplay = storeUser?.section_name ? `Section ${storeUser.section_name}` : null;
+  const sectionDisplay = storeUser?.section_name ? (/^section\b/i.test(storeUser.section_name) ? storeUser.section_name : `Section ${storeUser.section_name}`) : null;
   const programDisplay = storeUser?.program || storeUser?.batch_name;
 
   return (
@@ -154,7 +156,7 @@ export default function ProfilePage() {
         <div className={styles.leftCol}>
           {/* Identity Card */}
           <div className={styles.avatarCard}>
-            <div className={styles.avatarCircle} style={{ background: 'linear-gradient(135deg,#7c3aed,#ec4899)' }}>
+            <div className={styles.avatarCircle} style={{ background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)', color: '#5b21b6', border: '1.5px solid #ddd6fe' }}>
               {initials}
             </div>
             <h2 className={styles.userName}>{storeUser?.full_name || 'Student'}</h2>
@@ -178,17 +180,17 @@ export default function ProfilePage() {
 
             <div className={styles.infoPills} style={{ marginTop: 14 }}>
               <span className={styles.pill} title="Email Address">
-                ✉️ {storeUser?.email || '—'}
+                <Mail size={13} style={{ flexShrink: 0, color: '#64748b' }} /> {storeUser?.email || '—'}
               </span>
               <span className={styles.pill} title="Institution">
-                🏫 {institutionDisplay}
+                <Building2 size={13} style={{ flexShrink: 0, color: '#64748b' }} /> {institutionDisplay}
               </span>
               <span className={styles.pill} title="Academic Department">
-                🔬 {departmentDisplay}
+                <FlaskConical size={13} style={{ flexShrink: 0, color: '#64748b' }} /> {departmentDisplay}
               </span>
               {programDisplay && (
                 <span className={styles.pill} title="Program / Batch">
-                  🎓 {programDisplay}
+                  <GraduationCap size={13} style={{ flexShrink: 0, color: '#64748b' }} /> {programDisplay}
                 </span>
               )}
             </div>
@@ -206,23 +208,23 @@ export default function ProfilePage() {
               <>
                 <div className={styles.statRow}>
                   <span className={styles.statLabel}>Daily Activity Streak</span>
-                  <span className={styles.statValue} style={{ color: '#f59e0b' }}>
-                    🔥 {dash?.daily_streak ?? 1} Days
+                  <span className={styles.statValue} style={{ color: '#f59e0b', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Flame size={15} /> {dash?.daily_streak != null ? `${dash.daily_streak} ${dash.daily_streak === 1 ? 'Day' : 'Days'}` : '—'}
                   </span>
                 </div>
                 <div className={styles.statRow}>
                   <span className={styles.statLabel}>Total Code Submissions</span>
-                  <span className={styles.statValue}>{dash?.total_submissions ?? 0}</span>
+                  <span className={styles.statValue}>{dash ? (dash.total_submissions ?? 0) : '—'}</span>
                 </div>
                 <div className={styles.statRow}>
                   <span className={styles.statLabel}>Lab Completion Progress</span>
                   <span className={styles.statValue} style={{ color: '#7c3aed' }}>
-                    {dash?.overall_progress ?? 0}%
+                    {dash?.overall_progress != null ? `${dash.overall_progress}%` : '—'}
                   </span>
                 </div>
                 <div className={styles.statRow}>
                   <span className={styles.statLabel}>Assistance Hints Used</span>
-                  <span className={styles.statValue}>{dash?.hints_used_today ?? 0} today</span>
+                  <span className={styles.statValue}>{dash ? `${dash.hints_used_today ?? 0} today` : '—'}</span>
                 </div>
               </>
             )}
@@ -239,7 +241,9 @@ export default function ProfilePage() {
             {/* Academic Ladder Metric Box */}
             <div className={styles.metricBoxAcademic}>
               <div className={styles.metricHeader}>
-                <h4 className={styles.metricTrackTitle}>📕 Academic Track</h4>
+                <h4 className={styles.metricTrackTitle} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <BookOpen size={15} /> Academic Track
+                </h4>
                 <span style={{ fontSize: 11, fontWeight: 700, color: '#7c3aed', background: '#fff', padding: '2px 8px', borderRadius: 999 }}>
                   Curricular
                 </span>
@@ -253,7 +257,7 @@ export default function ProfilePage() {
                 </div>
                 <div className={styles.metricItem}>
                   <p className={styles.metricVal}>
-                    {dash?.best_rank?.rank_position ? `#${dash.best_rank.rank_position}` : 'Top Tier'}
+                    {dash?.best_rank?.rank_position ? `#${dash.best_rank.rank_position}` : 'Unranked'}
                   </p>
                   <p className={styles.metricLbl}>Cohort Rank</p>
                 </div>
@@ -265,7 +269,7 @@ export default function ProfilePage() {
                 </div>
                 <div className={styles.metricItem}>
                   <p className={styles.metricVal}>
-                    {dash?.top_concepts ? dash.top_concepts.length : 0}
+                    {dash?.top_concepts ? dash.top_concepts.filter(c => c.mastery_score >= 80).length : '—'}
                   </p>
                   <p className={styles.metricLbl}>Mastered Concepts</p>
                 </div>
@@ -275,7 +279,9 @@ export default function ProfilePage() {
             {/* Competitive Platform Track Metric Box */}
             <div className={styles.metricBoxPlatform}>
               <div className={styles.metricHeader}>
-                <h4 className={styles.metricTrackTitle} style={{ color: '#92400e' }}>🏆 Platform Track</h4>
+                <h4 className={styles.metricTrackTitle} style={{ color: '#92400e', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Trophy size={15} /> Platform Track
+                </h4>
                 <span style={{ fontSize: 11, fontWeight: 700, color: '#b45309', background: '#fff', padding: '2px 8px', borderRadius: 999 }}>
                   Global Ladder
                 </span>
@@ -283,25 +289,45 @@ export default function ProfilePage() {
               <div className={styles.metricItems}>
                 <div className={styles.metricItem}>
                   <p className={styles.metricVal} style={{ color: '#b45309' }}>
-                    {freeOverview?.standing?.rating ?? 1200}
+                    {freeOverview?.standing?.rating ?? '—'}
                   </p>
                   <p className={styles.metricLbl}>Elo Rating</p>
                 </div>
                 <div className={styles.metricItem}>
                   <p className={styles.metricVal} style={{ color: '#b45309' }}>
-                    {freeOverview?.standing?.problems_solved ?? (dash?.total_submissions ?? 0)}
+                    {freeOverview?.standing?.rating != null || (freeOverview?.standing?.problems_solved ?? 0) > 0
+                      ? (freeOverview?.standing?.problems_solved ?? 0)
+                      : '—'}
                   </p>
                   <p className={styles.metricLbl}>Problems Solved</p>
                 </div>
                 <div className={styles.metricItem}>
                   <p className={styles.metricVal} style={{ color: '#b45309' }}>
-                    Level {freeOverview?.standing?.level ?? 1}
+                    {freeOverview?.standing?.level != null ? `Level ${freeOverview.standing.level}` : '—'}
                   </p>
                   <p className={styles.metricLbl}>Competency Rank</p>
+                  {freeOverview?.standing && freeOverview.standing.total_xp != null && freeOverview.standing.level != null && (() => {
+                    const totalXp = freeOverview.standing.total_xp;
+                    const floorXp = freeOverview.standing.current_level_xp ?? 0;
+                    const nextXp = freeOverview.standing.next_level_xp;
+                    if (nextXp != null && nextXp > floorXp) {
+                      const pct = Math.max(0, Math.min(100, Math.round(((totalXp - floorXp) / (nextXp - floorXp)) * 100)));
+                      return (
+                        <p style={{ margin: '4px 0 0', fontSize: 10.5, color: '#92400e', lineHeight: 1.3 }}>
+                          {totalXp.toLocaleString()} XP · {pct}% through Level {freeOverview.standing.level} (next at {nextXp.toLocaleString()} XP)
+                        </p>
+                      );
+                    }
+                    return (
+                      <p style={{ margin: '4px 0 0', fontSize: 10.5, color: '#92400e', lineHeight: 1.3 }}>
+                        {totalXp.toLocaleString()} XP · Max Level {freeOverview.standing.level}
+                      </p>
+                    );
+                  })()}
                 </div>
                 <div className={styles.metricItem}>
                   <p className={styles.metricVal} style={{ color: '#b45309' }}>
-                    {freeOverview?.course_summary?.completed_courses ?? 0}
+                    {freeOverview ? (freeOverview.course_summary?.completed_courses ?? 0) + completedPlansCount : '—'}
                   </p>
                   <p className={styles.metricLbl}>Certificates Earned</p>
                 </div>
@@ -374,7 +400,7 @@ export default function ProfilePage() {
                   className={styles.fieldInput}
                   value={location}
                   onChange={e => setLocation(e.target.value)}
-                  placeholder="Bengaluru, Karnataka"
+                  placeholder="Not set (e.g. City, State)"
                 />
               </div>
 
@@ -405,6 +431,17 @@ export default function ProfilePage() {
                   placeholder="https://linkedin.com/in/username"
                 />
               </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 18 }}>
+              <button
+                className={styles.saveBtn}
+                onClick={saveProfile}
+                disabled={profileSaving}
+              >
+                {profileSaving ? <Loader2 size={15} className={styles.spinner} /> : <Save size={15} style={{ display: 'inline', marginRight: 6 }} />}
+                Save Profile
+              </button>
             </div>
           </div>
 

@@ -11,6 +11,7 @@ import StudentShell from '@/components/layout/StudentShell';
 import { useAuthStore } from '@/store/auth-store';
 import { authService } from '@/services/auth.service';
 import styles from './more.module.css';
+import { getAvatarInitials } from '@/lib/name-utils';
 
 interface MoreItem {
   label: string;
@@ -55,7 +56,7 @@ const SECTIONS: MoreSection[] = [
     title: 'Progress & Recognition',
     tag: 'Growth',
     items: [
-      { label: 'Performance Analytics', desc: 'Concept mastery radar, grade trends & radar', Icon: TrendingUp, route: '/student/analytics', tone: 'emerald' },
+      { label: 'Performance Analytics', desc: 'Mastery map, grade trends & skill radar', Icon: TrendingUp, route: '/student/analytics', tone: 'emerald' },
       { label: 'Leaderboard & Ranks', desc: 'Class cohort & global competitive platform ladder', Icon: Trophy, route: '/student/rankings', tone: 'amber' },
       { label: 'Certificates & Records', desc: 'Verified achievement credentials & signed lab records', Icon: ShieldCheck, route: '/student/certificates', tone: 'sky' },
     ],
@@ -79,9 +80,7 @@ export default function StudentMorePage() {
     router.push('/login');
   };
 
-  const initials = user?.full_name
-    ? user.full_name.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase()
-    : 'TS';
+  const initials = getAvatarInitials(user?.full_name, 'ST');
 
   const getToneClass = (tone: MoreItem['tone']) => {
     switch (tone) {
@@ -143,7 +142,13 @@ export default function StudentMorePage() {
         ))}
 
         {/* ── Platform Promo Card: Keep Learning Go Further ── */}
-        <div className={styles.promoBanner} onClick={() => router.push('/student/practice')}>
+        <div
+          className={styles.promoBanner}
+          role="button"
+          tabIndex={0}
+          onClick={() => router.push('/student/practice')}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); router.push('/student/practice'); } }}
+        >
           <div className={styles.promoCube}>
             <Image src="/icon_cube_3d.jpg" alt="Learn" width={44} height={44} className={styles.promoCubeImg} />
           </div>
@@ -163,16 +168,6 @@ export default function StudentMorePage() {
             <span className={styles.sectionLabel}>Account & Session</span>
           </div>
           <div className={styles.group}>
-            <button type="button" className={styles.row} onClick={() => router.push('/student/profile')}>
-              <span className={`${styles.rowIcon} ${styles.toneViolet}`}>
-                <UserCircle2 size={19} strokeWidth={2} />
-              </span>
-              <span className={styles.rowMeta}>
-                <span className={styles.rowLabel}>Profile & Preferences</span>
-                <span className={styles.rowDesc}>Personal info, security, password & presence</span>
-              </span>
-              <ChevronRight size={16} strokeWidth={2.2} className={styles.rowChevron} />
-            </button>
             <button type="button" className={styles.row} onClick={handleLogout}>
               <span className={styles.rowIconLogout}>
                 <LogOut size={19} strokeWidth={2} />

@@ -5,14 +5,107 @@
   gap: 20px;
   width: 100%;
   max-width: 1440px;
+  min-width: 0;
   margin: 0 auto;
+  overflow-x: clip;
+  box-sizing: border-box;
+}
+
+/* ── Urgent Announcement Banner ── */
+.urgentBanner {
+  border-radius: 16px;
+  padding: 12px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.06);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.urgentBannerCritical {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.urgentBannerImportant {
+  background: #faf5ff;
+  border-color: #e9d5ff;
+}
+
+.urgentBannerBody {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.urgentIconCritical {
+  color: #dc2626;
+  flex-shrink: 0;
+}
+
+.urgentIconImportant {
+  color: #7c3aed;
+  flex-shrink: 0;
+}
+
+.urgentBannerText {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #334155;
+}
+
+.urgentBannerTitle {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.urgentBannerMsg {
+  color: #475569;
+}
+
+.urgentBannerBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  color: #0f172a;
+  text-decoration: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.urgentBannerBtn:hover {
+  background: #f5f3ff;
+  border-color: #c4b5fd;
+  color: #6d28d9;
+}
+
+.urgentBannerBtn:focus-visible {
+  outline: 2px solid #7c3aed;
+  outline-offset: 2px;
 }
 
 /* ── Row 1: Hero & Overall Progress ── */
 .heroGrid {
   display: grid;
-  grid-template-columns: 1fr 340px;
-  gap: 20px;
+  grid-template-columns: 1fr 320px;
+  gap: 16px;
   align-items: stretch;
 }
 
@@ -20,32 +113,32 @@
   position: relative;
   background: linear-gradient(135deg, #f8f6ff 0%, #f1ecfe 50%, #eff6ff 100%);
   border: 1px solid #e4dcff;
-  border-radius: 22px;
-  padding: 26px 30px;
+  border-radius: 16px;
+  padding: 20px 26px;
   display: flex;
   justify-content: space-between;
   align-items: center;
   overflow: hidden;
-  box-shadow: 0 10px 30px -10px rgba(124, 58, 237, 0.08);
+  box-shadow: 0 6px 20px -10px rgba(124, 58, 237, 0.08);
 }
 
 .welcomeContent {
   flex: 1;
-  max-width: 580px;
+  max-width: 680px;
   z-index: 2;
 }
 
 .greetingText {
   margin: 0 0 2px;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink-500);
   letter-spacing: -0.01em;
 }
 
 .studentName {
-  margin: 0 0 8px;
-  font-size: 28px;
+  margin: 0 0 6px;
+  font-size: 25px;
   font-weight: 800;
   color: var(--ink-900);
   letter-spacing: -0.02em;
@@ -56,24 +149,11 @@
 
 .waveEmoji {
   display: inline-block;
-  transform-origin: 70% 70%;
-  animation: waveMotion 2.2s infinite ease-in-out;
-}
-
-@keyframes waveMotion {
-  0% { transform: rotate(0deg); }
-  10% { transform: rotate(14deg); }
-  20% { transform: rotate(-8deg); }
-  30% { transform: rotate(14deg); }
-  40% { transform: rotate(-4deg); }
-  50% { transform: rotate(10deg); }
-  60% { transform: rotate(0deg); }
-  100% { transform: rotate(0deg); }
 }
 
 .motivationText {
-  margin: 0 0 22px;
-  font-size: 14px;
+  margin: 0 0 16px;
+  font-size: 13.5px;
   color: var(--ink-600);
   line-height: 1.45;
 }
@@ -81,22 +161,23 @@
 .highlightProgress {
   color: var(--primary);
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }
 
 .heroActionBtns {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
 }
 
 .heroBtn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 9.5px 18px;
-  border-radius: 12px;
-  font-size: 13px;
+  gap: 5px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
   transition: transform var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease), box-shadow var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease), opacity var(--duration-fast) var(--ease);
@@ -107,13 +188,13 @@
   background: var(--primary);
   color: var(--text-on-accent);
   border: 1px solid var(--primary);
-  box-shadow: 0 4px 14px rgba(124, 58, 237, 0.28);
+  box-shadow: 0 3px 12px rgba(124, 58, 237, 0.25);
 }
 .btnPrimary:hover {
   background: var(--primary-hover);
   border-color: var(--primary-hover);
-  transform: translateY(-1.5px);
-  box-shadow: 0 6px 18px rgba(124, 58, 237, 0.38);
+  transform: translateY(-1px);
+  box-shadow: 0 5px 16px rgba(124, 58, 237, 0.35);
 }
 
 .btnOutline {
@@ -125,7 +206,7 @@
 .btnOutline:hover {
   background: #fdf4ff;
   border-color: #a855f7;
-  transform: translateY(-1.5px);
+  transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(168, 85, 247, 0.15);
 }
 
@@ -153,13 +234,13 @@
   background: var(--surface-subtle);
   border-color: var(--border-strong);
   color: var(--ink-900);
-  transform: translateY(-1.5px);
+  transform: translateY(-1px);
 }
 
 .heroGraphicWrap {
   position: relative;
-  width: 280px;
-  height: 190px;
+  width: 240px;
+  height: 156px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -170,40 +251,38 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
-  border-radius: 14px;
-  filter: drop-shadow(0 12px 24px rgba(124, 58, 237, 0.12));
+  border-radius: 12px;
+  filter: drop-shadow(0 10px 20px rgba(124, 58, 237, 0.12));
   transition: transform 0.3s ease;
 }
 .welcomeCard:hover .heroImg {
   transform: scale(1.02) translateY(-2px);
 }
 
-.badgeCloud {
-  display: none; /* Embedded directly inside the high-res 3D graphic */
-}
-
 /* ── Overall Progress Card ── */
 .progressCard {
   background: var(--surface-elevated);
   border: 1px solid #e8ecf4;
-  border-radius: 22px;
-  padding: 22px;
+  border-radius: 16px;
+  padding: 20px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.03);
+  justify-content: center;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+  text-decoration: none;
+  color: inherit;
 }
 
 .progressTop {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 16px;
 }
 
 .ringWrap {
   position: relative;
-  width: 96px;
-  height: 96px;
+  width: 88px;
+  height: 88px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -235,10 +314,11 @@
 }
 
 .ringNumber {
-  font-size: 21px;
+  font-size: 20px;
   font-weight: 800;
   color: var(--ink-900) !important;
   letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
 }
 
 .progressLabels {
@@ -249,98 +329,59 @@
 
 .progressTitle {
   margin: 0;
-  font-size: 16px;
-  font-weight: 800;
+  font-size: 15px;
+  font-weight: 700;
   color: var(--ink-900);
 }
 
 .progressSubtitle {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--ink-500);
   font-weight: 500;
+  line-height: 1.4;
 }
 
-.quotePill {
-  margin-top: 16px;
-  background: #f8f6ff;
-  border: 1px solid var(--primary-soft);
-  border-radius: 12px;
-  padding: 10px 14px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.quoteIcon {
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  background: var(--primary-soft);
-  color: var(--primary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.quoteText {
-  margin: 0;
-  font-size: 11.5px;
-  color: #581c87;
-  font-weight: 600;
-  line-height: 1.35;
-  font-style: italic;
-}
-
-/* ── Row 2: 4 Metric Cards ── */
+/* ── Row 2: 4 Metric Cards (tightened SaaS proportions) ── */
 .metricGrid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 18px;
+  gap: 14px;
 }
 
 .metricCard {
   background: var(--surface-elevated);
   border: 1px solid #e8ecf4;
-  border-radius: 18px;
-  padding: 18px 20px;
+  border-radius: 16px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   cursor: pointer;
-  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.02);
+  text-decoration: none;
+  color: inherit;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.03);
   transition: transform var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease), box-shadow var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease), opacity var(--duration-fast) var(--ease);
-  min-height: 128px;
+  min-height: 102px;
 }
 
 .metricCard:hover {
-  transform: translateY(-2px);
-  border-color: #ddd6fe;
-  box-shadow: 0 8px 25px rgba(124, 58, 237, 0.08);
-}
-
-.metricCardStatic {
-  cursor: default;
-}
-
-.metricCardStatic:hover {
-  transform: none;
-  border-color: #e8ecf4;
-  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.02);
+  transform: translateY(-1.5px);
+  border-color: #d8b4fe;
+  box-shadow: 0 8px 20px -6px rgba(124, 58, 237, 0.1);
 }
 
 .metricHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 }
 
 .metricIconBox {
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -381,57 +422,54 @@
 }
 
 .metricLabel {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ink-500);
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
 .metricValue {
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 800;
   color: var(--ink-900);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
   line-height: 1.15;
+  font-variant-numeric: tabular-nums;
 }
 
 .metricSub {
   font-size: 11.5px;
-  color: var(--ink-400);
+  color: var(--ink-600);
   font-weight: 500;
-  margin-top: 4px;
+  margin-top: 3px;
   display: flex;
   align-items: center;
   gap: 4px;
 }
 
-.sparkleIcon {
-  color: var(--warning);
-}
-
 /* ── Row 3: Middle 3-Column Section ── */
 .middleGrid {
   display: grid;
-  grid-template-columns: 1.15fr 1fr 0.95fr;
-  gap: 20px;
+  grid-template-columns: 1.1fr 1fr 0.95fr;
+  gap: 16px;
   align-items: stretch;
 }
 
 .panelCard {
   background: var(--surface-elevated);
   border: 1px solid #e8ecf4;
-  border-radius: 20px;
-  padding: 22px 24px;
+  border-radius: 16px;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.03);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
 }
 
 .panelHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 
 .panelTitle {
@@ -531,6 +569,8 @@
   border: 1px solid var(--surface-subtle);
   background: var(--surface-elevated);
   cursor: pointer;
+  text-decoration: none;
+  color: inherit;
   transition: transform var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease), box-shadow var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease), opacity var(--duration-fast) var(--ease);
 }
 .sessionItem:hover {
@@ -567,7 +607,7 @@
 .sessionTime {
   margin: 0;
   font-size: 11px;
-  color: var(--ink-400);
+  color: var(--ink-600);
   font-weight: 500;
 }
 
@@ -618,7 +658,7 @@
 }
 
 .emptyIcon {
-  color: var(--ink-400);
+  color: var(--ink-600);
   margin-bottom: 8px;
 }
 
@@ -632,7 +672,7 @@
 .emptySub {
   margin: 0;
   font-size: 11.5px;
-  color: var(--ink-400);
+  color: var(--ink-600);
   max-width: 220px;
 }
 
@@ -683,7 +723,7 @@
 .tabLineCount {
   font-size: 10.5px;
   font-weight: 700;
-  color: var(--ink-400);
+  color: var(--ink-600);
 }
 .tabLineBtnActive .tabLineCount {
   color: var(--primary);
@@ -698,9 +738,12 @@
 }
 
 .conceptItem {
+  display: block;
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: 12px;
   cursor: pointer;
+  text-decoration: none;
+  color: inherit;
   transition: background 0.15s ease;
 }
 .conceptItem:hover {
@@ -789,7 +832,7 @@
 .dayNameText {
   font-size: 10px;
   font-weight: 700;
-  color: var(--ink-400);
+  color: var(--ink-600);
   text-transform: uppercase;
 }
 
@@ -829,6 +872,8 @@
   background: var(--surface-subtle);
   border-radius: 12px;
   cursor: pointer;
+  text-decoration: none;
+  color: inherit;
   transition: background 0.15s ease;
 }
 .agendaItem:hover {
@@ -937,7 +982,7 @@
 .quickActionsCard {
   background: var(--surface-elevated);
   border: 1px solid #e8ecf4;
-  border-radius: 20px;
+  border-radius: 16px;
   padding: 20px 24px;
   box-shadow: 0 4px 20px rgba(15, 23, 42, 0.03);
 }
@@ -961,10 +1006,12 @@
   align-items: center;
   gap: 10px;
   padding: 14px 8px;
-  border-radius: 14px;
+  border-radius: 12px;
   border: 1px solid var(--surface-muted);
   background: var(--surface-subtle);
   cursor: pointer;
+  text-decoration: none;
+  color: inherit;
   transition: transform var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease), box-shadow var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease), opacity var(--duration-fast) var(--ease);
   text-align: center;
 }
@@ -1004,7 +1051,7 @@
   position: relative;
   background: linear-gradient(135deg, var(--surface-elevated) 0%, #faf8ff 60%, #f3eeff 100%);
   border: 1px solid var(--primary-soft);
-  border-radius: 20px;
+  border-radius: 16px;
   padding: 22px 26px;
   display: flex;
   align-items: center;
@@ -1092,7 +1139,7 @@
   right: 10px;
   width: 140px;
   height: 90px;
-  background: linear-gradient(145deg, var(--primary-soft) 0%, #e0e7ff 100%);
+  background: linear-gradient(145deg, var(--primary-soft) 0%, #ede9fe 100%);
   clip-path: polygon(50% 0%, 0% 100%, 100% 100%);
 }
 
@@ -1155,6 +1202,17 @@
   text-align: center;
 }
 
+.errorText {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.errorIcon {
+  flex-shrink: 0;
+}
+
 .retryBtn {
   padding: 8px 18px;
   border-radius: 10px;
@@ -1213,7 +1271,7 @@
   .metricCard {
     padding: 14px 12px;
     min-height: 105px;
-    border-radius: 14px;
+    border-radius: 16px;
   }
   .metricValue {
     font-size: 22px;
@@ -1229,7 +1287,7 @@
   }
   .welcomeCard {
     padding: 18px 16px;
-    border-radius: 18px;
+    border-radius: 16px;
   }
   .panelCard {
     padding: 16px 14px;
@@ -1240,12 +1298,17 @@
     text-align: center;
   }
   .heroActionBtns {
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
     width: 100%;
   }
   .heroBtn {
     width: 100%;
     justify-content: center;
+    padding: 9px 10px;
+    font-size: 12.5px;
+    white-space: nowrap;
   }
   .weekStrip {
     overflow-x: auto;
@@ -1256,7 +1319,8 @@
     display: none;
   }
   .dayPill {
-    min-width: 38px;
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 
@@ -1267,7 +1331,7 @@
 
 .examSection {
   background: var(--surface-elevated);
-  border-radius: 18px;
+  border-radius: 16px;
   padding: 22px 26px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
   border: 1px solid rgba(0, 0, 0, 0.04);
@@ -1290,9 +1354,11 @@
 }
 
 .examCard {
-  border-radius: 14px;
+  border-radius: 12px;
   padding: 18px 20px;
   cursor: pointer;
+  text-decoration: none;
+  color: inherit;
   transition: transform 0.18s ease, box-shadow 0.18s ease;
   display: flex;
   flex-direction: column;
@@ -1383,6 +1449,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
   padding-top: 8px;
   border-top: 1px solid rgba(0, 0, 0, 0.05);
 }
@@ -1430,6 +1498,21 @@
   .examGrid {
     grid-template-columns: 1fr;
   }
+  .urgentBannerBtn {
+    min-height: 44px;
+    width: 100%;
+  }
+  .dayPill {
+    min-height: 44px;
+    justify-content: center;
+  }
+  .tabPill {
+    min-height: 44px;
+  }
+  .tabLineBtn {
+    min-height: 44px;
+    padding-bottom: 0;
+  }
 }
 
 /* Visual QA polish: Concept Snapshot nowrap & 1280px hero CTAs */
@@ -1448,6 +1531,23 @@
   border-color: #c4b5fd;
   box-shadow: 0 10px 26px rgba(124, 58, 237, 0.12);
 }
+.progressCardClickable:focus-visible,
+.metricCard:focus-visible,
+.sessionItem:focus-visible,
+.conceptItem:focus-visible,
+.agendaItem:focus-visible,
+.examCard:focus-visible,
+.actionTile:focus-visible,
+.dayPill:focus-visible,
+.tabPill:focus-visible,
+.tabLineBtn:focus-visible,
+.heroBtn:focus-visible,
+.browsePracticeBtn:focus-visible,
+.goalExploreBtn:focus-visible,
+.retryBtn:focus-visible {
+  outline: 2px solid #7c3aed;
+  outline-offset: 2px;
+}
 .calSessionDot {
   width: 5px;
   height: 5px;
@@ -1456,16 +1556,103 @@
   margin-top: 2px;
 }
 .tabPillRow {
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.tabPillRow::-webkit-scrollbar { display: none; }
 .conceptName {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.heroGrid,
+.metricGrid,
+.middleGrid,
+.bottomGrid,
+.actionTilesRow,
+.examGrid {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.welcomeCard,
+.progressCard,
+.metricCard,
+.panelCard,
+.quickActionsCard,
+.goalCard,
+.examSection,
+.examCard,
+.actionTile,
+.sessionItem,
+.conceptItem,
+.agendaItem,
+.welcomeContent,
+.conceptHeaderRow,
+.goalLeftContent {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.panelCard,
+.quickActionsCard,
+.examSection {
+  overflow-x: clip;
+}
+
+.conceptName,
+.sessionTitle,
+.agendaTitle {
+  min-width: 0;
+}
+
 @media (max-width: 640px) {
   .heroGraphicWrap {
     display: none !important;
   }
+  .dashContainer {
+    gap: 14px;
+  }
+  .quickActionsCard,
+  .goalCard,
+  .examSection {
+    padding: 16px 14px;
+  }
+  .weekStrip {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .dayPill {
+    min-width: 38px;
+    padding: 6px 2px;
+  }
+  .examGrid {
+    grid-template-columns: 1fr;
+  }
+  .heroBtn {
+    white-space: normal;
+    text-align: center;
+  }
+  .tabLineRow {
+    gap: 8px;
+  }
+}
+
+/* world-class mobile hero wrap */
+@media (max-width: 768px) {
+  .heroActionBtns {
+    flex-wrap: wrap;
+  }
+}
+
+.dayPillToday {
+  border-color: #7c3aed;
+  background: #f5f3ff;
+  color: #5b21b6;
+  font-weight: 700;
 }
