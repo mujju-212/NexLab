@@ -563,15 +563,16 @@
 }
 
 .reportBtnActive {
-  background: #f5f3ff;
-  color: #6d28d9;
-  border-color: #c4b5fd;
-  box-shadow: none;
+  background: #ede9fe !important;
+  color: #5b21b6 !important;
+  border-color: #c4b5fd !important;
+  box-shadow: none !important;
 }
 
 .reportBtnActive:hover {
-  background: #ede9fe;
-  box-shadow: none;
+  background: #ddd6fe !important;
+  color: #4c1d95 !important;
+  box-shadow: none !important;
 }
 
 /* ── 4. Expanded Grade & Code Review Panel ── */

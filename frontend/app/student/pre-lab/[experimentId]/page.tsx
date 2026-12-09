@@ -1890,7 +1890,10 @@ export default function PreLabDetailPage() {
 
               <button
                 className={styles.nextContinueBtn}
-                disabled={!active}
+                disabled={
+                  !active ||
+                  ((active.completed || active.type === 'quiz' || active.type === 'assign' || active.type === 'viva') && !canGoNext)
+                }
                 onClick={() => {
                   if (!active) return;
                   const isGraded = active.type === 'quiz' || active.type === 'assign' || active.type === 'viva';

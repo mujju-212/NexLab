@@ -135,12 +135,39 @@ export default function StudentExamResultPage({ params }: { params: Promise<{ ex
   } = result;
   const isGradingPending = Boolean(grading_pending || attempt.status === 'grading_pending');
   const answersPendingRelease = !isGradingPending && answers_released === false;
+  const scorePendingRelease = !isGradingPending && (answersPendingRelease && (score == null || passed == null));
   const correctCount = review.filter(r => r.correct === true).length;
-  const circleBg = isGradingPending
+  const circleBg = isGradingPending || scorePendingRelease
     ? 'linear-gradient(135deg, #7c3aed, #6d28d9)'
     : passed
       ? 'linear-gradient(135deg, #10b981, #059669)'
       : 'linear-gradient(135deg, #f87171, #ef4444)';
+
+  const renderInlinePrompt = (text: string) => {
+    const parts = String(text || '').split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+    return parts.map((part, idx) => {
+      if (part.startsWith('**') && part.endsWith('**')) {
+        return <strong key={idx}>{part.slice(2, -2)}</strong>;
+      }
+      if (part.startsWith('`') && part.endsWith('`')) {
+        return (
+          <code
+            key={idx}
+            style={{
+              background: '#f1f5f9',
+              padding: '1px 5px',
+              borderRadius: 4,
+              fontSize: '0.9em',
+              fontFamily: 'var(--font-mono, monospace)',
+            }}
+          >
+            {part.slice(1, -1)}
+          </code>
+        );
+      }
+      return <span key={idx}>{part}</span>;
+    });
+  };
 
   return (
     <StudentShell
@@ -165,6 +192,11 @@ export default function StudentExamResultPage({ params }: { params: Promise<{ ex
               <Loader2 size={24} className={styles.spinner} style={{ color: '#fff' }} />
               <span className={styles.scoreDen}>pending</span>
             </>
+          ) : scorePendingRelease ? (
+            <>
+              <CalendarClock size={24} style={{ color: '#fff' }} />
+              <span className={styles.scoreDen}>unreleased</span>
+            </>
           ) : (
             <>
               <span className={styles.scoreNum}>{Math.round(score ?? 0)}%</span>
@@ -181,6 +213,16 @@ export default function StudentExamResultPage({ params }: { params: Promise<{ ex
               </h2>
               <p className={styles.resultSub}>
                 Your answers have been safely saved and are awaiting final grading. Please check back shortly.
+              </p>
+            </>
+          ) : scorePendingRelease ? (
+            <>
+              <h2 className={styles.resultHeading}>
+                <CalendarClock size={22} style={{ color: '#7c3aed' }} />
+                Submitted — Results Pending Release
+              </h2>
+              <p className={styles.resultSub}>
+                Your submission has been recorded and graded. Scores and answer key will appear here once your instructor releases results.
               </p>
             </>
           ) : (
@@ -263,7 +305,7 @@ export default function StudentExamResultPage({ params }: { params: Promise<{ ex
                 </span>
               </div>
 
-              <p className={styles.reviewPrompt}>{item.prompt}</p>
+              <p className={styles.reviewPrompt}>{renderInlinePrompt(item.prompt)}</p>
 
               {!itemPending && (
                 item.question_type === 'mcq' ? <McqReview item={item} /> : <CodingReview item={item} />

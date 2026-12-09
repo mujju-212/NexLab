@@ -38,7 +38,7 @@ export interface UnifiedStudentOverview {
   learning_trend?: Array<{ week: string; label: string; academic_grade: number | null; practice_rating_scaled: number | null; practice_rating_raw: number | null }>;
   strongest_concepts?: Array<{ name: string; score: number; icon?: string }>;
   focus_next_concepts?: Array<{ name: string; score: number; icon?: string }>;
-  recent_activity?: Array<{ id: string; title: string | null; category: string | null; type: string; status: string; status_color?: string; score_display: string | null; time_ago: string | null; timestamp?: number | null }>;
+  recent_activity?: Array<{ id: string; title: string | null; category: string | null; type: string; status: string; status_color?: string; score_display: string | null; time_ago: string | null; timestamp?: number | null; slug?: string | null; experiment_id?: string | null; href?: string | null }>;
   upcoming_goals?: Array<{ id: string; title: string | null; type: string; current_display: string | null; progress_pct: number | null; color: string }>;
   achievements?: Array<{ id: string; title: string | null; subtitle: string | null; category: string; icon: string | null; badge_color: string; value_display: string | null; earned_at?: string | null }>;
 }
@@ -440,12 +440,15 @@ export interface PlatformDashboardResponse {
   recent_submissions: Array<{
     id: string;
     problem: string | null;
+    slug?: string | null;
+    href?: string | null;
     difficulty: 'Easy' | 'Medium' | 'Hard' | null;
     result: string;
     is_accepted: boolean;
     time: string | null;
     xp: string | null;
     date: string | null;
+    submitted_at?: string | null;
   }>;
   next_unlocks: Array<{
     id: string;

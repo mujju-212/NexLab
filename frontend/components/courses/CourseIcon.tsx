@@ -42,8 +42,59 @@ export function CourseIcon({ slug, language, size = 38 }: { slug: string; langua
     );
   }
 
-  // 3. Python (Python Foundations, Python Basics)
-  if (s.includes('python-foundations') || s.includes('python-basics') || (l === 'python' && !s.includes('lab'))) {
+  // 3. Machine Learning Lab (Regression line + data points) — before generic 'lab' rule
+  if (s.includes('machine-learning') || s.includes('ml-lab')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none">
+        <line x1="8" y1="38" x2="40" y2="38" stroke="#cbd5e1" strokeWidth="2.5" strokeLinecap="round"/>
+        <line x1="8" y1="38" x2="8" y2="10" stroke="#cbd5e1" strokeWidth="2.5" strokeLinecap="round"/>
+        <line x1="11" y1="34" x2="39" y2="13" stroke="#7c3aed" strokeWidth="2.5" strokeLinecap="round"/>
+        <circle cx="15" cy="29" r="3.5" fill="#38bdf8" stroke="#0284c7" strokeWidth="1.5"/>
+        <circle cx="22" cy="29" r="3.5" fill="#a78bfa" stroke="#7c3aed" strokeWidth="1.5"/>
+        <circle cx="26" cy="21" r="3.5" fill="#34d399" stroke="#059669" strokeWidth="1.5"/>
+        <circle cx="34" cy="18" r="3.5" fill="#f59e0b" stroke="#d97706" strokeWidth="1.5"/>
+        <circle cx="35" cy="11" r="3" fill="#ec4899" stroke="#db2777" strokeWidth="1.5"/>
+      </svg>
+    );
+  }
+
+  // 4. Artificial Intelligence (Connected neural node graph) — before generic 'lab' rule
+  if (s.includes('artificial-intelligence') || s.includes('intelligence') || s.includes('ai-')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none">
+        <circle cx="24" cy="24" r="7" fill="#7c3aed"/>
+        <circle cx="12" cy="14" r="4" fill="#38bdf8"/>
+        <circle cx="36" cy="14" r="4" fill="#ec4899"/>
+        <circle cx="12" cy="34" r="4" fill="#34d399"/>
+        <circle cx="36" cy="34" r="4" fill="#f59e0b"/>
+        <line x1="24" y1="24" x2="12" y2="14" stroke="#7c3aed" strokeWidth="2"/>
+        <line x1="24" y1="24" x2="36" y2="14" stroke="#7c3aed" strokeWidth="2"/>
+        <line x1="24" y1="24" x2="12" y2="34" stroke="#7c3aed" strokeWidth="2"/>
+        <line x1="24" y1="24" x2="36" y2="34" stroke="#7c3aed" strokeWidth="2"/>
+      </svg>
+    );
+  }
+
+  // 5. Object Oriented Programming (Class hierarchy diagram)
+  if (s.includes('oop') || s.includes('object-oriented')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 48 48" fill="none">
+        <rect x="14" y="6" width="20" height="12" rx="3" fill="#7c3aed"/>
+        <line x1="17" y1="12" x2="31" y2="12" stroke="#ddd6fe" strokeWidth="2" strokeLinecap="round"/>
+        <line x1="24" y1="18" x2="24" y2="25" stroke="#94a3b8" strokeWidth="2"/>
+        <line x1="12" y1="25" x2="36" y2="25" stroke="#94a3b8" strokeWidth="2"/>
+        <line x1="12" y1="25" x2="12" y2="30" stroke="#94a3b8" strokeWidth="2"/>
+        <line x1="36" y1="25" x2="36" y2="30" stroke="#94a3b8" strokeWidth="2"/>
+        <rect x="5" y="30" width="14" height="12" rx="3" fill="#0ea5e9"/>
+        <rect x="29" y="30" width="14" height="12" rx="3" fill="#10b981"/>
+        <line x1="8" y1="36" x2="16" y2="36" stroke="#e0f2fe" strokeWidth="1.8" strokeLinecap="round"/>
+        <line x1="32" y1="36" x2="40" y2="36" stroke="#d1fae5" strokeWidth="1.8" strokeLinecap="round"/>
+      </svg>
+    );
+  }
+
+  // 6. Python (Python Foundations, Python Basics, Python Lab, Python Advanced)
+  if (s.includes('python') || l === 'python') {
     return (
       <svg width={size} height={size} viewBox="0 0 128 128" fill="none">
         <path d="M63.5 12C42.8 12 44.2 21 44.2 21L44.3 30.3H64.2V33.2H36.3C22.6 33.2 12.8 44.9 12.8 58.7C12.8 74.8 20.8 73.2 28.5 73.2H34.4V64.9C34.4 53.6 43.8 44.5 55.4 44.5H74.4C83.5 44.5 90.9 37 90.9 27.8V17.9C90.9 17.9 84.1 12 63.5 12ZM52.4 20.4C55.7 20.4 58.3 23 58.3 26.3C58.3 29.5 55.7 32.1 52.4 32.1C49.2 32.1 46.5 29.5 46.5 26.3C46.5 23 49.2 20.4 52.4 20.4Z" fill="#3776AB"/>
@@ -52,7 +103,7 @@ export function CourseIcon({ slug, language, size = 38 }: { slug: string; langua
     );
   }
 
-  // 4. Python Programming Lab (Erlenmeyer science flask)
+  // 7. Generic Virtual Lab fallback (Erlenmeyer science flask)
   if (s.includes('lab') || s.includes('flask') || s.includes('simulation')) {
     return (
       <svg width={size} height={size} viewBox="0 0 48 48" fill="none">

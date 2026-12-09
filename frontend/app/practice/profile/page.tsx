@@ -72,6 +72,8 @@ export default function ProfilePage() {
     problem_id: string;
     title: string;
     slug: string;
+    href?: string;
+    source?: string;
     difficulty: string;
     nexlab_topic?: string;
     status: string;
@@ -440,6 +442,7 @@ export default function ProfilePage() {
   const recentList = submissions.slice(0, 5).map(s => ({
     title: s.title,
     slug: s.slug,
+    href: s.href || (s.slug ? `/practice/library/${s.slug}` : '/practice/library'),
     difficulty: s.difficulty,
     status: s.is_solved ? 'Solved' : 'Attempted',
     is_solved: s.is_solved,
@@ -503,15 +506,35 @@ export default function ProfilePage() {
       : normalizedPlanKey === 'pro'
       ? 'NexLab Pro'
       : 'NexLab Platform Free';
+  const heroPlanLabel =
+    normalizedPlanKey === 'ultimate'
+      ? 'Ultimate'
+      : normalizedPlanKey === 'pro'
+      ? 'Pro'
+      : 'Free Plan';
   const basicPlan = availablePlans.find((p) => ['basic', 'individual_free', 'free'].includes((p.plan_key || p.key || '').toLowerCase()));
   const proPlan = availablePlans.find((p) => ['pro', 'individual_pro'].includes((p.plan_key || p.key || '').toLowerCase()));
   const ultimatePlan = availablePlans.find((p) => ['ultimate', 'individual_ultra'].includes((p.plan_key || p.key || '').toLowerCase()));
   const freeAiQuota = basicPlan?.ai_daily_calls ?? 15;
+  const computeYearlyTotal = (
+    plan: typeof proPlan,
+    fallbackMonthly: number,
+    fallbackYearlyMonthly: number,
+  ) => {
+    if (plan?.price_yearly_total_inr != null) return plan.price_yearly_total_inr;
+    if (plan?.price_yearly_inr != null) {
+      const monthly = plan.price_monthly_inr ?? fallbackMonthly;
+      return plan.price_yearly_inr > monthly
+        ? plan.price_yearly_inr
+        : plan.price_yearly_inr * 12;
+    }
+    return fallbackYearlyMonthly * 12;
+  };
   const proMonthlyPrice = proPlan?.price_monthly_inr ?? 499;
-  const proYearlyPrice = proPlan?.price_yearly_total_inr ?? ((proPlan?.price_yearly_inr ?? 399) * 12);
+  const proYearlyPrice = computeYearlyTotal(proPlan, 499, 399);
   const proAiQuota = proPlan?.ai_daily_calls ?? 100;
   const ultimateMonthlyPrice = ultimatePlan?.price_monthly_inr ?? 999;
-  const ultimateYearlyPrice = ultimatePlan?.price_yearly_total_inr ?? ((ultimatePlan?.price_yearly_inr ?? 799) * 12);
+  const ultimateYearlyPrice = computeYearlyTotal(ultimatePlan, 999, 799);
   const ultimateAiQuota = ultimatePlan?.ai_daily_calls ?? 300;
   const renewalDateLabel = subscription?.current_period_end
     ? new Date(subscription.current_period_end).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
@@ -675,7 +698,7 @@ export default function ProfilePage() {
                   title={isPro ? `Active ${activePlanLabel} Subscription` : activePlanLabel}
                 >
                   {isPro ? <Crown size={12} /> : <Sparkles size={12} />}
-                  <span>{activePlanLabel}</span>
+                  <span>{heroPlanLabel}</span>
                 </span>
                 <button
                   type="button"
@@ -691,10 +714,12 @@ export default function ProfilePage() {
                 <span className={styles.username}>
                   @{(showcase?.profile_slug || (user as { username?: string | null })?.username || user?.full_name || user?.email?.split('@')[0] || 'learner').toLowerCase().replace(/[^a-z0-9]/g, '') || 'learner'}
                 </span>
-                <span className={styles.roleBadge}>
-                  <Sparkles size={12} />
-                  {user.role === 'platform_user' ? 'Platform User' : (user.role || 'Member')}
-                </span>
+                {user.role && user.role !== 'platform_user' && (
+                  <span className={styles.roleBadge}>
+                    <Sparkles size={12} />
+                    {user.role}
+                  </span>
+                )}
               </div>
 
               {user.bio ? (
@@ -810,7 +835,7 @@ export default function ProfilePage() {
                 <div className={styles.statTopRow}>
                   <span className={styles.statValue}>{totalSubmissions}</span>
                 </div>
-                <span className={styles.statLabel}>Practice Submissions</span>
+                <span className={styles.statLabel}>Total Submissions</span>
               </div>
             </div>
           </section>
@@ -1001,7 +1026,7 @@ export default function ProfilePage() {
                           <XCircle size={16} className={styles.statusIconAttempted} />
                         )}
                         <a
-                          href={item.slug ? `/practice/library/${item.slug}` : '/practice/library'}
+                          href={item.href}
                           className={styles.problemTitleLink}
                         >
                           {item.title}
@@ -1380,7 +1405,7 @@ export default function ProfilePage() {
                               )}
                             </td>
                             <td>
-                              <a href={sub.slug ? `/practice/library/${sub.slug}` : '/practice/library'} style={{ color: '#111827', fontWeight: 600, textDecoration: 'none' }}>
+                              <a href={sub.href || (sub.slug ? `/practice/library/${sub.slug}` : '/practice/library')} style={{ color: '#111827', fontWeight: 600, textDecoration: 'none' }}>
                                 {sub.title}
                               </a>
                             </td>
@@ -1807,7 +1832,7 @@ export default function ProfilePage() {
                   className={`${styles.cycleBtn} ${billingCycle === 'yearly' ? styles.cycleBtnActive : ''}`}
                   onClick={() => setBillingCycle('yearly')}
                 >
-                  Yearly <span style={{ color: billingCycle === 'yearly' ? '#bbf7d0' : '#059669', fontWeight: 800, marginLeft: 4 }}>Save 20%</span>
+                  Yearly <span style={{ color: billingCycle === 'yearly' ? '#bbf7d0' : '#059669', fontWeight: 800, marginLeft: 4 }}>Save up to 20%</span>
                 </button>
               </div>
             </div>

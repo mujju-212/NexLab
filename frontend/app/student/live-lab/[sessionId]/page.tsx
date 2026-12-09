@@ -1875,6 +1875,23 @@ export default function LiveLabRoomPage() {
 
   // ── 1. Attendance acknowledgment step (Matching Reference Image 1) ──────────
   if (joinStep === 'attendance') {
+    const isCatchupMode = gate?.session_status === 'ended' || sessionEnded || (
+      typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('catchup') === '1'
+    );
+    const handleConfirmAttendance = async () => {
+      if (isCatchupMode && gate?.session_status === 'ended') {
+        try {
+          await studentService.startCatchup(sessionId);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          if (!/already attended/i.test(msg)) {
+            setGateError(msg || 'Could not start catch-up');
+            return;
+          }
+        }
+      }
+      setJoinStep('permissions');
+    };
     return (
       <StudentShell activePage="Live Coding Lab">
         <div className={styles.prejoinWrapper}>
@@ -1890,23 +1907,30 @@ export default function LiveLabRoomPage() {
                 <span>&gt;</span>
                 <span onClick={() => router.push('/student/live-lab')}>Join Session</span>
                 <span>&gt;</span>
-                <span className={styles.activeCrumb}>Attendance</span>
+                <span className={styles.activeCrumb}>{isCatchupMode ? 'Catch-Up' : 'Attendance'}</span>
               </div>
-              <h1 className={styles.prejoinTitle}>Mark Attendance</h1>
-              <p className={styles.prejoinSubtitle}>Confirm you are present for this live lab session.</p>
+              <h1 className={styles.prejoinTitle}>{isCatchupMode ? 'Start Catch-Up Attempt' : 'Mark Attendance'}</h1>
+              <p className={styles.prejoinSubtitle}>
+                {isCatchupMode
+                  ? 'Confirm you are starting your catch-up practical for this completed session.'
+                  : 'Confirm you are present for this live lab session.'}
+              </p>
             </div>
 
-            {/* Top Right Live Session Badge */}
+            {/* Top Right Session Badge */}
             <div className={styles.sessionMetaBadge}>
               <div className={styles.sessionMetaIconBox}>
                 <Calendar size={18} strokeWidth={2.2} />
               </div>
               <div className={styles.sessionMetaInfo}>
-                <p className={styles.sessionMetaTitle}>{sessionSubjectName} - Live Lab</p>
+                <p className={styles.sessionMetaTitle}>
+                  {sessionSubjectName} - {isCatchupMode ? 'Catch-Up Lab' : 'Live Lab'}
+                </p>
                 <div className={styles.sessionMetaTimeRow}>
-                  <span>Started at {sessionStartTimeStr}</span>
-                  <span className={styles.liveTag}>
-                    <span className={styles.liveTagDot} /> Live
+                  <span>{isCatchupMode ? `Held at ${sessionStartTimeStr}` : `Started at ${sessionStartTimeStr}`}</span>
+                  <span className={styles.liveTag} style={isCatchupMode ? { background: '#fef3c7', color: '#92400e', borderColor: '#fde68a' } : undefined}>
+                    <span className={styles.liveTagDot} style={isCatchupMode ? { background: '#d97706' } : undefined} />
+                    {isCatchupMode ? ' Catch-Up' : ' Live'}
                   </span>
                 </div>
               </div>
@@ -1915,8 +1939,11 @@ export default function LiveLabRoomPage() {
 
           {/* Main Attendance Card */}
           <div className={styles.attendanceCard}>
-            <div className={styles.liveSessionPill}>
-              <Radio size={12} strokeWidth={2.5} /> LIVE SESSION
+            <div
+              className={styles.liveSessionPill}
+              style={isCatchupMode ? { background: '#fffbeb', color: '#b45309', borderColor: '#fde68a' } : undefined}
+            >
+              <Radio size={12} strokeWidth={2.5} /> {isCatchupMode ? 'CATCH-UP SESSION' : 'LIVE SESSION'}
             </div>
 
             <h2 className={styles.attendanceMainTitle}>Attendance Acknowledgment</h2>
@@ -2004,10 +2031,10 @@ export default function LiveLabRoomPage() {
               <div className={styles.actionBtnGroup}>
                 <button
                   className={styles.presentBtn}
-                  onClick={() => setJoinStep('permissions')}
+                  onClick={() => void handleConfirmAttendance()}
                 >
                   <UserCheck size={17} />
-                  <span>I am present — Continue →</span>
+                  <span>{isCatchupMode ? 'Start Catch-Up — Continue →' : 'I am present — Continue →'}</span>
                 </button>
                 <button
                   className={styles.cancelBtn}

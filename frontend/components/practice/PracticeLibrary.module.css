@@ -313,7 +313,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.65rem;
   margin-bottom: 1.25rem;
   border-bottom: 1px solid #f1f5f9;
   padding-bottom: 0.85rem;
@@ -323,9 +323,10 @@
 .tabsList {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.25rem;
   overflow-x: auto;
   scrollbar-width: none;
+  max-width: 100%;
 }
 
 .tabsList::-webkit-scrollbar {
@@ -335,16 +336,17 @@
 .tabBtn {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.45rem 1rem;
+  gap: 0.35rem;
+  padding: 0.42rem 0.72rem;
   border-radius: 999px;
-  font-size: 0.82rem;
+  font-size: 0.785rem;
   font-weight: 700;
   color: #64748b;
   background: transparent;
   border: 1px solid transparent;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.15s ease;
   font-family: inherit;
 }
@@ -782,7 +784,7 @@
 }
 
 .problemsTable th {
-  padding: 0.85rem 1rem;
+  padding: 0.72rem 0.6rem;
   font-size: 0.73rem;
   font-weight: 800;
   color: #64748b;
@@ -794,7 +796,7 @@
 }
 
 .problemsTable td {
-  padding: 0.85rem 1rem;
+  padding: 0.72rem 0.6rem;
   border-bottom: 1px solid #f1f5f9;
   vertical-align: middle;
   font-size: 0.85rem;
@@ -1183,14 +1185,168 @@
   background: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 14px;
-  padding: 1.15rem;
+  padding: 1rem 1.15rem;
   cursor: pointer;
   transition: all 0.15s ease;
+  min-width: 0;
 }
 
 .collectionCard:hover {
   border-color: #a78bfa;
   transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(124, 58, 237, 0.08);
+}
+
+.collectionCardActive {
+  border-color: #7c3aed;
+  background: linear-gradient(155deg, #ffffff 0%, #f5f3ff 100%);
+  box-shadow: 0 4px 14px rgba(124, 58, 237, 0.12);
+}
+
+.collPanel {
+  background: #ffffff;
+  border-radius: 16px;
+  border: 1px solid #e2e8f0;
+  padding: 18px 20px;
+  margin-bottom: 20px;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.03);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.collHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #f1f5f9;
+  flex-wrap: wrap;
+}
+
+.collTitleWrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.collTitleText {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.collDescText {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: #64748b;
+  line-height: 1.4;
+}
+
+.collRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 4px;
+  border-bottom: 1px solid #f1f5f9;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.collRow:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+
+.collRowLeft {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.collDayBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  background: #f5f3ff;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.collProbInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.collMetaRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.collActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.collActionBtn {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #475569;
+  border-radius: 8px;
+  padding: 0.36rem 0.7rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.collActionBtn:hover {
+  background: #fee2e2;
+  color: #dc2626;
+  border-color: #fca5a5;
+}
+
+.collCloseBtn {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #475569;
+  border-radius: 8px;
+  padding: 0.36rem 0.75rem;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.collCloseBtn:hover {
+  background: #f1f5f9;
+  color: #0f172a;
 }
 
 /* ── 9. Toast Notification ── */
@@ -1242,11 +1398,12 @@
     display: none;
   }
   .tabsList {
-    mask-image: linear-gradient(to right, #000 88%, transparent);
-    -webkit-mask-image: linear-gradient(to right, #000 88%, transparent);
+    gap: 0.15rem;
   }
   .tabBtn {
-    min-height: 40px;
+    padding: 0.4rem 0.62rem;
+    font-size: 0.76rem;
+    min-height: 36px;
   }
   .viewToggleBtn {
     min-width: 40px;
@@ -1423,11 +1580,12 @@
     justify-content: flex-start;
   }
   .tabsList {
-    mask-image: linear-gradient(to right, #000 88%, transparent);
-    -webkit-mask-image: linear-gradient(to right, #000 88%, transparent);
+    gap: 0.15rem;
   }
   .tabBtn {
-    min-height: 40px;
+    padding: 0.4rem 0.62rem;
+    font-size: 0.76rem;
+    min-height: 36px;
   }
   .viewToggleBtn {
     min-width: 40px;
@@ -1452,7 +1610,7 @@
     min-width: 0;
   }
   .filterSelect,
-  .resetBtn {
+  .filterBar .resetBtn {
     max-width: none;
     width: 100%;
     justify-content: center;

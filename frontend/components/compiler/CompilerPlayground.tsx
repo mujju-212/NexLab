@@ -551,8 +551,8 @@ export default function CompilerPlayground({ Shell = StudentShell }: CompilerPla
     let i = 0;
     function tick() {
       if (i >= safeLines.length) { setTypingDone(true); return; }
-      setTypedLines(prev => [...prev, safeLines[i]]);
-      i++;
+      const nextLine = safeLines[i++];
+      setTypedLines(prev => [...prev, nextLine]);
       window.setTimeout(() => {
         if (termBodyRef.current) termBodyRef.current.scrollTop = termBodyRef.current.scrollHeight;
       }, 20);
@@ -809,6 +809,7 @@ export default function CompilerPlayground({ Shell = StudentShell }: CompilerPla
             </div>
             <select
               className={styles.langDropdown}
+              style={{ WebkitAppearance: 'none', MozAppearance: 'none', appearance: 'none', backgroundImage: 'none' }}
               aria-label="Programming language"
               value={langId}
               onChange={(e) => switchLanguage(e.target.value)}

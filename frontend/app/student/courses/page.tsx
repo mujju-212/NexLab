@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import StudentShell from '@/components/layout/StudentShell';
 import { platformUserService, type PlatformCourse, type Progress } from '@/services/platform-user.service';
+import { CourseIcon } from '@/components/courses/CourseIcon';
 import {
   Loader2, FlaskConical, Zap, Code2, HelpCircle,
   ArrowRight, Sparkles
@@ -13,14 +14,6 @@ import styles from './page.module.css';
 const DIFF_CLS: Record<string, string> = {
   beginner: 'diffBeginner', intermediate: 'diffIntermediate', advanced: 'diffAdvanced',
 };
-
-const COURSE_COLORS = [
-  'linear-gradient(135deg,#9333ea,#7c3aed)',
-  'linear-gradient(135deg,#d946ef,#0284c7)',
-  'linear-gradient(135deg,#f59e0b,#f2994a)',
-  'linear-gradient(135deg,#ec4899,#d6409f)',
-  'linear-gradient(135deg,#22c55e,#16a34a)',
-];
 
 export default function StudentCoursesPage() {
   const router = useRouter();
@@ -80,17 +73,21 @@ export default function StudentCoursesPage() {
       )}
 
       <div className={styles.grid}>
-        {courses.map((course, idx) => {
+        {courses.map((course) => {
           const cp = progress?.by_course?.[course.id];
           const solved = cp?.solved ?? 0;
           const pct = course.exercise_count
             ? Math.round((solved / course.exercise_count) * 100) : 0;
+          const isSimCourse = (course.tags || []).some(t => t.toLowerCase() === 'simulation');
+          const unitLabel = isSimCourse
+            ? (course.exercise_count === 1 ? 'simulation' : 'simulations')
+            : (course.exercise_count === 1 ? 'lesson' : 'lessons');
           return (
             <div key={course.id} className={styles.card}
               onClick={() => router.push(`/student/courses/${course.slug}`)}>
               <div className={styles.cardTop}>
-                <div className={styles.cardIcon} style={{ background: COURSE_COLORS[idx % COURSE_COLORS.length] }}>
-                  <FlaskConical size={22} strokeWidth={1.9} />
+                <div className={styles.cardIcon}>
+                  <CourseIcon slug={course.slug} language={course.language} size={32} />
                 </div>
                 <span className={styles[DIFF_CLS[course.difficulty] ?? 'diffBeginner']}>
                   {course.difficulty}
@@ -107,7 +104,9 @@ export default function StudentCoursesPage() {
               </div>
 
               <div className={styles.cardMeta}>
-                <span><FlaskConical size={12} /> {course.exercise_count} experiments</span>
+                <span>
+                  {isSimCourse ? <FlaskConical size={12} /> : <Code2 size={12} />} {course.exercise_count} {unitLabel}
+                </span>
                 <span><Zap size={12} /> {cp?.xp ?? 0} XP earned</span>
               </div>
 

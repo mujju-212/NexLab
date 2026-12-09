@@ -27,6 +27,7 @@ import {
   Edit2,
   X,
   Search,
+  Zap,
 } from 'lucide-react';
 import { useAuthStore } from '@/store/auth-store';
 import {
@@ -53,6 +54,18 @@ interface PlatformTabProps {
   onNavigateTab?: (tab: string) => void;
   dateRange?: string;
 }
+
+const BADGE_ICON_MAP = (id = '', title = '') => {
+  const k = `${id} ${title}`.toLowerCase();
+  if (k.includes('top') || k.includes('rank') || k.includes('champ') || k.includes('podium')) return Trophy;
+  if (k.includes('streak') || k.includes('fire') || k.includes('days')) return Flame;
+  if (k.includes('speed') || k.includes('fast') || k.includes('xp')) return Zap;
+  if (k.includes('first') || k.includes('solve') || k.includes('start')) return CheckCircle2;
+  if (k.includes('target') || k.includes('centurion') || k.includes('100')) return Target;
+  if (k.includes('shield') || k.includes('guard') || k.includes('master')) return Shield;
+  if (k.includes('rising') || k.includes('star')) return Sparkles;
+  return Award;
+};
 
 export const PlatformTab: React.FC<PlatformTabProps> = ({
   onNavigateTab,
@@ -604,10 +617,13 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
 
         {/* Right Badges Card */}
         <div className={styles.badgesCard}>
-          <div className={styles.cardHeader} style={{ marginBottom: '0.25rem' }}>
+          <div className={styles.cardHeader} style={{ marginBottom: 0 }}>
             <div className={styles.cardTitleWrap}>
               <Award size={16} className={styles.cardIcon} />
               <h3 className={styles.cardTitle}>Badges</h3>
+              {badges.length > 0 && (
+                <span className={styles.badgesCountPill}>{badges.length}</span>
+              )}
             </div>
             <button
               type="button"
@@ -618,23 +634,70 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
             </button>
           </div>
           {badges.length > 0 ? (
-            <div className={styles.badgesGrid}>
-              {badges.map((b) => (
-                <div key={b.id} className={styles.badgeItem}>
-                  <div
-                    className={styles.badgeIconBox}
-                    style={{
-                      background: b.bg,
-                      color: b.color,
-                      border: `1px solid ${b.color}25`,
-                    }}
-                  >
-                    {b.badge_text || '★'}
-                  </div>
-                  <span className={styles.badgeTitle}>{b.title}</span>
-                </div>
-              ))}
-            </div>
+            badges.length <= 3 ? (
+              <div className={styles.badgesStack}>
+                {badges.slice(0, 3).map((b) => {
+                  const IconComp = BADGE_ICON_MAP(b.id, b.title);
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      className={styles.badgeRowCard}
+                      onClick={() => setActiveModal('badges')}
+                    >
+                      <div
+                        className={styles.badgeIconBox}
+                        style={{
+                          background: b.bg || `${b.color || '#7c3aed'}14`,
+                          color: b.color || '#7c3aed',
+                          border: `1.5px solid ${b.color || '#7c3aed'}30`,
+                          flexShrink: 0,
+                        }}
+                      >
+                        <IconComp size={18} strokeWidth={2.2} />
+                      </div>
+                      <div className={styles.badgeRowText}>
+                        <span className={styles.badgeRowTitle}>{b.title}</span>
+                        {b.subtext && <span className={styles.badgeRowSub}>{b.subtext}</span>}
+                      </div>
+                      <span
+                        className={styles.badgeUnlockedDot}
+                        style={{ background: `${b.color || '#10b981'}18`, color: b.color || '#10b981' }}
+                        title="Unlocked"
+                      >
+                        <CheckCircle2 size={13} strokeWidth={2.4} />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className={styles.badgesGrid}>
+                {badges.slice(0, 6).map((b) => {
+                  const IconComp = BADGE_ICON_MAP(b.id, b.title);
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      className={styles.badgeItem}
+                      onClick={() => setActiveModal('badges')}
+                    >
+                      <div
+                        className={styles.badgeIconBox}
+                        style={{
+                          background: b.bg || `${b.color || '#7c3aed'}14`,
+                          color: b.color || '#7c3aed',
+                          border: `1.5px solid ${b.color || '#7c3aed'}30`,
+                        }}
+                      >
+                        <IconComp size={19} strokeWidth={2.2} />
+                      </div>
+                      <span className={styles.badgeTitle}>{b.title}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )
           ) : (
             <div className={styles.badgesEmpty}>
               <div className={styles.badgesEmptyIcon}>
@@ -1196,34 +1259,45 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {recentSubmissions.map((sub) => (
-                  <tr key={sub.id}>
-                    <td className={styles.probName}>{sub.problem}</td>
-                    <td>
-                      <span
-                        className={`${styles.diffBadge} ${
-                          sub.difficulty === 'Easy'
-                            ? styles.diffEasy
-                            : sub.difficulty === 'Medium'
-                            ? styles.diffMedium
-                            : styles.diffHard
-                        }`}
-                      >
-                        {sub.difficulty}
-                      </span>
-                    </td>
-                    <td>
-                      <span className={(sub.is_accepted || (sub.result || '').toLowerCase() === 'accepted') ? styles.resultAccepted : styles.resultWrong}>
-                        {sub.result}
-                      </span>
-                    </td>
-                    <td style={{ color: '#64748b', fontSize: '0.75rem' }}>{sub.time}</td>
-                    <td className={(sub.is_accepted || (sub.result || '').toLowerCase() === 'accepted') ? styles.xpGain : ''} style={{ fontSize: '0.75rem' }}>
-                      {sub.xp}
-                    </td>
-                    <td className={styles.dateCell}>{sub.date}</td>
-                  </tr>
-                ))}
+                {recentSubmissions.map((sub) => {
+                  const subHref = sub.href || (sub.slug ? `/student/practice/${sub.slug}` : '/student/practice');
+                  return (
+                    <tr key={sub.id} style={{ cursor: 'pointer' }}>
+                      <td className={styles.probName}>
+                        <Link
+                          href={subHref}
+                          style={{ color: 'inherit', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                          title="Open problem & submission history"
+                        >
+                          {sub.problem}
+                        </Link>
+                      </td>
+                      <td>
+                        <span
+                          className={`${styles.diffBadge} ${
+                            sub.difficulty === 'Easy'
+                              ? styles.diffEasy
+                              : sub.difficulty === 'Medium'
+                              ? styles.diffMedium
+                              : styles.diffHard
+                          }`}
+                        >
+                          {sub.difficulty}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={(sub.is_accepted || (sub.result || '').toLowerCase() === 'accepted') ? styles.resultAccepted : styles.resultWrong}>
+                          {sub.result}
+                        </span>
+                      </td>
+                      <td style={{ color: '#64748b', fontSize: '0.75rem' }}>{sub.time}</td>
+                      <td className={(sub.is_accepted || (sub.result || '').toLowerCase() === 'accepted') ? styles.xpGain : ''} style={{ fontSize: '0.75rem' }}>
+                        {sub.xp}
+                      </td>
+                      <td className={styles.dateCell}>{sub.date}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1456,21 +1530,30 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
             </div>
             <div className={styles.modalBody}>
               <div className={styles.modalBadgeGrid}>
-                {badges.length === 0 ? <p style={{ color: '#64748b', textAlign: 'center', gridColumn: '1 / -1' }}>No badges have been earned yet.</p> : badges.map((b) => (
-                  <div key={b.id} className={styles.modalBadgeCard}>
-                    <div
-                      className={styles.badgeIconBox}
-                      style={{ background: b.bg, color: b.color, width: '52px', height: '52px', fontSize: '1.1rem' }}
-                    >
-                      {b.badge_text || '★'}
+                {badges.length === 0 ? <p style={{ color: '#64748b', textAlign: 'center', gridColumn: '1 / -1' }}>No badges have been earned yet.</p> : badges.map((b) => {
+                  const IconComp = BADGE_ICON_MAP(b.id, b.title);
+                  return (
+                    <div key={b.id} className={styles.modalBadgeCard}>
+                      <div
+                        className={styles.badgeIconBox}
+                        style={{
+                          background: b.bg || `${b.color || '#7c3aed'}14`,
+                          color: b.color || '#7c3aed',
+                          border: `1.5px solid ${b.color || '#7c3aed'}30`,
+                          width: '52px',
+                          height: '52px',
+                        }}
+                      >
+                        <IconComp size={24} strokeWidth={2.2} />
+                      </div>
+                      <span style={{ fontWeight: 700, fontSize: '0.84rem', color: '#0f172a' }}>{b.title}</span>
+                      <span style={{ fontSize: '0.72rem', color: '#64748b' }}>{b.subtext}</span>
+                      <span style={{ fontSize: '0.65rem', fontWeight: 700, color: '#16a34a', background: '#dcfce7', padding: '2px 8px', borderRadius: '9999px', marginTop: '4px' }}>
+                        Unlocked
+                      </span>
                     </div>
-                    <span style={{ fontWeight: 700, fontSize: '0.8rem', color: '#0f172a' }}>{b.title}</span>
-                    <span style={{ fontSize: '0.7rem', color: '#64748b' }}>{b.subtext}</span>
-                    <span style={{ fontSize: '0.65rem', fontWeight: 700, color: '#16a34a', background: '#dcfce7', padding: '2px 8px', borderRadius: '9999px', marginTop: '4px' }}>
-                      Unlocked
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -1639,9 +1722,20 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
                         if (submissionFilter === 'wrong') return !s.is_accepted;
                         return true;
                       })
-                      .map((sub) => (
-                        <tr key={sub.id}>
-                          <td className={styles.probName}>{sub.problem}</td>
+                      .map((sub) => {
+                        const subHref = sub.href || (sub.slug ? `/student/practice/${sub.slug}` : '/student/practice');
+                        return (
+                        <tr key={sub.id} style={{ cursor: 'pointer' }}>
+                          <td className={styles.probName}>
+                            <Link
+                              href={subHref}
+                              onClick={() => setActiveModal(null)}
+                              style={{ color: 'inherit', textDecoration: 'none' }}
+                              title="Open problem & submission history"
+                            >
+                              {sub.problem}
+                            </Link>
+                          </td>
                           <td>
                             <span
                               className={`${styles.diffBadge} ${
@@ -1666,7 +1760,8 @@ export const PlatformTab: React.FC<PlatformTabProps> = ({
                           </td>
                           <td className={styles.dateCell}>{sub.date}</td>
                         </tr>
-                      ))}
+                        );
+                      })}
                   </tbody>
                 </table>
               </div>

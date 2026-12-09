@@ -413,7 +413,13 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
   const searchParams = useSearchParams();
 
   // Route state
-  const initTab = searchParams.get('tab') === 'plans' ? 'Study Plans' : 'All Problems';
+  const rawTabParam = (searchParams.get('tab') || '').toLowerCase();
+  const initTab =
+    rawTabParam === 'plans'
+      ? 'Study Plans'
+      : rawTabParam === 'saved'
+      ? 'Saved'
+      : 'All Problems';
   const [activeTab, setActiveTab] = useState<string>(initTab);
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
 
@@ -436,6 +442,9 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
 
   // Sync with URL query parameters (?topic=, ?problem=)
   useEffect(() => {
+    const tabParam = (searchParams.get('tab') || '').toLowerCase();
+    if (tabParam === 'plans') setActiveTab('Study Plans');
+    else if (tabParam === 'saved') setActiveTab('Saved');
     const topicParam = searchParams.get('topic');
     if (topicParam !== null) {
       setSelectedTopic(topicParam);
@@ -444,7 +453,7 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
     if (probParam) {
       router.push(`${baseRoute}/${probParam}`);
     }
-  }, [searchParams, router]);
+  }, [searchParams, router, baseRoute]);
 
   // Pagination
   const [page, setPage] = useState(1);
@@ -721,9 +730,11 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
           <div>
             <h1 className={styles.headerTitle}>{activeTab === 'Study Plans' ? 'Study Plans' : 'Practice Library'}</h1>
             <p className={styles.headerSubtitle}>
-              <span>{problems.length.toLocaleString()} Curated Coding Challenges</span>
+              <span>
+                {problems.length.toLocaleString()} Curated Coding {problems.length === 1 ? 'Challenge' : 'Challenges'}
+              </span>
               <span className={styles.headerSubtitleDot}>•</span>
-              <span>{topics.length} Core Topics</span>
+              <span>{topics.length} Core {topics.length === 1 ? 'Topic' : 'Topics'}</span>
               <span className={styles.headerSubtitleDot}>•</span>
               <span>Algorithms &amp; Data Structures</span>
             </p>
@@ -1268,84 +1279,131 @@ function PracticeLibraryInner({ baseRoute }: { baseRoute: string }) {
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))',
                 gap: 12,
                 marginBottom: 20,
               }}
             >
-              {collections.map((c) => (
-                <div
-                  key={c.id}
-                  className={styles.collectionCard}
-                  onClick={async () => {
-                    const detail = await practiceExtraService.collectionItems(c.id).catch(() => null);
-                    if (detail) setSelectedColl(detail);
-                  }}
-                >
-                  <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Folder size={15} color="#7c3aed" /> {c.title}
-                  </p>
-                  <p style={{ margin: '4px 0 0', fontSize: 12, color: '#64748b' }}>{c.item_count} problem(s)</p>
-                </div>
-              ))}
+              {collections.map((c) => {
+                const isSelected = selectedColl?.collection.id === c.id;
+                const countLabel = `${c.item_count} ${c.item_count === 1 ? 'problem' : 'problems'}`;
+                return (
+                  <div
+                    key={c.id}
+                    className={`${styles.collectionCard} ${isSelected ? styles.collectionCardActive : ''}`}
+                    onClick={async () => {
+                      const detail = await practiceExtraService.collectionItems(c.id).catch(() => null);
+                      if (detail) setSelectedColl(detail);
+                    }}
+                  >
+                    <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'flex-start', gap: 8, lineHeight: 1.35 }}>
+                      <Folder size={16} color="#7c3aed" style={{ flexShrink: 0, marginTop: 2 }} />
+                      <span>{c.title}</span>
+                    </p>
+                    {c.description && (
+                      <p style={{ margin: '6px 0 0', fontSize: 12, color: '#64748b', lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                        {c.description}
+                      </p>
+                    )}
+                    <p style={{ margin: '8px 0 0', fontSize: 11.5, fontWeight: 700, color: '#6d28d9' }}>{countLabel}</p>
+                  </div>
+                );
+              })}
             </div>
           )}
 
-          {selectedColl && (
-            <div
-              style={{
-                background: '#ffffff',
-                borderRadius: 14,
-                border: '1px solid #e2e8f0',
-                padding: 16,
-                marginBottom: 20,
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                <h4 style={{ margin: 0, fontSize: 15, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <FolderOpen size={17} color="#7c3aed" /> {selectedColl.collection.title}
-                </h4>
-                <button
-                  className={styles.resetBtn}
-                  onClick={() => setSelectedColl(null)}
-                >
-                  Close
-                </button>
-              </div>
-              {selectedColl.items.map((it) => (
-                <div
-                  key={it.id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    padding: '8px 0',
-                    borderBottom: '1px solid #f1f5f9',
-                  }}
-                >
-                  <span
-                    className={styles.probTitleText}
-                    onClick={() => it.problem && goToProblem(it.problem.slug)}
-                  >
-                    {it.problem?.title ?? 'Problem'}
-                  </span>
+          {selectedColl && (() => {
+            const isDayPlan = /day/i.test(selectedColl.collection.title || '');
+            return (
+              <div className={styles.collPanel}>
+                <div className={styles.collHeader}>
+                  <div className={styles.collTitleWrap}>
+                    <FolderOpen size={18} color="#7c3aed" style={{ flexShrink: 0, marginTop: 2 }} />
+                    <div style={{ minWidth: 0 }}>
+                      <h4 className={styles.collTitleText}>{selectedColl.collection.title}</h4>
+                      <p className={styles.collDescText}>
+                        {selectedColl.items.length} {selectedColl.items.length === 1 ? 'problem' : 'problems'}
+                        {selectedColl.collection.description ? ` · ${selectedColl.collection.description}` : ''}
+                      </p>
+                    </div>
+                  </div>
                   <button
-                    className={styles.resetBtn}
-                    onClick={async () => {
-                      await practiceExtraService.removeFromCollection(selectedColl.collection.id, it.id).catch(() => {});
-                      const detail = await practiceExtraService
-                        .collectionItems(selectedColl.collection.id)
-                        .catch(() => null);
-                      if (detail) setSelectedColl(detail);
-                      refreshCollections();
-                    }}
+                    type="button"
+                    className={styles.collCloseBtn}
+                    onClick={() => setSelectedColl(null)}
                   >
-                    Remove
+                    Close
                   </button>
                 </div>
-              ))}
-            </div>
-          )}
+
+                {selectedColl.items.length === 0 ? (
+                  <p style={{ margin: '10px 0 2px', fontSize: 13, color: '#94a3b8' }}>
+                    This collection is empty. Add problems from the Practice Library.
+                  </p>
+                ) : (
+                  selectedColl.items.map((it, idx) => {
+                    const diff = it.problem?.difficulty || 'Easy';
+                    const diffCls =
+                      diff === 'Easy'
+                        ? styles.diffEasy
+                        : diff === 'Medium'
+                        ? styles.diffMedium
+                        : styles.diffHard;
+                    return (
+                      <div key={it.id} className={styles.collRow}>
+                        <div className={styles.collRowLeft}>
+                          <span className={styles.collDayBadge}>
+                            {isDayPlan ? `Day ${idx + 1}` : `#${idx + 1}`}
+                          </span>
+                          <div className={styles.collProbInfo}>
+                            <span
+                              className={styles.probTitleText}
+                              onClick={() => it.problem && goToProblem(it.problem.slug)}
+                            >
+                              {it.problem?.title ?? 'Problem'}
+                            </span>
+                            <div className={styles.collMetaRow}>
+                              <span className={`${styles.diffPill} ${diffCls}`}>{diff}</span>
+                              {it.problem?.nexlab_topic && (
+                                <span className={styles.topicPillItem}>{it.problem.nexlab_topic}</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className={styles.collActions}>
+                          {it.problem?.slug && (
+                            <button
+                              type="button"
+                              className={styles.solveActionBtn}
+                              onClick={() => goToProblem(it.problem!.slug)}
+                            >
+                              <span>Solve</span>
+                              <ChevronRight size={13} />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className={styles.collActionBtn}
+                            onClick={async () => {
+                              await practiceExtraService.removeFromCollection(selectedColl.collection.id, it.id).catch(() => {});
+                              const detail = await practiceExtraService
+                                .collectionItems(selectedColl.collection.id)
+                                .catch(() => null);
+                              if (detail) setSelectedColl(detail);
+                              refreshCollections();
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            );
+          })()}
 
           {/* Starred problems table */}
           <div className={styles.tableCard}>

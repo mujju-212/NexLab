@@ -522,7 +522,7 @@ export default function IndividualShell({
                   initials={initials}
                   roleLabel={roleLabel}
                   profileHref="/practice/profile"
-                  settingsHref="/practice/profile?tab=billing"
+                  settingsHref="/practice/profile?tab=preferences"
                   buttonClass={styles.profileChip}
                   avatarClass={styles.avatarLg}
                   avatarStyle={{ background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)', color: '#5b21b6', border: '1.5px solid #ddd6fe' }}

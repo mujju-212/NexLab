@@ -1357,11 +1357,10 @@
   padding-top: 14px;
   padding-bottom: 6px;
   border-top: 1.5px solid var(--surface-muted);
-  margin-top: 14px;
+  margin-top: 18px;
   flex-shrink: 0;
   background: var(--surface-elevated);
-  position: sticky;
-  bottom: 0;
+  position: relative;
   z-index: 20;
 }
 
@@ -1409,10 +1408,17 @@
   box-shadow: 0 4px 14px rgba(124, 58, 237, 0.28);
 }
 
-.nextContinueBtn:hover {
+.nextContinueBtn:hover:not(:disabled) {
   background: var(--primary-hover);
   transform: translateY(-1px);
   box-shadow: 0 6px 18px rgba(124, 58, 237, 0.35);
+}
+
+.nextContinueBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
 }
 
 .nextLabelFull {

@@ -17,6 +17,8 @@ import {
   Lock,
   PieChart,
   ChevronRight,
+  Sprout,
+  Gem,
 } from 'lucide-react';
 import { platformUserService } from '@/services/platform-user.service';
 import type {
@@ -117,13 +119,31 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
   // Real Database Badges Catalog reference
   const earnedBadges = standing?.badges ?? [];
   const catalogBadges = [
-    { badge_id: 'first_solve', title: 'First Steps', sub: 'First solve', icon: '⭐' },
-    { badge_id: 'speed_demon', title: 'Speed Demon', sub: 'Solve in < 5 min', icon: '⚡' },
-    { badge_id: 'easy_10', title: 'Beginner Badge', sub: 'Path completed', icon: '🎯' },
-    { badge_id: 'streak_7', title: 'Streak Master', sub: '7-day streak', icon: '🔥' },
-    { badge_id: 'centurion', title: '100 Solves', sub: 'Century milestone', icon: '🏆' },
-    { badge_id: 'hard_5', title: 'Hard Hitter', sub: 'Solve 5 Hard', icon: '💎' },
+    { badge_id: 'first_solve', title: 'First Steps', sub: 'First solve' },
+    { badge_id: 'speed_demon', title: 'Speed Demon', sub: 'Solve in < 5 min' },
+    { badge_id: 'easy_10', title: 'Beginner Badge', sub: 'Path completed' },
+    { badge_id: 'streak_7', title: 'Streak Master', sub: '7-day streak' },
+    { badge_id: 'centurion', title: '100 Solves', sub: 'Century milestone' },
+    { badge_id: 'hard_5', title: 'Hard Hitter', sub: 'Solve 5 Hard' },
   ];
+  const renderCatalogBadgeIcon = (badgeId: string) => {
+    switch (badgeId) {
+      case 'first_solve':
+        return <Sprout size={18} color="#ffffff" />;
+      case 'speed_demon':
+        return <Zap size={18} color="#ffffff" />;
+      case 'easy_10':
+        return <Target size={18} color="#ffffff" />;
+      case 'streak_7':
+        return <Flame size={18} color="#ffffff" />;
+      case 'centurion':
+        return <Trophy size={18} color="#ffffff" />;
+      case 'hard_5':
+        return <Gem size={18} color="#ffffff" />;
+      default:
+        return <Award size={18} color="#ffffff" />;
+    }
+  };
 
 
   // Leaderboard data from real database
@@ -385,7 +405,7 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
               </div>
               <div className={styles.keyStatValWrap}>
                 <span className={styles.keyStatVal}>{totalSolved}</span>
-                <span className={styles.keyStatLbl}>Problems Solved</span>
+                <span className={styles.keyStatLbl}>{totalSolved === 1 ? 'Problem Solved' : 'Problems Solved'}</span>
               </div>
             </div>
 
@@ -451,7 +471,6 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
             {catalogBadges.map((badge) => {
               const earned = earnedBadges.find((b) => b.badge_id === badge.badge_id || b.title === badge.title);
               const isLocked = !earned;
-              const badgeIcon = (earned?.icon === '🌱' || badge.icon === '🌱') ? '⭐' : (earned?.icon || badge.icon);
 
               return (
                 <div
@@ -486,7 +505,7 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
                         pointerEvents: 'none',
                       }}
                     >
-                      {isLocked ? <Lock size={15} color="#94a3b8" /> : badgeIcon}
+                      {isLocked ? <Lock size={15} color="#94a3b8" /> : renderCatalogBadgeIcon(badge.badge_id)}
                     </div>
                   </div>
                   <div className={styles.badgeTitle}>{badge.title}</div>
@@ -1020,7 +1039,7 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
                             {row.student_name}
                             {isCurrentUser && <span style={{ color: '#7c3aed', fontWeight: 700 }}> (You)</span>}
                           </span>
-                          {row.position === 1 && <span title="Platform Rank 1">👑</span>}
+                          {row.position === 1 && <Crown size={14} color="#f59e0b" aria-label="Platform Rank 1" />}
                         </div>
                       </td>
                       <td className={styles.tdCell}>
@@ -1036,7 +1055,7 @@ export const PlatformLadderTab: React.FC<PlatformLadderTabProps> = ({
                       </td>
                       <td className={styles.tdCell}>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#ea580c', fontWeight: 700 }}>
-                          🔥 {row.streak_days ?? 0}
+                          <Flame size={13} color="#ea580c" /> {row.streak_days ?? 0}
                         </span>
                       </td>
                     </tr>

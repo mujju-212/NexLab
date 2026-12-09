@@ -255,9 +255,11 @@
 }
 
 .langDropdown {
-  appearance: none;
-  -webkit-appearance: none;
-  background: transparent;
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  background-color: transparent;
+  background-image: none !important;
   border: none;
   font-family: inherit;
   font-size: 12.5px;

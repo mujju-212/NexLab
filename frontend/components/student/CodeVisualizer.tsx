@@ -221,6 +221,13 @@ function CodeVisualizer({
       );
       return;
     }
+    if (!code || !code.trim()) {
+      setLoading(false);
+      setTrace(null);
+      setRunError('');
+      setError('');
+      return;
+    }
     setLoading(true); setError(''); setRunError(''); setTrace(null); setIdx(0); setPlaying(false);
     const langKey = (language || 'python').toLowerCase();
     try {

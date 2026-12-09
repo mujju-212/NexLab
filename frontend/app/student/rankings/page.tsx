@@ -515,7 +515,9 @@ export default function StudentRankingsPage() {
                     <BookOpen size={15} className={styles.subjectSelectorIcon} />
                     <span>Select Enrolled Subject:</span>
                   </div>
-                  <span className={styles.subjectBadge}>{subjects.length} Subjects</span>
+                  <span className={styles.subjectBadge}>
+                    {subjects.length} {subjects.length === 1 ? 'Subject' : 'Subjects'}
+                  </span>
                 </div>
 
                 <div className={styles.subjectPillsQuickList}>
@@ -552,7 +554,7 @@ export default function StudentRankingsPage() {
                 />
               </div>
               <div style={{ fontSize: '13px', fontWeight: 600, color: '#64748b' }}>
-                Showing {cohortSize} students · {scope.charAt(0).toUpperCase() + scope.slice(1)} Cohort
+                Showing {cohortSize} {cohortSize === 1 ? 'student' : 'students'} · {scope.charAt(0).toUpperCase() + scope.slice(1)} Cohort
                 {scope === 'subject' && ` (${activeSubjectName})`}
               </div>
             </div>
@@ -608,12 +610,12 @@ export default function StudentRankingsPage() {
                 <div className={styles.stickyUserBar}>
                   <div className={styles.stickyLeft}>
                     <div className={styles.stickyRankCircle}>
-                      #{currentUserEntry.position}
+                      {currentUserEntry.position != null ? `#${currentUserEntry.position}` : '—'}
                     </div>
                     <div>
                       <p className={styles.stickyTitle}>Your Position in Current Scope</p>
                       <p className={styles.stickySub}>
-                        Rank #{currentUserEntry.position} of {cohortSize} {cohortSize === 1 ? 'student' : 'students'} ·{' '}
+                        {currentUserEntry.position != null ? `Rank #${currentUserEntry.position}` : 'Unranked'} of {cohortSize} {cohortSize === 1 ? 'student' : 'students'} ·{' '}
                         {percentileText(currentUserEntry.percentile, cohortSize, currentUserEntry.position)}
                         {scope === 'subject' && ` · ${activeSubjectName}`}
                       </p>
@@ -622,7 +624,9 @@ export default function StudentRankingsPage() {
                   <div className={styles.stickyRight}>
                     <div style={{ textAlign: 'right' }}>
                       <div style={{ fontSize: '11px', color: '#c4b5fd', fontWeight: 600 }}>COMPOSITE SCORE</div>
-                      <div className={styles.stickyScore}>{currentUserEntry.rank_score} pts</div>
+                      <div className={styles.stickyScore}>
+                        {currentUserEntry.rank_score != null ? `${currentUserEntry.rank_score} pts` : '—'}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -654,7 +658,7 @@ export default function StudentRankingsPage() {
                         {pagedItems.map((item) => {
                           const isCurrentUser = item.is_current_user;
                           const pos = item.position;
-                          const isMedal = pos <= 3;
+                          const isMedal = pos != null && pos <= 3;
                           const medalIcon =
                             pos === 1 ? <Trophy size={15} color="#b45309" aria-label="Rank 1" /> :
                             pos === 2 ? <Medal size={15} color="#64748b" aria-label="Rank 2" /> :
@@ -668,7 +672,7 @@ export default function StudentRankingsPage() {
                             >
                               <td>
                                 <span className={`${styles.rankPill} ${isMedal ? styles.rankTop : ''}`}>
-                                  {medalIcon || `#${pos}`}
+                                  {medalIcon || (pos != null ? `#${pos}` : '—')}
                                 </span>
                               </td>
                               <td>
@@ -690,7 +694,7 @@ export default function StudentRankingsPage() {
                                   </div>
                                 </div>
                               </td>
-                              <td className={styles.scoreTd}>{item.rank_score}</td>
+                              <td className={styles.scoreTd}>{item.rank_score != null ? item.rank_score : '—'}</td>
                               <td style={{ fontWeight: 600, color: '#475569' }}>
                                 {percentileText(item.percentile, cohortSize, item.position)}
                               </td>

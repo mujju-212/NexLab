@@ -346,6 +346,7 @@ export default function ProfilePage() {
               </div>
               <button
                 className={styles.saveBtn}
+                style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
                 onClick={saveProfile}
                 disabled={profileSaving}
               >
@@ -436,6 +437,7 @@ export default function ProfilePage() {
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 18 }}>
               <button
                 className={styles.saveBtn}
+                style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
                 onClick={saveProfile}
                 disabled={profileSaving}
               >

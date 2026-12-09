@@ -308,7 +308,11 @@ export default function SubmissionsPage() {
           </div>
           <p className={styles.summaryValue}>{gradedCount}</p>
           <p className={styles.summarySub}>
-            {pendingCount > 0 ? `${pendingCount} awaiting review` : 'All attempts graded'}
+            {rows.length === 0
+              ? 'No attempts yet'
+              : pendingCount > 0
+                ? `${pendingCount} awaiting review`
+                : 'All attempts graded'}
           </p>
         </div>
 
@@ -495,6 +499,11 @@ export default function SubmissionsPage() {
                   <div className={styles.subRight}>
                     {s.grade != null ? (
                       <ScoreRingPill score={s.grade} />
+                    ) : (s as { is_exam?: boolean; results_released?: boolean }).is_exam && !(s as { results_released?: boolean }).results_released ? (
+                      <div className={styles.pendingBadge} style={{ background: '#f5f3ff', color: '#6d28d9', borderColor: '#ddd6fe' }}>
+                        <Clock size={14} />
+                        <span>Pending Release</span>
+                      </div>
                     ) : (
                       <div className={styles.pendingBadge}>
                         <Clock size={14} />
@@ -525,21 +534,33 @@ export default function SubmissionsPage() {
                     ))}
                   </div>
                   <div className={styles.subActions}>
-                    <Link
-                      href={`/student/pre-lab/${s.experiment_id}`}
-                      className={styles.viewBtn}
-                    >
-                      <ExternalLink size={13} />
-                      <span>Open Pre-Lab</span>
-                    </Link>
-                    <button
-                      type="button"
-                      className={`${styles.reportBtn} ${isOpen ? styles.reportBtnActive : ''}`}
-                      onClick={() => toggleDetail(s.experiment_id)}
-                    >
-                      {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                      <span>{isOpen ? 'Hide Grade & Feedback' : 'View Grade & Feedback'}</span>
-                    </button>
+                    {(s as { is_exam?: boolean; exam_id?: string }).is_exam ? (
+                      <Link
+                        href={`/student/exams/${(s as { exam_id?: string }).exam_id || s.experiment_id}/result`}
+                        className={styles.viewBtn}
+                      >
+                        <ExternalLink size={13} />
+                        <span>View Exam Result</span>
+                      </Link>
+                    ) : (
+                      <>
+                        <Link
+                          href={`/student/pre-lab/${s.experiment_id}`}
+                          className={styles.viewBtn}
+                        >
+                          <ExternalLink size={13} />
+                          <span>Open Pre-Lab</span>
+                        </Link>
+                        <button
+                          type="button"
+                          className={`${styles.reportBtn} ${isOpen ? styles.reportBtnActive : ''}`}
+                          onClick={() => toggleDetail(s.experiment_id)}
+                        >
+                          {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                          <span>{isOpen ? 'Hide Grade & Feedback' : 'View Grade & Feedback'}</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 

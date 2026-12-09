@@ -611,7 +611,7 @@ export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activi
             <div>
               <div className={styles.heatmapMilestoneLabel}>Most Active Day</div>
               <div className={styles.heatmapMilestoneTitle}>{maxDailyDate || '—'}</div>
-              <div className={styles.heatmapMilestoneSub} style={{ color: '#059669' }}>{maxDailySolves} solves</div>
+              <div className={styles.heatmapMilestoneSub} style={{ color: '#059669' }}>{maxDailySolves} {maxDailySolves === 1 ? 'solve' : 'solves'}</div>
             </div>
           </div>
 
@@ -1077,7 +1077,7 @@ export const PlatformActivityTab: React.FC<PlatformActivityTabProps> = ({ activi
                   <Star size={13} />
                   <span>Most in a Day</span>
                 </div>
-                <div className={styles.recordVal}>{maxDailySolves} solves</div>
+                <div className={styles.recordVal}>{maxDailySolves} {maxDailySolves === 1 ? 'solve' : 'solves'}</div>
                 <div className={styles.recordSub}>{maxDailyDate || '—'}</div>
               </div>
             </div>

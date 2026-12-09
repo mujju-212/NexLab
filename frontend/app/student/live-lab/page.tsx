@@ -165,11 +165,11 @@ export default function StudentLiveLabPage() {
     setCatchupBusy(session.id);
     setNotice('');
     try {
-      await studentService.startCatchup(session.id);
-      router.push(`/student/live-lab/${session.id}`);
+      // Navigate first with ?catchup=1 so canceling on the confirmation gate
+      // never prematurely mutates attendance to 'partial'.
+      router.push(`/student/live-lab/${session.id}?catchup=1`);
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : 'Could not start catch-up');
-    } finally {
+      setNotice(e instanceof Error ? e.message : 'Could not open catch-up');
       setCatchupBusy(null);
     }
   };

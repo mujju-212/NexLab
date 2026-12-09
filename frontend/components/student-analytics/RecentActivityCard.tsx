@@ -86,32 +86,43 @@ export const RecentActivityCard: React.FC<RecentActivityCardProps> = ({ overview
         <div className={styles.activityList}>
           {activities.length === 0 ? (
             <p style={{ textAlign: 'center', color: '#64748b', padding: '1.5rem 0' }}>No recent activity is recorded for this period.</p>
-          ) : activities.slice(0, 3).map((item) => (
-            <div key={item.id} className={styles.activityItem}>
-              <div className={styles.activityLeft}>
-                {getIcon(item)}
-                <div className={styles.activityText}>
-                  <h3>{item.title || 'Activity title unavailable'}</h3>
-                  <p>{item.category || ''}</p>
+          ) : activities.slice(0, 3).map((item) => {
+            const targetHref =
+              item.href ||
+              (item.slug ? `/student/practice/${item.slug}` : item.experiment_id ? `/student/pre-lab/${item.experiment_id}` : item.type === 'practice' ? '/student/practice' : '/student/submissions');
+            return (
+              <Link
+                key={item.id}
+                href={targetHref}
+                className={styles.activityItem}
+                style={{ textDecoration: 'none', color: 'inherit', cursor: 'pointer' }}
+                title={item.type === 'practice' ? 'Open problem & submission history' : 'Open experiment'}
+              >
+                <div className={styles.activityLeft}>
+                  {getIcon(item)}
+                  <div className={styles.activityText}>
+                    <h3>{item.title || 'Activity title unavailable'}</h3>
+                    <p>{item.category || ''}</p>
+                  </div>
                 </div>
-              </div>
 
-              <div className={styles.activityRight}>
-                <div className={styles.activityScoreRow}>
-                  {getStatusBadge(item.status)}
-                  <span
-                    className={styles.activityScore}
-                    style={{
-                      color: item.status === 'Accepted' ? '#16a34a' : '#0f172a',
-                    }}
-                  >
-                    {item.score_display || '—'}
-                  </span>
+                <div className={styles.activityRight}>
+                  <div className={styles.activityScoreRow}>
+                    {getStatusBadge(item.status)}
+                    <span
+                      className={styles.activityScore}
+                      style={{
+                        color: item.status === 'Accepted' ? '#16a34a' : '#0f172a',
+                      }}
+                    >
+                      {item.score_display || '—'}
+                    </span>
+                  </div>
+                  <span className={styles.activityTime}>{item.time_ago || 'Time unavailable'}</span>
                 </div>
-                <span className={styles.activityTime}>{item.time_ago || 'Time unavailable'}</span>
-              </div>
-            </div>
-          ))}
+              </Link>
+            );
+          })}
         </div>
       </div>
 
@@ -217,32 +228,50 @@ export const RecentActivityCard: React.FC<RecentActivityCardProps> = ({ overview
               {filteredActivities.length === 0 ? (
                 <p style={{ textAlign: 'center', color: '#94a3b8', padding: '2rem 0' }}>No activity matching this filter.</p>
               ) : (
-                filteredActivities.map((item) => (
-                  <div key={item.id} className={styles.activityItem} style={{ border: '1px solid #f1f5f9', borderRadius: '0.75rem', padding: '0.75rem 1rem' }}>
-                    <div className={styles.activityLeft}>
-                      {getIcon(item)}
-                      <div className={styles.activityText}>
-                        <h3 style={{ fontSize: '0.88rem' }}>{item.title}</h3>
-                        <p>{item.category || ''}</p>
+                filteredActivities.map((item) => {
+                  const targetHref =
+                    item.href ||
+                    (item.slug ? `/student/practice/${item.slug}` : item.experiment_id ? `/student/pre-lab/${item.experiment_id}` : item.type === 'practice' ? '/student/practice' : '/student/submissions');
+                  return (
+                    <Link
+                      key={item.id}
+                      href={targetHref}
+                      onClick={() => setIsModalOpen(false)}
+                      className={styles.activityItem}
+                      style={{
+                        border: '1px solid #f1f5f9',
+                        borderRadius: '0.75rem',
+                        padding: '0.75rem 1rem',
+                        textDecoration: 'none',
+                        color: 'inherit',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div className={styles.activityLeft}>
+                        {getIcon(item)}
+                        <div className={styles.activityText}>
+                          <h3 style={{ fontSize: '0.88rem' }}>{item.title}</h3>
+                          <p>{item.category || ''}</p>
+                        </div>
                       </div>
-                    </div>
 
-                    <div className={styles.activityRight}>
-                      <div className={styles.activityScoreRow}>
-                        {getStatusBadge(item.status)}
-                        <span
-                          className={styles.activityScore}
-                          style={{
-                            color: item.status === 'Accepted' ? '#16a34a' : '#0f172a',
-                          }}
-                        >
-                          {item.score_display || '—'}
-                        </span>
+                      <div className={styles.activityRight}>
+                        <div className={styles.activityScoreRow}>
+                          {getStatusBadge(item.status)}
+                          <span
+                            className={styles.activityScore}
+                            style={{
+                              color: item.status === 'Accepted' ? '#16a34a' : '#0f172a',
+                            }}
+                          >
+                            {item.score_display || '—'}
+                          </span>
+                        </div>
+                        <span className={styles.activityTime}>{item.time_ago || 'Time unavailable'}</span>
                       </div>
-                      <span className={styles.activityTime}>{item.time_ago || 'Time unavailable'}</span>
-                    </div>
-                  </div>
-                ))
+                    </Link>
+                  );
+                })
               )}
             </div>
 

@@ -438,7 +438,7 @@ export default function StudentShell({ activePage, children, title, subtitle, ch
         </main>
 
         {/* ══ MOBILE BOTTOM TAB BAR (visible on <860px screens) ══ */}
-        {chrome && (
+        {chrome && isMobile && (
           <nav className={styles.tabBar} aria-label="Mobile Navigation">
             {MOBILE_BOTTOM_TABS.map((tab) => {
               const active = isMobileTabActive(tab);

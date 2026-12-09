@@ -133,7 +133,8 @@ function diffClass(d: string) {
 }
 
 function timeSince(iso: string): string {
-  const d = new Date(iso);
+  const normalized = iso && !/(Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? `${iso}Z` : iso;
+  const d = new Date(normalized);
   const diff = Date.now() - d.getTime();
   const mins = Math.floor(diff / 60000);
   if (mins < 1) return 'just now';
@@ -830,31 +831,34 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
             {/* ── Hints tab ── */}
             {leftTab === 'hints' && (
               <>
-                <div style={{ marginBottom: '.75rem', fontSize: '.85rem', color: '#64748b', fontWeight: 600 }}>
-                  Hints help you think — try solving without them first!
-                </div>
-                {hintShown === 0 ? (
-                  <button type="button" className={styles.hintBtn} onClick={() => setHintShown(1)}>
-                    <Lightbulb size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                    Show Hint 1
-                  </button>
-                ) : (
-                  problem.hints?.slice(0, hintShown).map((h, i) => (
-                    <div key={i} className={styles.hintBox}>
-                      <strong>Hint {i + 1}:</strong> {h}
-                    </div>
-                  ))
-                )}
-                {hintShown > 0 && hintShown < (problem.hints?.length || 0) && (
-                  <button type="button" className={styles.hintBtn} style={{ marginTop: '.5rem' }}
-                    onClick={() => setHintShown(h => h + 1)}>
-                    Show Hint {hintShown + 1}
-                  </button>
-                )}
-                {!problem.hints?.length && (
+                {!problem.hints?.length ? (
                   <div style={{ color: '#64748b', fontWeight: 600, fontSize: '.85rem' }}>
                     No hints available for this problem.
                   </div>
+                ) : (
+                  <>
+                    <div style={{ marginBottom: '.75rem', fontSize: '.85rem', color: '#64748b', fontWeight: 600 }}>
+                      Hints help you think — try solving without them first!
+                    </div>
+                    {hintShown === 0 ? (
+                      <button type="button" className={styles.hintBtn} onClick={() => setHintShown(1)}>
+                        <Lightbulb size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                        Show Hint 1
+                      </button>
+                    ) : (
+                      problem.hints.slice(0, hintShown).map((h, i) => (
+                        <div key={i} className={styles.hintBox}>
+                          <strong>Hint {i + 1}:</strong> {h}
+                        </div>
+                      ))
+                    )}
+                    {hintShown > 0 && hintShown < problem.hints.length && (
+                      <button type="button" className={styles.hintBtn} style={{ marginTop: '.5rem' }}
+                        onClick={() => setHintShown(h => h + 1)}>
+                        Show Hint {hintShown + 1}
+                      </button>
+                    )}
+                  </>
                 )}
               </>
             )}
@@ -963,6 +967,7 @@ export default function ProblemSolverPage({ slug, baseRoute }: ProblemSolverPage
           <div className={`${styles.editorToolbar} ${mobilePane === 'results' ? styles.mobileHidden : ''}`}>
             <select
               className={styles.langSelect}
+              style={{ WebkitAppearance: 'none', MozAppearance: 'none', appearance: 'none' }}
               value={language}
               onChange={e => switchLang(e.target.value)}
               aria-label="Programming language"

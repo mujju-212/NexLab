@@ -293,6 +293,8 @@ export const platformUserService = {
       problem_id: string;
       title: string;
       slug: string;
+      href?: string;
+      source?: string;
       difficulty: string;
       nexlab_topic: string;
       status: string;

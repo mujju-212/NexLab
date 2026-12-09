@@ -421,7 +421,13 @@ export const TopStandingsRow: React.FC<TopStandingsRowProps> = ({
               <Shield size={15} fill="#ef4444" className={styles.levelIcon} />
             </div>
             <div className={styles.ratingRow}>{ratingVal} rating</div>
-            <span className={styles.percentilePurple}>{globalPct != null ? `Top ${globalPct}% globally` : 'No global rank'}</span>
+            <span className={styles.percentilePurple}>
+              {globalPct != null
+                ? `Top ${globalPct}% globally`
+                : (platform?.global_rank != null
+                  ? `Global Rank #${platform.global_rank}`
+                  : 'No global rank')}
+            </span>
             <div className={styles.levelProgressBar}>
               <div
                 className={styles.levelProgressFill}

@@ -660,7 +660,7 @@ export default function IndividualDashboardPage() {
             </div>
             <div className={styles.kpiBody}>
               <div className={styles.kpiValue}>{totalSolved}</div>
-              <div className={styles.kpiLabel}>Problems Solved</div>
+              <div className={styles.kpiLabel}>{totalSolved === 1 ? 'Problem Solved' : 'Problems Solved'}</div>
               <div className={styles.kpiSub}>Across library &amp; courses →</div>
             </div>
           </div>
@@ -682,7 +682,7 @@ export default function IndividualDashboardPage() {
             </div>
             <div className={styles.kpiBody}>
               <div className={styles.kpiValue}>{coursesInProgress}</div>
-              <div className={styles.kpiLabel}>Courses in Progress</div>
+              <div className={styles.kpiLabel}>{coursesInProgress === 1 ? 'Course in Progress' : 'Courses in Progress'}</div>
               <div className={styles.kpiSub}>
                 {courses.length} available · {courseCompletionPct}% done
               </div>

@@ -685,7 +685,10 @@ export default function QuestPage({ baseRoute }: { baseRoute: string }) {
                 {weeklyQuests?.completed_count ?? 0}/{weeklyQuests?.total_count ?? 0} completed
               </span>
               <span className={styles.resetsBadge}>
-                <Clock size={13} /> Resets in {weeklyQuests?.resets_in ?? '—'}
+                <Clock size={13} />{' '}
+                {weeklyQuests?.resets_in === 'Ends today'
+                  ? 'Ends today'
+                  : `Resets in ${weeklyQuests?.resets_in ?? '—'}`}
               </span>
             </div>
           </div>
