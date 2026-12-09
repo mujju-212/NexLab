@@ -48,10 +48,12 @@ _DB_CACHE_TTL_S = 15.0
 DEFAULT_GROQ_POOL_FAST = ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b']
 DEFAULT_GROQ_POOL_QUALITY = ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b']
 DEFAULT_OPENROUTER_MODELS = [
-    'liquid/lfm-2.5-2.6b:free',
-    'nvidia/nemotron-3.5-lightning:free',
-    'cohere/north-mini-code:free',
+    'nvidia/nemotron-3.5-super-vl:free',
     'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+    'recursive/flint-v1.1:free',
+    'liquid/lfm-3-1.7b:free',
+    'openrouter/free',
+    'nvidia/nemotron-3.5-lightning:free',
 ]
 DEFAULT_GEMINI_MODELS = ['gemini-flash-latest', 'gemini-3-flash-preview']
 
@@ -242,6 +244,26 @@ def _load_env_fallback_specs(allowed_providers=None) -> list[ProviderConfigSpec]
                 quality_model=m,
                 priority=970 + idx,
                 timeout_seconds=45,
+                source='env',
+            ))
+
+    hcnsec_key = _cfg_or_env('HCNSEC_API_KEY')
+    hcnsec_url = _cfg_or_env('HCNSEC_BASE_URL', 'https://api.hcnsec.cn/v1')
+    if hcnsec_key and 'openai_compatible' in allowed:
+        raw_models = _cfg_or_env('HCNSEC_MODELS', 'qwen4-35b-a3b,spark-x2.5')
+        h_models = [m.strip() for m in raw_models.split(',') if m.strip()]
+        for idx, m in enumerate(h_models):
+            specs.append(ProviderConfigSpec(
+                id=f'env:hcnsec:{idx}',
+                name=f'Hcnsec #{idx + 1} (env)',
+                provider_type='openai_compatible',
+                api_key=hcnsec_key,
+                base_url=hcnsec_url,
+                fast_model=m,
+                quality_model=m,
+                priority=980 + idx,
+                timeout_seconds=15,
+                supports_tools=False,
                 source='env',
             ))
 

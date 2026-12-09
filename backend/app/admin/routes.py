@@ -98,12 +98,14 @@ def create_institution():
 
     # Never accept or reuse a caller-supplied/shared bootstrap password.
     temp_password = _new_temp_password()
+    admin_full_name = (data.get('admin_name') or '').strip() or 'Institution Admin'
     institution = Institution(
         name=name,
         code=code,
         email_domain=(data.get('email_domain') or '').strip() or None,
         address=(data.get('address') or '').strip() or None,
         contact_email=email,
+        billing_contact_person=admin_full_name,
         plan=plan,
     )
     try:
@@ -113,7 +115,7 @@ def create_institution():
             institution_id=institution.id,
             email=email,
             password_hash=bcrypt.hashpw(temp_password.encode(), bcrypt.gensalt()).decode(),
-            full_name=(data.get('admin_name') or '').strip() or 'Institution Admin',
+            full_name=admin_full_name,
             role='institution_admin',
             must_change_password=True,
         )
@@ -2075,11 +2077,107 @@ def portal_update_ticket_status(ticket_id):
 
 help_bp = Blueprint('help_portal', __name__, url_prefix='/api/help')
 
+PLATFORM_USER_FAQS = [
+    {
+        'id': 'learner-faq-1',
+        'category': 'execution',
+        'category_title': 'Code Execution',
+        'question': 'Why did my code submission time out or fail to compile?',
+        'answer': (
+            'Submissions run in an isolated Docker sandbox with strict CPU, memory, and timeout limits. '
+            'Check for infinite loops, excessive recursion, or mismatched language selection, and make sure '
+            'your printed output matches the expected format exactly.'
+        ),
+        'tags': ['timeout', 'sandbox', 'compile', 'run', 'execution'],
+        'order': 1,
+        'is_published': True,
+    },
+    {
+        'id': 'learner-faq-2',
+        'category': 'courses',
+        'category_title': 'Courses & Practice',
+        'question': 'What is the difference between Courses and the Practice Library?',
+        'answer': (
+            'Courses offer structured, step-by-step lessons and interactive virtual lab simulations with completion '
+            'certificates. The Practice Library contains coding problems organized by topic, difficulty, and curated '
+            'study plans so you can build interview and problem-solving fluency.'
+        ),
+        'tags': ['courses', 'practice', 'library', 'simulations', 'study plans'],
+        'order': 2,
+        'is_published': True,
+    },
+    {
+        'id': 'learner-faq-3',
+        'category': 'progress',
+        'category_title': 'XP, Streaks & Ranks',
+        'question': 'How do XP, daily streaks, badges, and global rankings work?',
+        'answer': (
+            'You earn XP the first time you solve a unique problem, complete a course exercise, or claim a daily check-in. '
+            'Solving at least one item per day extends your streak. Badges unlock automatically as you hit milestones, '
+            'and your rating updates your position on the Platform Ladder.'
+        ),
+        'tags': ['xp', 'streak', 'badges', 'rank', 'leaderboard', 'progress'],
+        'order': 3,
+        'is_published': True,
+    },
+    {
+        'id': 'learner-faq-4',
+        'category': 'ai',
+        'category_title': 'AI Coding Coach',
+        'question': 'How many AI Coach calls do I get each day?',
+        'answer': (
+            'Your daily AI Coach allowance depends on your current plan (Free, Pro, or Ultimate) and resets every day. '
+            'You can monitor remaining calls from the dashboard header pill or upgrade your plan under Profile -> Billing.'
+        ),
+        'tags': ['ai', 'coach', 'quota', 'hints', 'limit'],
+        'order': 4,
+        'is_published': True,
+    },
+    {
+        'id': 'learner-faq-5',
+        'category': 'billing',
+        'category_title': 'Billing & Certificates',
+        'question': 'Where can I download my subscription invoice or course certificates?',
+        'answer': (
+            'Open Profile -> Billing to view plan status, switch between Monthly and Yearly billing, and download printable '
+            'invoices. Verified course certificates appear under Progress -> Courses & Certs and Profile once you finish a course.'
+        ),
+        'tags': ['billing', 'invoice', 'receipt', 'certificate', 'pro', 'upgrade'],
+        'order': 5,
+        'is_published': True,
+    },
+    {
+        'id': 'learner-faq-6',
+        'category': 'account',
+        'category_title': 'Account & Support',
+        'question': 'How do I report a bug or update my learning preferences?',
+        'answer': (
+            'To adjust your default language, editor theme, AI coaching style, or notifications, open Profile -> Preferences. '
+            'To report an issue, submit a ticket on this page with the Bug Report category and keep diagnostic context attached.'
+        ),
+        'tags': ['bug', 'ticket', 'settings', 'preferences', 'account', '2fa'],
+        'order': 6,
+        'is_published': True,
+    },
+]
+
 
 @help_bp.route('/faqs', methods=['GET'])
 @require_auth
 def list_help_faqs():
-    """Return published Help FAQs for any authenticated user."""
+    """Return published Help FAQs scoped to the requester's audience/role."""
+    audience = (request.args.get('audience') or '').strip().lower()
+    user_role = getattr(g, 'user_role', None) or getattr(g, 'role', None)
+    if not user_role:
+        from app.models.user import User
+        u = db.session.get(User, g.user_id)
+        user_role = u.role if u else None
+
+    if audience in ('platform_user', 'individual', 'learner') or (
+        not audience and user_role == 'platform_user'
+    ):
+        return jsonify({'faqs': PLATFORM_USER_FAQS}), 200
+
     from app.models.help import FAQArticle
     from app.institution.routes import _ensure_default_faqs
 

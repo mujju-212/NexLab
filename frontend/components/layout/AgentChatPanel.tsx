@@ -804,10 +804,15 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
     return ctx;
   }, [pathname, pageContext, copilotStore.screenContext]);
 
-  // Auto-scroll on messages change
+  // Auto-scroll on messages change (including after rich tables expand)
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
-  }, [messages, busy]);
+    const el = scrollRef.current;
+    if (!el) return;
+    const raf = requestAnimationFrame(() => {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [messages, busy, open]);
 
   // ── External topbar toggle event ──
   useEffect(() => {

@@ -484,7 +484,11 @@ def student_recommend_next_problem(topic: str = None, difficulty: str = None, li
         if weak_m:
             target_topic = weak_m.concept
 
-    q = Problem.query.filter(Problem.is_active == True)
+    q = Problem.query.filter(
+        Problem.is_active == True,
+        Problem.slug != 'array-two-sum',
+        func.length(func.coalesce(Problem.description, '')) >= 80,
+    )
     if solved_ids:
         q = q.filter(~Problem.id.in_(solved_ids))
     if target_topic:
@@ -495,12 +499,23 @@ def student_recommend_next_problem(topic: str = None, difficulty: str = None, li
     if difficulty and difficulty.capitalize() in ('Easy', 'Medium', 'Hard'):
         q = q.filter(Problem.difficulty == difficulty.capitalize())
 
-    problems = q.order_by(Problem.acceptance.desc()).limit(min(int(limit or 4), 8)).all()
+    problems = (
+        q.order_by(Problem.acceptance.desc().nullslast())
+        .limit(min(int(limit or 4), 8))
+        .all()
+    )
     if not problems:
-        q2 = Problem.query.filter(Problem.is_active == True)
+        q2 = Problem.query.filter(
+            Problem.is_active == True,
+            Problem.slug != 'array-two-sum',
+        )
         if solved_ids:
             q2 = q2.filter(~Problem.id.in_(solved_ids))
-        problems = q2.order_by(Problem.acceptance.desc()).limit(min(int(limit or 4), 8)).all()
+        problems = (
+            q2.order_by(Problem.acceptance.desc().nullslast())
+            .limit(min(int(limit or 4), 8))
+            .all()
+        )
 
     return {
         'target_skill_focus': target_topic or 'Core Algorithms & Data Structures',
@@ -685,7 +700,11 @@ def enroll_and_build_study_plan(plan_name_or_goal: str = 'Data Structures & Algo
         topic=plan_name_or_goal if len(plan_name_or_goal) < 25 else None,
         count=min(int(days or 7), 8),
     )
-    doc_res = platform_generate_study_plan(target_goal=plan_name_or_goal, days=days)
+    doc_res = platform_generate_study_plan(
+        target_goal=plan_name_or_goal,
+        days=days,
+        problems_override=playlist.get('problems') or None,
+    )
 
     return {
         'success': True,
@@ -848,30 +867,60 @@ def platform_analyze_practice_code(problem_slug: str = None, code: str = None,
 
 
 def platform_generate_study_plan(target_goal: str = 'Data Structures & Algorithms Mastery',
-                             days: int = 7, **_):
-    """Generate a personalized multi-day coding study plan (.md)."""
+                             days: int = 7, problems_override: list = None, **_):
+    """Generate a personalized multi-day coding study plan (.md) aligned with the saved playlist."""
     stats = platform_get_my_practice_stats()
-    recs = student_recommend_next_problem(limit=8)
     days = max(3, min(int(days or 7), 30))
 
-    weak_topics = [t['topic'] for t in (stats.get('weakest_topics') or [])] or ['Arrays & Hashing', 'Two Pointers', 'Trees', 'Dynamic Programming']
+    if problems_override:
+        rec_list = list(problems_override)
+    else:
+        recs = student_recommend_next_problem(limit=min(days, 8))
+        rec_list = recs.get('recommended_problems') or []
+
+    solved_total = max(
+        int(stats.get('problems_solved') or 0),
+        int(stats.get('unique_problems_solved') or 0),
+    )
+    # Derive focus topics from the actual problems scheduled (no mismatched round-robin labels)
+    seen_topics = []
+    for item in rec_list:
+        t = (item.get('topic') or '').strip()
+        if t and t not in seen_topics:
+            seen_topics.append(t)
+    focus_topics = seen_topics or [t['topic'] for t in (stats.get('weakest_topics') or [])] or ['Arrays & Hashing', 'Trees', 'Dynamic Programming']
+
+    diff_guidance = {
+        'Easy': 'Identify the core pattern first, then trace one edge case by hand before submitting.',
+        'Medium': 'Write down your brute-force complexity first, then optimize with the right data structure.',
+        'Hard': 'Break the problem into subproblems/invariants and double-check constraint limits before coding.',
+    }
+
     lines = [
         f"# {days}-Day Personalized Coding Roadmap: {target_goal}",
-        f"**Generated:** {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')} | **Current Problems Solved:** {stats.get('unique_problems_solved', 0)}",
+        f"**Generated:** {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')} | **Current Problems Solved:** {solved_total}",
         "",
-        "## Priority Skill Gaps Identified",
-        f"- **Focus Topics:** {', '.join(weak_topics)}",
+        "## Focus Topics",
+        f"- **Scheduled Topics:** {', '.join(focus_topics)}",
         "",
         "## Day-by-Day Action Plan",
     ]
-    rec_list = recs.get('recommended_problems') or []
     for d in range(1, days + 1):
-        topic_focus = weak_topics[(d - 1) % len(weak_topics)]
-        prob_item = rec_list[(d - 1) % len(rec_list)] if rec_list else {'title': f'{topic_focus} Practice Problem', 'difficulty': 'Easy/Medium', 'slug': ''}
-        lines.append(
-            f"- **Day {d} ({topic_focus}):** Solve **{prob_item['title']}** ({prob_item['difficulty']}) "
-            f"— Review time/space complexity and test boundary inputs without hints."
-        )
+        if rec_list:
+            prob_item = rec_list[(d - 1) % len(rec_list)]
+            topic_focus = (prob_item.get('topic') or focus_topics[(d - 1) % len(focus_topics)]).strip()
+            diff_label = (prob_item.get('difficulty') or 'Medium').strip()
+            slug = (prob_item.get('slug') or '').strip()
+            url_md = f" ([Open problem](/practice/library/{slug}))" if slug else ""
+            tip = diff_guidance.get(diff_label, diff_guidance['Medium'])
+            lines.append(
+                f"- **Day {d} ({topic_focus}):** Solve **{prob_item['title']}** ({diff_label}){url_md} — {tip}"
+            )
+        else:
+            topic_focus = focus_topics[(d - 1) % len(focus_topics)]
+            lines.append(
+                f"- **Day {d} ({topic_focus}):** Practice 1–2 problems in {topic_focus} and note edge cases."
+            )
 
     md_text = "\n".join(lines)
     doc_meta = save_generated_document(
@@ -1082,7 +1131,34 @@ def build_complete_experiment_suite(
             uid = inst_u.id
             g.user_id = uid
 
-    # 1. Resolve target Subject (batched lookup)
+    # 1. Resolve target Subject (batched lookup, with acronym/alias matching e.g. 'dsa' -> 'Data Structures')
+    _SUBJ_ALIASES = {
+        'dsa': ('data structure', 'ds lab', 'csq201', 'algorithm'),
+        'ds': ('data structure', 'ds lab'),
+        'oop': ('object oriented', 'java'),
+        'dbms': ('database', 'sql'),
+        'os': ('operating system',),
+        'cn': ('computer network', 'networking'),
+        'ml': ('machine learning',),
+        'ai': ('artificial intelligence',),
+    }
+    def _subject_matches(subj_obj, query_str: str) -> bool:
+        if not query_str:
+            return True
+        q_low = query_str.strip().lower()
+        name_low = (subj_obj.name or '').lower()
+        code_low = (subj_obj.code or '').lower()
+        if q_low in name_low or (code_low and q_low in code_low):
+            return True
+        initials = ''.join(w[0] for w in re.findall(r'[a-zA-Z]+', name_low))
+        if len(q_low) >= 2 and q_low == initials:
+            return True
+        for alias, needles in _SUBJ_ALIASES.items():
+            if q_low == alias or re.search(rf'\b{alias}\b', q_low):
+                if any(n in name_low or n in code_low for n in needles):
+                    return True
+        return False
+
     ss_rows = _instructor_section_subjects()
     ss_subj_ids = list({ss.subject_id for ss in ss_rows if ss.subject_id})
     subj_map = {
@@ -1091,14 +1167,15 @@ def build_complete_experiment_suite(
     subj = None
     for ss in ss_rows:
         s = subj_map.get(ss.subject_id)
-        if s and (not subject_name or subject_name.lower() in s.name.lower() or (s.code and subject_name.lower() in s.code.lower())):
+        if s and _subject_matches(s, subject_name):
             subj = s
             break
     if not subj and subject_name:
-        subj = Subject.query.filter(
-            Subject.institution_id == iid,
-            or_(Subject.name.ilike(f"%{subject_name.strip()}%"), Subject.code.ilike(f"%{subject_name.strip()}%"))
-        ).first()
+        all_inst_subjs = Subject.query.filter_by(institution_id=iid).all()
+        for s in all_inst_subjs:
+            if _subject_matches(s, subject_name):
+                subj = s
+                break
     if not subj:
         subj = Subject.query.filter_by(institution_id=iid).first()
     if not subj:
@@ -1165,10 +1242,13 @@ def build_complete_experiment_suite(
                     'never substitute a generic sum/echo task or unrelated template. Required keys: '
                     'aim, problem_statement, theory_md, runnable_code, starter_code, test_cases, quiz_questions, '
                     'viva_questions. The problem statement must define input/output format and constraints. '
-                    'runnable_code must solve that exact problem. starter_code must be a genuine incomplete scaffold '
-                    'with TODOs, not a full solution and not an echo placeholder. test_cases must be an array of '
-                    'objects with input_data, expected_output, is_hidden, points_weight, description; expected outputs '
-                    'must be correct for the statement. quiz_questions must contain topic-specific objects with '
+                    'runnable_code must solve that exact problem by reading strictly from standard input (sys.stdin / input()) '
+                    'and printing the exact result to standard output (stdout). starter_code must be a genuine incomplete scaffold '
+                    'with TODOs that also reads from stdin and prints to stdout, not a full solution and not an echo placeholder. '
+                    'test_cases must be an array of objects with input_data, expected_output, is_hidden, points_weight, description; '
+                    'CRITICAL: input_data MUST be raw plain text fed directly to stdin (e.g., command lines like "ENQUEUE 10\\nDEQUEUE"), '
+                    'NEVER Python code statements like "ll = MyClass(); ll.append(1)". expected_output must match the exact stdout '
+                    'printed by runnable_code when given input_data on stdin. quiz_questions must contain topic-specific objects with '
                     'question_text, exactly four options, correct_answer (A/B/C/D), and explanation. viva_questions '
                     'must contain topic-specific question, expected_answer, topics, difficulty. '
                     'Keep it tight and complete: theory_md under 550 words, code compact, each quiz explanation under 40 words. '

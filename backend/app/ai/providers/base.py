@@ -264,7 +264,10 @@ def estimate_usage(messages: list[dict], content: str) -> LLMUsage:
 # ── Shared PID-Safe Keep-Alive HTTP Client Pool ──────────────────────────────
 
 import httpcore
-from httpcore.backends.sync import SyncBackend as _HttpcoreSyncBackend
+try:
+    from httpcore._backends.sync import SyncBackend as _HttpcoreSyncBackend
+except ImportError:
+    from httpcore.backends.sync import SyncBackend as _HttpcoreSyncBackend
 
 
 class _SSRFPinnedSyncBackend(_HttpcoreSyncBackend):

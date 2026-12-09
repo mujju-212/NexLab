@@ -474,6 +474,43 @@ function renderVizBlock(block: NexlabVizBlock, idx: number, onSelectFollowup?: (
   return null;
 }
 
+function linkifyRelativePaths(text: string, keyPrefix: string): React.ReactNode[] {
+  const pathRe = /(\/practice\/[A-Za-z0-9\-/_]+)/g;
+  const parts = text.split(pathRe);
+  return parts.map((part, i) => {
+    if (/^\/practice\/[A-Za-z0-9\-/_]+$/.test(part)) {
+      const safeHref = safeUrl(part);
+      if (safeHref) {
+        return (
+          <a key={`${keyPrefix}-lnk-${i}`} href={safeHref}>
+            {part}
+          </a>
+        );
+      }
+    }
+    return part;
+  });
+}
+
+function renderWithLineBreaks(node: React.ReactNode, linkify = false, keyPrefix = 'nd'): React.ReactNode {
+  if (typeof node === 'string') {
+    if (!/<br\s*\/?>/i.test(node)) {
+      return linkify ? linkifyRelativePaths(node, keyPrefix) : node;
+    }
+    const parts = node.split(/<br\s*\/?>/i);
+    return parts.flatMap((part, i) => {
+      const rendered = linkify ? linkifyRelativePaths(part, `${keyPrefix}-${i}`) : part;
+      return i === 0 ? [rendered] : [<br key={`${keyPrefix}-br-${i}`} />, rendered];
+    });
+  }
+  if (Array.isArray(node)) {
+    return node.map((child, i) => (
+      <React.Fragment key={i}>{renderWithLineBreaks(child, linkify, `${keyPrefix}-${i}`)}</React.Fragment>
+    ));
+  }
+  return node;
+}
+
 export function AgentRichMessage({
   content,
   onSelectFollowup,
@@ -512,10 +549,37 @@ export function AgentRichMessage({
                   </a>
                 );
               },
+              table({ children, ...props }) {
+                return (
+                  <div className={styles.markdownTableWrap}>
+                    <table {...props}>{children}</table>
+                  </div>
+                );
+              },
+              td({ children, ...props }) {
+                return <td {...props}>{renderWithLineBreaks(children, true, 'td')}</td>;
+              },
+              th({ children, ...props }) {
+                return <th {...props}>{renderWithLineBreaks(children)}</th>;
+              },
               code({ className, children, ...props }) {
-                const isBlock = Boolean(className) || String(children).includes('\n');
+                const rawText = String(children);
+                const isBlock = Boolean(className) || rawText.includes('\n');
                 if (isBlock) {
                   return <CodeBlockWithCopy className={className}>{children}</CodeBlockWithCopy>;
+                }
+                const trimmed = rawText.trim();
+                if (/^\/(practice|api\/ai\/generated-docs)\/[A-Za-z0-9\-/_]+$/.test(trimmed)) {
+                  const safeHref = safeUrl(trimmed);
+                  if (safeHref) {
+                    return (
+                      <a href={safeHref} style={{ textDecoration: 'underline', color: '#6d28d9' }}>
+                        <code className={className} {...props}>
+                          {children}
+                        </code>
+                      </a>
+                    );
+                  }
                 }
                 return (
                   <code className={className} {...props}>
