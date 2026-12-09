@@ -18,6 +18,7 @@ Live proctored coding labs · 65 role-scoped AI agent tools · PostgreSQL 17 FOR
 [![LiveKit](https://img.shields.io/badge/LiveKit-WebRTC_Cloud-002B36?style=flat-square)](https://livekit.io/)
 [![AI Router](https://img.shields.io/badge/AI-Groq%20%7C%20OpenRouter%20%7C%20Gemini-F05A28?style=flat-square)](https://groq.com/)
 [![Docker Runner](https://img.shields.io/badge/Code_Runner-Docker_Sandbox-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
+[![GitDiagram](https://img.shields.io/badge/GitDiagram-Interactive_Map-7C3AED?style=flat-square)](https://gitdiagram.com/mujju-212/nexlab)
 
 <br />
 
@@ -66,6 +67,112 @@ NexLab is structured across four decoupled tiers: five Next.js 15 App Router por
 <p align="center">
   <img src="files/diagrams/system-architecture.png" alt="NexLab System Architecture" width="100%" />
 </p>
+
+### End-to-End Codebase Workflow
+
+How each of the 5 user personas flows from Next.js 15 App Router modules through Flask 3.0 blueprints, core engines, and PostgreSQL `FORCE RLS` storage. Open the standalone [Interactive Architecture Explorer](files/architecture-map.html) (pan, zoom, search, flow highlighting &amp; direct GitHub links) or browse the [live GitDiagram map](https://gitdiagram.com/mujju-212/nexlab).
+
+<p align="center">
+  <img src="files/diagrams/codebase-workflow.png" alt="NexLab End-to-End Codebase Workflow Map" width="100%" />
+</p>
+
+<details>
+<summary><b>Interactive Clickable Flowchart (GitHub Native Mermaid)</b></summary>
+
+```mermaid
+flowchart LR
+  subgraph ACTORS["01 · Actors"]
+    A1(["Platform Admin"])
+    A2(["Institution Admin"])
+    A3(["Instructor"])
+    A4(["Student"])
+    A5(["Practice Learner"])
+  end
+
+  subgraph FE["02 · Frontend Portals (Next.js 15)"]
+    F1["Admin Web App<br/>frontend/app/admin/"]
+    F2["Institution Web App<br/>frontend/app/institution/"]
+    F3["Instructor Web App<br/>frontend/app/instructor/"]
+    F4["Student Lab IDE<br/>frontend/app/student/"]
+    F5["Practice Portal<br/>frontend/app/practice/"]
+  end
+
+  subgraph BE["03 · API Blueprints (Flask 3.0)"]
+    B1["Platform Admin API<br/>admin/platform.py"]
+    B2["Institution API<br/>institution/routes.py"]
+    B3["Instructor API<br/>instructor/routes.py"]
+    B4["Student Lab API<br/>student/routes.py"]
+    B5["Practice API<br/>practice/routes.py"]
+  end
+
+  subgraph ENG["04 · Core Engines & Services"]
+    E1["Claw-Code AI Harness<br/>ai/harness_v3.py · role_tools.py"]
+    E2["Code Execution Engine<br/>exec_engine/ (Docker)"]
+    E3["ML & Analytics<br/>ml/ · analytics/"]
+    E4["Core Domain Services<br/>services/"]
+  end
+
+  subgraph DATA["05 · Data, RLS & Runtime"]
+    D1[("ORM Models<br/>backend/app/models/")]
+    D2["Tenant RLS Context<br/>backend/app/db_rls.py"]
+    D3[("PostgreSQL 15/17<br/>FORCE RLS · pgvector(768)")]
+    D4["Docker · LiveKit<br/>Groq / OpenRouter / Gemini"]
+  end
+
+  A1 --> F1
+  A2 --> F2
+  A3 --> F3
+  A4 --> F4
+  A5 --> F5
+
+  F1 -->|/api/admin| B1
+  F2 -->|/api/institution| B2
+  F3 -->|/api/instructor| B3
+  F4 -->|/api/student| B4
+  F5 -->|/api/practice| B5
+
+  B1 --> E1
+  B1 --> E4
+  B2 --> E1
+  B2 --> E3
+  B2 --> E4
+  B3 --> E1
+  B3 --> E3
+  B3 --> E4
+  B4 --> E2
+  B4 --> E3
+  B4 --> E1
+  B5 --> E2
+  B5 --> E1
+
+  E1 --> D2
+  E1 --> D4
+  E2 --> D4
+  E3 --> D1
+  E4 --> D1
+  D1 --> D3
+  D2 --> D3
+
+  click F1 "https://github.com/mujju-212/NexLab/tree/main/frontend/app/admin"
+  click F2 "https://github.com/mujju-212/NexLab/tree/main/frontend/app/institution"
+  click F3 "https://github.com/mujju-212/NexLab/tree/main/frontend/app/instructor"
+  click F4 "https://github.com/mujju-212/NexLab/tree/main/frontend/app/student"
+  click F5 "https://github.com/mujju-212/NexLab/tree/main/frontend/app/practice"
+  click B1 "https://github.com/mujju-212/NexLab/blob/main/backend/app/admin/platform.py"
+  click B2 "https://github.com/mujju-212/NexLab/blob/main/backend/app/institution/routes.py"
+  click B3 "https://github.com/mujju-212/NexLab/blob/main/backend/app/instructor/routes.py"
+  click B4 "https://github.com/mujju-212/NexLab/blob/main/backend/app/student/routes.py"
+  click B5 "https://github.com/mujju-212/NexLab/blob/main/backend/app/practice/routes.py"
+  click E1 "https://github.com/mujju-212/NexLab/blob/main/backend/app/ai/harness_v3.py"
+  click E2 "https://github.com/mujju-212/NexLab/tree/main/backend/app/exec_engine"
+  click E3 "https://github.com/mujju-212/NexLab/tree/main/backend/app/ml"
+  click E4 "https://github.com/mujju-212/NexLab/tree/main/backend/app/services"
+  click D1 "https://github.com/mujju-212/NexLab/tree/main/backend/app/models"
+  click D2 "https://github.com/mujju-212/NexLab/blob/main/backend/app/db_rls.py"
+  click D3 "https://github.com/mujju-212/NexLab/blob/main/backend/migrations/versions/f6a7b8c9d0e2_reconcile_rls_and_live_schema.py"
+```
+
+</details>
 
 ## Role-Based Portals
 
@@ -178,7 +285,7 @@ User code from live labs, exams, and the practice playground executes inside eph
 | **Styling** | **CSS Modules** | Standard | Zero-runtime scoped styling with dark-mode glassmorphic design tokens |
 | **Backend Framework** | **Flask** | 3.0.3 | Modular blueprint API, app factory, CLI & background job orchestration |
 | **Database** | **PostgreSQL** | 17.x | Multi-tenant tables, UUID PKs, `FORCE ROW LEVEL SECURITY`, JSONB analytics |
-| **ORM & Migrations** | **SQLAlchemy / Alembic** | 3.1 / 1.13 | Declarative models and linear Alembic migration chain (`e5f6a7b8c9d3`) |
+| **ORM & Migrations** | **SQLAlchemy / Alembic** | 3.1 / 1.13 | Declarative models and linear Alembic migration chain (`f6a7b8c9d0e2`) |
 | **Real-Time & Workers** | **Flask-SocketIO / Worker** | 5.3.6 | Bidirectional live lab & proctoring events, Redis/in-memory state store, async workers |
 | **WebRTC Video** | **LiveKit Cloud** | Modern | Low-latency screen sharing and instructor viva conference rooms |
 | **Sandboxed Runner** | **Docker** | Optional | Disposable, network-isolated execution containers per submission |
@@ -319,7 +426,7 @@ NexLab/
 │   │   └── rate_limit_storage.py # Rate-limiting storage backend
 │   ├── database/                 # Schema DDL & idempotent demo seeders
 │   ├── docker/                   # App/DB Compose files & non-superuser RLS role bootstrap
-│   ├── migrations/versions/      # Linear Alembic migration history (head: e5f6a7b8c9d3)
+│   ├── migrations/versions/      # Linear Alembic migration history (head: f6a7b8c9d0e2)
 │   ├── tests/                    # 350+ pytest security, RLS, billing, AI & E2E tests
 │   ├── run.py                    # Flask + Socket.IO application entry point
 │   └── worker.py                 # Standalone background worker process

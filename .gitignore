@@ -138,3 +138,9 @@ build-log.txt
 
 # Local full-codebase technical documentation (never commit)
 technical_docs/
+
+# Local promo video deliverables & generation scripts (never commit)
+promo-video/
+
+# Local MemoryMesh cache/state
+.memorymesh/

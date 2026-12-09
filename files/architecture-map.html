@@ -1,0 +1,1077 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>NexLab — Interactive Architecture &amp; Workflow Map</title>
+<style>
+  :root {
+    --primary: #7c3aed;
+    --primary-dark: #6d28d9;
+    --primary-soft: #ede9fe;
+    --primary-tint: #f5f3ff;
+    --indigo: #4338ca;
+    --indigo-soft: #eef2ff;
+    --amber: #b45309;
+    --amber-soft: #fffbeb;
+    --amber-border: #fde68a;
+    --cyan: #0e7490;
+    --cyan-soft: #ecfeff;
+    --cyan-border: #a5f3fc;
+    --emerald: #047857;
+    --emerald-soft: #ecfdf5;
+    --emerald-border: #a7f3d0;
+    --ink: #0f172a;
+    --ink-2: #334155;
+    --muted: #64748b;
+    --border: #e2e8f0;
+    --surface: #ffffff;
+    --canvas: #f8fafc;
+    --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+    --font-mono: 'Cascadia Code', 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    color: var(--ink);
+    background: var(--canvas);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app {
+    display: grid;
+    grid-template-rows: auto auto 1fr;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  /* ── Top Header ── */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 20px;
+    background: rgba(255, 255, 255, 0.94);
+    border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(10px);
+    z-index: 30;
+  }
+  .brand { display: flex; align-items: center; gap: 11px; }
+  .brand-mark {
+    width: 30px; height: 30px; border-radius: 9px;
+    background: linear-gradient(135deg, #9333ea 0%, #6d28d9 100%);
+    display: inline-flex; align-items: center; justify-content: center;
+    box-shadow: 0 4px 12px rgba(124, 58, 237, 0.25);
+  }
+  .brand-title {
+    font-family: var(--font-display);
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    line-height: 1.15;
+  }
+  .brand-sub { font-size: 11.5px; color: var(--muted); }
+
+  .tabs {
+    display: inline-flex;
+    background: #f1f5f9;
+    padding: 3px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+  }
+  .tab {
+    border: none;
+    background: transparent;
+    padding: 6px 13px;
+    border-radius: 7px;
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .tab:hover { color: var(--ink); }
+  .tab.active {
+    background: #ffffff;
+    color: var(--primary-dark);
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+  }
+
+  .top-actions { display: flex; align-items: center; gap: 8px; }
+  .gh-link {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    border: 1px solid #ddd6fe;
+    background: var(--primary-tint);
+    color: var(--primary-dark);
+    font-size: 12px;
+    font-weight: 650;
+    text-decoration: none;
+    transition: all 0.15s ease;
+  }
+  .gh-link:hover { background: var(--primary-soft); border-color: #c4b5fd; }
+
+  /* ── Filter / Control Toolbar ── */
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 20px;
+    background: #ffffff;
+    border-bottom: 1px solid var(--border);
+    z-index: 25;
+    flex-wrap: wrap;
+  }
+  .search-wrap {
+    position: relative;
+    width: 270px;
+    max-width: 100%;
+  }
+  .search-wrap svg {
+    position: absolute;
+    left: 10px; top: 50%; transform: translateY(-50%);
+    color: #94a3b8;
+    pointer-events: none;
+  }
+  .search {
+    width: 100%;
+    padding: 6.5px 10px 6.5px 32px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: #f8fafc;
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    color: var(--ink);
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .search:focus {
+    background: #ffffff;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.14);
+  }
+  .filters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .fpill {
+    border: 1px solid var(--border);
+    background: #ffffff;
+    color: var(--ink-2);
+    padding: 4.5px 11px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.14s ease;
+  }
+  .fpill:hover { border-color: #cbd5e1; background: #f8fafc; }
+  .fpill.active {
+    background: var(--primary-tint);
+    border-color: #a78bfa;
+    color: var(--primary-dark);
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; }
+
+  .zoom-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    background: #f8fafc;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 2px;
+  }
+  .zbtn {
+    border: none;
+    background: transparent;
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 650;
+    padding: 4px 9px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+  .zbtn:hover { background: #e2e8f0; color: var(--ink); }
+  .zval {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--muted);
+    min-width: 42px;
+    text-align: center;
+  }
+
+  /* ── Main Viewport + Inspector ── */
+  .workspace {
+    position: relative;
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse 900px 500px at 10% 0%, rgba(124, 58, 237, 0.075), transparent 65%),
+      radial-gradient(ellipse 800px 460px at 90% 100%, rgba(147, 51, 234, 0.07), transparent 65%),
+      radial-gradient(rgba(124, 58, 237, 0.11) 1px, transparent 1px),
+      linear-gradient(160deg, #faf9ff 0%, #f8fafc 50%, #f4f2ff 100%);
+    background-size: 100% 100%, 100% 100%, 26px 26px, 100% 100%;
+    cursor: grab;
+    user-select: none;
+  }
+  .workspace.dragging { cursor: grabbing; }
+
+  .stage {
+    position: absolute;
+    left: 0; top: 0;
+    transform-origin: 0 0;
+    will-change: transform;
+  }
+
+  /* ── Lane Containers ── */
+  .lane {
+    position: absolute;
+    border-radius: 16px;
+    padding: 13px 14px;
+    border: 1.5px solid var(--border);
+    box-shadow: 0 8px 24px -12px rgba(109, 40, 217, 0.08);
+    pointer-events: none;
+  }
+  .lane.actors   { background: rgba(255,255,255,0.68); border-style: dashed; border-color: #cbd5e1; }
+  .lane.frontend { background: linear-gradient(180deg, rgba(250,248,255,0.92), rgba(245,243,255,0.92)); border-color: #ddd6fe; border-top: 3.5px solid #7c3aed; }
+  .lane.backend  { background: linear-gradient(180deg, rgba(248,250,255,0.92), rgba(238,242,255,0.92)); border-color: #c7d2fe; border-top: 3.5px solid #6366f1; }
+  .lane.engines  { background: linear-gradient(180deg, rgba(255,253,248,0.92), rgba(255,251,235,0.92)); border-color: #fde68a; border-top: 3.5px solid #d97706; }
+  .lane.data     { background: linear-gradient(180deg, rgba(246,254,251,0.92), rgba(236,253,245,0.92)); border-color: #a7f3d0; border-top: 3.5px solid #059669; }
+  .lane.cyan     { background: linear-gradient(180deg, rgba(247,254,255,0.92), rgba(236,254,255,0.92)); border-color: #a5f3fc; border-top: 3.5px solid #0891b2; }
+
+  .lane-eye { font-size: 9.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
+  .actors .lane-eye   { color: #64748b; }
+  .frontend .lane-eye { color: #6d28d9; }
+  .backend .lane-eye  { color: #4338ca; }
+  .engines .lane-eye  { color: #b45309; }
+  .data .lane-eye     { color: #047857; }
+  .cyan .lane-eye     { color: #0e7490; }
+  .lane-title { font-size: 13.5px; font-weight: 700; color: var(--ink); margin-top: 2px; }
+  .lane-sub { font-family: var(--font-mono); font-size: 10px; color: var(--muted); margin-top: 1px; }
+
+  /* ── Interactive Nodes ── */
+  .node {
+    position: absolute;
+    background: #ffffff;
+    border: 1.5px solid var(--border);
+    border-radius: 12px;
+    padding: 11px 12px;
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.045);
+    cursor: pointer;
+    transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease, opacity 0.18s ease;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+    z-index: 4;
+  }
+  .node:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 24px -8px rgba(124, 58, 237, 0.22);
+  }
+  .node.selected {
+    border-color: var(--primary) !important;
+    box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.2), 0 12px 26px -10px rgba(124, 58, 237, 0.3) !important;
+    z-index: 8;
+  }
+  .node.connected {
+    box-shadow: 0 8px 20px -8px rgba(124, 58, 237, 0.22);
+    z-index: 6;
+  }
+  .node.dimmed { opacity: 0.22; }
+  .node.layer-actors   { border-color: #c4b5fd; background: linear-gradient(180deg,#fff,#fcfbff); }
+  .node.layer-frontend { border-color: #ddd6fe; }
+  .node.layer-backend  { border-color: #c7d2fe; }
+  .node.layer-engines  { border-color: #fde68a; }
+  .node.layer-data     { border-color: #a7f3d0; }
+  .node.layer-cyan     { border-color: #a5f3fc; }
+
+  .node-title { font-size: 12.8px; font-weight: 700; color: var(--ink); line-height: 1.2; }
+  .node-path {
+    font-family: var(--font-mono);
+    font-size: 9.8px;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 5px;
+    width: fit-content;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .layer-actors .node-path   { background: #f5f3ff; color: #6d28d9; border: 1px solid #e9d5ff; }
+  .layer-frontend .node-path { background: #f5f3ff; color: #6d28d9; border: 1px solid #e9d5ff; }
+  .layer-backend .node-path  { background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; }
+  .layer-engines .node-path  { background: #fffbeb; color: #b45309; border: 1px solid #fde68a; }
+  .layer-data .node-path     { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+  .layer-cyan .node-path     { background: #ecfeff; color: #0e7490; border: 1px solid #a5f3fc; }
+  .node-desc {
+    font-size: 10.6px;
+    color: #475569;
+    line-height: 1.32;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  /* ── SVG Edges ── */
+  .edges-svg {
+    position: absolute;
+    left: 0; top: 0;
+    pointer-events: none;
+    z-index: 2;
+  }
+  .edge-path {
+    fill: none;
+    stroke-width: 1.8;
+    stroke-opacity: 0.42;
+    transition: stroke-opacity 0.16s ease, stroke-width 0.16s ease;
+  }
+  .edge-path.active {
+    stroke-opacity: 1;
+    stroke-width: 2.7;
+  }
+  .edge-path.dimmed { stroke-opacity: 0.08; }
+
+  .edge-label-bg {
+    fill: #ffffff;
+    stroke: #e2e8f0;
+    stroke-width: 1;
+    transition: opacity 0.16s ease;
+  }
+  .edge-label-txt {
+    font-family: var(--font-mono);
+    font-size: 9.2px;
+    font-weight: 600;
+    fill: #475569;
+    transition: opacity 0.16s ease;
+  }
+  .edge-lbl.dimmed { opacity: 0.12; }
+
+  /* ── Floating Hint ── */
+  .hint-bar {
+    position: absolute;
+    left: 16px;
+    bottom: 16px;
+    padding: 7px 12px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid var(--border);
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06);
+    font-size: 11.2px;
+    color: var(--muted);
+    z-index: 15;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    backdrop-filter: blur(8px);
+  }
+  .kbd {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 1.5px 5px;
+    border-radius: 4px;
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    color: var(--ink-2);
+  }
+
+  /* ── Inspector Drawer ── */
+  .inspector {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    bottom: 16px;
+    width: 340px;
+    max-width: calc(100vw - 32px);
+    background: rgba(255, 255, 255, 0.97);
+    border: 1.5px solid #e2e8f0;
+    border-radius: 16px;
+    box-shadow: 0 18px 46px -12px rgba(30, 20, 90, 0.16);
+    backdrop-filter: blur(12px);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transform: translateX(370px);
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+  }
+  .inspector.open {
+    transform: translateX(0);
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .insp-head {
+    padding: 16px 18px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .insp-badge {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 3px 8px;
+    border-radius: 999px;
+    margin-bottom: 6px;
+  }
+  .insp-title { font-family: var(--font-display); font-size: 17px; font-weight: 700; color: var(--ink); line-height: 1.22; }
+  .insp-close {
+    border: 1px solid var(--border);
+    background: #f8fafc;
+    color: var(--muted);
+    width: 28px; height: 28px;
+    border-radius: 8px;
+    font-size: 16px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .insp-close:hover { background: #f1f5f9; color: var(--ink); }
+  .insp-body {
+    padding: 16px 18px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    flex: 1;
+  }
+  .insp-sec-label {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  .insp-path {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: #f8fafc;
+    border: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--primary-dark);
+    word-break: break-all;
+  }
+  .insp-desc { font-size: 12.8px; color: var(--ink-2); line-height: 1.5; }
+  .conn-list { display: flex; flex-direction: column; gap: 6px; }
+  .conn-item {
+    border: 1px solid var(--border);
+    background: #f8fafc;
+    border-radius: 9px;
+    padding: 8px 10px;
+    cursor: pointer;
+    transition: all 0.12s ease;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    text-align: left;
+  }
+  .conn-item:hover { border-color: #c4b5fd; background: var(--primary-tint); }
+  .conn-name { font-size: 12px; font-weight: 650; color: var(--ink); }
+  .conn-lbl { font-family: var(--font-mono); font-size: 10px; color: var(--muted); }
+  .insp-foot {
+    padding: 12px 18px;
+    border-top: 1px solid var(--border);
+    background: #faf9ff;
+  }
+  .open-gh {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    width: 100%;
+    padding: 9px 14px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #7c3aed, #6d28d9);
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 650;
+    text-decoration: none;
+    box-shadow: 0 6px 16px -6px rgba(124, 58, 237, 0.55);
+    transition: filter 0.14s ease;
+  }
+  .open-gh:hover { filter: brightness(1.06); }
+
+  @media (max-width: 780px) {
+    .topbar { flex-wrap: wrap; }
+    .toolbar { gap: 8px; }
+    .search-wrap { width: 100%; }
+    .inspector { width: calc(100vw - 24px); left: 12px; right: 12px; top: auto; max-height: 55vh; transform: translateY(110%); }
+    .inspector.open { transform: translateY(0); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+          <path d="M7 17V7l10 10V7" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">NexLab Interactive Architecture Map</div>
+        <div class="brand-sub">Click any node to trace upstream/downstream flows &amp; open its source on GitHub</div>
+      </div>
+    </div>
+
+    <div class="tabs" role="tablist">
+      <button class="tab active" data-view="workflow">End-to-End Workflow</button>
+      <button class="tab" data-view="ai">AI Agent Harness</button>
+    </div>
+
+    <div class="top-actions">
+      <a class="gh-link" href="https://github.com/mujju-212/NexLab" target="_blank" rel="noopener">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
+        mujju-212/NexLab
+      </a>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div class="search-wrap">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="searchInput" class="search" type="search" placeholder="Search modules, paths, or roles… (/)" />
+      </div>
+      <div id="filters" class="filters"></div>
+    </div>
+
+    <div class="zoom-controls">
+      <button class="zbtn" id="zoomOut" title="Zoom out">−</button>
+      <span class="zval" id="zoomVal">100%</span>
+      <button class="zbtn" id="zoomIn" title="Zoom in">+</button>
+      <button class="zbtn" id="zoomFit" title="Fit diagram (0)">Fit</button>
+      <button class="zbtn" id="zoomReset">100%</button>
+    </div>
+  </div>
+
+  <main class="workspace" id="workspace">
+    <div class="stage" id="stage"></div>
+
+    <div class="hint-bar">
+      <span>Drag to pan</span>
+      <span>Scroll to zoom</span>
+      <span><span class="kbd">/</span> Search</span>
+      <span><span class="kbd">0</span> Fit</span>
+      <span><span class="kbd">Esc</span> Reset selection</span>
+    </div>
+
+    <aside class="inspector" id="inspector" aria-label="Module inspector">
+      <div class="insp-head">
+        <div>
+          <span class="insp-badge" id="inspBadge"></span>
+          <div class="insp-title" id="inspTitle"></div>
+        </div>
+        <button class="insp-close" id="inspClose" title="Close (Esc)">×</button>
+      </div>
+      <div class="insp-body">
+        <div>
+          <div class="insp-sec-label">Repository Path</div>
+          <div class="insp-path" id="inspPath"></div>
+        </div>
+        <div>
+          <div class="insp-sec-label">Role &amp; Responsibilities</div>
+          <p class="insp-desc" id="inspDesc"></p>
+        </div>
+        <div id="inspUpWrap">
+          <div class="insp-sec-label">Upstream Inputs</div>
+          <div class="conn-list" id="inspUp"></div>
+        </div>
+        <div id="inspDownWrap">
+          <div class="insp-sec-label">Downstream Targets</div>
+          <div class="conn-list" id="inspDown"></div>
+        </div>
+      </div>
+      <div class="insp-foot">
+        <a class="open-gh" id="inspGh" target="_blank" rel="noopener">Open in GitHub →</a>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<script>
+const GH_BASE = 'https://github.com/mujju-212/NexLab';
+const ghUrl = (p, isFile = false) => p ? `${GH_BASE}/${isFile ? 'blob' : 'tree'}/main/${p}` : GH_BASE;
+
+const LAYER_META = {
+  actors:   { label: 'Actors',   color: '#6d28d9', bg: '#f5f3ff', border: '#ddd6fe' },
+  frontend: { label: 'Frontend', color: '#7c3aed', bg: '#f5f3ff', border: '#ddd6fe' },
+  backend:  { label: 'Backend',  color: '#4338ca', bg: '#eef2ff', border: '#c7d2fe' },
+  engines:  { label: 'Engines',  color: '#b45309', bg: '#fffbeb', border: '#fde68a' },
+  cyan:     { label: 'Read / RAG', color: '#0e7490', bg: '#ecfeff', border: '#a5f3fc' },
+  data:     { label: 'Data & Infra', color: '#047857', bg: '#ecfdf5', border: '#a7f3d0' },
+};
+
+const VIEWS = {
+  workflow: {
+    width: 1580,
+    height: 670,
+    filters: ['actors', 'frontend', 'backend', 'engines', 'data'],
+    lanes: [
+      { id: 'l1', cls: 'actors',   x: 24,   y: 26, w: 204, h: 616, eye: '01 · Actors',            title: '5 User Personas',        sub: 'RBAC entry roles' },
+      { id: 'l2', cls: 'frontend', x: 274,  y: 26, w: 272, h: 616, eye: '02 · Frontend Portals',  title: 'Next.js 15 App Router',  sub: 'frontend/app/ · :3000' },
+      { id: 'l3', cls: 'backend',  x: 594,  y: 26, w: 278, h: 616, eye: '03 · API Blueprints',    title: 'Flask 3.0 Route Layer',  sub: 'backend/app/ · :5000' },
+      { id: 'l4', cls: 'engines',  x: 920,  y: 26, w: 312, h: 616, eye: '04 · Engines & Services',title: 'Business Logic Layer',   sub: 'backend/app/ · worker.py' },
+      { id: 'l5', cls: 'data',     x: 1280, y: 26, w: 276, h: 616, eye: '05 · Data & Runtime',    title: 'Persistence & Isolation',sub: 'Storage · Security · Cloud' },
+    ],
+    nodes: [
+      // Actors
+      { id: 'act-admin', x: 38, y: 102, w: 176, h: 80, layer: 'actors', title: 'Platform Admin', path: 'user_manual/01_platform_admin', desc: 'Global operations lead managing tenants, MRR/ARR billing, two-person approvals, impersonation governance, and AI kill-switches.' },
+      { id: 'act-inst',  x: 38, y: 198, w: 176, h: 80, layer: 'actors', title: 'Institution Admin', path: 'user_manual/02_institution_admin', desc: 'Deans, HODs, and lab superintendents configuring academic hierarchy, bulk rosters, AI budgets, billing, and compliance logs.' },
+      { id: 'act-instr', x: 38, y: 294, w: 176, h: 80, layer: 'actors', title: 'Instructor', path: 'user_manual/03_instructor', desc: 'Faculty and TAs authoring experiments, conducting live WebRTC proctored labs, reviewing plagiarism clusters, and grading viva voce.' },
+      { id: 'act-stud',  x: 38, y: 390, w: 176, h: 80, layer: 'actors', title: 'Student', path: 'user_manual/04_student', desc: 'Enrolled college learners completing pre-lab quizzes, live coding labs, timed exams with offline queue, and Socratic AI tutoring.' },
+      { id: 'act-prac',  x: 38, y: 486, w: 176, h: 80, layer: 'actors', title: 'Practice Learner', path: 'user_manual/05_individual_learner', desc: 'Self-serve programmers solving 2,700+ DSA/systems problems with XP streaks, study plans, playground, and public showcase profiles.' },
+
+      // Frontend
+      { id: 'fe-admin', x: 288, y: 102, w: 244, h: 80, layer: 'frontend', title: 'Admin Web App', path: 'frontend/app/admin', desc: 'Tenant lifecycle console, global billing & invoice ledger, two-person approval queues, AI provider registry, and observability.' },
+      { id: 'fe-inst',  x: 288, y: 198, w: 244, h: 80, layer: 'frontend', title: 'Institution Web App', path: 'frontend/app/institution', desc: 'Department/batch/section hierarchy builder, CSV roster importer, AI quota controls, plan change requests, and audit explorer.' },
+      { id: 'fe-instr', x: 288, y: 294, w: 244, h: 80, layer: 'frontend', title: 'Instructor Web App', path: 'frontend/app/instructor', desc: 'Experiment studio, Live Conductor room with LiveKit screen inspection, Grading Hub, and 11-tab cohort analytics dashboards.' },
+      { id: 'fe-stud',  x: 288, y: 390, w: 244, h: 80, layer: 'frontend', title: 'Student Lab IDE', path: 'frontend/app/student', desc: 'Distraction-free multi-language IDE, pre-lab quiz gates, exam runner with offline sync, mastery radar, and verified certificates.' },
+      { id: 'fe-prac',  x: 288, y: 486, w: 244, h: 80, layer: 'frontend', title: 'Practice Portal', path: 'frontend/app/practice', desc: '2,700+ problem bank, daily quests, streaks, multi-language sandbox playground, leaderboards, and creator workspace.' },
+      { id: 'fe-shared',x: 288, y: 580, w: 244, h: 48, layer: 'frontend', title: 'Edge Middleware & AI Panel', path: 'frontend/middleware.ts', isFile: true, desc: 'Cookie-only route guard, typed API clients (frontend/services/), and shared AgentChatPanel.tsx across all 5 role portals.' },
+
+      // Backend
+      { id: 'be-admin', x: 608, y: 102, w: 250, h: 80, layer: 'backend', title: 'Platform Admin API', path: 'backend/app/admin/platform.py', isFile: true, desc: 'Superadmin provisioning, plan catalog, Razorpay/Stripe webhooks, impersonation lock routes, and global incident operations.' },
+      { id: 'be-inst',  x: 608, y: 198, w: 250, h: 80, layer: 'backend', title: 'Institution API', path: 'backend/app/institution/routes.py', isFile: true, desc: 'Academic hierarchy CRUD, user onboarding, institutional AI budgets, audit trail exports, and quota-checked billing.' },
+      { id: 'be-instr', x: 608, y: 294, w: 250, h: 80, layer: 'backend', title: 'Instructor API', path: 'backend/app/instructor/routes.py', isFile: true, desc: 'Experiment authoring, live session conductor endpoints, extensions, exams, grading rollups, and cohort analytics APIs.' },
+      { id: 'be-stud',  x: 608, y: 390, w: 250, h: 80, layer: 'backend', title: 'Student Lab API', path: 'backend/app/student/routes.py', isFile: true, desc: 'Session join, code submission, exam runner, attendance tracking, Socratic hint requests, and personal mastery endpoints.' },
+      { id: 'be-prac',  x: 608, y: 486, w: 250, h: 80, layer: 'backend', title: 'Practice API', path: 'backend/app/practice/routes.py', isFile: true, desc: 'Self-serve problem catalog, submissions, quests, XP progression, study plan tracking, and public profiles.' },
+      { id: 'be-shared',x: 608, y: 580, w: 250, h: 48, layer: 'backend', title: 'Execution & Socket.IO Hub', path: 'backend/app/execution/routes.py', isFile: true, desc: 'Cross-cutting code runner routes with fail-closed compute quotas plus real-time WebSocket bus in backend/app/sockets/.' },
+
+      // Engines
+      { id: 'eng-ai',   x: 936, y: 102, w: 280, h: 118, layer: 'engines', title: 'AI Agent Harness', path: 'backend/app/ai/harness_v3.py', isFile: true, desc: 'Claw-Code multi-turn planner binding 65 role-scoped tools (role_tools.py), SHA-256 HITL approval cards, RAG, and SSRF-pinned failover.' },
+      { id: 'eng-exec', x: 936, y: 238, w: 280, h: 118, layer: 'engines', title: 'Code Execution Engine', path: 'backend/app/exec_engine', desc: 'Ephemeral Docker sandbox runner (--net=none, 256MB RAM, 0.5 vCPU, non-root RO FS), timeout reaper, and canonical verdicts (AC/WA/TLE/MLE/CE/RE).' },
+      { id: 'eng-ml',   x: 936, y: 374, w: 280, h: 118, layer: 'engines', title: 'ML & Analytics Engine', path: 'backend/app/ml', desc: 'Random Forest focus classifier (ROC-AUC = 0.9266), difflib + TF-IDF plagiarism clustering (>=0.85), BKT mastery, and analytics/ KPIs.' },
+      { id: 'eng-svc',  x: 936, y: 510, w: 280, h: 118, layer: 'engines', title: 'Core Domain Services', path: 'backend/app/services', desc: 'Invariant 100-pt grading engine, Razorpay/Stripe ISO 4217 billing, transactional email OTP, PDF reports, certificates, and storage.' },
+
+      // Data & Infra
+      { id: 'db-orm',   x: 1296, y: 102, w: 244, h: 118, layer: 'data', title: 'ORM Data Models', path: 'backend/app/models', desc: '133 declarative SQLAlchemy tables managed by a linear Alembic migration chain (head: f6a7b8c9d0e2).' },
+      { id: 'db-rls',   x: 1296, y: 238, w: 244, h: 118, layer: 'data', title: 'Tenant RLS Context', path: 'backend/app/db_rls.py', isFile: true, desc: 'Transaction-local PostgreSQL session context (app.institution_id & app.rls_bypass) enforcing strict FORCE RLS across 82 tables.' },
+      { id: 'db-pg',    x: 1296, y: 374, w: 244, h: 118, layer: 'data', title: 'PostgreSQL 15/17', path: 'backend/migrations/versions/f6a7b8c9d0e2_reconcile_rls_and_live_schema.py', isFile: true, desc: 'Primary tenant-isolated store with pgvector(768) embeddings, 7 pg_trgm GIN search indexes, Numeric money columns, and webhook_events dedup.' },
+      { id: 'db-ext',   x: 1296, y: 510, w: 244, h: 118, layer: 'data', title: 'External Backends', path: 'docker-compose.prod.yml', isFile: true, desc: 'Docker sandbox host, LiveKit Cloud WebRTC SFU, Redis state store, and SSRF-pinned Groq / OpenRouter / Gemini providers.' },
+    ],
+    edges: [
+      ['act-admin', 'fe-admin', 'HTTPS'],
+      ['act-inst',  'fe-inst',  'HTTPS'],
+      ['act-instr', 'fe-instr', 'HTTPS'],
+      ['act-stud',  'fe-stud',  'HTTPS / WSS'],
+      ['act-prac',  'fe-prac',  'HTTPS'],
+
+      ['fe-admin', 'be-admin', '/api/admin'],
+      ['fe-inst',  'be-inst',  '/api/institution'],
+      ['fe-instr', 'be-instr', '/api/instructor'],
+      ['fe-stud',  'be-stud',  '/api/student'],
+      ['fe-prac',  'be-prac',  '/api/practice'],
+      ['fe-shared','be-shared','proxy / ws'],
+
+      ['be-admin', 'eng-ai',  'tools'],
+      ['be-admin', 'eng-svc', 'billing'],
+      ['be-inst',  'eng-ai',  'RAG / tools'],
+      ['be-inst',  'eng-ml',  'KPIs'],
+      ['be-inst',  'eng-svc', 'quotas'],
+      ['be-instr', 'eng-ai',  'tools'],
+      ['be-instr', 'eng-ml',  'integrity'],
+      ['be-instr', 'eng-svc', 'grading'],
+      ['be-stud',  'eng-exec','run code'],
+      ['be-stud',  'eng-ml',  'focus'],
+      ['be-stud',  'eng-ai',  'Socratic'],
+      ['be-prac',  'eng-exec','sandbox'],
+      ['be-prac',  'eng-ai',  'hints'],
+      ['be-shared','eng-exec','dispatch'],
+
+      ['eng-ai',   'db-rls', 'RLS scope'],
+      ['eng-ai',   'db-ext', 'SSRF-pinned LLM'],
+      ['eng-exec', 'db-ext', 'Docker --net=none'],
+      ['eng-ml',   'db-orm', 'persist scores'],
+      ['eng-svc',  'db-orm', 'transactions'],
+      ['db-orm',   'db-pg',  'SQLAlchemy'],
+      ['db-rls',   'db-pg',  'FORCE RLS'],
+    ],
+  },
+
+  ai: {
+    width: 1580,
+    height: 600,
+    filters: ['frontend', 'engines', 'cyan', 'backend', 'data'],
+    lanes: [
+      { id: 'al1', cls: 'frontend', x: 24,   y: 34, w: 214, h: 520, eye: '01 · Entry',       title: 'Context & Persona',     sub: 'JWT bound' },
+      { id: 'al2', cls: 'engines',  x: 278,  y: 34, w: 224, h: 520, eye: '02 · Gate',        title: 'Governance & Budget',   sub: 'Fail-closed' },
+      { id: 'al3', cls: 'backend',  x: 542,  y: 34, w: 234, h: 520, eye: '03 · Planner',     title: 'Claw-Code Loop',        sub: '65 role-scoped tools' },
+      { id: 'al4', cls: 'cyan',     x: 816,  y: 34, w: 234, h: 246, eye: 'Top Path · Read',  title: 'Analytics & RAG',       sub: 'Zero mutations' },
+      { id: 'al5', cls: 'engines',  x: 816,  y: 308,w: 234, h: 246, eye: 'Bottom · Write',   title: 'HITL Approvals',        sub: 'SHA-256 digest' },
+      { id: 'al6', cls: 'frontend', x: 1090, y: 34, w: 228, h: 520, eye: '04 · Router',      title: 'SSRF-Pinned Failover',  sub: '3-tier LLM chain' },
+      { id: 'al7', cls: 'data',     x: 1358, y: 34, w: 198, h: 520, eye: '05 · Output',      title: 'Verified Response',     sub: 'Grounded & audited' },
+    ],
+    nodes: [
+      { id: 'ai-ui',    x: 40, y: 120, w: 182, h: 120, layer: 'frontend', title: 'AgentChatPanel', path: 'frontend/components/layout/AgentChatPanel.tsx', isFile: true, desc: 'Shared multi-role chat drawer forwarding prompt, thread ID, and live UI page context (route, lab, session).' },
+      { id: 'ai-auth',  x: 40, y: 276, w: 182, h: 120, layer: 'frontend', title: 'JWT Role Binding', path: 'backend/app/auth', desc: 'Verified cookie JWT deterministically locks persona scope, allowed tool catalog, and institution_id.' },
+
+      { id: 'ai-gate',  x: 294, y: 140, w: 192, h: 130, layer: 'engines', title: 'Kill-Switch & Quotas', path: 'backend/app/ai/worldclass_routes.py', isFile: true, desc: 'Enforces global/role AI kill-switches, daily/monthly token limits, USD budgets, and disabled-tools policy.' },
+      { id: 'ai-rls',   x: 294, y: 302, w: 192, h: 120, layer: 'engines', title: 'Tenant RLS Hook', path: 'backend/app/db_rls.py', isFile: true, desc: 'Applies PostgreSQL transaction-local app.institution_id so RAG and tool queries never leak cross-tenant rows.' },
+
+      { id: 'ai-plan',  x: 558, y: 130, w: 202, h: 145, layer: 'backend', title: 'Multi-Turn Planner', path: 'backend/app/ai/harness_v3.py', isFile: true, desc: 'Plans tool sequences, executes observations iteratively, compacts memory, and respects turn/token ceilings.' },
+      { id: 'ai-tools', x: 558, y: 306, w: 202, h: 145, layer: 'backend', title: '65 Role-Scoped Tools', path: 'backend/app/ai/role_tools.py', isFile: true, desc: '30 Institution Admin · 14 Instructor · 10 Student · 11 Practice User tools isolated strictly by persona.' },
+
+      { id: 'ai-rag',   x: 832, y: 102, w: 202, h: 140, layer: 'cyan', title: 'pgvector(768) RAG', path: 'backend/app/models/ai_documents.py', isFile: true, desc: 'Semantic document retrieval, cohort analytics queries, and Socratic diagnosis with zero side effects.' },
+      { id: 'ai-hitl',  x: 832, y: 376, w: 202, h: 140, layer: 'engines', title: 'SHA-256 Approval Card', path: 'backend/app/ai/worldclass_routes.py', isFile: true, desc: 'Write/destructive actions require explicit confirmation matching expected_digest (409 on mismatch) + DB requester check.' },
+
+      { id: 'ai-groq',  x: 1106, y: 104, w: 196, h: 106, layer: 'frontend', title: '1. Groq LPU (Primary)', path: 'backend/app/ai/providers/registry.py', isFile: true, desc: 'Ultra-low-latency primary tier (qwen3.8-27b, gpt-oss-120b). Automatic 60s cooldown on HTTP 429.' },
+      { id: 'ai-or',    x: 1106, y: 234, w: 196, h: 106, layer: 'frontend', title: '2. OpenRouter Pool', path: 'backend/app/ai/providers/openai_compat.py', isFile: true, desc: 'Fallback free-model pool with automatic rotation. 300s cooldown on 5xx responses.' },
+      { id: 'ai-gem',   x: 1106, y: 364, w: 196, h: 106, layer: 'frontend', title: '3. Gemini Flash', path: 'backend/app/ai/providers/base.py', isFile: true, desc: 'Tertiary failover via Gemini 2.5/3.0 Flash. All outbound calls use _SSRFPinnedSyncBackend (no redirects).' },
+
+      { id: 'ai-out',   x: 1372, y: 148, w: 170, h: 140, layer: 'data', title: 'Socratic & Honest Filter', path: 'backend/app/ai/harness.py', isFile: true, desc: 'Blocks copy-paste solutions for learners and forbids claiming mutations without verified DB observations.' },
+      { id: 'ai-log',   x: 1372, y: 320, w: 170, h: 130, layer: 'data', title: 'Usage & Cost Audit', path: 'backend/app/models/ai_usage.py', isFile: true, desc: 'Records provider (VARCHAR 40), model, tokens, latency, and NUMERIC USD cost in ai_usage_log.' },
+    ],
+    edges: [
+      ['ai-ui',    'ai-auth', 'cookie'],
+      ['ai-ui',    'ai-gate', 'prompt'],
+      ['ai-auth',  'ai-rls',  'claims'],
+      ['ai-gate',  'ai-plan', 'allow'],
+      ['ai-rls',   'ai-tools','scope'],
+      ['ai-plan',  'ai-tools','dispatch'],
+      ['ai-plan',  'ai-rag',  'read'],
+      ['ai-tools', 'ai-hitl', 'write'],
+      ['ai-rag',   'ai-groq', 'infer'],
+      ['ai-hitl',  'ai-groq', 'confirm'],
+      ['ai-groq',  'ai-or',   '429/err'],
+      ['ai-or',    'ai-gem',  '5xx/err'],
+      ['ai-groq',  'ai-out',  'response'],
+      ['ai-or',    'ai-out',  'fallback'],
+      ['ai-gem',   'ai-out',  'tertiary'],
+      ['ai-out',   'ai-log',  'audit'],
+    ],
+  },
+};
+
+// ── State ──
+let currentView = 'workflow';
+let activeFilter = 'all';
+let searchTerm = '';
+let selectedId = null;
+let hoverId = null;
+let scale = 1, panX = 0, panY = 0;
+let isDragging = false, dragStartX = 0, dragStartY = 0, startPanX = 0, startPanY = 0, movedDuringDrag = false;
+
+const workspace = document.getElementById('workspace');
+const stage = document.getElementById('stage');
+const filtersEl = document.getElementById('filters');
+const searchInput = document.getElementById('searchInput');
+const zoomVal = document.getElementById('zoomVal');
+const inspector = document.getElementById('inspector');
+
+function applyTransform() {
+  stage.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+  zoomVal.textContent = `${Math.round(scale * 100)}%`;
+}
+
+function fitToView() {
+  const v = VIEWS[currentView];
+  const rect = workspace.getBoundingClientRect();
+  const pad = 42;
+  const sx = (rect.width - pad * 2) / v.width;
+  const sy = (rect.height - pad * 2) / v.height;
+  scale = Math.max(0.28, Math.min(1.18, Math.min(sx, sy)));
+  panX = (rect.width - v.width * scale) / 2;
+  panY = Math.max(16, (rect.height - v.height * scale) / 2);
+  applyTransform();
+}
+
+function edgeColor(fromNode) {
+  return (LAYER_META[fromNode.layer] || { color: '#7c3aed' }).color;
+}
+
+function renderFilters() {
+  const v = VIEWS[currentView];
+  let html = `<button class="fpill ${activeFilter === 'all' ? 'active' : ''}" data-filter="all">All</button>`;
+  for (const key of v.filters) {
+    const m = LAYER_META[key];
+    html += `<button class="fpill ${activeFilter === key ? 'active' : ''}" data-filter="${key}"><span class="dot" style="background:${m.color}"></span>${m.label}</button>`;
+  }
+  filtersEl.innerHTML = html;
+  filtersEl.querySelectorAll('.fpill').forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeFilter = btn.dataset.filter;
+      selectedId = null;
+      closeInspector();
+      renderFilters();
+      updateHighlights();
+    });
+  });
+}
+
+function renderDiagram() {
+  const v = VIEWS[currentView];
+  stage.style.width = `${v.width}px`;
+  stage.style.height = `${v.height}px`;
+
+  const nodeMap = Object.fromEntries(v.nodes.map(n => [n.id, n]));
+  let out = '';
+
+  // Lanes
+  for (const l of v.lanes) {
+    out += `<div class="lane ${l.cls}" style="left:${l.x}px;top:${l.y}px;width:${l.w}px;height:${l.h}px;">
+      <div class="lane-eye">${l.eye}</div>
+      <div class="lane-title">${l.title}</div>
+      <div class="lane-sub">${l.sub}</div>
+    </div>`;
+  }
+
+  // Edges SVG
+  const markerDefs = Object.entries(LAYER_META).map(([k, m]) =>
+    `<marker id="mk-${k}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1.2L8.5 5L1 8.8z" fill="${m.color}"/></marker>`
+  ).join('');
+
+  let edgePaths = '';
+  let edgeLabels = '';
+  v.edges.forEach(([aId, bId, lbl]) => {
+    const a = nodeMap[aId], b = nodeMap[bId];
+    if (!a || !b) return;
+    const sameCol = Math.abs(a.x - b.x) < 12;
+    let d, lx, ly;
+    if (sameCol) {
+      const x = a.x + a.w / 2;
+      const y1 = a.y + a.h;
+      const y2 = b.y;
+      d = `M ${x} ${y1} L ${x} ${y2 - 2}`;
+      lx = x; ly = (y1 + y2) / 2;
+    } else if (b.x > a.x) {
+      const x1 = a.x + a.w;
+      const y1 = a.y + a.h / 2;
+      const x2 = b.x;
+      const y2 = b.y + b.h / 2;
+      const cx = x1 + (x2 - x1) * 0.5;
+      d = `M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2 - 2} ${y2}`;
+      lx = cx; ly = (y1 + y2) / 2;
+    } else {
+      const x1 = a.x, y1 = a.y + a.h / 2, x2 = b.x + b.w, y2 = b.y + b.h / 2;
+      const cx = (x1 + x2) / 2;
+      d = `M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2 + 2} ${y2}`;
+      lx = cx; ly = (y1 + y2) / 2;
+    }
+    const c = edgeColor(a);
+    edgePaths += `<path class="edge-path" data-from="${aId}" data-to="${bId}" stroke="${c}" d="${d}" marker-end="url(#mk-${a.layer})" />`;
+    if (lbl && Math.abs(a.y - b.y) < 100) {
+      const tw = lbl.length * 5.7 + 10;
+      edgeLabels += `<g class="edge-lbl" data-from="${aId}" data-to="${bId}">
+        <rect class="edge-label-bg" x="${lx - tw/2}" y="${ly - 8.5}" width="${tw}" height="17" rx="8.5" />
+        <text class="edge-label-txt" x="${lx}" y="${ly + 3}" text-anchor="middle">${lbl}</text>
+      </g>`;
+    }
+  });
+  out += `<svg class="edges-svg" width="${v.width}" height="${v.height}" viewBox="0 0 ${v.width} ${v.height}"><defs>${markerDefs}</defs>${edgePaths}${edgeLabels}</svg>`;
+
+  // Nodes
+  for (const n of v.nodes) {
+    out += `<div class="node layer-${n.layer}" data-id="${n.id}" data-layer="${n.layer}" style="left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px;">
+      <div class="node-title">${n.title}</div>
+      <div class="node-path">${n.path}</div>
+      ${n.h >= 100 ? `<div class="node-desc">${n.desc}</div>` : ''}
+    </div>`;
+  }
+
+  stage.innerHTML = out;
+
+  stage.querySelectorAll('.node').forEach(el => {
+    const id = el.dataset.id;
+    el.addEventListener('mouseenter', () => { hoverId = id; updateHighlights(); });
+    el.addEventListener('mouseleave', () => { hoverId = null; updateHighlights(); });
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (movedDuringDrag) return;
+      selectedId = id;
+      openInspector(id);
+      updateHighlights();
+    });
+  });
+
+  renderFilters();
+  updateHighlights();
+  fitToView();
+}
+
+function updateHighlights() {
+  const v = VIEWS[currentView];
+  const focus = hoverId || selectedId;
+  const q = searchTerm.trim().toLowerCase();
+
+  const connectedNodes = new Set();
+  if (focus) {
+    connectedNodes.add(focus);
+    for (const [a, b] of v.edges) {
+      if (a === focus) connectedNodes.add(b);
+      if (b === focus) connectedNodes.add(a);
+    }
+  }
+
+  stage.querySelectorAll('.node').forEach(el => {
+    const id = el.dataset.id;
+    const node = v.nodes.find(n => n.id === id);
+    const layerOk = activeFilter === 'all' || node.layer === activeFilter;
+    const searchOk = !q || (`${node.title} ${node.path} ${node.desc}`).toLowerCase().includes(q);
+    el.classList.toggle('selected', id === selectedId);
+    el.classList.toggle('connected', Boolean(focus && connectedNodes.has(id) && id !== selectedId));
+    const dimByFocus = focus && !connectedNodes.has(id);
+    el.classList.toggle('dimmed', Boolean(!layerOk || !searchOk || dimByFocus));
+  });
+
+  stage.querySelectorAll('.edge-path').forEach(el => {
+    const a = el.dataset.from, b = el.dataset.to;
+    const isHit = focus && (a === focus || b === focus);
+    el.classList.toggle('active', Boolean(isHit));
+    el.classList.toggle('dimmed', Boolean(focus && !isHit) || activeFilter !== 'all' || Boolean(q));
+  });
+  stage.querySelectorAll('.edge-lbl').forEach(el => {
+    const a = el.dataset.from, b = el.dataset.to;
+    const isHit = focus && (a === focus || b === focus);
+    el.classList.toggle('dimmed', Boolean(focus && !isHit) || activeFilter !== 'all' || Boolean(q));
+  });
+}
+
+function openInspector(id) {
+  const v = VIEWS[currentView];
+  const nodeMap = Object.fromEntries(v.nodes.map(n => [n.id, n]));
+  const n = nodeMap[id];
+  if (!n) return;
+  const meta = LAYER_META[n.layer] || LAYER_META.frontend;
+  const badge = document.getElementById('inspBadge');
+  badge.textContent = meta.label;
+  badge.style.background = meta.bg;
+  badge.style.color = meta.color;
+  badge.style.border = `1px solid ${meta.border}`;
+
+  document.getElementById('inspTitle').textContent = n.title;
+  document.getElementById('inspPath').textContent = n.path;
+  document.getElementById('inspDesc').textContent = n.desc;
+  document.getElementById('inspGh').href = ghUrl(n.path, Boolean(n.isFile));
+
+  const ups = v.edges.filter(([, b]) => b === id).map(([a, , l]) => ({ n: nodeMap[a], l })).filter(x => x.n);
+  const downs = v.edges.filter(([a]) => a === id).map(([, b, l]) => ({ n: nodeMap[b], l })).filter(x => x.n);
+
+  const upWrap = document.getElementById('inspUpWrap');
+  const downWrap = document.getElementById('inspDownWrap');
+  upWrap.style.display = ups.length ? 'block' : 'none';
+  downWrap.style.display = downs.length ? 'block' : 'none';
+
+  const makeItems = (list, arrow) => list.map(({ n: t, l }) =>
+    `<button class="conn-item" data-jump="${t.id}">
+      <span class="conn-name">${arrow} ${t.title}</span>
+      <span class="conn-lbl">${l || ''}</span>
+    </button>`
+  ).join('');
+
+  document.getElementById('inspUp').innerHTML = makeItems(ups, '←');
+  document.getElementById('inspDown').innerHTML = makeItems(downs, '→');
+  inspector.querySelectorAll('[data-jump]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      selectedId = btn.dataset.jump;
+      openInspector(selectedId);
+      updateHighlights();
+    });
+  });
+
+  inspector.classList.add('open');
+}
+
+function closeInspector() {
+  inspector.classList.remove('open');
+  selectedId = null;
+  updateHighlights();
+}
+
+// ── Events ──
+document.getElementById('inspClose').addEventListener('click', closeInspector);
+workspace.addEventListener('click', () => { if (!movedDuringDrag) closeInspector(); });
+
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+    currentView = tab.dataset.view;
+    activeFilter = 'all';
+    searchTerm = '';
+    searchInput.value = '';
+    closeInspector();
+    renderDiagram();
+  });
+});
+
+searchInput.addEventListener('input', (e) => { searchTerm = e.target.value; updateHighlights(); });
+
+workspace.addEventListener('mousedown', (e) => {
+  if (e.target.closest('.inspector') || e.target.closest('.hint-bar')) return;
+  isDragging = true; movedDuringDrag = false;
+  dragStartX = e.clientX; dragStartY = e.clientY;
+  startPanX = panX; startPanY = panY;
+  workspace.classList.add('dragging');
+});
+window.addEventListener('mousemove', (e) => {
+  if (!isDragging) return;
+  const dx = e.clientX - dragStartX, dy = e.clientY - dragStartY;
+  if (Math.hypot(dx, dy) > 4) movedDuringDrag = true;
+  panX = startPanX + dx; panY = startPanY + dy;
+  applyTransform();
+});
+window.addEventListener('mouseup', () => {
+  isDragging = false;
+  workspace.classList.remove('dragging');
+  setTimeout(() => { movedDuringDrag = false; }, 0);
+});
+
+workspace.addEventListener('wheel', (e) => {
+  if (e.target.closest('.inspector')) return;
+  e.preventDefault();
+  const rect = workspace.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  const factor = e.deltaY < 0 ? 1.12 : 0.89;
+  const next = Math.max(0.25, Math.min(2.2, scale * factor));
+  panX = mx - (mx - panX) * (next / scale);
+  panY = my - (my - panY) * (next / scale);
+  scale = next;
+  applyTransform();
+}, { passive: false });
+
+document.getElementById('zoomIn').addEventListener('click', () => { scale = Math.min(2.2, scale * 1.18); applyTransform(); });
+document.getElementById('zoomOut').addEventListener('click', () => { scale = Math.max(0.25, scale * 0.85); applyTransform(); });
+document.getElementById('zoomFit').addEventListener('click', fitToView);
+document.getElementById('zoomReset').addEventListener('click', () => { scale = 1; panX = 28; panY = 24; applyTransform(); });
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === '/' && document.activeElement !== searchInput) {
+    e.preventDefault(); searchInput.focus();
+  } else if (e.key === 'Escape') {
+    searchInput.blur(); closeInspector();
+  } else if (e.key === '0' && document.activeElement !== searchInput) {
+    fitToView();
+  }
+});
+window.addEventListener('resize', fitToView);
+
+renderDiagram();
+</script>
+</body>
+</html>
