@@ -354,7 +354,7 @@ export default function AttendanceMatrixTab({
         className={styles.instructorKpiRow}
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
           gap: 14,
           width: '100%',
         }}

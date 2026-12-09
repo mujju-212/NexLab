@@ -1,7 +1,7 @@
-import styles from './analytics.module.css';
 'use client';
 
 import React, { useState } from 'react';
+import styles from './analytics.module.css';
 import {
   ResponsiveContainer,
   BarChart,

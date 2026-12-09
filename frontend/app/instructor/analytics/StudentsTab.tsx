@@ -1020,37 +1020,57 @@ export function StudentsTab({
 
                       {/* Mastery */}
                       <td className={styles.td}>
-                        <span style={{ fontWeight: 700, color: '#0f172a' }}>
-                          {st.mastery_pct}%{' '}
-                          <span style={{ fontSize: '0.72rem', color: '#7c3aed', fontWeight: 600 }}>
-                            (P{st.mastery_p})
+                        {st.mastery_pct == null ? (
+                          <span style={{ color: '#94a3b8' }}>—</span>
+                        ) : (
+                          <span style={{ fontWeight: 700, color: '#0f172a' }}>
+                            {st.mastery_pct}%{' '}
+                            {st.mastery_p != null && (
+                              <span style={{ fontSize: '0.72rem', color: '#7c3aed', fontWeight: 600 }}>
+                                (P{st.mastery_p})
+                              </span>
+                            )}
                           </span>
-                        </span>
+                        )}
                       </td>
 
                       {/* Avg Grade */}
                       <td className={styles.td}>
-                        <span style={{ fontWeight: 600 }}>
-                          {st.grade_avg} / 100{' '}
-                          <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                            (P{st.grade_p})
+                        {st.grade_avg == null ? (
+                          <span style={{ color: '#94a3b8' }}>—</span>
+                        ) : (
+                          <span style={{ fontWeight: 600 }}>
+                            {st.grade_avg} / 100{' '}
+                            {st.grade_p != null && (
+                              <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                                (P{st.grade_p})
+                              </span>
+                            )}
                           </span>
-                        </span>
+                        )}
                       </td>
 
                       {/* Attendance */}
                       <td className={styles.td}>
-                        <span style={{ fontWeight: 600, color: '#0f172a' }}>
-                          {st.attendance_rate}%{' '}
-                          <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                            (P{st.attendance_p})
+                        {st.attendance_rate == null ? (
+                          <span style={{ color: '#94a3b8' }}>—</span>
+                        ) : (
+                          <span style={{ fontWeight: 600, color: '#0f172a' }}>
+                            {st.attendance_rate}%{' '}
+                            {st.attendance_p != null && (
+                              <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                                (P{st.attendance_p})
+                              </span>
+                            )}
                           </span>
-                        </span>
+                        )}
                       </td>
 
                       {/* Focus */}
                       <td className={styles.td}>
-                        <span style={{ fontWeight: 600, color: '#0f172a' }}>{st.focus_score}%</span>
+                        <span style={{ fontWeight: 600, color: st.focus_score == null ? '#94a3b8' : '#0f172a' }}>
+                          {st.focus_score == null ? '—' : `${st.focus_score}%`}
+                        </span>
                       </td>
 
                       {/* Violations */}
@@ -1267,10 +1287,18 @@ export function StudentsTab({
                     <div>
                       <div className={styles.metricMiniTitle}>Mastery</div>
                       <div className={styles.metricMiniVal}>
-                        {selectedStudent.mastery_pct}%{' '}
-                        <span style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 500 }}>
-                          (P{selectedStudent.mastery_p})
-                        </span>
+                        {selectedStudent.mastery_pct == null ? (
+                          <span style={{ color: '#94a3b8' }}>—</span>
+                        ) : (
+                          <>
+                            {selectedStudent.mastery_pct}%{' '}
+                            {selectedStudent.mastery_p != null && (
+                              <span style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 500 }}>
+                                (P{selectedStudent.mastery_p})
+                              </span>
+                            )}
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1282,10 +1310,16 @@ export function StudentsTab({
                     <div>
                       <div className={styles.metricMiniTitle}>Completion</div>
                       <div className={styles.metricMiniVal}>
-                        {selectedStudent.completion?.completed ?? 3} / {selectedStudent.completion?.total ?? 5}{' '}
-                        <span style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 500 }}>
-                          ({selectedStudent.completion?.pct ?? 60}%)
-                        </span>
+                        {selectedStudent.completion?.completed != null && selectedStudent.completion?.total != null ? (
+                          <>
+                            {selectedStudent.completion.completed} / {selectedStudent.completion.total}{' '}
+                            <span style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 500 }}>
+                              ({selectedStudent.completion.pct ?? 0}%)
+                            </span>
+                          </>
+                        ) : (
+                          <span style={{ color: '#94a3b8' }}>—</span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1297,15 +1331,15 @@ export function StudentsTab({
                   <div className={styles.ranksRow}>
                     <div className={styles.rankPill}>
                       <div className={styles.rankLabel}>Experiment Rank</div>
-                      <div className={styles.rankPosition}>{selectedStudent.ranks?.experiment_rank || '#12 / 120'}</div>
+                      <div className={styles.rankPosition}>{selectedStudent.ranks?.experiment_rank || '—'}</div>
                     </div>
                     <div className={styles.rankPill}>
                       <div className={styles.rankLabel}>Section Rank</div>
-                      <div className={styles.rankPosition}>{selectedStudent.ranks?.section_rank || '#5 / 32'}</div>
+                      <div className={styles.rankPosition}>{selectedStudent.ranks?.section_rank || '—'}</div>
                     </div>
                     <div className={styles.rankPill}>
                       <div className={styles.rankLabel}>Cohort Rank</div>
-                      <div className={styles.rankPosition}>{selectedStudent.ranks?.cohort_rank || '#28 / 124'}</div>
+                      <div className={styles.rankPosition}>{selectedStudent.ranks?.cohort_rank || '—'}</div>
                     </div>
                   </div>
                 </div>
@@ -1316,15 +1350,25 @@ export function StudentsTab({
                   <div className={styles.healthChecklist}>
                     <div className={styles.healthCheckItem}>
                       <CheckCircle2 size={15} color="#10b981" />
-                      <span>Attendance: {selectedStudent.attendance_rate}% (P{selectedStudent.attendance_p})</span>
+                      <span>
+                        Attendance:{' '}
+                        {selectedStudent.attendance_rate == null
+                          ? '—'
+                          : `${selectedStudent.attendance_rate}%${selectedStudent.attendance_p != null ? ` (P${selectedStudent.attendance_p})` : ''}`}
+                      </span>
                     </div>
                     <div className={styles.healthCheckItem}>
                       <CheckCircle2 size={15} color="#10b981" />
-                      <span>Focus Score: {selectedStudent.focus_score}%</span>
+                      <span>
+                        Focus Score: {selectedStudent.focus_score == null ? '—' : `${selectedStudent.focus_score}%`}
+                      </span>
                     </div>
                     <div className={styles.healthCheckItem}>
                       <CheckCircle2 size={15} color="#10b981" />
-                      <span>Integrity Confidence: {selectedStudent.integrity_confidence ?? 0}%</span>
+                      <span>
+                        Integrity Confidence:{' '}
+                        {selectedStudent.integrity_confidence == null ? '—' : `${selectedStudent.integrity_confidence}%`}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -1361,50 +1405,60 @@ export function StudentsTab({
                   <div className={styles.radarBarItem}>
                     <div className={styles.radarBarHeader}>
                       <span>Concept Mastery</span>
-                      <span style={{ fontWeight: 700 }}>{selectedStudent.mastery_pct}%</span>
+                      <span style={{ fontWeight: 700 }}>
+                        {selectedStudent.mastery_pct == null ? '—' : `${selectedStudent.mastery_pct}%`}
+                      </span>
                     </div>
                     <div className={styles.radarBarTrack}>
-                      <div className={styles.radarBarFill} style={{ width: `${selectedStudent.mastery_pct}%`, background: '#8b5cf6' }} />
+                      <div className={styles.radarBarFill} style={{ width: `${selectedStudent.mastery_pct ?? 0}%`, background: '#8b5cf6' }} />
                     </div>
                   </div>
 
                   <div className={styles.radarBarItem}>
                     <div className={styles.radarBarHeader}>
                       <span>Average Assessment Grade</span>
-                      <span style={{ fontWeight: 700 }}>{selectedStudent.grade_avg}%</span>
+                      <span style={{ fontWeight: 700 }}>
+                        {selectedStudent.grade_avg == null ? '—' : `${selectedStudent.grade_avg}%`}
+                      </span>
                     </div>
                     <div className={styles.radarBarTrack}>
-                      <div className={styles.radarBarFill} style={{ width: `${selectedStudent.grade_avg}%`, background: '#2563eb' }} />
+                      <div className={styles.radarBarFill} style={{ width: `${selectedStudent.grade_avg ?? 0}%`, background: '#2563eb' }} />
                     </div>
                   </div>
 
                   <div className={styles.radarBarItem}>
                     <div className={styles.radarBarHeader}>
                       <span>Active Session Attendance</span>
-                      <span style={{ fontWeight: 700 }}>{selectedStudent.attendance_rate}%</span>
+                      <span style={{ fontWeight: 700 }}>
+                        {selectedStudent.attendance_rate == null ? '—' : `${selectedStudent.attendance_rate}%`}
+                      </span>
                     </div>
                     <div className={styles.radarBarTrack}>
-                      <div className={styles.radarBarFill} style={{ width: `${selectedStudent.attendance_rate}%`, background: '#06b6d4' }} />
+                      <div className={styles.radarBarFill} style={{ width: `${selectedStudent.attendance_rate ?? 0}%`, background: '#06b6d4' }} />
                     </div>
                   </div>
 
                   <div className={styles.radarBarItem}>
                     <div className={styles.radarBarHeader}>
                       <span>Focus & Attention Index</span>
-                      <span style={{ fontWeight: 700 }}>{selectedStudent.focus_score}%</span>
+                      <span style={{ fontWeight: 700 }}>
+                        {selectedStudent.focus_score == null ? '—' : `${selectedStudent.focus_score}%`}
+                      </span>
                     </div>
                     <div className={styles.radarBarTrack}>
-                      <div className={styles.radarBarFill} style={{ width: `${selectedStudent.focus_score}%`, background: '#10b981' }} />
+                      <div className={styles.radarBarFill} style={{ width: `${selectedStudent.focus_score ?? 0}%`, background: '#10b981' }} />
                     </div>
                   </div>
 
                   <div className={styles.radarBarItem}>
                     <div className={styles.radarBarHeader}>
                       <span>Proctor Integrity Confidence</span>
-                      <span style={{ fontWeight: 700 }}>{selectedStudent.integrity_confidence ?? 0}%</span>
+                      <span style={{ fontWeight: 700 }}>
+                        {selectedStudent.integrity_confidence == null ? '—' : `${selectedStudent.integrity_confidence}%`}
+                      </span>
                     </div>
                     <div className={styles.radarBarTrack}>
-                      <div className={styles.radarBarFill} style={{ width: `${selectedStudent.integrity_confidence || 97}%`, background: '#7c3aed' }} />
+                      <div className={styles.radarBarFill} style={{ width: `${selectedStudent.integrity_confidence ?? 0}%`, background: '#7c3aed' }} />
                     </div>
                   </div>
                 </div>
@@ -1426,38 +1480,8 @@ export function StudentsTab({
             {drawerSubtab === 'history' && (
               <div className={styles.subtabContent}>
                 <div className={styles.ranksTitle}>Recent Sessions & Submissions</div>
-                <div className={styles.historyList}>
-                  <div className={styles.historyItem}>
-                    <div>
-                      <div className={styles.historyTitle}>Exp 3: Doubly Linked Lists</div>
-                      <div className={styles.historyDate}>2 days ago · Lab Session #6</div>
-                    </div>
-                    <div className={styles.historyScore}>64 / 100</div>
-                  </div>
-
-                  <div className={styles.historyItem}>
-                    <div>
-                      <div className={styles.historyTitle}>Exp 2: Stack Expressions</div>
-                      <div className={styles.historyDate}>1 week ago · Lab Session #4</div>
-                    </div>
-                    <div className={styles.historyScore}>72 / 100</div>
-                  </div>
-
-                  <div className={styles.historyItem}>
-                    <div>
-                      <div className={styles.historyTitle}>Exp 1: Arrays & Pointers</div>
-                      <div className={styles.historyDate}>2 weeks ago · Lab Session #2</div>
-                    </div>
-                    <div className={styles.historyScore}>68 / 100</div>
-                  </div>
-
-                  <div className={styles.historyItem}>
-                    <div>
-                      <div className={styles.historyTitle}>Lab Session Attendance</div>
-                      <div className={styles.historyDate}>3 days ago · Focus: 74%</div>
-                    </div>
-                    <span style={{ fontSize: '0.72rem', color: '#16a34a', fontWeight: 700 }}>Present</span>
-                  </div>
+                <div style={{ padding: '16px 14px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '0.82rem', color: '#64748b' }}>
+                  No recent submission history available for this student in the selected scope.
                 </div>
               </div>
             )}

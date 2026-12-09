@@ -75,6 +75,8 @@ const selectStyle = (active: boolean): React.CSSProperties => ({
   color: '#0f172a',
   outline: 'none',
   appearance: 'none',
+  WebkitAppearance: 'none',
+  MozAppearance: 'none',
   cursor: 'pointer',
   whiteSpace: 'nowrap',
   overflow: 'hidden',

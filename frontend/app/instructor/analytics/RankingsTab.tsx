@@ -118,7 +118,7 @@ export function RankingsTab({
               <h2 className={styles.cardTitle}>Multi-Scope Leaderboard</h2>
             </div>
             <p className={styles.cardSubtitle}>
-              Ranked by existing holistic score (StudentRanking.rank_score). Compares students within the selected scope only.
+              Ranked by overall academic performance score. Compares students within the selected scope only.
             </p>
           </div>
 

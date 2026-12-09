@@ -1849,7 +1849,7 @@
 }
 
 /* Balanced full-height Desktop Right Rail (no empty void below Calendar) */
-@media (min-width: 1181px) {
+@media (min-width: 1361px) {
   .dashboardContainer {
     grid-template-columns: minmax(0, 1fr) 320px;
     gap: 20px;

@@ -1353,8 +1353,8 @@ function AnalyticsContent() {
           style={{
 
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
-                  gap: 16,
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+                  gap: 12,
                 }}
               >
                 <KpiCard
@@ -1627,8 +1627,8 @@ function AnalyticsContent() {
           style={{
 
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                  gap: 16,
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+                  gap: 14,
                 }}
               >
                 <KpiCard

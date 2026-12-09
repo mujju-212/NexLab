@@ -777,7 +777,7 @@ function SessionsPageContent() {
                                 <div className={styles.calItemTime}>
                                   <Clock size={11} /> {new Date(s.scheduled_at || Date.now()).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}
                                 </div>
-                                <div className={styles.calItemTitle}>{s.experiment_title}</div>
+                                <div className={styles.calItemTitle}>{s.title || s.experiment_title}</div>
                                 <div className={styles.calItemMeta}>
                                   {formatSectionLabel(s.section_name)} · {s.duration_minutes} min
                                 </div>
@@ -837,7 +837,7 @@ function SessionsPageContent() {
                         </div>
                         <div className={styles.cardMainInfo}>
                           <div className={styles.titleRow}>
-                            <h2 className={styles.cardTitle}>{s.experiment_title}</h2>
+                            <h2 className={styles.cardTitle}>{s.title || s.experiment_title}</h2>
                             <span className={styles.liveBadge}>
                               <span className={styles.livePulse} /> LIVE
                             </span>
@@ -929,7 +929,7 @@ function SessionsPageContent() {
                       </div>
                       <div className={styles.cardMainInfo}>
                         <div className={styles.titleRow}>
-                          <h2 className={styles.cardTitle}>{s.experiment_title}</h2>
+                          <h2 className={styles.cardTitle}>{s.title || s.experiment_title}</h2>
                           <span className={styles.liveBadge}>
                             <span className={styles.livePulse} /> LIVE
                           </span>
@@ -1019,7 +1019,7 @@ function SessionsPageContent() {
                           <Database size={22} strokeWidth={2.2} />
                         </div>
                         <div className={styles.cardMainInfo}>
-                          <h2 className={styles.cardTitle}>{s.experiment_title}</h2>
+                          <h2 className={styles.cardTitle}>{s.title || s.experiment_title}</h2>
                           <p className={styles.subMeta}>
                             {s.subject_name || 'General Lab'} · {formatSectionLabel(s.section_name)}
                           </p>
@@ -1089,7 +1089,7 @@ function SessionsPageContent() {
                         <Database size={22} strokeWidth={2.2} />
                       </div>
                       <div className={styles.cardMainInfo}>
-                        <h2 className={styles.cardTitle}>{s.experiment_title}</h2>
+                        <h2 className={styles.cardTitle}>{s.title || s.experiment_title}</h2>
                         <p className={styles.subMeta}>
                           {s.subject_name || 'General Lab'} · {formatSectionLabel(s.section_name)}
                         </p>
@@ -1152,7 +1152,7 @@ function SessionsPageContent() {
                           <FileText size={22} strokeWidth={2.2} />
                         </div>
                         <div className={styles.cardMainInfo}>
-                          <h2 className={styles.cardTitle}>{s.experiment_title}</h2>
+                          <h2 className={styles.cardTitle}>{s.title || s.experiment_title}</h2>
                           <p className={styles.subMeta}>
                             {s.subject_name || 'General Lab'} · {formatSectionLabel(s.section_name)}
                           </p>
@@ -1183,7 +1183,9 @@ function SessionsPageContent() {
                           <span className={styles.metricSub}>Avg. Score</span>
                         </div>
                         <div className={styles.statCol}>
-                          <span className={styles.statVal}>{s.room || 'Virtual Lab'}</span>
+                          <span className={styles.statVal}>
+                            {!s.room || /^vlab-[0-9a-f-]+$/i.test(s.room) ? 'Virtual Lab' : s.room}
+                          </span>
                           <span className={styles.metricSub}>Venue</span>
                         </div>
                       </div>
@@ -1227,7 +1229,7 @@ function SessionsPageContent() {
                         <FileText size={22} strokeWidth={2.2} />
                       </div>
                       <div className={styles.cardMainInfo}>
-                        <h2 className={styles.cardTitle}>{s.experiment_title}</h2>
+                        <h2 className={styles.cardTitle}>{s.title || s.experiment_title}</h2>
                         <p className={styles.subMeta}>
                           {s.subject_name || 'General Lab'} · {formatSectionLabel(s.section_name)}
                         </p>
@@ -1258,7 +1260,9 @@ function SessionsPageContent() {
                         <span className={styles.metricSub}>Avg. Score</span>
                       </div>
                       <div className={styles.statCol}>
-                        <span className={styles.statVal}>{s.room || 'Virtual Lab'}</span>
+                        <span className={styles.statVal}>
+                          {!s.room || /^vlab-[0-9a-f-]+$/i.test(s.room) ? 'Virtual Lab' : s.room}
+                        </span>
                         <span className={styles.metricSub}>Venue</span>
                       </div>
                     </div>
@@ -1297,7 +1301,7 @@ function SessionsPageContent() {
                       </div>
                       <div className={styles.cardMainInfo}>
                         <div className={styles.titleRow}>
-                          <h2 className={styles.cardTitle}>{s.experiment_title}</h2>
+                          <h2 className={styles.cardTitle}>{s.title || s.experiment_title}</h2>
                           <span className={styles.liveBadge} style={{ background: '#fee2e2', color: '#b91c1c' }}>
                             {s.attention_flags_count} Proctor Alert{(s.attention_flags_count ?? 0) === 1 ? '' : 's'}
                           </span>
@@ -1352,7 +1356,7 @@ function SessionsPageContent() {
                           </span>
                         </div>
                         <p className={styles.subMeta}>
-                          {s.subject_name || 'General Lab'} · {formatSectionLabel(s.section_name)} · {s.experiment_title}
+                          {s.subject_name || 'General Lab'} · {formatSectionLabel(s.section_name)} · {s.title || s.experiment_title}
                         </p>
                         <div className={styles.detailsRow}>
                           <span className={styles.detailItem}><Clock size={13} /> {fullDateTime(s.scheduled_at)}</span>
@@ -1681,7 +1685,7 @@ function SessionsPageContent() {
                       max={100}
                     />
                     <span style={{ fontSize: 12, color: '#64748b' }}>
-                      Informational only — reported on check-gate, never blocks joining.
+                      Informational only — shown to students before joining, never blocks entry.
                     </span>
                   </div>
 

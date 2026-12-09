@@ -313,8 +313,9 @@ function ExperimentsPageInner() {
       } else {
         loadData();
       }
-    } catch {
-      toast3('Could not update status.');
+    } catch (err: any) {
+      const msg = err?.response?.data?.error || 'Could not update status.';
+      toast3(msg);
     } finally {
       setBusyId(null);
     }
@@ -1480,7 +1481,7 @@ function ExperimentsPageInner() {
                     </p>
                   </div>
                   <span style={{ fontSize: 12, fontWeight: 700, color: '#7c3aed', background: '#f5f3ff', padding: '4px 12px', borderRadius: 8 }}>
-                    {selectedSubject.student_count || 0} Enrolled Students
+                    {selectedSubject.student_count || 0} Enrolled {(selectedSubject.student_count || 0) === 1 ? 'Student' : 'Students'}
                   </span>
                 </div>
 

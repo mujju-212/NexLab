@@ -594,7 +594,10 @@ export default function ContentStudio({ experimentId, languages, onToast, onCoun
                     queryClient.invalidateQueries({ queryKey: ['instructor', 'experiment', { id: experimentId }] });
                     queryClient.invalidateQueries({ queryKey: ['instructor', 'experiments'] });
                     onSaved?.();
-                  } catch { onToast?.('Failed to publish.'); }
+                  } catch (err: any) {
+                    const msg = err?.response?.data?.error || 'Failed to publish.';
+                    onToast?.(msg);
+                  }
                 }}
               >
                 <Send size={14} /> Publish Experiment

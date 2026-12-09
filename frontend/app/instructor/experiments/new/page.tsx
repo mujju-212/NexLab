@@ -581,7 +581,7 @@ function NewExperimentForm() {
 
                         <div className={styles.formGroup} style={{ justifyContent: 'center' }}>
                           <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', marginTop: 24, fontSize: 13.5, fontWeight: 600, color: '#334155' }}>
-                            <input aria-label="Pass Threshold (%)"
+                            <input aria-label="Shuffle Question Order for Students"
                               type="checkbox"
                               checked={form.shuffle_questions}
                               onChange={e => setForm(f => ({ ...f, shuffle_questions: e.target.checked }))}
@@ -598,7 +598,7 @@ function NewExperimentForm() {
                     <label className={styles.formLabel}>
                       Experiment Title <span className={styles.reqStar}>*</span>
                     </label>
-                    <input aria-label="Pass Threshold (%)"
+                    <input aria-label="Experiment Title"
                       type="text"
                       className={styles.formInput}
                       placeholder="e.g. Stack Implementation using Arrays"
@@ -642,7 +642,7 @@ function NewExperimentForm() {
                       <label className={styles.formLabel}>
                         Difficulty Level <span className={styles.reqStar}>*</span>
                       </label>
-                      <select aria-label="Pass Threshold (%)"
+                      <select aria-label="Difficulty Level"
                         className={styles.formSelect}
                         value={form.difficulty_level}
                         onChange={e => setForm(f => ({ ...f, difficulty_level: parseInt(e.target.value) }))}
@@ -660,7 +660,7 @@ function NewExperimentForm() {
                         <label className={styles.formLabel}>
                           Default Execution Time Limit <span className={styles.reqStar}>*</span>
                         </label>
-                        <select aria-label="Pass Threshold (%)"
+                        <select aria-label="Default Execution Time Limit"
                           className={styles.formSelect}
                           value={form.time_limit_sec}
                           onChange={e => setForm(f => ({ ...f, time_limit_sec: parseInt(e.target.value) }))}
@@ -798,7 +798,7 @@ function NewExperimentForm() {
                         </span>
                         <span className={styles.optionSub}>AI interactive viva voice questions after lab completion.</span>
                       </div>
-                      <input aria-label="Learning Outcomes (Optional)"
+                      <input aria-label="Enable Viva Voice Evaluation"
                         type="checkbox"
                         className={styles.toggleCheckbox}
                         checked={form.enable_viva}
@@ -813,7 +813,7 @@ function NewExperimentForm() {
                         </span>
                         <span className={styles.optionSub}>Restrict tab switching, copy-paste, and external dev tools.</span>
                       </div>
-                      <input aria-label="Learning Outcomes (Optional)"
+                      <input aria-label="Enable Browser Lockdown"
                         type="checkbox"
                         className={styles.toggleCheckbox}
                         checked={form.enable_lockdown}
@@ -828,7 +828,7 @@ function NewExperimentForm() {
                         </span>
                         <span className={styles.optionSub}>Give students step-by-step guidance when compiler errors occur.</span>
                       </div>
-                      <input aria-label="Learning Outcomes (Optional)"
+                      <input aria-label="Allow AI Hints & Assistance"
                         type="checkbox"
                         className={styles.toggleCheckbox}
                         checked={form.allow_ai_hints}

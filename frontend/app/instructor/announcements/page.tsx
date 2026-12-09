@@ -762,7 +762,7 @@ export default function InstructorAnnouncementsPage() {
                     <div className={styles.noticeFooter}>
                       <span>
                         {status === 'sent'
-                          ? `${notice.reach_count ?? 0} recipients · ${notice.views_count ?? 0} views`
+                          ? `${notice.reach_count ?? 0} recipient${(notice.reach_count ?? 0) === 1 ? '' : 's'} · ${notice.views_count ?? 0} view${(notice.views_count ?? 0) === 1 ? '' : 's'}`
                           : status === 'scheduled'
                             ? 'Queued for automatic delivery'
                             : 'Saved draft (not yet visible to students)'}

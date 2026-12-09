@@ -1040,12 +1040,12 @@ export function StudentFunnelTab({
 
                       {/* Student Info */}
                       <td>
-                        <div style={{ display: 'flex', flexDirection: 'column' }}>
-                          <span style={{ fontWeight: 700, color: '#111827', fontSize: '0.825rem' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <span style={{ fontWeight: 700, color: '#111827', fontSize: '0.825rem', lineHeight: 1.25 }}>
                             {st.full_name}
                           </span>
-                          <span style={{ fontSize: '0.725rem', color: '#6b7280' }}>
-                            {st.roll_number} • {st.display_section || st.section_name || 'N/A'}
+                          <span style={{ fontSize: '0.725rem', color: '#6b7280', lineHeight: 1.25 }}>
+                            {st.roll_number}{' • '}{st.display_section || st.section_name || 'N/A'}
                           </span>
                         </div>
                       </td>

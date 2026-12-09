@@ -206,8 +206,8 @@ export default function UserDetailPage() {
             <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
               {[
                 { Icon: Mail,  label: 'Email',       value: user.email },
-                { Icon: Phone, label: 'Phone',       value: user.phone ?? '—' },
-                ...(user.role === 'student' ? [{ Icon: Hash, label: 'Roll No.', value: user.roll_number ?? '—' }] : []),
+                { Icon: Phone, label: 'Phone',       value: user.phone || '—' },
+                ...(user.role === 'student' ? [{ Icon: Hash, label: 'Roll No.', value: user.roll_number || '—' }] : []),
               ].map(({ Icon, label, value }) => (
                 <div key={label} style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 12px', background:'rgba(245,243,255,0.5)', borderRadius:10 }}>
                   <Icon size={14} style={{ color:'#9333ea', flexShrink:0 }} />

@@ -699,12 +699,16 @@ export function MasteryTab({ data, onSelectStudent }: MasteryTabProps) {
                         </div>
                       </td>
                       {currentColumns.map((col, cIdx) => {
-                        const val = gScores[col] !== undefined ? gScores[col] : 65;
+                        const val = gScores[col];
                         return (
                           <td key={`${col}-${cIdx}`}>
-                            <span className={`${styles.scorePill} ${getScoreClass(val)}`}>
-                              {val}%
-                            </span>
+                            {val == null ? (
+                              <span style={{ color: '#94a3b8', fontWeight: 600 }}>—</span>
+                            ) : (
+                              <span className={`${styles.scorePill} ${getScoreClass(val)}`}>
+                                {val}%
+                              </span>
+                            )}
                           </td>
                         );
                       })}

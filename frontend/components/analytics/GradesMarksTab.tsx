@@ -765,8 +765,8 @@ export default function GradesMarksTab({
           style={{
 
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-          gap: 16,
+          gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+          gap: 14,
         }}
       >
         {/* Card 1: Average Grade (GPA) */}

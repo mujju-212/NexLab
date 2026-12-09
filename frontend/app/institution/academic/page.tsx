@@ -341,7 +341,7 @@ function AcademicPageContent() {
     color: '#7c3aed',
   });
 
-  const DEPT_COLORS = ['#7c3aed', '#2563eb', '#10b981', '#f59e0b', '#ec4899', '#ef4444', '#7c3aed', '#64748b'];
+  const DEPT_COLORS = ['#7c3aed', '#2563eb', '#10b981', '#f59e0b', '#ec4899', '#ef4444', '#0891b2', '#64748b'];
 
   const openAddDept = () => {
     setEditingDeptId(null);
@@ -2670,7 +2670,7 @@ function AcademicPageContent() {
 
                 <div className={styles.enrollActionBar} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <span style={{ fontSize: 12, color: '#64748b' }}>
-                    <strong>{selectedForEnrollment.length}</strong> students selected
+                    <strong>{selectedForEnrollment.length}</strong> {selectedForEnrollment.length === 1 ? 'student' : 'students'} selected
                   </span>
                   <button
                     className={styles.btnPrimary}
@@ -2856,7 +2856,7 @@ function AcademicPageContent() {
                         </div>
                       </div>
                       <div className={styles.previewDetails}>
-                        <span>Dept: {pickedInst.department_name || 'Faculty'}</span>
+                        <span>Dept: {pickedInst.department_name || departments.find(d => d.id === pickedInst.department_id)?.name || 'Unassigned'}</span>
                       </div>
                     </div>
                   );

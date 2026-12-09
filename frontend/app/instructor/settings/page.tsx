@@ -336,7 +336,7 @@ export default function InstructorSettingsPage() {
     .slice(0, 2)
     .toUpperCase() || 'DI';
 
-  const departmentName = user?.department_name || 'Computer Science & Engineering';
+  const departmentName = user?.department_name || 'Not assigned';
   const employeeId = user?.staff_id || 'Not assigned';
   const designation = user?.designation || 'Assistant Professor';
   const joinedDate = (user?.created_at ? new Date(user.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');

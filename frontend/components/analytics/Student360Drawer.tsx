@@ -27,6 +27,7 @@ import { MasteryRadar } from './MasteryRadar';
 import { ForecastBand } from './ForecastBand';
 import { riskBandLabel, riskColor } from '@/lib/analytics-utils';
 import { getAvatarInitials } from '@/lib/name-utils';
+import { useAuthStore } from '@/store/auth-store';
 
 interface Student360DrawerProps {
   studentId: string | null;
@@ -43,6 +44,7 @@ export function Student360Drawer({
 }: Student360DrawerProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const userRole = useAuthStore((s) => s.user?.role);
   const [activeTab, setActiveTab] = useState<'overview' | 'trajectory' | 'integrity' | 'interventions'>('overview');
 
   // Intervention form state
@@ -248,7 +250,11 @@ export function Student360Drawer({
               title="Open full profile page"
               onClick={() => {
                 onClose();
-                router.push(`/institution/students/${studentId}`);
+                if (userRole === 'instructor') {
+                  router.push(`/instructor/analytics?tab=students&student=${studentId}`);
+                } else {
+                  router.push(`/institution/students/${studentId}`);
+                }
               }}
               style={{
                 border: '1px solid #ddd6fe',

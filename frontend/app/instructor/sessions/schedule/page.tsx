@@ -329,17 +329,21 @@ export default function ScheduleWizardPage() {
             <div
               className={scheduleStyles.stepPill}
               style={{
-                background: i === step ? 'linear-gradient(135deg, var(--primary-light), var(--primary))' : i < step ? 'var(--primary-tint)' : '#f3f4f6',
-                color: i === step ? '#fff' : i < step ? 'var(--primary)' : '#475569',
+                background: i === step ? 'linear-gradient(135deg, #8b5cf6, #7c3aed)' : i < step ? '#f5f3ff' : '#f3f4f6',
+                color: i === step ? '#ffffff' : i < step ? '#6d28d9' : '#475569',
+                border: i < step ? '1px solid #ddd6fe' : '1px solid transparent',
                 cursor: i < step ? 'pointer' : 'default',
+                padding: '7px 12px',
+                fontSize: '0.8rem',
+                whiteSpace: 'nowrap',
               }}
               onClick={() => i < step && setStep(i)}
             >
               <span
                 className={scheduleStyles.stepBadge}
                 style={{
-                  background: i === step ? 'rgba(255,255,255,.25)' : i < step ? 'var(--primary)' : '#e5e7eb',
-                  color: i === step ? '#fff' : i < step ? '#fff' : '#475569',
+                  background: i === step ? 'rgba(255,255,255,.25)' : i < step ? '#7c3aed' : '#e5e7eb',
+                  color: i === step ? '#ffffff' : i < step ? '#ffffff' : '#475569',
                 }}
               >
                 {i < step ? <Check size={12} strokeWidth={3} /> : i + 1}
@@ -349,7 +353,7 @@ export default function ScheduleWizardPage() {
             {i < STEPS.length - 1 && (
               <div
                 className={scheduleStyles.stepConnector}
-                style={{ background: i < step ? 'var(--primary-soft)' : '#e5e7eb' }}
+                style={{ width: 20, background: i < step ? '#c4b5fd' : '#e5e7eb' }}
               />
             )}
           </div>
@@ -535,7 +539,7 @@ export default function ScheduleWizardPage() {
                         style={{ flex: 1, accentColor: 'var(--primary)' }} />
                       <span style={{ fontSize: 15, fontWeight: 800, color: 'var(--primary)', width: 46, textAlign: 'right' }}>{gateThreshold}%</span>
                     </div>
-                    <p style={{ margin: '5px 0 0', fontSize: 11.5, color: '#6b7280' }}>Informational only — reported on check-gate, never blocks joining.</p>
+                    <p style={{ margin: '5px 0 0', fontSize: 11.5, color: '#6b7280' }}>Informational only — shown to students before joining, never blocks entry.</p>
                   </div>
                   <div>
                     <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: '#374151', marginBottom: 6 }}>
@@ -579,7 +583,7 @@ export default function ScheduleWizardPage() {
                             if (p) setProctor(prev => ({ ...prev, ...p }));
                           }
                         }} style={{ accentColor: 'var(--primary)' }} />
-                      Use experiment defaults (D12)
+                      Use experiment defaults
                     </label>
                   )}
                 </div>

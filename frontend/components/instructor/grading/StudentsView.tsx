@@ -274,7 +274,11 @@ export default function StudentsView({
                       {attendance != null ? `${attendance}%` : '—'}
                     </td>
                     <td style={{ fontWeight: 700, color: '#0f172a' }}>
-                      {s.score != null ? `${Math.round(s.score)}%` : '—'}
+                      {studentObj?.assessed_percent != null
+                        ? `${Math.round(studentObj.assessed_percent * 10) / 10}%`
+                        : s.score != null
+                          ? `${Math.round(s.score)}%`
+                          : '—'}
                     </td>
                     <td style={{ textAlign: 'center', fontWeight: 650, color: pendingCount > 0 ? '#ea580c' : '#94a3b8' }}>
                       {pendingCount}

@@ -1192,7 +1192,14 @@ function SessionsPageContent() {
     const start = new Date(session.scheduled_at).getTime();
     const end = start + (session.duration_minutes || 90) * 60000;
 
-    if (session.status === 'active' || (now >= start && now <= end)) {
+    const st = (session.status || '').toLowerCase();
+    if (st === 'ended' || st === 'completed') {
+      return { label: 'Completed', isLive: false };
+    }
+    if (st === 'cancelled') {
+      return { label: 'Cancelled', isLive: false };
+    }
+    if (st === 'active' || (now >= start && now <= end)) {
       return { label: 'Live Now', isLive: true };
     }
     if (start < now) {
@@ -6454,7 +6461,12 @@ function SessionsPageContent() {
                           const timeStr = dt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
                           const endDt = new Date(dt.getTime() + (sess.duration_minutes || 120) * 60000);
                           const endTimeStr = endDt.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-                          const durationHours = Math.round((sess.duration_minutes || 120) / 60);
+                          const mins = sess.duration_minutes || 120;
+                          const durationLabel = mins < 60
+                            ? `${mins} min`
+                            : mins % 60 === 0
+                            ? `${mins / 60} ${mins === 60 ? 'hr' : 'hrs'}`
+                            : `${Math.floor(mins / 60)}h ${mins % 60}m`;
 
                           return (
                             <tr
@@ -6512,7 +6524,7 @@ function SessionsPageContent() {
 
                               {/* Duration */}
                               <td style={{ color: '#64748b', fontWeight: 500 }}>
-                                {durationHours} hrs
+                                {durationLabel}
                               </td>
 
                               {/* Attendance */}

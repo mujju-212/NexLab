@@ -520,9 +520,12 @@ function GradingPageContent() {
     }
   }, [targetExperimentId, allExperiments, appliedExpDeepLink]);
 
-  // Set default inspector assessment
+  // Set default inspector assessment (and reset when switching subjects)
   useEffect(() => {
-    if (subjectExperiments.length > 0 && !inspectorAssessmentId) {
+    if (
+      subjectExperiments.length > 0 &&
+      (!inspectorAssessmentId || !subjectExperiments.some(e => e.id === inspectorAssessmentId))
+    ) {
       setInspectorAssessmentId(subjectExperiments[0].id);
     }
   }, [subjectExperiments, inspectorAssessmentId]);

@@ -732,7 +732,9 @@ export function ExperimentsTab({ data, onSelectExperiment }: ExperimentsTabProps
                         {item.title}
                       </button>
                     </td>
-                    <td style={{ fontWeight: 800, color: '#1e293b' }}>{item.avg_score}</td>
+                    <td style={{ fontWeight: 800, color: '#1e293b' }}>
+                      {!item.avg_score || String(item.avg_score).includes('None') || String(item.avg_score).includes('null') ? '—' : item.avg_score}
+                    </td>
                     <td style={{ fontWeight: 700, color: parseInt(item.completion) >= 80 ? '#10b981' : '#f59e0b' }}>
                       {item.completion}
                     </td>
@@ -1380,7 +1382,12 @@ export function ExperimentsTab({ data, onSelectExperiment }: ExperimentsTabProps
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 16, fontSize: '0.75rem', color: '#64748b' }}>
-                      <span>Avg Score: <strong style={{ color: '#ef4444' }}>{item.avg_score}</strong></span>
+                      <span>
+                        Avg Score:{' '}
+                        <strong style={{ color: '#ef4444' }}>
+                          {!item.avg_score || String(item.avg_score).includes('None') || String(item.avg_score).includes('null') ? '—' : item.avg_score}
+                        </strong>
+                      </span>
                       <span>Completion: <strong style={{ color: '#ef4444' }}>{item.completion}</strong></span>
                       <span>Avg Attempts: <strong>{item.avg_attempts}</strong></span>
                     </div>

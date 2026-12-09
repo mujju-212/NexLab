@@ -46,8 +46,8 @@ const PROCTOR_FIELDS: {
   key: string; label: string; desc: string; effect: string; sev?: string;
 }[] = [
   { key: 'lockdown_fullscreen', label: 'Lockdown fullscreen',
-    desc: 'Forces the workbench into fullscreen and re-enters it if the student escapes.',
-    effect: 'Leaving raises a medium violation', sev: 'medium' },
+    desc: 'Forces the workbench into fullscreen and re-enters it if the student escapes. Also requires screen sharing while enabled.',
+    effect: 'Leaving raises a medium violation · requires screen share', sev: 'medium' },
   { key: 'block_copy_paste', label: 'Block copy/paste',
     desc: 'Blocks Ctrl+C / Ctrl+V and right-click inside the workbench.',
     effect: 'A blocked attempt is recorded', sev: 'medium' },
@@ -58,8 +58,8 @@ const PROCTOR_FIELDS: {
     desc: 'Compares submissions across the class for copied solutions.',
     effect: 'Flags appear in integrity', sev: 'high' },
   { key: 'focus_ml', label: 'Focus ML monitoring',
-    desc: 'Scores attention from typing rhythm, idle time and tab switches every 30 s.',
-    effect: 'Off = no scores are collected at all' },
+    desc: 'Scores attention from typing rhythm, idle time and tab switches every 30 s. Also requires screen sharing while enabled.',
+    effect: 'Off = no scores collected · turn off with Lockdown to disable screen share' },
   { key: 'webcam_required', label: 'Webcam required',
     desc: 'Students must publish camera video to stay in the room.',
     effect: 'Enforced at join' },
@@ -748,7 +748,11 @@ export default function ConductorPage() {
     [proctor],
   );
   const screenShareEnforced = Boolean(
-    proctor.screen_share_required || proctor.lockdown_fullscreen || state?.session?.lockdown_enabled
+    proctor.screen_share_required ||
+    proctor.lockdown_fullscreen ||
+    state?.session?.lockdown_enabled ||
+    proctor.focus_ml ||
+    state?.session?.focus_ml_enabled
   );
   const proctorSummary = useMemo(() => {
     if (activeProctorKeys.length === 0 && !focusCollecting && !state?.session?.lockdown_enabled) {

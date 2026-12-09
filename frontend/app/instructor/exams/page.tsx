@@ -323,11 +323,11 @@ export default function InstructorExamsPage() {
                         : styles.slateBadge;
                   const weightPct = Math.round((e.grade_weight || 0) * 100);
                   return (
-                    <div key={e.id} className={styles.listRow} style={e.is_archived ? { opacity: 0.78 } : undefined}>
+                    <div key={e.id} className={styles.listRow} style={{ flexWrap: 'wrap', alignItems: 'flex-start', ...(e.is_archived ? { opacity: 0.78 } : {}) }}>
                       <div className={styles.rowIcon}>
                         <TypeIcon size={19} strokeWidth={1.9} />
                       </div>
-                      <div className={styles.rowBody}>
+                      <div className={styles.rowBody} style={{ minWidth: 280 }}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 6 }}>
                           <p className={styles.rowTitle} style={{ margin: 0 }}>{e.title}</p>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -361,8 +361,8 @@ export default function InstructorExamsPage() {
                           {' · '}<span style={{ whiteSpace: 'normal', wordBreak: 'break-word' }}>Window: {(!e.available_from && !e.due_at) ? 'Always open' : `${fmtDateTime(e.available_from)} → ${fmtDateTime(e.due_at)}`}</span>
                         </p>
                       </div>
-                      <div className={styles.rowSide}>
-                        <div className={styles.examActionsWrap}>
+                      <div className={styles.rowSide} style={{ width: '100%', alignItems: 'flex-start', paddingTop: 6, borderTop: '1px solid #f1f5f9', marginTop: 4 }}>
+                        <div className={styles.examActionsWrap} style={{ justifyContent: 'flex-start' }}>
                           {!e.is_archived && (
                             <button type="button" className={styles.rowAction} onClick={() => togglePublish(e)} disabled={busyId === e.id}
                               title={e.is_published ? 'Unpublish' : 'Publish'}>

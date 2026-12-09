@@ -1573,7 +1573,7 @@ export default function UsersPage() {
 
         {/* ── MODAL: Create User ────────────────────────────────────────────── */}
         {showAddModal && (
-          <div className={styles.modalOverlay} onClick={() => setShowAddModal(false)}>
+          <div className={styles.modalOverlay} role="dialog" aria-modal="true" aria-label="Add New User" onClick={() => setShowAddModal(false)}>
             <div className={styles.modal} onClick={e => e.stopPropagation()}>
               <div className={styles.modalHeader}>
                 <h3 className={styles.modalTitle}>Add New User</h3>
@@ -1656,6 +1656,7 @@ export default function UsersPage() {
                           type={showAddPw ? 'text' : 'password'}
                           className={styles.formInput}
                           placeholder="Leave blank to auto-generate temporary password"
+                          autoComplete="new-password"
                           value={form.password || ''}
                           onChange={e => setForm({ ...form, password: e.target.value })}
                           style={{ paddingRight: 38 }}

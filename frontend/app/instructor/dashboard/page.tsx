@@ -722,7 +722,7 @@ function InstructorDashboardInner() {
                 <h1 className={styles.heroTitle}>{instructorName}</h1>
                 <p className={styles.heroTagline}>
                   {stats.sections_taught
-                    ? `Teaching ${stats.sections_taught} section${stats.sections_taught === 1 ? '' : 's'} · ${stats.student_count} enrolled students`
+                    ? `Teaching ${stats.sections_taught} section${stats.sections_taught === 1 ? '' : 's'} · ${stats.student_count} enrolled student${stats.student_count === 1 ? '' : 's'}`
                     : 'Real-time overview of your labs, sessions, and grading queue.'}
                 </p>
               </div>

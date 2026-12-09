@@ -913,11 +913,11 @@ export function IntegrityTab({
                   fontSize: '0.72rem',
                 }}
               >
-                {activeStudent?.avatar || 'AP'}
+                {activeStudent?.avatar || '—'}
               </div>
               <div className={styles.integrityTitleGroup}>
                 <h3 className={styles.integrityTitle}>
-                  Violation Timeline — {activeStudent?.student_name || 'Aadhya Pillai'}
+                  Violation Timeline — {activeStudent?.student_name || 'No student selected'}
                 </h3>
                 <p className={styles.integritySubtitle}>
                   Chronological view of integrity signals for the selected student.

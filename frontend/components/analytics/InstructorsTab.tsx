@@ -842,6 +842,8 @@ export default function InstructorsTab({
                 style={{
                   appearance: 'none',
                   WebkitAppearance: 'none',
+                  MozAppearance: 'none',
+                  whiteSpace: 'nowrap',
                   padding: '6px 28px 6px 12px',
                   borderRadius: 8,
                   border: '1px solid #e2e8f0',

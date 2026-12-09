@@ -158,8 +158,8 @@
 /* ── KPI Grid ────────────────────────────────────────────────────────────── */
 .kpiGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 14px;
 }
 
 .kpiCard {
@@ -1537,6 +1537,9 @@ input:disabled + .slider {
 }
 @media (max-width: 768px) {
   .tabsBar, .navTabs, .tabBar {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    max-width: 100%;
     -webkit-mask-image: linear-gradient(90deg, #000 84%, transparent 100%);
     mask-image: linear-gradient(90deg, #000 84%, transparent 100%);
     padding-right: 28px !important;

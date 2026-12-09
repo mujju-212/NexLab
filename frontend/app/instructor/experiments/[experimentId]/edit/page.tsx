@@ -746,7 +746,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
 
                 <div className={createStyles.formGroup} style={{ justifyContent: 'center' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', marginTop: 24, fontSize: 13.5, fontWeight: 600, color: '#334155' }}>
-                    <input aria-label="Pass Threshold (%)"
+                    <input aria-label="Shuffle Question Order for Students"
                       type="checkbox"
                       checked={form.shuffle_questions}
                       onChange={e => setForm(f => ({ ...f, shuffle_questions: e.target.checked }))}
@@ -763,7 +763,7 @@ export default function EditExperimentPage({ params }: { params: Promise<{ exper
             <label className={createStyles.formLabel}>
               Experiment Title <span className={createStyles.reqStar}>*</span>
             </label>
-            <input aria-label="Pass Threshold (%)"
+            <input aria-label="Experiment Title"
               type="text"
               className={createStyles.formInput}
               placeholder="e.g. Stack Implementation using Arrays"
