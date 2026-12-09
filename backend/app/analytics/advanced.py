@@ -340,7 +340,9 @@ def forecast_student_trajectory(
     user = User.query.filter_by(id=student_id, institution_id=institution_id).first() if institution_id else User.query.get(student_id)
     grade_q = Grade.query.filter(Grade.student_id == student_id, Grade.final_grade.isnot(None))
     if institution_id:
-        grade_q = grade_q.filter(Grade.institution_id == institution_id)
+        grade_q = grade_q.join(Experiment, Grade.experiment_id == Experiment.id).filter(
+            Experiment.institution_id == institution_id
+        )
     if scope_id and (scope_level or '').lower() not in ('', 'institution', 'platform'):
         entities = resolve_scope_entities(scope_level, scope_id, institution_id)
         exp_ids = entities.get('experiment_ids', [])

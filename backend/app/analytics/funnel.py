@@ -339,7 +339,9 @@ def compute_student_funnel(
     cfg = get_analytics_config(institution_id)
     atomic_map = batch_student_atomic_metrics(list(enrolled_ids), institution_id, window_start, window_end)
 
-    dept_map = {d.id: d.name for d in Department.query.filter_by(institution_id=institution_id).all()}
+    depts = Department.query.filter_by(institution_id=institution_id).all()
+    dept_map = {d.id: d.name for d in depts}
+    dept_code_map = {d.id: (d.code or d.name[:4]).upper() for d in depts}
     sec_map = {}
     sec_links = db.session.query(SectionStudent.student_id, Section.name).join(
         Section, SectionStudent.section_id == Section.id
@@ -396,8 +398,9 @@ def compute_student_funnel(
             act_date = 'No activity'
 
         dept_n = dept_map.get(st.department_id, 'Unassigned')
+        dept_c = dept_code_map.get(st.department_id, dept_n[:3].upper())
         sec_n = sec_map.get(st.id, 'Unassigned')
-        student_display_sec = f"{dept_n[:3].upper()} - {sec_n}" if sec_n != 'Unassigned' else dept_n
+        student_display_sec = f"{dept_c} - {sec_n}" if sec_n != 'Unassigned' else dept_n
 
         stuck_candidates.append({
             'student_id': st.id,

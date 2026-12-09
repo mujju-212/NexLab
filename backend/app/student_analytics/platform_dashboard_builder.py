@@ -332,12 +332,18 @@ def build_platform_dashboard_payload(
         recent_submissions_list.append({
             'id': s.id,
             'problem': p_title,
+            'slug': prob.slug if prob else None,
+            'href': f'/student/practice/{prob.slug}' if prob and prob.slug else '/student/practice',
             'difficulty': p_diff,
             'result': s.status,
             'is_accepted': is_acc,
             'time': t_ms,
             'xp': xp_g,
             'date': dt_str,
+            'submitted_at': (
+                s.submitted_at.isoformat() + ('Z' if s.submitted_at.tzinfo is None else '')
+                if s.submitted_at else None
+            ),
         })
 
     # 9. Next Unlocks Progress

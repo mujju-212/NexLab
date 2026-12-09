@@ -103,7 +103,9 @@ def compute_integrity_confidence(
     # Look for sudden leaps: e.g. 0/X passed on attempt 1, followed immediately by 100% pass on attempt 2 with zero incremental test-case progression
     ca_query = CodeAttempt.query.filter_by(student_id=student_id)
     if institution_id:
-        ca_query = ca_query.filter_by(institution_id=institution_id)
+        ca_query = ca_query.join(User, CodeAttempt.student_id == User.id).filter(
+            User.institution_id == institution_id
+        )
     if session_id:
         ca_query = ca_query.filter_by(session_id=session_id)
     attempts = ca_query.order_by(CodeAttempt.submitted_at.asc()).all()

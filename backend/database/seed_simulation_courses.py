@@ -36,7 +36,7 @@ COURSE_META = {
     'python-programming-advanced': {
         'title': 'Python Programming — Advanced',
         'description': 'Advanced Python virtual lab — comprehensions, generators, decorators, error handling, OOP practice, and standard-library deep dives through interactive experiments.',
-        'difficulty': 'intermediate',
+        'difficulty': 'advanced',
         'language': 'python',
         'tags': ['python', 'simulation', 'advanced'],
         'order_index': 2,

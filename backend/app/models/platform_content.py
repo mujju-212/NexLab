@@ -165,5 +165,8 @@ class PlatformProgress(db.Model):
             'last_code':     self.last_code,
             'language_used': self.language_used,
             'xp_earned':     self.xp_earned,
-            'solved_at':     self.solved_at.isoformat() if self.solved_at else None,
+            'solved_at': (
+                self.solved_at.isoformat() + ('Z' if self.solved_at.tzinfo is None else '')
+                if self.solved_at else None
+            ),
         }

@@ -29,6 +29,7 @@ import calendar
 import re
 import logging
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 
 logger = logging.getLogger(__name__)
 
@@ -41,13 +42,20 @@ def _get_or_create_xp(student_id, lock=False):
         try:
             xp = q.with_for_update().first()
         except Exception:
+            db.session.rollback()
             xp = q.first()
     else:
         xp = q.first()
     if not xp:
-        xp = StudentXP(student_id=student_id)
-        db.session.add(xp)
-        db.session.flush()
+        try:
+            with db.session.begin_nested():
+                xp = StudentXP(student_id=student_id)
+                db.session.add(xp)
+                db.session.flush()
+        except IntegrityError:
+            xp = q.with_for_update().first() if lock else q.first()
+            if not xp:
+                xp = q.first()
     return xp
 
 
@@ -284,7 +292,17 @@ def list_problems():
 
     total = q.count()
     from sqlalchemy.orm import defer
-    ordered_q = q.options(defer(Problem.description), defer(Problem.examples), defer(Problem.constraints), defer(Problem.hints), defer(Problem.starter_code)).order_by(db.cast(Problem.lc_id, db.Integer).asc())
+    safe_lc_int = db.cast(
+        db.case((Problem.lc_id.op('~')('^[0-9]+$'), Problem.lc_id), else_=None),
+        db.Integer,
+    )
+    ordered_q = q.options(
+        defer(Problem.description),
+        defer(Problem.examples),
+        defer(Problem.constraints),
+        defer(Problem.hints),
+        defer(Problem.starter_code),
+    ).order_by(safe_lc_int.asc().nullslast(), Problem.title.asc())
 
     raw_page = request.args.get('page')
     raw_per_page = request.args.get('per_page')
@@ -1468,11 +1486,11 @@ def submit_problem(slug):
     _earliest_sub = (
         PracticeSubmission.query
         .filter_by(student_id=g.user_id, problem_id=problem.id)
-        .order_by(PracticeSubmission.created_at.asc())
+        .order_by(PracticeSubmission.submitted_at.asc())
         .first()
     )
-    if _earliest_sub is not None and _earliest_sub.created_at is not None:
-        server_elapsed_sec = max(0.0, (datetime.utcnow() - _earliest_sub.created_at).total_seconds())
+    if _earliest_sub is not None and _earliest_sub.submitted_at is not None:
+        server_elapsed_sec = max(0.0, (datetime.utcnow() - _earliest_sub.submitted_at).total_seconds())
     # Ignore unverified client elapsed_sec when no server-side start record exists.
     elapsed_sec = server_elapsed_sec
 

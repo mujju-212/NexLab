@@ -172,7 +172,10 @@ class PracticeSubmission(db.Model):
             'is_run':       self.is_run,
             'stderr':       self.stderr,
             'compile_output': self.compile_output,
-            'submitted_at': self.submitted_at.isoformat() if self.submitted_at else None,
+            'submitted_at': (
+                self.submitted_at.isoformat() + ('Z' if self.submitted_at.tzinfo is None else '')
+                if self.submitted_at else None
+            ),
         }
         if include_code:
             d['code'] = self.code

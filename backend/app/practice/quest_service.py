@@ -5,6 +5,7 @@ and handles quest reward claims. Zero mock data.
 """
 from datetime import datetime, date, timedelta, time
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 from app.models.user import User
 from app.models.practice import (
@@ -28,9 +29,13 @@ def _get_or_create_xp(student_id):
         db.session.rollback()
         xp = q.first()
     if not xp:
-        xp = StudentXP(student_id=student_id)
-        db.session.add(xp)
-        db.session.flush()
+        try:
+            with db.session.begin_nested():
+                xp = StudentXP(student_id=student_id)
+                db.session.add(xp)
+                db.session.flush()
+        except IntegrityError:
+            xp = q.with_for_update().first() or q.first()
     return xp
 
 

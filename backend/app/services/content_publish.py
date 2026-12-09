@@ -233,6 +233,16 @@ def validate_experiment_publishable(experiment) -> str | None:
     )
     has_modules = ContentModule.query.filter_by(experiment_id=experiment.id).first() is not None
     has_test_cases = TestCase.query.filter_by(experiment_id=experiment.id).first() is not None
+    if not has_test_cases:
+        assign_mods = ContentModule.query.filter_by(
+            experiment_id=experiment.id, module_type='assign'
+        ).all()
+        for mod in assign_mods:
+            cd = mod.content_data or {}
+            mod_tcs = cd.get('test_cases') if isinstance(cd, dict) else None
+            if isinstance(mod_tcs, list) and any(isinstance(tc, dict) for tc in mod_tcs):
+                has_test_cases = True
+                break
     has_quiz_qs = (
         QuizQuestion.query.join(ContentModule, ContentModule.id == QuizQuestion.module_id)
         .filter(ContentModule.experiment_id == experiment.id)

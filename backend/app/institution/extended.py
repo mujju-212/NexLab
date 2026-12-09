@@ -234,23 +234,8 @@ def _enrich_sessions(sessions):
                 d['attendance_total'] = total_s
                 d['attendance_percent'] = round((att_s / total_s * 100), 1) if total_s > 0 else 0.0
 
-            subj_clean = (subj.name if subj else 'Lab').replace('Lab', '').strip()
-            d['notes'] = (
-                f"Covered basic concepts of {subj_clean.lower()}, implementation in Python. "
-                "Good participation from students."
-            )
-            d['resources'] = [
-                {
-                    "name": f"Lab Manual - {subj_clean}.pdf",
-                    "type": "pdf",
-                    "size": "2.4 MB"
-                },
-                {
-                    "name": "Sample Code.zip",
-                    "type": "zip",
-                    "size": "1.1 MB"
-                }
-            ]
+            d['notes'] = getattr(s, 'notes', None) or ''
+            d['resources'] = []
         out.append(d)
     return out
 

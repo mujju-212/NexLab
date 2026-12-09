@@ -439,6 +439,7 @@ def init_ai_routes(bp: Blueprint):
             db.session.query(
                 AIUsageLog.user_id,
                 func.count(AIUsageLog.id).label('call_count'),
+                func.coalesce(func.sum(AIUsageLog.total_tokens), 0).label('token_sum'),
                 func.max(AIUsageLog.created_at).label('last_at'),
                 func.coalesce(func.sum(AIUsageLog.estimated_cost_usd), 0.0).label('cost_usd'),
             )
@@ -447,17 +448,19 @@ def init_ai_routes(bp: Blueprint):
             .all()
             if page_uids else []
         )
-        log_stats_map = {r.user_id: (int(r.call_count or 0), r.last_at, float(r.cost_usd or 0.0)) for r in log_stats_rows}
+        log_stats_map = {
+            r.user_id: (int(r.call_count or 0), int(r.token_sum or 0), r.last_at, float(r.cost_usd or 0.0))
+            for r in log_stats_rows
+        }
 
         now_utc = datetime.utcnow()
         user_items = []
         for idx, u in enumerate(users, start=(page - 1) * per_page + 1):
             quota = quotas_map.get(u.id)
-            used_tokens = quota.current_month_tokens if quota else 0
+            call_count, log_tokens, last_at, cost_val = log_stats_map.get(u.id, (0, 0, None, 0.0))
+            used_tokens = max(int(quota.current_month_tokens or 0) if quota else 0, log_tokens)
             limit_tokens = quota.monthly_token_quota if quota else 50000
             pct = min(100, round((used_tokens / max(limit_tokens, 1)) * 100))
-
-            call_count, last_at, cost_val = log_stats_map.get(u.id, (0, None, 0.0))
             dept_name = depts_map.get(u.department_id, 'General') if u.department_id else 'General'
             status = 'Blocked' if pct >= 100 else ('Warning' if pct >= 90 else 'Active')
 

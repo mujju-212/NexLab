@@ -257,6 +257,8 @@ def build_recent_activity(
             'score_display': f"{int(round(pct_val))}%" if pct_val is not None else '—',
             'time_ago': _format_time_ago(g.created_at),
             'timestamp': g.created_at.timestamp() if g.created_at else 0,
+            'experiment_id': exp.id,
+            'href': f'/student/pre-lab/{exp.id}',
         })
 
     for p in practice_subs:
@@ -274,6 +276,8 @@ def build_recent_activity(
             'score_display': (f"+{xp_gain} XP" if is_acc else f"{xp_gain} XP") if xp_gain is not None else None,
             'time_ago': _format_time_ago(p.submitted_at),
             'timestamp': p.submitted_at.timestamp() if p.submitted_at else 0,
+            'slug': prob.slug if prob else None,
+            'href': f'/student/practice/{prob.slug}' if prob and prob.slug else '/student/practice',
         })
 
     for a in pending_attempts:
@@ -293,6 +297,8 @@ def build_recent_activity(
                 'score_display': '—',
                 'time_ago': _format_time_ago(a.submitted_at),
                 'timestamp': a.submitted_at.timestamp() if a.submitted_at else 0,
+                'experiment_id': exp.id,
+                'href': f'/student/pre-lab/{exp.id}',
             })
 
     # Sort descending by timestamp

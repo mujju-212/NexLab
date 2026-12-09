@@ -502,8 +502,11 @@ def toggle_showcase():
 @require_auth
 def get_user_submissions():
     """
-    Returns recent practice submissions for the logged-in user with problem metadata.
+    Returns recent practice library submissions and course exercise progress
+    for the logged-in user, merged in reverse chronological order.
     """
+    from app.models.platform_content import PlatformProgress, PlatformExercise, PlatformCourse
+
     limit = min(int(request.args.get('limit', 20)), 100)
     subs = (
         PracticeSubmission.query
@@ -513,17 +516,20 @@ def get_user_submissions():
         .all()
     )
 
-    problem_ids = list(set([s.problem_id for s in subs]))
+    problem_ids = list({s.problem_id for s in subs})
     problems = {p.id: p for p in Problem.query.filter(Problem.id.in_(problem_ids)).all()} if problem_ids else {}
 
     result = []
     for s in subs:
         p = problems.get(s.problem_id)
+        slug = p.slug if p else ''
         result.append({
             'id': s.id,
             'problem_id': s.problem_id,
             'title': p.title if p else 'Problem',
-            'slug': p.slug if p else '',
+            'slug': slug,
+            'href': f"/practice/library/{slug}" if slug else '/practice/library',
+            'source': 'practice',
             'difficulty': p.difficulty if p else 'Easy',
             'nexlab_topic': p.nexlab_topic if p else 'Algorithms',
             'status': s.status,
@@ -535,7 +541,56 @@ def get_user_submissions():
             'memory_kb': s.memory_kb,
             'xp_earned': s.xp_earned,
             'submitted_at': _to_utc_iso(s.submitted_at),
+            '_sort_ts': s.submitted_at or datetime.min,
         })
+
+    # Include course exercise submissions so overview stats & history stay consistent
+    course_progs = (
+        PlatformProgress.query
+        .filter_by(user_id=g.user_id)
+        .order_by(db.func.coalesce(PlatformProgress.solved_at, PlatformProgress.updated_at, PlatformProgress.created_at).desc())
+        .limit(limit)
+        .all()
+    )
+    if course_progs:
+        ex_ids = list({cp.exercise_id for cp in course_progs})
+        c_ids = list({cp.course_id for cp in course_progs})
+        ex_map = {e.id: e for e in PlatformExercise.query.filter(PlatformExercise.id.in_(ex_ids)).all()} if ex_ids else {}
+        c_map = {c.id: c for c in PlatformCourse.query.filter(PlatformCourse.id.in_(c_ids)).all()} if c_ids else {}
+        for cp in course_progs:
+            ex = ex_map.get(cp.exercise_id)
+            course = c_map.get(cp.course_id)
+            ts = cp.solved_at or cp.updated_at or cp.created_at
+            is_solved = cp.status == 'solved'
+            course_slug = course.slug if course else ''
+            href = f"/practice/{course_slug}?exercise={cp.exercise_id}" if course_slug else '/practice'
+            diff_raw = (ex.difficulty if ex and ex.difficulty else 'easy').capitalize()
+            tags = ex.tags if ex and isinstance(ex.tags, list) else []
+            result.append({
+                'id': f"course-{cp.id}",
+                'problem_id': cp.exercise_id,
+                'title': ex.title if ex else 'Course Exercise',
+                'slug': course_slug,
+                'href': href,
+                'source': 'course',
+                'difficulty': diff_raw,
+                'nexlab_topic': tags[0] if tags else (course.title if course else 'Course'),
+                'status': 'Accepted' if is_solved else 'Attempted',
+                'is_solved': is_solved,
+                'language': cp.language_used or 'python',
+                'passed': 1 if is_solved else 0,
+                'total': 1,
+                'time_ms': 0,
+                'memory_kb': 0,
+                'xp_earned': cp.xp_earned or 0,
+                'submitted_at': _to_utc_iso(ts),
+                '_sort_ts': ts or datetime.min,
+            })
+
+    result.sort(key=lambda item: item['_sort_ts'], reverse=True)
+    result = result[:limit]
+    for item in result:
+        item.pop('_sort_ts', None)
 
     return jsonify({'submissions': result, 'total': len(result)}), 200
 

@@ -581,12 +581,12 @@ def analytics_experiments_overview():
             'num': idx,
             'id': exp.id,
             'title': exp.title,
-            'avg_score': f"{final_avg}%",
+            'avg_score': f"{final_avg}%" if final_avg is not None else '—',
             'completion': f"{completion_pct}%",
             'avg_attempts': f"{avg_attempts}",
             'avg_exec_time': avg_exec_s,
             'difficulty_badge': {
-                'label': f"{diff_label} ({disc_val:.2f})",
+                'label': f"{diff_label} ({disc_val:.2f})" if disc_val is not None else diff_label,
                 'type': diff_color,
             },
             'sample_size': sample_size,
@@ -685,9 +685,9 @@ def analytics_experiments_overview():
 
     kpis = {
         'avg_final_score': {
-            'value': f"{overall_avg_score}%",
-            'delta': "Calculated from live grades",
-            'delta_direction': "up" if overall_avg_score >= 60 else "down",
+            'value': f"{overall_avg_score}%" if overall_avg_score is not None else '—',
+            'delta': "Calculated from live grades" if overall_avg_score is not None else "No grades yet",
+            'delta_direction': "up" if (overall_avg_score or 0) >= 60 else "down",
             'sparkline': [],
         },
         'completion_rate': {
@@ -3351,8 +3351,9 @@ def analytics_mastery_overview():
         for gname, gconcepts in matrix_groups.items():
             g_vals = {}
             for c in gconcepts:
-                g_vals[c] = stu_scores.get(c, round(concept_averages.get(c, 65)))
-            overall_g = round(sum(g_vals.values()) / max(1, len(g_vals)))
+                g_vals[c] = stu_scores.get(c, round(concept_averages[c]) if c in concept_averages and concept_averages[c] is not None else None)
+            real_vals = [v for v in g_vals.values() if v is not None]
+            overall_g = round(sum(real_vals) / len(real_vals)) if real_vals else None
             g_vals["Overall"] = overall_g
             group_data[gname] = g_vals
 
@@ -3730,7 +3731,7 @@ def analytics_engagement_overview():
             "sparkline": [],
         },
         "focus_engagement": {
-            "value": f"{class_focus_avg}%",
+            "value": f"{class_focus_avg}%" if class_focus_avg is not None else "—",
             "raw_value": class_focus_avg,
             "delta": _f_delta,
             "delta_direction": _f_dir,
@@ -3803,44 +3804,61 @@ def analytics_engagement_overview():
         ]
     }
 
-    # 7. Key Insights
-    key_insights = [
-        {
-            "id": "1",
-            "type": "positive",
-            "icon": "trend_up",
-            "color": "#10b981",
-            "text": "Focus engagement increased by 5% over the last 2 weeks."
-        },
-        {
-            "id": "2",
+    # 7. Key Insights (computed strictly from real cohort metrics — zero hardcoded counts)
+    key_insights = []
+    if total_enrolled == 0:
+        key_insights.append({
+            "id": "no-data",
             "type": "info",
             "icon": "clock",
-            "color": "#0284c7",
-            "text": "Average time on task is 12% higher than previous period."
-        },
-        {
-            "id": "3",
-            "type": "warning",
-            "icon": "alert_amber",
-            "color": "#f59e0b",
-            "text": "6 students exhibit frequent tab switching (high distraction)."
-        },
-        {
-            "id": "4",
-            "type": "danger",
-            "icon": "alert_red",
-            "color": "#ef4444",
-            "text": "5 students show low engagement and need early intervention."
-        },
-        {
-            "id": "5",
-            "type": "highlight",
-            "icon": "bulb",
-            "color": "#7c3aed",
-            "text": "Students in the Thriving quadrant have 3.2x higher mastery rate compared to the Disengaged quadrant."
-        },
-    ]
+            "color": "#64748b",
+            "text": "No students are currently enrolled in the selected scope.",
+        })
+    else:
+        thriving_n = int(quadrant_counts.get("thriving", 0))
+        struggling_n = int(quadrant_counts.get("struggling", 0))
+        disengaged_n = int(quadrant_counts.get("disengaged", 0))
+        if class_focus_avg is not None:
+            key_insights.append({
+                "id": "focus-avg",
+                "type": "positive" if class_focus_avg >= 75 else "warning",
+                "icon": "trend_up" if class_focus_avg >= 75 else "alert_amber",
+                "color": "#10b981" if class_focus_avg >= 75 else "#f59e0b",
+                "text": f"Average focus engagement across {total_enrolled} student{'s' if total_enrolled != 1 else ''} is {round(class_focus_avg)}%.",
+            })
+        if avg_tot_val is not None:
+            key_insights.append({
+                "id": "time-on-task",
+                "type": "info",
+                "icon": "clock",
+                "color": "#0284c7",
+                "text": f"Average recorded time on task is {round(avg_tot_val)} mins.",
+            })
+        if at_risk_count > 0:
+            key_insights.append({
+                "id": "at-risk",
+                "type": "danger",
+                "icon": "alert_red",
+                "color": "#ef4444",
+                "text": f"{at_risk_count} student{'s' if at_risk_count != 1 else ''} {'need' if at_risk_count != 1 else 'needs'} early intervention based on engagement signals.",
+            })
+        if struggling_n > 0 or disengaged_n > 0:
+            key_insights.append({
+                "id": "quadrant-support",
+                "type": "warning",
+                "icon": "alert_amber",
+                "color": "#f59e0b",
+                "text": f"{struggling_n} struggling and {disengaged_n} disengaged student{'s' if disengaged_n != 1 else ''} in the current cohort split.",
+            })
+        if thriving_n > 0:
+            pct_thriving = round((thriving_n / max(1, total_enrolled)) * 100)
+            key_insights.append({
+                "id": "thriving",
+                "type": "highlight",
+                "icon": "bulb",
+                "color": "#7c3aed",
+                "text": f"{thriving_n} of {total_enrolled} student{'s' if total_enrolled != 1 else ''} ({pct_thriving}%) {'is' if thriving_n == 1 else 'are'} in the Thriving quadrant.",
+            })
 
     # 8. Cascading Filters Metadata
     filter_sections = []

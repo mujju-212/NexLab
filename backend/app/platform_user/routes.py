@@ -1200,7 +1200,19 @@ def _get_individual_plans():
         from app.models.plan_catalog import PlanTier
         rows = PlanTier.query.filter_by(scope='individual').all()
         if rows:
-            return [r.to_dict() for r in rows]
+            plans = []
+            for r in rows:
+                d = r.to_dict()
+                monthly = d.get('price_monthly')
+                yearly_total = d.get('price_yearly')
+                d.setdefault('plan_key', d.get('key'))
+                if monthly is not None:
+                    d.setdefault('price_monthly_inr', int(round(monthly)))
+                if yearly_total is not None:
+                    d.setdefault('price_yearly_total_inr', int(round(yearly_total)))
+                    d.setdefault('price_yearly_inr', int(round(yearly_total / 12)) if yearly_total > 0 else 0)
+                plans.append(d)
+            return plans
     except Exception:
         pass
     return [
@@ -1209,13 +1221,15 @@ def _get_individual_plans():
             'name': 'Free',
             'price_monthly_inr': 0,
             'price_yearly_inr': 0,
+            'price_yearly_total_inr': 0,
             'ai_daily_calls': 10,
         },
         {
             'plan_key': 'individual_pro',
             'name': 'NexLab Pro',
             'price_monthly_inr': 499,
-            'price_yearly_inr': 4999,
+            'price_yearly_inr': 417,
+            'price_yearly_total_inr': 4999,
             'ai_daily_calls': 100,
         },
     ]

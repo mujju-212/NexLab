@@ -399,13 +399,13 @@ def seed_problems():
             existing.constraints   = item.get('constraints', existing.constraints)
             existing.hints         = item.get('hints', existing.hints)
             existing.acceptance    = item.get('acceptance', existing.acceptance)
-            existing.lc_id         = str(item.get('id', existing.lc_id or ''))
+            existing.lc_id         = str(item['id']) if item.get('id') is not None else existing.lc_id
             p = existing
             updated += 1
         else:
             p = Problem(
                 slug          = slug,
-                lc_id         = str(item.get('id', '')),
+                lc_id         = str(item['id']) if item.get('id') is not None else None,
                 title         = item.get('title', slug),
                 difficulty    = item.get('difficulty', 'Medium'),
                 nexlab_topic  = topic,

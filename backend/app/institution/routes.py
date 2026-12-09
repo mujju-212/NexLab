@@ -2830,8 +2830,11 @@ def institution_dashboard():
         if "student" in action or "student" in detail.lower():
             title = "New student registered" if "create" in action or "enroll" in action else "Student updated"
             act_type = "student"
+        elif "section_subject" in action or "assign_subject" in action:
+            title = "Subject assigned to section"
+            act_type = "subject"
         elif "instructor" in action or "instructor" in detail.lower():
-            title = "New instructor added" if "create" in action or "assign" in action else "Instructor updated"
+            title = "Instructor assigned" if "assign" in action else ("New instructor added" if "create" in action else "Instructor updated")
             act_type = "instructor"
         elif "batch" in action:
             title = "Batch created" if "create" in action else "Batch updated"
