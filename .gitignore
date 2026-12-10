@@ -1,6 +1,6 @@
 # ── Folders to EXCLUDE from git entirely ──────────────────────────────
 # (docs, planning, research papers are local working notes only)
-docs/
+/docs/
 planning/
 research papers/
 INDEX.md

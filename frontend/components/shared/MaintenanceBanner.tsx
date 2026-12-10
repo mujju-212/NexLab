@@ -1,17 +1,23 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { X, Wrench } from 'lucide-react';
 import { apiClient } from '@/services/api-client';
 import { getGlobalSocket } from '@/lib/socket';
 import { useAuthStore } from '@/store/auth-store';
 
 export default function MaintenanceBanner() {
+  const pathname = usePathname();
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const [notice, setNotice] = useState<{ enabled: boolean; message: string }>({ enabled: false, message: '' });
   const [dismissed, setDismissed] = useState(false);
 
+  const isStaticMarketingRoute =
+    !isAuthenticated && (pathname === '/' || pathname?.startsWith('/docs'));
+
   useEffect(() => {
+    if (isStaticMarketingRoute) return;
     let cancelled = false;
     apiClient.get<{ enabled: boolean; message: string }>('/platform/config/maintenance/status')
       .then(({ data }) => {
@@ -19,7 +25,7 @@ export default function MaintenanceBanner() {
       })
       .catch(() => { /* Maintenance status is non-critical; do not block the app. */ });
     return () => { cancelled = true; };
-  }, []);
+  }, [isStaticMarketingRoute]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
