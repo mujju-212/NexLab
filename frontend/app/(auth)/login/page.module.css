@@ -129,6 +129,15 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 12px;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.brandLogoGroup:hover {
+  opacity: 0.9;
+  transform: translateY(-1px);
 }
 
 .logoIconWrap {
@@ -678,10 +687,12 @@
   box-sizing: border-box;
 }
 
-.textInput:focus {
+.textInput:focus,
+.textInput:focus-visible {
   background: #ffffff;
   border-color: #7c3aed;
   box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.12);
+  outline: none;
 }
 
 .textInput[type="password"],
@@ -696,10 +707,12 @@
 .pwToggleBtn {
   position: absolute;
   right: 4px;
-  top: 50%;
-  transform: translateY(-50%);
-  min-width: 44px;
-  min-height: 44px;
+  top: 0;
+  bottom: 0;
+  margin: auto 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 9px;
   background: none;
   border: none;
   color: #475569;
@@ -709,11 +722,21 @@
   justify-content: center;
   padding: 0;
   z-index: 2;
-  transition: color 0.15s ease;
+  transition: color 0.15s ease, background-color 0.15s ease;
 }
 
 .pwToggleBtn:hover {
   color: #0f172a;
+  background: #f1f5f9;
+}
+
+.pwToggleBtn:focus-visible {
+  outline: 2px solid #7c3aed;
+  outline-offset: -2px;
+}
+
+.pwToggleBtn:active:not(:disabled) {
+  transform: none;
 }
 
 /* Remember Me & Forgot Password Row */
@@ -942,10 +965,6 @@
   font-weight: 800;
   color: #0f172a;
   letter-spacing: -0.02em;
-}
-.inputWrapper:focus-within {
-  outline: 2px solid rgba(124, 58, 237, 0.55);
-  outline-offset: 1px;
 }
 
 /* ── Responsive Rules ── */

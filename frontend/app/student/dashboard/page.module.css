@@ -118,12 +118,14 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 18px;
   overflow: hidden;
   box-shadow: 0 6px 20px -10px rgba(124, 58, 237, 0.08);
 }
 
 .welcomeContent {
   flex: 1;
+  min-width: 0;
   max-width: 680px;
   z-index: 2;
 }
@@ -167,8 +169,8 @@
 .heroActionBtns {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: nowrap;
+  gap: 7px;
+  flex-wrap: wrap;
 }
 
 .heroBtn {
@@ -509,15 +511,17 @@
 .tabPill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
+  gap: 5px;
+  padding: 5px 10px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--ink-500);
   background: var(--surface-subtle);
   border: 1px solid var(--surface-muted);
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: transform var(--duration-fast) var(--ease), background-color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease), box-shadow var(--duration-fast) var(--ease), color var(--duration-fast) var(--ease), opacity var(--duration-fast) var(--ease);
 }
 
@@ -1556,10 +1560,9 @@
   margin-top: 2px;
 }
 .tabPillRow {
-  flex-wrap: nowrap;
-  gap: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow-x: visible;
 }
 .tabPillRow::-webkit-scrollbar { display: none; }
 .conceptName {

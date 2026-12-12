@@ -221,7 +221,7 @@ export default function LoginPageClient() {
 
           {/* 1. Brand Header */}
           <div className={styles.brandHeaderRow}>
-            <div className={styles.brandLogoGroup}>
+            <Link href="/" className={styles.brandLogoGroup} aria-label="Back to NexLab home">
               <div className={styles.logoIconWrap} aria-hidden="true">
                 <img src="/logo-mark.png" alt="NexLab Logo" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
               </div>
@@ -229,7 +229,7 @@ export default function LoginPageClient() {
                 <span className={styles.brandName}>NexLab</span>
                 <span className={styles.brandTagline}>Learn · Experiment · Grow</span>
               </div>
-            </div>
+            </Link>
 
             <div className={styles.audiencePill}>
               <div className={styles.audienceIconBox}>
@@ -772,7 +772,7 @@ export default function LoginPageClient() {
                           type="button"
                           onClick={() => setShowResetPw((s) => !s)}
                           aria-label={showResetPw ? 'Hide password' : 'Show password'}
-                          style={{ position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#645d78', cursor: 'pointer', minWidth: 44, minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                          className={styles.pwToggleBtn}
                         >
                           {showResetPw ? <EyeOff size={16} /> : <Eye size={16} />}
                         </button>

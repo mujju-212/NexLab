@@ -285,7 +285,7 @@ function RegisterPageInner() {
 
           {/* 1. Brand Header */}
           <div className={styles.brandHeaderRow}>
-            <div className={styles.brandLogoGroup}>
+            <Link href="/" className={styles.brandLogoGroup} aria-label="Back to NexLab home">
               <div className={styles.logoIconWrap} aria-hidden="true">
                 <img src="/logo-mark.png" alt="NexLab Logo" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
               </div>
@@ -293,7 +293,7 @@ function RegisterPageInner() {
                 <span className={styles.brandName}>NexLab</span>
                 <span className={styles.brandTagline}>Learn · Experiment · Grow</span>
               </div>
-            </div>
+            </Link>
 
             <div className={styles.audiencePill}>
               <div className={styles.audienceIconBox}>

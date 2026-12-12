@@ -1560,18 +1560,25 @@
   }
 }
 
-/* ── Custom Select Chevrons & Desktop Chart Alignment Polish ── */
+/* ── Clean Single-Arrow Select & Desktop Chart Alignment Polish ── */
 .toolbarSelect, .cardSelect {
-  appearance: none;
-  -webkit-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-  padding-right: 30px !important;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.cardSelect {
+  width: auto;
+  min-width: 120px;
+  padding: 4px 8px;
+  line-height: 1.3;
+  height: 32px;
 }
 @media (min-width: 641px) {
   .middleRow .cardHeader {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .middleRow .cardTitleGroup {
+    min-width: 0;
   }
   .middleRow .cardTitle {
     font-size: 14.5px;

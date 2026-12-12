@@ -122,6 +122,15 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 12px;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.brandLogoGroup:hover {
+  opacity: 0.9;
+  transform: translateY(-1px);
 }
 
 .logoIconWrap {
@@ -862,7 +871,13 @@
 /* Password View Toggle */
 .pwToggleBtn {
   position: absolute;
-  right: 12px;
+  right: 6px;
+  top: 0;
+  bottom: 0;
+  margin: auto 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
   background: none;
   border: none;
   color: #475569;
@@ -870,13 +885,18 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 4px;
-  transition: color 0.15s ease;
+  padding: 0;
+  transition: color 0.15s ease, background-color 0.15s ease;
   z-index: 1;
 }
 
 .pwToggleBtn:hover {
   color: #0f172a;
+  background: #f1f5f9;
+}
+
+.pwToggleBtn:active:not(:disabled) {
+  transform: none;
 }
 
 /* Password Strength Meter */
