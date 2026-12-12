@@ -87,7 +87,7 @@ const REPORTS: {
     id: 'groq-usage',
     Icon: BarChart3,
     title: 'AI Usage by Institution (Today)',
-    desc: "Today's per-institution AI calls, tokens, and estimated USD cost.",
+    desc: "Today's per-institution AI calls, tokens, and estimated INR cost.",
     format: 'CSV',
     mode: 'client-csv',
   },
@@ -163,8 +163,8 @@ export default function ReportsPage() {
           const { usage } = await adminService.getGroqUsage();
           saveCsv(
             `ai_usage_today_${stamp()}.csv`,
-            ['Institution ID', 'Institution Name', 'Calls', 'Tokens', 'Cost USD'],
-            usage.map((u) => [u.institution_id, u.institution_name ?? '', u.count, u.tokens ?? 0, u.cost_usd ?? 0]),
+            ['Institution ID', 'Institution Name', 'Calls', 'Tokens', 'Cost INR'],
+            usage.map((u) => [u.institution_id, u.institution_name ?? '', u.count, u.tokens ?? 0, Math.round((u.cost_usd ?? 0) * 83 * 100) / 100]),
           );
           toast.success('Today AI usage exported.');
           break;

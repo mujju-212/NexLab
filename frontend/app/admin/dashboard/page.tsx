@@ -33,21 +33,20 @@ import RouteSkeleton from '@/components/layout/RouteSkeleton';
 import { adminService, adminOpsService } from '@/services/admin.service';
 import styles from './page.module.css';
 
+const INR_PER_USD = 83;
+
 function formatInr(amount: number): string {
+  const digits = Math.abs(amount) > 0 && Math.abs(amount) < 10 ? 2 : 0;
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
-    maximumFractionDigits: 0,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
   }).format(amount);
 }
 
-function formatUsd(amount: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    minimumFractionDigits: amount < 10 ? 2 : 0,
-    maximumFractionDigits: amount < 10 ? 2 : 0,
-  }).format(amount);
+function formatInrFromUsd(usdAmount: number): string {
+  return formatInr((Number(usdAmount) || 0) * INR_PER_USD);
 }
 
 function healthStatusText(value: unknown): string {
@@ -317,13 +316,13 @@ export default function AdminDashboardPage() {
 
           <button type="button" className={styles.kpiCard} onClick={() => router.push('/admin/analytics?tab=ai')}>
             <div className={styles.kpiTop}>
-              <span className={styles.kpiLabel}>30d AI Spend &amp; Calls (USD)</span>
+              <span className={styles.kpiLabel}>30d AI Spend &amp; Calls (INR)</span>
               <span className={`${styles.kpiIcon} ${styles.iconSky}`}><Brain size={16} /></span>
             </div>
             <div className={styles.kpiValue}>
               {unitEconQuery.data
-                ? formatUsd(unitEconQuery.data.ai_cost_usd_window)
-                : formatUsd(aiTotals30d.cost)}
+                ? formatInrFromUsd(unitEconQuery.data.ai_cost_usd_window)
+                : formatInrFromUsd(aiTotals30d.cost)}
             </div>
             <p className={styles.kpiMeta}>
               <span>{aiTotals30d.calls.toLocaleString()} calls in last 30 days</span>

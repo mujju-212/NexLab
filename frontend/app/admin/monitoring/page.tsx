@@ -967,7 +967,7 @@ export default function MonitoringPage() {
             <section style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'hidden' }}>
               <div style={{ padding: '14px 18px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                 <div>
-                  <h2 style={{ margin: 0, fontSize: 15.5, fontWeight: 700, color: '#0f172a' }}>AI Model Pricing (USD per 1M Tokens)</h2>
+                  <h2 style={{ margin: 0, fontSize: 15.5, fontWeight: 700, color: '#0f172a' }}>AI Model Pricing (INR per 1M Tokens)</h2>
                   <p style={{ margin: '2px 0 0', fontSize: 12, color: '#475569' }}>Add or toggle active pricing records used for cost attribution.</p>
                 </div>
               </div>
@@ -992,20 +992,20 @@ export default function MonitoringPage() {
                 />
                 <input
                   type="number"
-                  step="0.01"
+                  step="0.1"
                   min="0"
                   value={newPromptCost}
                   onChange={(e) => setNewPromptCost(e.target.value)}
-                  placeholder="Input $/1M"
+                  placeholder="Input ₹/1M"
                   style={{ width: 110, padding: '7px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontSize: 12.5 }}
                 />
                 <input
                   type="number"
-                  step="0.01"
+                  step="0.1"
                   min="0"
                   value={newCompletionCost}
                   onChange={(e) => setNewCompletionCost(e.target.value)}
-                  placeholder="Output $/1M"
+                  placeholder="Output ₹/1M"
                   style={{ width: 110, padding: '7px 10px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', fontSize: 12.5 }}
                 />
                 <button
@@ -1014,8 +1014,8 @@ export default function MonitoringPage() {
                   onClick={() => upsertPricingMutation.mutate({
                     provider: newProvider,
                     model: newModel.trim(),
-                    prompt_cost_per_1m: Number(newPromptCost) || 0,
-                    completion_cost_per_1m: Number(newCompletionCost) || 0,
+                    prompt_cost_per_1m: (Number(newPromptCost) || 0) / 83,
+                    completion_cost_per_1m: (Number(newCompletionCost) || 0) / 83,
                     is_active: true,
                   })}
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 12px', borderRadius: 8, border: 'none', background: '#7c3aed', color: '#fff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
@@ -1030,8 +1030,8 @@ export default function MonitoringPage() {
                     <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#475569', fontSize: 11.5, textTransform: 'uppercase' }}>
                       <th style={{ padding: '10px 16px' }}>Provider</th>
                       <th style={{ padding: '10px 14px' }}>Model</th>
-                      <th style={{ padding: '10px 14px' }}>Input $/1M</th>
-                      <th style={{ padding: '10px 14px' }}>Output $/1M</th>
+                      <th style={{ padding: '10px 14px' }}>Input ₹/1M</th>
+                      <th style={{ padding: '10px 14px' }}>Output ₹/1M</th>
                       <th style={{ padding: '10px 14px' }}>Status</th>
                       <th style={{ padding: '10px 14px', textAlign: 'right' }}>Action</th>
                     </tr>
@@ -1046,8 +1046,8 @@ export default function MonitoringPage() {
                         <tr key={row.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
                           <td style={{ padding: '10px 16px', fontWeight: 600, textTransform: 'capitalize', color: '#0f172a' }}>{row.provider}</td>
                           <td style={{ padding: '10px 14px', fontFamily: 'JetBrains Mono, monospace', fontSize: 12, color: '#334155' }}>{row.model}</td>
-                          <td style={{ padding: '10px 14px', color: '#0f172a' }}>${Number(row.prompt_cost_per_1m ?? 0).toFixed(4)}</td>
-                          <td style={{ padding: '10px 14px', color: '#0f172a' }}>${Number(row.completion_cost_per_1m ?? 0).toFixed(4)}</td>
+                          <td style={{ padding: '10px 14px', color: '#0f172a' }}>₹{(Number(row.prompt_cost_per_1m ?? 0) * 83).toFixed(2)}</td>
+                          <td style={{ padding: '10px 14px', color: '#0f172a' }}>₹{(Number(row.completion_cost_per_1m ?? 0) * 83).toFixed(2)}</td>
                           <td style={{ padding: '10px 14px' }}><StatusPill status={row.is_active !== false ? 'active' : 'paused'} /></td>
                           <td style={{ padding: '10px 14px', textAlign: 'right' }}>
                             <button

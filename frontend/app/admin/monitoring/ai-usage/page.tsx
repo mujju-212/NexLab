@@ -931,7 +931,7 @@ export default function AdminAiUsagePage() {
     try {
       const res = await aiService.getToolPolicy(instId || undefined);
       setPolicyData(res);
-      setBudgetInput(res.policy.monthly_budget_usd != null ? String(res.policy.monthly_budget_usd) : '');
+      setBudgetInput(res.policy.monthly_budget_usd != null ? String(Math.round(res.policy.monthly_budget_usd * 83)) : '');
       setDowngradePctInput(res.policy.auto_downgrade_at_pct ?? 80);
       setDisabledToolsDraft(res.policy.disabled_tools || {});
       if (!instId && res.policy.institution_id) {
@@ -991,7 +991,7 @@ export default function AdminAiUsagePage() {
       const res = await aiService.updateToolPolicy(
         {
           disabled_tools: disabledToolsDraft,
-          monthly_budget_usd: budgetInput.trim() === '' ? null : Number(budgetInput),
+          monthly_budget_usd: budgetInput.trim() === '' ? null : Math.round((Number(budgetInput) / 83) * 10000) / 10000,
           auto_downgrade_at_pct: downgradePctInput,
         },
         selectedInstId || undefined
@@ -1828,7 +1828,7 @@ export default function AdminAiUsagePage() {
           <div style={{ background: '#fff', borderRadius: 16, border: '1px solid #ece8f8', padding: 18 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
               <div>
-                <div style={{ fontSize: 15, fontWeight: 800, color: '#201b2e' }}>Monthly USD Budget Cap &amp; Auto-Downgrade</div>
+                <div style={{ fontSize: 15, fontWeight: 800, color: '#201b2e' }}>Monthly INR Budget Cap &amp; Auto-Downgrade</div>
                 <div style={{ fontSize: 12.5, color: '#64748b' }}>Automatically downgrade quality models to the economy fast pool when campus spend hits threshold.</div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -1858,14 +1858,14 @@ export default function AdminAiUsagePage() {
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, marginBottom: 14 }}>
               <div>
-                <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#475569', marginBottom: 5 }}>Monthly USD Budget Cap ($)</label>
+                <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: '#475569', marginBottom: 5 }}>Monthly INR Budget Cap (₹)</label>
                 <input
                   type="number"
                   min={0}
-                  step="1"
+                  step="50"
                   value={budgetInput}
                   onChange={e => setBudgetInput(e.target.value)}
-                  placeholder="e.g. 50 (blank = unlimited)"
+                  placeholder="e.g. 4000 (blank = unlimited)"
                   data-testid="budget-cap-input"
                   style={{ width: '100%', padding: '8px 10px', borderRadius: 9, border: '1px solid #ddd6ee', fontSize: 13 }}
                 />
@@ -1885,9 +1885,9 @@ export default function AdminAiUsagePage() {
               <div style={{ background: '#faf5ff', border: '1px solid #e9d5ff', borderRadius: 10, padding: '10px 12px' }}>
                 <div style={{ fontSize: 11, fontWeight: 700, color: '#6d28d9', textTransform: 'uppercase' }}>Live Spend Status</div>
                 <div style={{ fontSize: 15, fontWeight: 800, color: '#201b2e', marginTop: 2 }}>
-                  ${(policyData?.budget_status.spend_usd ?? 0).toFixed(4)}
+                  ₹{((policyData?.budget_status.spend_usd ?? 0) * 83).toFixed(2)}
                   {policyData?.budget_status.monthly_budget_usd != null && (
-                    <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}> / ${policyData.budget_status.monthly_budget_usd.toFixed(2)} ({policyData.budget_status.utilization_pct}%)</span>
+                    <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}> / ₹{Math.round(policyData.budget_status.monthly_budget_usd * 83).toLocaleString('en-IN')} ({policyData.budget_status.utilization_pct}%)</span>
                   )}
                 </div>
                 <div style={{ fontSize: 11, fontWeight: 700, marginTop: 2, color: policyData?.budget_status.downgraded ? '#d97706' : '#059669' }}>

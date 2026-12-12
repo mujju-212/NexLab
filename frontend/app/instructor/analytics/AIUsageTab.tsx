@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import {
   Database,
-  DollarSign,
+  IndianRupee,
   Zap,
   Users,
   Info,
@@ -144,14 +144,14 @@ export function AIUsageTab({ data, onSelectStudent, onWiderDateRange }: AIUsageT
           <div className={styles.kpiContent}>
             <div className={styles.kpiHeader}>
               <div className={`${styles.kpiIconWrapper} ${styles.kpiIconGreen}`}>
-                <DollarSign size={15} />
+                <IndianRupee size={15} />
               </div>
               <span className={styles.kpiTitle}>
                 {kpis?.estimated_cost?.label || 'Estimated API Cost'}
               </span>
             </div>
             <div className={styles.kpiValue}>
-              {kpis?.estimated_cost?.value ?? '$0.00'}
+              {kpis?.estimated_cost?.value ?? '₹0.00'}
             </div>
             <div className={styles.kpiSubtext}>
               {kpis?.estimated_cost?.subtext || 'No usage in selected period'}

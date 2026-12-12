@@ -822,7 +822,7 @@ def unit_economics():
     return jsonify({
         'window_days': days,
         'currency_note': (
-            f'Assigned-plan run rate combines active paid institution and individual learner plans (INR, converted at {inr_per_usd} INR/USD); '
+            f'All revenue and AI cost figures are displayed in INR (AI usage estimates converted at {inr_per_usd} INR/USD); '
             'collected revenue reflects paid invoices in the selected window.'
         ),
         'active_institutions': len(insts),

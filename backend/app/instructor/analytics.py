@@ -4741,7 +4741,7 @@ def ai_usage_overview():
                 'subtext': 'No usage in selected period',
             },
             'estimated_cost': {
-                'value': '$0.00',
+                'value': '₹0.00',
                 'raw_value': 0.0,
                 'label': 'Estimated API Cost',
                 'subtext': 'No usage in selected period',
@@ -4837,8 +4837,8 @@ def ai_usage_overview():
                 'subtext': 'Across all student sessions',
             },
             'estimated_cost': {
-                'value': f"${total_cost_sum:.2f}",
-                'raw_value': total_cost_sum,
+                'value': f"₹{total_cost_sum * 83.0:,.2f}",
+                'raw_value': round(total_cost_sum * 83.0, 2),
                 'label': 'Estimated API Cost',
                 'subtext': 'Across selected timeframe',
             },
@@ -4976,7 +4976,7 @@ def ai_usage_overview():
                 'tokens_per_experiment_formatted': f"{tokens_per_exp:,}",
                 'api_requests': calls,
                 'estimated_cost_usd': round(float(cost), 2),
-                'estimated_cost_formatted': f"${float(cost):.2f}",
+                'estimated_cost_formatted': f"₹{float(cost) * 83.0:,.2f}",
                 'usage_trend': 'improving' if calls > 15 else 'stable',
                 'trend_points': trend_by_sid.get(sid, []),
             })

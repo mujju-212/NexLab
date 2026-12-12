@@ -57,17 +57,20 @@ const PERIODS: { days: PeriodDays; label: string }[] = [
 
 const PIE_COLORS = ['#7c3aed', '#10b981', '#a78bfa', '#f59e0b', '#5b21b6', '#64748b'];
 
+const INR_PER_USD = 83;
+
 function formatInr(n: number): string {
-  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
+  const digits = Math.abs(n) > 0 && Math.abs(n) < 10 ? 2 : 0;
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(n);
 }
 
-function formatUsd(n: number): string {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    minimumFractionDigits: n < 10 ? 2 : 0,
-    maximumFractionDigits: n < 10 ? 2 : 0,
-  }).format(n);
+function formatInrFromUsd(usd: number): string {
+  return formatInr((Number(usd) || 0) * INR_PER_USD);
 }
 
 const fmtNum = (v: number | null | undefined, d = 1, fallback = '—') =>
@@ -276,9 +279,9 @@ function AdminAnalyticsContent() {
     const econ = unitEconQuery.data;
     if (!econ) return [];
     return [
-      { metric: 'MRR (USD eq.)', amount: econ.mrr_usd },
-      { metric: 'AI Cost / mo', amount: econ.ai_cost_usd_monthly_run_rate },
-      { metric: 'Est. Gross Margin', amount: econ.estimated_gross_margin_usd },
+      { metric: 'MRR (INR)', amount: Math.round((econ.mrr_inr ?? econ.mrr_usd * INR_PER_USD) * 100) / 100 },
+      { metric: 'AI Cost / mo', amount: Math.round(econ.ai_cost_usd_monthly_run_rate * INR_PER_USD * 100) / 100 },
+      { metric: 'Est. Gross Margin', amount: Math.round(econ.estimated_gross_margin_usd * INR_PER_USD * 100) / 100 },
     ];
   }, [unitEconQuery.data]);
 
@@ -702,8 +705,8 @@ function AdminAnalyticsContent() {
                 </span>
                 <span className={styles.kpiMeta}>
                   {unitEconQuery.data
-                    ? `${unitEconQuery.data.billed_institutions ?? 0} assigned paid ${(unitEconQuery.data.billed_institutions ?? 0) === 1 ? 'plan' : 'plans'} · ${formatUsd(unitEconQuery.data.mrr_usd)} USD eq.`
-                    : 'USD eq.'}
+                    ? `${unitEconQuery.data.billed_institutions ?? 0} assigned paid ${(unitEconQuery.data.billed_institutions ?? 0) === 1 ? 'plan' : 'plans'} · INR`
+                    : 'INR'}
                 </span>
               </div>
               <div className={styles.kpiCard}>
@@ -720,12 +723,12 @@ function AdminAnalyticsContent() {
                 </span>
               </div>
               <div className={styles.kpiCard}>
-                <span className={styles.kpiLabel}>AI Cost Run Rate / mo (USD)</span>
+                <span className={styles.kpiLabel}>AI Cost Run Rate / mo (INR)</span>
                 <span className={styles.kpiValue}>
-                  {unitEconQuery.data ? formatUsd(unitEconQuery.data.ai_cost_usd_monthly_run_rate) : '—'}
+                  {unitEconQuery.data ? formatInrFromUsd(unitEconQuery.data.ai_cost_usd_monthly_run_rate) : '—'}
                 </span>
                 <span className={styles.kpiMeta}>
-                  {unitEconQuery.data ? `${formatUsd(unitEconQuery.data.ai_cost_usd_window)} USD in ${days}d` : 'Based on usage ledger (USD)'}
+                  {unitEconQuery.data ? `${formatInrFromUsd(unitEconQuery.data.ai_cost_usd_window)} in ${days}d` : 'Based on usage ledger (INR)'}
                 </span>
               </div>
               <div className={styles.kpiCard}>
@@ -736,7 +739,7 @@ function AdminAnalyticsContent() {
                     : '—'}
                 </span>
                 <span className={styles.kpiMeta}>
-                  {unitEconQuery.data ? `${formatUsd(unitEconQuery.data.estimated_gross_margin_usd)} USD net / mo` : 'Run rate minus AI cost (USD)'}
+                  {unitEconQuery.data ? `${formatInrFromUsd(unitEconQuery.data.estimated_gross_margin_usd)} net / mo` : 'Run rate minus AI cost (INR)'}
                 </span>
               </div>
             </div>
@@ -794,8 +797,8 @@ function AdminAnalyticsContent() {
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <div>
-                    <h2 className={styles.cardTitle}>AI Cost vs. Revenue Margin (USD)</h2>
-                    <p className={styles.cardSub}>Monthly run-rate comparison converted to USD for platform sustainability</p>
+                    <h2 className={styles.cardTitle}>AI Cost vs. Revenue Margin (INR)</h2>
+                    <p className={styles.cardSub}>Monthly run-rate comparison in INR for platform sustainability</p>
                   </div>
                 </div>
                 <div className={styles.chartWrap}>
@@ -808,10 +811,10 @@ function AdminAnalyticsContent() {
                         <XAxis dataKey="metric" tick={{ fontSize: 11, fill: '#334155' }} />
                         <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
                         <Tooltip
-                          formatter={(val: number) => formatUsd(val)}
+                          formatter={(val: number) => formatInr(val)}
                           contentStyle={{ borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12 }}
                         />
-                        <Bar dataKey="amount" name="USD" radius={[6, 6, 0, 0]}>
+                        <Bar dataKey="amount" name="INR" radius={[6, 6, 0, 0]}>
                           <Cell fill="#7c3aed" />
                           <Cell fill="#e11d48" />
                           <Cell fill="#059669" />
@@ -1029,7 +1032,7 @@ function AdminAnalyticsContent() {
                         <th>Calls</th>
                         <th>Latency</th>
                         <th>Fail %</th>
-                        <th>Cost (USD)</th>
+                        <th>Cost (INR)</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1052,7 +1055,7 @@ function AdminAnalyticsContent() {
                             <td>{inst.calls.toLocaleString()}</td>
                             <td>{inst.avg_latency_ms ? `${Math.round(inst.avg_latency_ms)} ms` : '—'}</td>
                             <td>{inst.failure_rate_pct != null && Number.isFinite(Number(inst.failure_rate_pct)) ? `${fmtNum(inst.failure_rate_pct, 1)}%` : '—'}</td>
-                            <td>{formatUsd(inst.cost_usd)}</td>
+                            <td>{formatInrFromUsd(inst.cost_usd)}</td>
                           </tr>
                         ))
                       )}
@@ -1100,7 +1103,7 @@ function AdminAnalyticsContent() {
                             <td className={styles.mutedSmall}>{u.institution_name || u.account_type || 'Direct'}</td>
                             <td>{u.calls.toLocaleString()}</td>
                             <td>{u.tokens.toLocaleString()}</td>
-                            <td>{formatUsd(u.cost_usd)}</td>
+                            <td>{formatInrFromUsd(u.cost_usd)}</td>
                           </tr>
                         ))
                       )}
@@ -1142,8 +1145,8 @@ function AdminAnalyticsContent() {
                         <tr key={p.id}>
                           <td style={{ fontWeight: 600, textTransform: 'capitalize' }}>{p.provider}</td>
                           <td style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{p.model}</td>
-                          <td>{p.input_cost_per_1m_usd != null && Number.isFinite(Number(p.input_cost_per_1m_usd)) ? `$${fmtNum(p.input_cost_per_1m_usd, 3)}` : '—'}</td>
-                          <td>{p.output_cost_per_1m_usd != null && Number.isFinite(Number(p.output_cost_per_1m_usd)) ? `$${fmtNum(p.output_cost_per_1m_usd, 3)}` : '—'}</td>
+                          <td>{p.input_cost_per_1m_usd != null && Number.isFinite(Number(p.input_cost_per_1m_usd)) ? `₹${(Number(p.input_cost_per_1m_usd) * INR_PER_USD).toFixed(2)}` : '—'}</td>
+                          <td>{p.output_cost_per_1m_usd != null && Number.isFinite(Number(p.output_cost_per_1m_usd)) ? `₹${(Number(p.output_cost_per_1m_usd) * INR_PER_USD).toFixed(2)}` : '—'}</td>
                           <td>
                             <span className={`${styles.riskPill} ${p.is_active !== false ? styles.risk_low : styles.risk_medium}`}>
                               {p.is_active !== false ? 'Active' : 'Inactive'}
