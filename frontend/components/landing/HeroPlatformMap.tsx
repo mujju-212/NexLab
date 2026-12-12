@@ -43,7 +43,7 @@ export function HeroPlatformMap({ activeSection, stageRef }: HeroPlatformMapProp
                 <b>Learning without</b>
               </span>
               <span>
-                <b>boundaries.</b>
+                <b className={styles.heroAccentWord}>boundaries.</b>
               </span>
             </h1>
           </div>
@@ -54,10 +54,18 @@ export function HeroPlatformMap({ activeSection, stageRef }: HeroPlatformMapProp
               skills, conduct live labs, measure learning, and put role-aware AI to work.
             </p>
             <div className={styles.heroActions}>
-              <a href="#individual" className={styles.cta}>
+              <a
+                href="#individual"
+                className={`${styles.cta} ${styles.ctaShimmer}`}
+                data-magnetic
+              >
                 Explore learning <span className={styles.arr}>↗</span>
               </a>
-              <a href="#institutions" className={`${styles.cta} ${styles.ctaSecondary}`}>
+              <a
+                href="#institutions"
+                className={`${styles.cta} ${styles.ctaSecondary}`}
+                data-magnetic
+              >
                 For institutions <span className={styles.arr}>↗</span>
               </a>
             </div>
@@ -75,9 +83,11 @@ export function HeroPlatformMap({ activeSection, stageRef }: HeroPlatformMapProp
           id="hero-stage"
           data-world={world}
         >
+          <span className={styles.beamOverlay} aria-hidden="true" />
           <div className={styles.stageTop}>
             <span className={`${styles.mono} ${styles.stageIndex}`}>
               NEXLAB / PLATFORM MAP
+              <span className={styles.liveBeacon} aria-hidden="true" />
             </span>
             <span className={styles.mono}>TWO EXPERIENCES · ONE CORE</span>
           </div>

@@ -27,7 +27,7 @@ const LEARN_STEPS: StepItem[] = [
   {
     num: '02 /',
     label: 'Practice with purpose',
-    sub: '2,776 catalog entries in repository data, topic filters, playground and bookmarks.',
+    sub: '2,777 coding problems with topic filters, playground and bookmarks.',
     title: 'Put the concept into practice.',
     copy: 'Search and filter problems by topic and difficulty, code in the playground, and revisit saved work.',
     demo: 'library',

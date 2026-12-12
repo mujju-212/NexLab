@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import Link from 'next/link';
 import styles from './landing.module.css';
 
 interface LandingHeaderProps {
   activeSection: string;
-  progress: number;
+  progressRef: RefObject<HTMLDivElement | null>;
+  headerRef: RefObject<HTMLElement | null>;
 }
 
 const NAV_ITEMS = [
@@ -17,7 +18,7 @@ const NAV_ITEMS = [
   { href: '#explorer', id: 'explorer', label: 'Product tour' },
 ];
 
-export function LandingHeader({ activeSection, progress }: LandingHeaderProps) {
+export function LandingHeader({ activeSection, progressRef, headerRef }: LandingHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -33,10 +34,11 @@ export function LandingHeader({ activeSection, progress }: LandingHeaderProps) {
   }, [menuOpen]);
 
   return (
-    <header className={styles.topbar}>
+    <header ref={headerRef} className={styles.topbar}>
       <div
+        ref={progressRef}
         className={styles.progress}
-        style={{ transform: `scaleX(${Math.max(0, Math.min(1, progress))})` }}
+        style={{ transform: 'scaleX(0)' }}
         aria-hidden="true"
       />
       <nav className={`${styles.wrap} ${styles.nav}`} aria-label="Main navigation">
@@ -46,6 +48,7 @@ export function LandingHeader({ activeSection, progress }: LandingHeaderProps) {
             alt="NexLab"
             width={420}
             height={136}
+            decoding="async"
           />
         </a>
 
@@ -81,7 +84,7 @@ export function LandingHeader({ activeSection, progress }: LandingHeaderProps) {
           <Link href="/login" className={styles.sign}>
             Sign in
           </Link>
-          <Link href="/register" className={`${styles.cta} ${styles.ctaDark}`}>
+          <Link href="/register" className={`${styles.cta} ${styles.ctaDark} ${styles.ctaShimmer}`}>
             Get started
           </Link>
           <button

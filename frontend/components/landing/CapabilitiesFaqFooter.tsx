@@ -7,7 +7,7 @@ const CAPABILITIES = [
     title: 'Independent learning',
     items: [
       'Courses and course creation',
-      'Practice library (2,776 entries in repository data), study plans, daily challenges and quests',
+      'Practice library (2,777 coding problems), study plans, daily challenges and quests',
       'Playground, code visualization, files and progress',
     ],
   },
@@ -77,7 +77,15 @@ const FAQS = [
   },
 ];
 
-export function CapabilitiesFaqFooter() {
+interface CapabilitiesFaqFooterProps {
+  motionPaused: boolean;
+  onToggleMotion: () => void;
+}
+
+export function CapabilitiesFaqFooter({
+  motionPaused,
+  onToggleMotion,
+}: CapabilitiesFaqFooterProps) {
   return (
     <>
       <section className={`${styles.section} ${styles.inventory}`} id="capabilities">
@@ -93,9 +101,9 @@ export function CapabilitiesFaqFooter() {
             </p>
           </div>
 
-          <div className={`${styles.inventoryGrid} ${styles.reveal}`} data-reveal>
+          <div className={styles.inventoryGrid} data-reveal data-reveal-group>
             {CAPABILITIES.map((cap) => (
-              <article key={cap.tag} className={styles.inventoryItem}>
+              <article key={cap.tag} className={styles.inventoryItem} data-spotlight>
                 <span className={styles.mono}>{cap.tag}</span>
                 <h3>{cap.title}</h3>
                 <ul>
@@ -146,12 +154,13 @@ export function CapabilitiesFaqFooter() {
               entire institution.
             </p>
             <div className={styles.heroActions}>
-              <a className={styles.cta} href="#explorer">
+              <a className={`${styles.cta} ${styles.ctaShimmer}`} href="#explorer" data-magnetic>
                 Explore NexLab <span className={styles.arr}>↗</span>
               </a>
               <Link
                 href="/register"
                 className={`${styles.cta} ${styles.ctaSecondary}`}
+                data-magnetic
               >
                 Get started
               </Link>
@@ -192,7 +201,17 @@ export function CapabilitiesFaqFooter() {
               NexLab · Connected learning platform for independent learners and
               institutions
             </span>
-            <a href="#top">Back to top ↑</a>
+            <div className={styles.footerBottomActions}>
+              <button
+                type="button"
+                className={styles.motionToggleBtn}
+                onClick={onToggleMotion}
+                aria-pressed={motionPaused}
+              >
+                {motionPaused ? '▶ Resume motion' : 'Ⅱ Pause motion'}
+              </button>
+              <a href="#top">Back to top ↑</a>
+            </div>
           </div>
         </div>
       </footer>
