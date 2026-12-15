@@ -162,6 +162,9 @@ export interface IntegrityConfidenceData {
     similarity_pct: number;
     status: string;
     counterpart_name: string;
+    counterpart_roll?: string;
+    experiment_title?: string;
+    review_notes?: string | null;
     detected_at: string | null;
   }>;
   code_anomalies: Array<{
@@ -262,6 +265,18 @@ export const analyticsService = {
 
   async getStudentIntegrity(studentId: string): Promise<IntegrityConfidenceData> {
     const { data } = await apiClient.get<IntegrityConfidenceData>(`/analytics/student/${studentId}/integrity`);
+    return data;
+  },
+
+  async reviewPlagiarismFlag(
+    flagId: string,
+    status: 'cleared' | 'actioned',
+    review_notes?: string,
+  ) {
+    const { data } = await apiClient.patch(`/instructor/plagiarism-flags/${flagId}`, {
+      status,
+      review_notes,
+    });
     return data;
   },
 

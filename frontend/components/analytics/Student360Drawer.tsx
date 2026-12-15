@@ -102,6 +102,19 @@ export function Student360Drawer({
     enabled: Boolean(studentId && isOpen),
   });
 
+  // Plagiarism Flag Review Mutation (instructor + institution_admin)
+  const [reviewingFlagId, setReviewingFlagId] = useState<string | null>(null);
+  const reviewFlagMutation = useMutation({
+    mutationFn: ({ flagId, status }: { flagId: string; status: 'cleared' | 'actioned' }) =>
+      analyticsService.reviewPlagiarismFlag(flagId, status),
+    onMutate: ({ flagId }) => setReviewingFlagId(flagId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['studentIntegrity', studentId] });
+      queryClient.invalidateQueries({ queryKey: ['student360', studentId] });
+    },
+    onSettled: () => setReviewingFlagId(null),
+  });
+
   // Intervention Mutation
   const interventionMutation = useMutation({
     mutationFn: (payload: { student_id: string; action_type: string; note: string; target_date?: string }) =>
@@ -812,6 +825,131 @@ export function Student360Drawer({
                       </div>
                     </div>
                   </div>
+
+                  {/* Plagiarism Flags detail & review list */}
+                  {integrityData && (integrityData.plagiarism_flags?.length ?? 0) > 0 && (
+                    <div className={styles.card} data-testid="student-plagiarism-flags-card">
+                      <h4 style={{ margin: '0 0 12px', fontSize: '0.9rem', fontWeight: 700, color: '#111827' }}>
+                        Plagiarism Flags ({integrityData.plagiarism_flags.length})
+                      </h4>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        {integrityData.plagiarism_flags.map((pf) => {
+                          const statusLower = (pf.status || 'pending').toLowerCase();
+                          const statusStyle =
+                            statusLower === 'cleared'
+                              ? { bg: '#ecfdf5', color: '#047857', label: 'CLEARED' }
+                              : statusLower === 'actioned'
+                              ? { bg: '#ffe4e6', color: '#be123c', label: 'ACTIONED' }
+                              : { bg: '#fef3c7', color: '#b45309', label: 'PENDING' };
+                          const isBusy = reviewingFlagId === pf.id;
+                          return (
+                            <div
+                              key={pf.id}
+                              data-testid="plagiarism-flag-row"
+                              style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 8,
+                                padding: '10px 12px',
+                                border: '1px solid #fecdd3',
+                                background: statusLower === 'cleared' ? '#f8fafc' : '#fff7f7',
+                                borderRadius: 10,
+                                fontSize: '0.785rem',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ fontWeight: 700, color: '#111827' }}>
+                                    Matched with: {pf.counterpart_name || 'Peer Student'}
+                                    {pf.counterpart_roll ? (
+                                      <span style={{ fontWeight: 500, color: '#64748b', marginLeft: 6 }}>
+                                        ({pf.counterpart_roll})
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 2 }}>
+                                    {pf.experiment_title || 'Lab Experiment'}
+                                    {pf.detected_at ? ` · ${new Date(pf.detected_at).toLocaleDateString()}` : ''}
+                                  </div>
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                                  <span
+                                    style={{
+                                      background: '#fee2e2',
+                                      color: '#b91c1c',
+                                      fontSize: '0.72rem',
+                                      fontWeight: 800,
+                                      padding: '2px 7px',
+                                      borderRadius: 6,
+                                    }}
+                                  >
+                                    {Math.round(pf.similarity_pct * 10) / 10}% match
+                                  </span>
+                                  <span
+                                    style={{
+                                      background: statusStyle.bg,
+                                      color: statusStyle.color,
+                                      fontSize: '0.68rem',
+                                      fontWeight: 700,
+                                      padding: '2px 7px',
+                                      borderRadius: 6,
+                                    }}
+                                  >
+                                    {statusStyle.label}
+                                  </span>
+                                </div>
+                              </div>
+                              {pf.review_notes && (
+                                <div style={{ fontSize: '0.72rem', color: '#475569', fontStyle: 'italic' }}>
+                                  Note: {pf.review_notes}
+                                </div>
+                              )}
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
+                                <button
+                                  type="button"
+                                  disabled={isBusy || statusLower === 'cleared'}
+                                  onClick={() => reviewFlagMutation.mutate({ flagId: pf.id, status: 'cleared' })}
+                                  data-testid="plagiarism-clear-btn"
+                                  style={{
+                                    padding: '4px 10px',
+                                    borderRadius: 6,
+                                    border: '1px solid #a7f3d0',
+                                    background: statusLower === 'cleared' ? '#d1fae5' : '#ecfdf5',
+                                    color: '#047857',
+                                    fontSize: '0.72rem',
+                                    fontWeight: 700,
+                                    cursor: isBusy || statusLower === 'cleared' ? 'default' : 'pointer',
+                                    opacity: isBusy || statusLower === 'cleared' ? 0.65 : 1,
+                                  }}
+                                >
+                                  {statusLower === 'cleared' ? 'Cleared' : 'Clear Flag'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy || statusLower === 'actioned'}
+                                  onClick={() => reviewFlagMutation.mutate({ flagId: pf.id, status: 'actioned' })}
+                                  data-testid="plagiarism-action-btn"
+                                  style={{
+                                    padding: '4px 10px',
+                                    borderRadius: 6,
+                                    border: '1px solid #fecdd3',
+                                    background: statusLower === 'actioned' ? '#fecdd3' : '#fff1f2',
+                                    color: '#be123c',
+                                    fontSize: '0.72rem',
+                                    fontWeight: 700,
+                                    cursor: isBusy || statusLower === 'actioned' ? 'default' : 'pointer',
+                                    opacity: isBusy || statusLower === 'actioned' ? 0.65 : 1,
+                                  }}
+                                >
+                                  {statusLower === 'actioned' ? 'Actioned' : 'Mark Actioned'}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Proctor events list */}
                   <div className={styles.card}>

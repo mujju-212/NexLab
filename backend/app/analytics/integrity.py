@@ -83,6 +83,12 @@ def compute_integrity_confidence(
         u.id: u for u in User.query.filter(User.id.in_(other_ids)).all()
     } if other_ids else {}
 
+    exp_ids = list({pf.experiment_id for pf in plag_rows if pf.experiment_id})
+    exp_map = {}
+    if exp_ids:
+        from app.models.experiment import Experiment
+        exp_map = {e.id: e.title for e in Experiment.query.filter(Experiment.id.in_(exp_ids)).all()}
+
     for pf in plag_rows:
         sim = float(pf.similarity_pct or 0.0)
         if sim > max_plagiarism_similarity and pf.status != 'cleared':
@@ -94,9 +100,12 @@ def compute_integrity_confidence(
             'similarity_pct': sim,
             'status': pf.status,
             'detected_at': pf.detected_at.isoformat() if pf.detected_at else None,
+            'experiment_title': exp_map.get(pf.experiment_id) or 'Lab Experiment',
+            'review_notes': pf.review_notes,
         }
         if include_counterpart_pii:
             flag_item['counterpart_name'] = other_user.name if other_user else 'Unknown'
+            flag_item['counterpart_roll'] = other_user.roll_number if other_user else ''
         plag_flags.append(flag_item)
 
     # 3. Code Progression Anomaly Detection
