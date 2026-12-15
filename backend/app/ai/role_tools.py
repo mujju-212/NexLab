@@ -102,8 +102,259 @@ log = logging.getLogger(__name__)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# Helper: On-Demand Document Persistence (.md, .csv, .xlsx)
+# Helper: On-Demand Document Persistence (.md, .csv, .xlsx, .pdf, .txt)
 # ══════════════════════════════════════════════════════════════════════════════
+
+def _write_styled_xlsx(file_path: str, title: str, headers: list = None, rows: list = None, safe_fn=None) -> None:
+    """Create an executive-styled Excel workbook (.xlsx) using openpyxl."""
+    import openpyxl
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = ((title or 'Report').replace('/', ' ').replace('\\', ' ')[:31]) or 'Report'
+
+    header_fill = PatternFill(start_color='6D28D9', end_color='6D28D9', fill_type='solid')
+    zebra_fill = PatternFill(start_color='F5F3FF', end_color='F5F3FF', fill_type='solid')
+    header_font = Font(name='Calibri', size=11, bold=True, color='FFFFFF')
+    body_font = Font(name='Calibri', size=10, color='1F2937')
+    thin_side = Side(style='thin', color='DDD6FE')
+    border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+
+    col_count = len(headers) if headers else (max((len(r) if isinstance(r, (list, tuple)) else 1 for r in (rows or [])), default=1))
+    col_widths = [12] * max(col_count, 1)
+
+    row_idx = 1
+    if headers:
+        clean_headers = [safe_fn(h) if safe_fn else h for h in headers]
+        ws.append(clean_headers)
+        ws.row_dimensions[1].height = 24
+        for c_idx, val in enumerate(clean_headers, start=1):
+            cell = ws.cell(row=1, column=c_idx)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.border = border
+            cell.alignment = Alignment(horizontal='left', vertical='center', wrap_text=True)
+            col_widths[c_idx - 1] = max(col_widths[c_idx - 1], min(len(str(val or '')) + 4, 44))
+        ws.freeze_panes = 'A2'
+        row_idx = 2
+
+    for r_i, r in enumerate(rows or []):
+        raw_vals = list(r) if isinstance(r, (list, tuple)) else [str(r)]
+        vals = [safe_fn(v) if safe_fn else v for v in raw_vals]
+        ws.append(vals)
+        is_alt = (r_i % 2 == 1)
+        for c_idx, val in enumerate(vals, start=1):
+            cell = ws.cell(row=row_idx, column=c_idx)
+            cell.font = body_font
+            cell.border = border
+            if is_alt:
+                cell.fill = zebra_fill
+            is_num = isinstance(val, (int, float)) and not isinstance(val, bool)
+            cell.alignment = Alignment(horizontal='right' if is_num else 'left', vertical='center', wrap_text=True)
+            if c_idx - 1 < len(col_widths):
+                col_widths[c_idx - 1] = max(col_widths[c_idx - 1], min(len(str(val or '')) + 3, 48))
+        row_idx += 1
+
+    for c_idx, width in enumerate(col_widths, start=1):
+        ws.column_dimensions[get_column_letter(c_idx)].width = width
+
+    if headers and (rows or []):
+        ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{max(row_idx - 1, 1)}"
+
+    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE if col_count >= 6 else ws.ORIENTATION_PORTRAIT
+    wb.save(file_path)
+
+
+def _md_inline_to_rl(text: str) -> str:
+    """Convert inline Markdown (**bold**, `code`) safely into ReportLab XML markup."""
+    import re
+    from xml.sax.saxutils import escape
+    s = escape(str(text or ''))
+    s = re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', s)
+    s = re.sub(r'`([^`]+)`', r'<font name="Courier" size="8.5" color="#5b21b6">\1</font>', s)
+    return s
+
+
+def _write_pdf_report(file_path: str, title: str, content_text: str = None,
+                      headers: list = None, rows: list = None) -> None:
+    """Create a branded NexLab PDF report or study document using ReportLab."""
+    from xml.sax.saxutils import escape
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.platypus import (
+        HRFlowable, Paragraph, Preformatted, SimpleDocTemplate, Spacer, Table, TableStyle,
+    )
+
+    is_wide_table = bool(headers and len(headers) >= 6)
+    page_size = landscape(A4) if is_wide_table else A4
+    doc = SimpleDocTemplate(
+        file_path,
+        pagesize=page_size,
+        leftMargin=16 * mm,
+        rightMargin=16 * mm,
+        topMargin=16 * mm,
+        bottomMargin=16 * mm,
+        title=(title or 'NexLab Report').replace('_', ' '),
+        author='NexLab AI Harness',
+    )
+
+    primary = colors.HexColor('#6D28D9')
+    primary_soft = colors.HexColor('#F5F3FF')
+    border_col = colors.HexColor('#DDD6FE')
+    ink = colors.HexColor('#1F2937')
+    muted = colors.HexColor('#64748B')
+
+    styles = getSampleStyleSheet()
+    st_title = ParagraphStyle('NxTitle', parent=styles['Title'], fontName='Helvetica-Bold',
+                              fontSize=16, leading=20, textColor=primary, alignment=0, spaceAfter=2)
+    st_meta = ParagraphStyle('NxMeta', parent=styles['Normal'], fontName='Helvetica',
+                             fontSize=8.5, leading=11, textColor=muted, spaceAfter=6)
+    st_h2 = ParagraphStyle('NxH2', parent=styles['Heading2'], fontName='Helvetica-Bold',
+                           fontSize=12, leading=15, textColor=colors.HexColor('#4C1D95'), spaceBefore=10, spaceAfter=4)
+    st_h3 = ParagraphStyle('NxH3', parent=styles['Heading3'], fontName='Helvetica-Bold',
+                           fontSize=10.5, leading=13, textColor=ink, spaceBefore=7, spaceAfter=3)
+    st_body = ParagraphStyle('NxBody', parent=styles['Normal'], fontName='Helvetica',
+                             fontSize=9.2, leading=13, textColor=ink, spaceAfter=3)
+    st_bullet = ParagraphStyle('NxBullet', parent=st_body, leftIndent=12, bulletIndent=4, spaceAfter=2.5)
+    st_cell = ParagraphStyle('NxCell', parent=styles['Normal'], fontName='Helvetica',
+                             fontSize=8.2, leading=10.5, textColor=ink)
+    st_cell_hdr = ParagraphStyle('NxCellHdr', parent=st_cell, fontName='Helvetica-Bold', textColor=colors.white)
+    st_code = ParagraphStyle('NxCode', parent=styles['Code'], fontName='Courier',
+                             fontSize=7.8, leading=10, textColor=colors.HexColor('#1E293B'),
+                             backColor=colors.HexColor('#F8FAFC'), borderPadding=6, spaceBefore=4, spaceAfter=6)
+
+    story = []
+    clean_title = (title or 'NexLab Report').replace('_', ' ')
+    story.append(Paragraph(escape(clean_title), st_title))
+    story.append(Paragraph(f"Generated by NexLab AI · {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}", st_meta))
+    story.append(HRFlowable(width='100%', thickness=1, color=border_col, spaceAfter=8))
+
+    usable_width = page_size[0] - (32 * mm)
+
+    def _append_table(tbl_headers: list, tbl_rows: list):
+        col_count = max(len(tbl_headers or []), max((len(r) if isinstance(r, (list, tuple)) else 1 for r in (tbl_rows or [])), default=1), 1)
+        data = []
+        if tbl_headers:
+            data.append([Paragraph(escape(str(h if h is not None else '')), st_cell_hdr) for h in tbl_headers])
+        for r in (tbl_rows or []):
+            vals = list(r) if isinstance(r, (list, tuple)) else [r]
+            while len(vals) < col_count:
+                vals.append('')
+            data.append([Paragraph(_md_inline_to_rl(str(v if v is not None else '')), st_cell) for v in vals[:col_count]])
+        if len(data) <= (1 if tbl_headers else 0):
+            story.append(Paragraph('<i>No records found for this report.</i>', st_body))
+            return
+        weights = []
+        for ci in range(col_count):
+            max_len = len(str(tbl_headers[ci])) if tbl_headers and ci < len(tbl_headers) else 6
+            for r in (tbl_rows or [])[:40]:
+                vals = list(r) if isinstance(r, (list, tuple)) else [r]
+                if ci < len(vals):
+                    max_len = max(max_len, min(len(str(vals[ci] or '')), 38))
+            weights.append(max(max_len, 6))
+        total_w = sum(weights) or col_count
+        col_widths = [(w / total_w) * usable_width for w in weights]
+
+        tbl = Table(data, colWidths=col_widths, repeatRows=1 if tbl_headers else 0)
+        tbl_style = [
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('GRID', (0, 0), (-1, -1), 0.4, border_col),
+            ('LEFTPADDING', (0, 0), (-1, -1), 6),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+        ]
+        if tbl_headers:
+            tbl_style.append(('BACKGROUND', (0, 0), (-1, 0), primary))
+            tbl_style.append(('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, primary_soft]))
+        else:
+            tbl_style.append(('ROWBACKGROUNDS', (0, 0), (-1, -1), [colors.white, primary_soft]))
+        tbl.setStyle(TableStyle(tbl_style))
+        story.append(tbl)
+        story.append(Spacer(1, 6))
+
+    if rows is not None and (headers or rows):
+        _append_table(headers or [], rows)
+        if content_text:
+            story.append(Spacer(1, 8))
+            story.append(Paragraph('Notes', st_h2))
+            for para in content_text.splitlines():
+                if para.strip():
+                    story.append(Paragraph(_md_inline_to_rl(para.strip()), st_body))
+    else:
+        raw_lines = (content_text or '').splitlines()
+        in_code = False
+        code_buf = []
+        tbl_buf = []
+
+        def _flush_md_table():
+            nonlocal tbl_buf
+            if not tbl_buf:
+                return
+            parsed = []
+            for ln in tbl_buf:
+                cells = [c.strip() for c in ln.strip().strip('|').split('|')]
+                if all(set(c) <= set('-: ') for c in cells):
+                    continue
+                parsed.append(cells)
+            tbl_buf = []
+            if parsed:
+                _append_table(parsed[0], parsed[1:])
+
+        for ln in raw_lines:
+            stripped = ln.strip()
+            if stripped.startswith('```'):
+                _flush_md_table()
+                if in_code:
+                    story.append(Preformatted('\n'.join(code_buf), st_code))
+                    code_buf = []
+                    in_code = False
+                else:
+                    in_code = True
+                continue
+            if in_code:
+                code_buf.append(ln)
+                continue
+            if stripped.startswith('|') and stripped.endswith('|') and stripped.count('|') >= 2:
+                tbl_buf.append(stripped)
+                continue
+            _flush_md_table()
+            if not stripped:
+                story.append(Spacer(1, 4))
+            elif stripped.startswith('---') and set(stripped) <= set('- '):
+                story.append(HRFlowable(width='100%', thickness=0.6, color=border_col, spaceBefore=4, spaceAfter=6))
+            elif stripped.startswith('### '):
+                story.append(Paragraph(_md_inline_to_rl(stripped[4:]), st_h3))
+            elif stripped.startswith('## '):
+                story.append(Paragraph(_md_inline_to_rl(stripped[3:]), st_h2))
+            elif stripped.startswith('# '):
+                if stripped[2:].strip().lower() != clean_title.lower():
+                    story.append(Paragraph(_md_inline_to_rl(stripped[2:]), st_h2))
+            elif stripped.startswith(('- ', '* ')):
+                story.append(Paragraph(_md_inline_to_rl(stripped[2:]), st_bullet, bulletText='•'))
+            else:
+                story.append(Paragraph(_md_inline_to_rl(stripped), st_body))
+
+        _flush_md_table()
+        if code_buf:
+            story.append(Preformatted('\n'.join(code_buf), st_code))
+        if len(story) <= 3:
+            story.append(Paragraph('Generated by NexLab AI Harness.', st_body))
+
+    def _draw_footer(canvas_obj, doc_obj):
+        canvas_obj.saveState()
+        canvas_obj.setFont('Helvetica', 8)
+        canvas_obj.setFillColor(muted)
+        canvas_obj.drawString(16 * mm, 9 * mm, 'NexLab · Connected Learning Platform')
+        canvas_obj.drawRightString(page_size[0] - 16 * mm, 9 * mm, f'Page {doc_obj.page}')
+        canvas_obj.restoreState()
+
+    doc.build(story, onFirstPage=_draw_footer, onLaterPages=_draw_footer)
+
 
 def save_generated_document(title: str, fmt: str, content_text: str = None,
                             rows: list = None, headers: list = None,
@@ -111,11 +362,16 @@ def save_generated_document(title: str, fmt: str, content_text: str = None,
     """
     Persists an AI-generated document (study sheet, cheat sheet, study plan, or report)
     to disk and records an AIGeneratedDocument row so the user can download it.
+    Supports .md, .csv, .xlsx (styled openpyxl workbook), .pdf (ReportLab), and .txt.
     """
     uid = getattr(g, 'user_id', None)
     iid = getattr(g, 'institution_id', None)
     fmt = (fmt or 'md').lower().strip('.')
-    if fmt not in ('md', 'csv', 'xlsx', 'txt'):
+    if fmt == 'excel':
+        fmt = 'xlsx'
+    elif fmt == 'markdown':
+        fmt = 'md'
+    if fmt not in ('md', 'csv', 'xlsx', 'pdf', 'txt'):
         fmt = 'md'
 
     doc_id = str(uuid.uuid4())
@@ -146,16 +402,7 @@ def save_generated_document(title: str, fmt: str, content_text: str = None,
         content_text = buf.getvalue()
     elif fmt == 'xlsx' and rows is not None:
         try:
-            import openpyxl
-            wb = openpyxl.Workbook()
-            ws = wb.active
-            ws.title = (title or 'Report')[:31]
-            if headers:
-                ws.append([_csv_safe(h) for h in headers])
-            for r in rows:
-                vals = list(r) if isinstance(r, (list, tuple)) else [str(r)]
-                ws.append([_csv_safe(v) for v in vals])
-            wb.save(file_path)
+            _write_styled_xlsx(file_path, title, headers=headers, rows=rows, safe_fn=_csv_safe)
         except Exception as exc:
             log.warning("[harness.doc] openpyxl fallback to csv: %s", exc)
             fmt = 'csv'
@@ -171,8 +418,37 @@ def save_generated_document(title: str, fmt: str, content_text: str = None,
             with open(file_path, 'wb') as f:
                 f.write(buf.getvalue().encode('utf-8'))
             content_text = buf.getvalue()
+    elif fmt == 'pdf':
+        try:
+            _write_pdf_report(file_path, title, content_text=content_text, headers=headers, rows=rows)
+            if not content_text and headers:
+                content_text = f"# {title}\n\n" + ', '.join(str(h) for h in headers) + f"\n({len(rows or [])} rows)"
+        except Exception as exc:
+            log.warning("[harness.doc] reportlab pdf fallback to md: %s", exc)
+            fmt = 'md'
+            filename = f"{safe_slug}_{doc_id[:8]}.md"
+            file_path = os.path.join(out_dir, filename)
+            text_body = content_text or f"# {title}\n\nGenerated by NexLab AI on {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}.\n"
+            with open(file_path, 'wb') as f:
+                f.write(text_body.encode('utf-8'))
+            content_text = text_body
     else:
-        text_body = content_text or f"# {title}\n\nGenerated by NexLab AI on {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}.\n"
+        if fmt == 'md' and rows is not None and (headers or rows):
+            md_lines = [
+                f"# {(title or 'Report').replace('_', ' ')}",
+                "",
+                f"_Generated by NexLab AI on {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}_",
+                "",
+            ]
+            if headers:
+                md_lines.append('| ' + ' | '.join(str(h if h is not None else '') for h in headers) + ' |')
+                md_lines.append('| ' + ' | '.join('---' for _ in headers) + ' |')
+            for r in (rows or []):
+                vals = list(r) if isinstance(r, (list, tuple)) else [r]
+                md_lines.append('| ' + ' | '.join(str(v if v is not None else '').replace('|', '\\|') for v in vals) + ' |')
+            text_body = '\n'.join(md_lines) + '\n'
+        else:
+            text_body = content_text or f"# {title}\n\nGenerated by NexLab AI on {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}.\n"
         with open(file_path, 'wb') as f:
             f.write(text_body.encode('utf-8'))
         content_text = text_body
@@ -719,8 +995,8 @@ def enroll_and_build_study_plan(plan_name_or_goal: str = 'Data Structures & Algo
     }
 
 
-def student_generate_study_sheet(topic_or_subject: str = None, include_flashcards: bool = True, **_):
-    """Generate a downloadable Markdown (.md) revision study sheet and viva preparation guide."""
+def student_generate_study_sheet(topic_or_subject: str = None, include_flashcards: bool = True, fmt: str = 'md', **_):
+    """Generate a downloadable Markdown (.md) or PDF (.pdf) revision study sheet and viva preparation guide."""
     uid = g.user_id
     u = User.query.get(uid)
     skills = student_get_my_spark_and_skills()
@@ -764,9 +1040,10 @@ def student_generate_study_sheet(topic_or_subject: str = None, include_flashcard
         ])
 
     md_text = "\n".join(lines)
+    out_fmt = (fmt or 'md').lower().strip('.')
     doc_meta = save_generated_document(
         title=f"Study_Sheet_{focus_title[:40]}",
-        fmt='md',
+        fmt='pdf' if out_fmt == 'pdf' else 'md',
         content_text=md_text,
     )
     return {
@@ -867,8 +1144,8 @@ def platform_analyze_practice_code(problem_slug: str = None, code: str = None,
 
 
 def platform_generate_study_plan(target_goal: str = 'Data Structures & Algorithms Mastery',
-                             days: int = 7, problems_override: list = None, **_):
-    """Generate a personalized multi-day coding study plan (.md) aligned with the saved playlist."""
+                             days: int = 7, problems_override: list = None, fmt: str = 'md', **_):
+    """Generate a personalized multi-day coding study plan (.md or .pdf) aligned with the saved playlist."""
     stats = platform_get_my_practice_stats()
     days = max(3, min(int(days or 7), 30))
 
@@ -923,9 +1200,10 @@ def platform_generate_study_plan(target_goal: str = 'Data Structures & Algorithm
             )
 
     md_text = "\n".join(lines)
+    out_fmt = (fmt or 'md').lower().strip('.')
     doc_meta = save_generated_document(
         title=f"{days}_Day_Study_Plan",
-        fmt='md',
+        fmt='pdf' if out_fmt == 'pdf' else 'md',
         content_text=md_text,
     )
     return {
@@ -2692,8 +2970,12 @@ def instructor_get_live_session_telemetry(session_id: str = None, **_):
 
 def instructor_generate_section_report(section_name: str = None, report_type: str = 'section_gradebook',
                                        fmt: str = 'csv', **_):
-    """Generate a downloadable CSV, XLSX, or Markdown report for the instructor's sections."""
+    """Generate a downloadable CSV, XLSX, PDF, or Markdown report for the instructor's sections."""
     r_type = (report_type or 'section_gradebook').lower().strip()
+    norm_fmt = (fmt or 'csv').lower().strip('.')
+    if norm_fmt == 'excel':
+        norm_fmt = 'xlsx'
+    safe_fmt = norm_fmt if norm_fmt in ('csv', 'xlsx', 'pdf', 'md') else 'csv'
     if r_type == 'error_clusters':
         err_data = instructor_get_common_errors()
         headers = ['Error Pattern', 'Occurrences', 'Affected Experiments', 'Sample Stderr']
@@ -2708,7 +2990,7 @@ def instructor_generate_section_report(section_name: str = None, report_type: st
         ]
         doc_meta = save_generated_document(
             title='Instructor_Error_Cluster_Report',
-            fmt=fmt if fmt in ('csv', 'xlsx', 'md') else 'csv',
+            fmt=safe_fmt,
             headers=headers,
             rows=rows,
         )
@@ -2725,7 +3007,7 @@ def instructor_generate_section_report(section_name: str = None, report_type: st
                 rows.append([a['section'], a['subject'], st['student_name'], st['roll_number'], st['avg_grade']])
         doc_meta = save_generated_document(
             title=f"At_Risk_Students_{section_name or 'All_Sections'}",
-            fmt=fmt if fmt in ('csv', 'xlsx', 'md') else 'csv',
+            fmt=safe_fmt,
             headers=headers,
             rows=rows,
         )
@@ -2746,7 +3028,7 @@ def instructor_generate_section_report(section_name: str = None, report_type: st
     ]
     doc_meta = save_generated_document(
         title=f"Instructor_Section_Report_{section_name or 'All'}",
-        fmt=fmt if fmt in ('csv', 'xlsx', 'md') else 'csv',
+        fmt=safe_fmt,
         headers=headers,
         rows=rows,
     )
@@ -3594,12 +3876,16 @@ def admin_propose_force_logout_users(target_role_or_email: str = 'student', reas
 
 def admin_generate_executive_report(report_type: str = 'executive_summary', fmt: str = 'csv', **_):
     """
-    Generate a downloadable institutional report (.csv, .xlsx, or .md):
+    Generate a downloadable institutional report (.csv, .xlsx, .pdf, or .md):
     report_type: 'executive_summary' | 'naac_nba_accreditation' | 'at_risk_intervention_roster' | 'faculty_workload_matrix' | 'ai_governance_audit'.
     """
     iid = g.institution_id
     inst = Institution.query.get(iid) if iid else None
     r_type = (report_type or 'executive_summary').lower().strip()
+    norm_fmt = (fmt or 'csv').lower().strip('.')
+    if norm_fmt == 'excel':
+        norm_fmt = 'xlsx'
+    safe_fmt = norm_fmt if norm_fmt in ('csv', 'xlsx', 'pdf', 'md') else 'csv'
     inst_prefix = (inst.name if inst else 'NexLab').replace(' ', '_')[:25]
 
     if r_type == 'naac_nba_accreditation':
@@ -3617,7 +3903,7 @@ def admin_generate_executive_report(report_type: str = 'executive_summary', fmt:
             rows.append([s.code or 'N/A', s.name, getattr(s, 'semester', None) or 1, len(exps), len(scores), avg_sc, f"{pass_rt}%", co_lvl])
         doc_meta = save_generated_document(
             title=f"{inst_prefix}_NAAC_NBA_Attainment_Matrix",
-            fmt=fmt if fmt in ('csv', 'xlsx', 'md') else 'csv',
+            fmt=safe_fmt,
             headers=headers,
             rows=rows,
         )
@@ -3640,7 +3926,7 @@ def admin_generate_executive_report(report_type: str = 'executive_summary', fmt:
             ])
         doc_meta = save_generated_document(
             title=f"{inst_prefix}_Faculty_Workload_Matrix",
-            fmt=fmt if fmt in ('csv', 'xlsx', 'md') else 'csv',
+            fmt=safe_fmt,
             headers=headers,
             rows=rows,
         )
@@ -3663,7 +3949,7 @@ def admin_generate_executive_report(report_type: str = 'executive_summary', fmt:
                     rows.append([u.full_name, u.roll_number or '', u.email, len(sc), avg, 'Critical' if avg < 40 else 'At-Risk'])
         doc_meta = save_generated_document(
             title=f"{inst_prefix}_At_Risk_Intervention_Roster",
-            fmt=fmt if fmt in ('csv', 'xlsx', 'md') else 'csv',
+            fmt=safe_fmt,
             headers=headers,
             rows=rows,
         )
@@ -3684,7 +3970,7 @@ def admin_generate_executive_report(report_type: str = 'executive_summary', fmt:
             rows.append([u.full_name if u else uid, u.email if u else '', rl, int(calls or 0), int(tkns or 0)])
         doc_meta = save_generated_document(
             title=f"{inst_prefix}_AI_Governance_Usage_Audit",
-            fmt=fmt if fmt in ('csv', 'xlsx', 'md') else 'csv',
+            fmt=safe_fmt,
             headers=headers,
             rows=rows,
         )
@@ -3701,7 +3987,7 @@ def admin_generate_executive_report(report_type: str = 'executive_summary', fmt:
 
     doc_meta = save_generated_document(
         title=f"{inst_prefix}_{r_type}",
-        fmt=fmt if fmt in ('csv', 'xlsx', 'md') else 'csv',
+        fmt=safe_fmt,
         headers=headers,
         rows=rows,
     )
@@ -4036,7 +4322,7 @@ STUDENT_TOOLS = {
     ),
     'generate_study_sheet': (
         student_generate_study_sheet,
-        'generate_study_sheet(topic_or_subject?, include_flashcards=True) — Generate a downloadable Markdown study sheet & viva prep guide',
+        'generate_study_sheet(topic_or_subject?, include_flashcards=True, fmt="md"|"pdf") — Generate a downloadable Markdown or PDF study sheet & viva prep guide',
         'both',
     ),
     'get_my_submission_history': (
@@ -4125,12 +4411,12 @@ PLATFORM_USER_TOOLS = {
     ),
     'generate_study_plan': (
         platform_generate_study_plan,
-        'generate_study_plan(target_goal?, days?) — Generate a personalized downloadable multi-day coding study plan (.md)',
+        'generate_study_plan(target_goal?, days?, fmt="md"|"pdf") — Generate a personalized downloadable multi-day coding study plan (.md or .pdf)',
         'both',
     ),
     'generate_study_sheet': (
         student_generate_study_sheet,
-        'generate_study_sheet(topic_or_subject?, include_flashcards?) — Generate a downloadable algorithm cheat sheet & flashcards (.md)',
+        'generate_study_sheet(topic_or_subject?, include_flashcards?, fmt="md"|"pdf") — Generate a downloadable algorithm cheat sheet & flashcards (.md or .pdf)',
         'both',
     ),
     'get_my_submission_history': (
@@ -4261,7 +4547,7 @@ INSTRUCTOR_TOOLS = {
     ),
     'generate_section_report': (
         instructor_generate_section_report,
-        "generate_section_report(section_name?, report_type='section_gradebook'|'at_risk_roster'|'error_clusters', fmt='csv'|'xlsx') — Generate a downloadable section gradebook, at-risk roster, or error report",
+        "generate_section_report(section_name?, report_type='section_gradebook'|'at_risk_roster'|'error_clusters', fmt='csv'|'xlsx'|'pdf'|'md') — Generate a downloadable section gradebook, at-risk roster, or error report",
         'both',
     ),
     'manage_test_cases': (
@@ -4338,7 +4624,234 @@ def platform_admin_user_stats(target_user_id: str = '', email: str = '', **_):
     }
 
 
+def platform_admin_generate_report(
+    report_type: str = 'platform_overview',
+    fmt: str = 'pdf',
+    days: int = 30,
+    **_,
+):
+    """
+    Generate a cross-tenant Platform Admin downloadable report (.pdf, .xlsx, .csv, or .md):
+    report_type: 'platform_overview' | 'institutions_billing' | 'ai_usage_by_institution' | 'user_directory' | 'audit_security_log'.
+    All monetary values (plans & AI spend) are formatted in INR (AI usage estimates converted at 83 INR/USD).
+    """
+    role = (getattr(g, 'role', None) or '').lower().strip()
+    if role not in ('platform_admin', 'admin'):
+        raise AgentToolError('Only platform administrators can generate cross-tenant platform reports.')
+
+    norm_fmt = (fmt or 'pdf').lower().strip('.')
+    if norm_fmt == 'excel':
+        norm_fmt = 'xlsx'
+    elif norm_fmt == 'markdown':
+        norm_fmt = 'md'
+    safe_fmt = norm_fmt if norm_fmt in ('pdf', 'xlsx', 'csv', 'md') else 'pdf'
+
+    r_type = (report_type or 'platform_overview').lower().strip()
+    try:
+        win_days = max(1, min(int(days or 30), 365))
+    except (TypeError, ValueError):
+        win_days = 30
+    since = datetime.utcnow() - timedelta(days=win_days)
+    inr_per_usd = 83.0
+
+    insts = Institution.query.order_by(Institution.name.asc()).all()
+    inst_map = {i.id: i for i in insts}
+
+    if r_type == 'institutions_billing':
+        from app.institution.quota import get_plan_spec
+        headers = ['Institution', 'Code', 'Plan', 'Billing Cycle', 'Status', 'Students', 'Monthly Price (INR)', 'AI Spend (INR)']
+        rows = []
+        for inst in insts:
+            stu_cnt = User.query.filter_by(institution_id=inst.id, role='student').count()
+            ai_usd = float(
+                db.session.query(func.coalesce(func.sum(AIUsageLog.estimated_cost_usd), 0.0))
+                .filter(AIUsageLog.institution_id == inst.id, AIUsageLog.created_at >= since)
+                .scalar() or 0.0
+            )
+            spec = get_plan_spec((inst.plan or 'free').lower())
+            cycle = (inst.billing_cycle or 'monthly').lower()
+            if cycle == 'yearly' and spec.get('price_yearly') is not None:
+                monthly_inr = round(float(spec['price_yearly']) / 12.0, 2)
+            elif spec.get('price_monthly') is not None:
+                monthly_inr = float(spec['price_monthly'])
+            else:
+                monthly_inr = 0.0
+            rows.append([
+                inst.name,
+                inst.code or '',
+                (inst.plan or 'free').title(),
+                cycle.title(),
+                inst.subscription_status or ('active' if inst.is_active else 'inactive'),
+                stu_cnt,
+                f"₹{monthly_inr:,.0f}",
+                f"₹{ai_usd * inr_per_usd:,.2f}",
+            ])
+        doc_meta = save_generated_document(
+            title=f"Platform_Institutions_Billing_{win_days}d",
+            fmt=safe_fmt,
+            headers=headers,
+            rows=rows,
+        )
+        return {'generated_document': doc_meta, 'report_type': r_type, 'window_days': win_days, 'institutions_included': len(rows)}
+
+    if r_type == 'ai_usage_by_institution':
+        from sqlalchemy import case as sa_case
+        aggs = (
+            db.session.query(
+                AIUsageLog.institution_id,
+                func.count(AIUsageLog.id).label('calls'),
+                func.coalesce(func.sum(sa_case((AIUsageLog.success.is_(False), 1), else_=0)), 0).label('failed'),
+                func.coalesce(func.sum(AIUsageLog.total_tokens), 0).label('tokens'),
+                func.coalesce(func.avg(AIUsageLog.latency_ms), 0.0).label('avg_ms'),
+                func.coalesce(func.sum(AIUsageLog.estimated_cost_usd), 0.0).label('cost_usd'),
+            )
+            .filter(AIUsageLog.created_at >= since)
+            .group_by(AIUsageLog.institution_id)
+            .order_by(desc('tokens'))
+            .all()
+        )
+        headers = ['Institution', 'Plan', 'AI Calls', 'Failed Calls', 'Total Tokens', 'Avg Latency (ms)', 'Est. Cost (INR)']
+        rows = []
+        for iid, calls, failed, tokens, avg_ms, cost_usd in aggs:
+            inst = inst_map.get(iid) if iid else None
+            rows.append([
+                inst.name if inst else 'Platform / Direct Users',
+                (inst.plan or 'free').title() if inst else 'Direct',
+                int(calls or 0),
+                int(failed or 0),
+                int(tokens or 0),
+                int(round(float(avg_ms or 0.0))),
+                f"₹{float(cost_usd or 0.0) * inr_per_usd:,.2f}",
+            ])
+        doc_meta = save_generated_document(
+            title=f"Platform_AI_Usage_By_Institution_{win_days}d",
+            fmt=safe_fmt,
+            headers=headers,
+            rows=rows,
+        )
+        return {'generated_document': doc_meta, 'report_type': r_type, 'window_days': win_days, 'rows_included': len(rows)}
+
+    if r_type == 'user_directory':
+        users = User.query.order_by(User.created_at.desc()).limit(500).all()
+        headers = ['Full Name', 'Email', 'Role', 'Institution', 'Status', 'Created Date']
+        rows = []
+        for u in users:
+            inst = inst_map.get(u.institution_id) if u.institution_id else None
+            rows.append([
+                u.full_name or '',
+                u.email or '',
+                u.role or '',
+                inst.name if inst else 'Direct / Platform',
+                u.status or ('active' if u.is_active else 'inactive'),
+                u.created_at.strftime('%Y-%m-%d') if u.created_at else '',
+            ])
+        doc_meta = save_generated_document(
+            title='Platform_User_Directory',
+            fmt=safe_fmt,
+            headers=headers,
+            rows=rows,
+        )
+        return {'generated_document': doc_meta, 'report_type': r_type, 'users_included': len(rows), 'cap': 500}
+
+    if r_type == 'audit_security_log':
+        logs = (
+            AuditLog.query
+            .filter(AuditLog.created_at >= since)
+            .order_by(AuditLog.created_at.desc())
+            .limit(250)
+            .all()
+        )
+        actor_ids = {lg.actor_id for lg in logs if lg.actor_id}
+        actor_map = {
+            u.id: u.email for u in User.query.filter(User.id.in_(actor_ids)).all()
+        } if actor_ids else {}
+        headers = ['Timestamp (UTC)', 'Action', 'Severity', 'Target Type', 'Actor', 'Institution', 'Detail']
+        rows = []
+        for lg in logs:
+            inst = inst_map.get(lg.institution_id) if lg.institution_id else None
+            rows.append([
+                lg.created_at.strftime('%Y-%m-%d %H:%M') if lg.created_at else '',
+                lg.action or '',
+                (lg.severity or 'info').upper(),
+                lg.target_type or '',
+                actor_map.get(lg.actor_id, lg.actor_id or 'system'),
+                inst.name if inst else 'Platform',
+                (str(lg.detail or '')[:140]),
+            ])
+        doc_meta = save_generated_document(
+            title=f"Platform_Audit_Security_Log_{win_days}d",
+            fmt=safe_fmt,
+            headers=headers,
+            rows=rows,
+        )
+        return {'generated_document': doc_meta, 'report_type': r_type, 'window_days': win_days, 'events_included': len(rows), 'cap': 250}
+
+    # Default: platform_overview (cross-tenant KPI table)
+    headers = ['Institution', 'Plan', 'Status', 'Users', 'Students', 'Instructors', f'AI Calls ({win_days}d)', f'AI Tokens ({win_days}d)', f'AI Cost ({win_days}d INR)']
+    rows = []
+    for inst in insts:
+        total_u = User.query.filter_by(institution_id=inst.id).count()
+        stu_u = User.query.filter_by(institution_id=inst.id, role='student').count()
+        ins_u = User.query.filter_by(institution_id=inst.id, role='instructor').count()
+        ai_calls, ai_tokens, ai_usd = (
+            db.session.query(
+                func.count(AIUsageLog.id),
+                func.coalesce(func.sum(AIUsageLog.total_tokens), 0),
+                func.coalesce(func.sum(AIUsageLog.estimated_cost_usd), 0.0),
+            )
+            .filter(AIUsageLog.institution_id == inst.id, AIUsageLog.created_at >= since)
+            .first()
+        ) or (0, 0, 0.0)
+        rows.append([
+            inst.name,
+            (inst.plan or 'free').title(),
+            'Active' if inst.is_active else 'Inactive',
+            total_u,
+            stu_u,
+            ins_u,
+            int(ai_calls or 0),
+            int(ai_tokens or 0),
+            f"₹{float(ai_usd or 0.0) * inr_per_usd:,.2f}",
+        ])
+
+    # Include direct platform users row
+    direct_u = User.query.filter(User.institution_id.is_(None), User.role == 'platform_user').count()
+    d_calls, d_tokens, d_usd = (
+        db.session.query(
+            func.count(AIUsageLog.id),
+            func.coalesce(func.sum(AIUsageLog.total_tokens), 0),
+            func.coalesce(func.sum(AIUsageLog.estimated_cost_usd), 0.0),
+        )
+        .filter(AIUsageLog.institution_id.is_(None), AIUsageLog.created_at >= since)
+        .first()
+    ) or (0, 0, 0.0)
+    rows.append([
+        'Platform / Direct Learners',
+        'Direct',
+        'Active',
+        direct_u,
+        direct_u,
+        0,
+        int(d_calls or 0),
+        int(d_tokens or 0),
+        f"₹{float(d_usd or 0.0) * inr_per_usd:,.2f}",
+    ])
+
+    doc_meta = save_generated_document(
+        title=f"Platform_Overview_Report_{win_days}d",
+        fmt=safe_fmt,
+        headers=headers,
+        rows=rows,
+    )
+    return {'generated_document': doc_meta, 'report_type': 'platform_overview', 'window_days': win_days, 'rows_included': len(rows)}
+
+
 PLATFORM_ADMIN_TOOLS = {
+    'generate_platform_report': (
+        platform_admin_generate_report,
+        "generate_platform_report(report_type='platform_overview'|'institutions_billing'|'ai_usage_by_institution'|'user_directory'|'audit_security_log', fmt='pdf'|'xlsx'|'csv'|'md', days=30) — Generate a downloadable cross-tenant platform report in PDF, styled Excel, CSV, or Markdown (INR pricing)",
+        'both',
+    ),
     'platform_admin_user_lookup': (
         platform_admin_user_lookup,
         'platform_admin_user_lookup(q?, role?, status?) — Search the global user directory by name/email with role and status filters. Returns up to 8 users with institution, status, last login.',
@@ -4543,7 +5056,7 @@ def get_tools_for_role(role: str) -> dict:
         ),
         'generate_executive_report': (
             admin_generate_executive_report,
-            "generate_executive_report(report_type='executive_summary'|'naac_nba_accreditation'|'at_risk_intervention_roster'|'faculty_workload_matrix'|'ai_governance_audit', fmt='csv'|'xlsx'|'md') — Generate a downloadable institutional or accreditation report",
+            "generate_executive_report(report_type='executive_summary'|'naac_nba_accreditation'|'at_risk_intervention_roster'|'faculty_workload_matrix'|'ai_governance_audit', fmt='csv'|'xlsx'|'pdf'|'md') — Generate a downloadable institutional or accreditation report",
             'both',
         ),
         'manage_academic_entity_crud': (

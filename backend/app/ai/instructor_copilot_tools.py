@@ -193,12 +193,14 @@ def _resolve_experiment(exp_ref: str | None, uid: str, role: str, iid: str, subj
 
 
 def _save_report_artifact(title: str, fmt: str, headers: list[str], rows: list[list[Any]]) -> dict[str, Any]:
-    """Save a CSV / JSON / Markdown report artifact using NexLab's document helper if available."""
-    norm_fmt = (fmt or 'csv').lower().strip()
-    if norm_fmt not in ('csv', 'json', 'md', 'markdown'):
-        norm_fmt = 'csv'
-    if norm_fmt == 'markdown':
+    """Save a CSV / XLSX / PDF / JSON / Markdown report artifact using NexLab's document helper if available."""
+    norm_fmt = (fmt or 'csv').lower().strip('.')
+    if norm_fmt == 'excel':
+        norm_fmt = 'xlsx'
+    elif norm_fmt == 'markdown':
         norm_fmt = 'md'
+    if norm_fmt not in ('csv', 'xlsx', 'pdf', 'json', 'md'):
+        norm_fmt = 'csv'
 
     def _csv_safe(val):
         s = '' if val is None else str(val)
@@ -225,8 +227,8 @@ def _save_report_artifact(title: str, fmt: str, headers: list[str], rows: list[l
             lines.append('| ' + ' | '.join(str(c) for c in r) + ' |')
         content_text = '\n'.join(lines)
 
-    # Reuse `save_generated_document` from role_tools for csv/md so download links match the UI
-    if norm_fmt in ('csv', 'md'):
+    # Reuse `save_generated_document` from role_tools for csv/xlsx/pdf/md so download links match the UI
+    if norm_fmt in ('csv', 'xlsx', 'pdf', 'md'):
         try:
             from app.ai.role_tools import save_generated_document
             return save_generated_document(
@@ -2018,7 +2020,7 @@ EXTRA_INSTRUCTOR_TOOLS = {
     ),
     'instructor_generate_gradebook_report': (
         instructor_generate_gradebook_report,
-        "instructor_generate_gradebook_report(section_id?, subject_id?, report_format='csv'|'json'|'md') — Build a per-student gradebook & performance summary and save a downloadable report artifact with KPIs",
+        "instructor_generate_gradebook_report(section_id?, subject_id?, report_format='csv'|'xlsx'|'pdf'|'json'|'md') — Build a per-student gradebook & performance summary and save a downloadable report artifact with KPIs",
         'both',
     ),
     'instructor_review_student_submission': (

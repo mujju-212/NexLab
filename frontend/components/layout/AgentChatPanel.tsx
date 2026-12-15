@@ -36,6 +36,7 @@ import {
   Globe,
   Upload,
   Check,
+  Copy,
   CheckCircle2,
   AlertCircle,
   Shield,
@@ -595,6 +596,47 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
     Record<string, { id: string; reference?: string; expires_at?: string | null; status?: string }>
   >({});
   const [downloadingDocId, setDownloadingDocId] = useState<string | null>(null);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+
+  const handleCopyMessage = useCallback((msgId: string, text: string) => {
+    const clean = (text || '').trim();
+    if (!clean) return;
+    const markCopied = () => {
+      setCopiedMsgId(msgId);
+      setTimeout(() => setCopiedMsgId((prev) => (prev === msgId ? null : prev)), 1800);
+    };
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(clean).then(markCopied).catch(() => {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = clean;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+          markCopied();
+        } catch {
+          toast.error('Could not copy message.');
+        }
+      });
+      return;
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = clean;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      markCopied();
+    } catch {
+      toast.error('Could not copy message.');
+    }
+  }, []);
   const [isMobileViewport, setIsMobileViewport] = useState(false);
 
   useEffect(() => {
@@ -2388,49 +2430,86 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                       )}
 
                       {/* Generated Document Download Card */}
-                      {m.generated_doc && (
-                        <div
-                          style={{
-                            marginTop: 10,
-                            padding: '10px 12px',
-                            borderRadius: 10,
-                            background: 'rgba(124, 58, 237, 0.08)',
-                            border: '1px solid rgba(124, 58, 237, 0.22)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 10,
-                          }}
-                        >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <FileText size={18} color="#7c3aed" />
-                            <div>
-                              <div style={{ fontSize: 12, fontWeight: 700, color: '#1f2937' }}>
-                                {m.generated_doc.title}.{m.generated_doc.format}
+                      {m.generated_doc && (() => {
+                        const docFmt = (m.generated_doc.format || 'file').toUpperCase();
+                        const fmtPalette =
+                          docFmt === 'PDF'
+                            ? { bg: 'rgba(225, 29, 72, 0.07)', border: 'rgba(225, 29, 72, 0.24)', color: '#e11d48', badgeBg: 'rgba(225, 29, 72, 0.12)' }
+                            : docFmt === 'XLSX'
+                            ? { bg: 'rgba(5, 150, 105, 0.07)', border: 'rgba(5, 150, 105, 0.24)', color: '#059669', badgeBg: 'rgba(5, 150, 105, 0.12)' }
+                            : docFmt === 'CSV'
+                            ? { bg: 'rgba(2, 132, 199, 0.07)', border: 'rgba(2, 132, 199, 0.24)', color: '#0284c7', badgeBg: 'rgba(2, 132, 199, 0.12)' }
+                            : { bg: 'rgba(124, 58, 237, 0.08)', border: 'rgba(124, 58, 237, 0.22)', color: '#7c3aed', badgeBg: 'rgba(124, 58, 237, 0.12)' };
+                        const sizeBytes = (m.generated_doc as { file_size_bytes?: number }).file_size_bytes;
+                        const sizeLabel =
+                          sizeBytes && sizeBytes > 0
+                            ? sizeBytes >= 1024
+                              ? ` · ${(sizeBytes / 1024).toFixed(1)} KB`
+                              : ` · ${sizeBytes} B`
+                            : '';
+                        return (
+                          <div
+                            data-testid="generated-doc-card"
+                            style={{
+                              marginTop: 10,
+                              padding: '10px 12px',
+                              borderRadius: 10,
+                              background: fmtPalette.bg,
+                              border: `1px solid ${fmtPalette.border}`,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 10,
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+                              <div
+                                style={{
+                                  width: 34,
+                                  height: 34,
+                                  borderRadius: 8,
+                                  background: fmtPalette.badgeBg,
+                                  color: fmtPalette.color,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0,
+                                  fontSize: 10,
+                                  fontWeight: 800,
+                                  letterSpacing: '0.02em',
+                                }}
+                              >
+                                {docFmt.slice(0, 4)}
                               </div>
-                              <div style={{ fontSize: 10, color: '#6b7280' }}>
-                                AI Generated Deliverable · {m.generated_doc.format.toUpperCase()}
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontSize: 12, fontWeight: 700, color: '#1f2937', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {m.generated_doc.title}.{m.generated_doc.format}
+                                </div>
+                                <div style={{ fontSize: 10, color: '#6b7280' }}>
+                                  AI Generated Deliverable · {docFmt}{sizeLabel}
+                                </div>
                               </div>
                             </div>
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadGeneratedDoc(m.generated_doc!)}
+                              disabled={downloadingDocId === m.generated_doc.id}
+                              className={styles.confirmBtn}
+                              style={{ padding: '5px 10px', fontSize: 11, flexShrink: 0 }}
+                            >
+                              {downloadingDocId === m.generated_doc.id ? (
+                                <>
+                                  <Loader2 size={12} className="animate-spin" /> Downloading...
+                                </>
+                              ) : (
+                                <>
+                                  <Download size={12} /> Download
+                                </>
+                              )}
+                            </button>
                           </div>
-                          <button
-                            onClick={() => handleDownloadGeneratedDoc(m.generated_doc!)}
-                            disabled={downloadingDocId === m.generated_doc.id}
-                            className={styles.confirmBtn}
-                            style={{ padding: '5px 10px', fontSize: 11 }}
-                          >
-                            {downloadingDocId === m.generated_doc.id ? (
-                              <>
-                                <Loader2 size={12} className="animate-spin" /> Downloading...
-                              </>
-                            ) : (
-                              <>
-                                <Download size={12} /> Download
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      )}
+                        );
+                      })()}
 
                       {/* Action Preview Card */}
                       {m.pending_action &&
@@ -2556,62 +2635,96 @@ export default function AgentChatPanel({ roleOverride, pageContext, hideLauncher
                         </div>
                       )}
 
-                      {/* v4 Assistant Feedback Loop (Thumbs Up / Down -> Trace Inspector) */}
-                      {m.role === 'assistant' && m.id && !String(m.id).startsWith('temp-') && !String(m.id).startsWith('local-') && (
+                      {/* v4 Assistant Action Bar: Copy full message + Feedback Loop (Thumbs Up / Down -> Trace Inspector) */}
+                      {m.role === 'assistant' && Boolean(m.content?.trim()) && (
                         <div
                           data-testid="message-feedback-bar"
                           style={{
                             display: 'flex',
                             alignItems: 'center',
-                            gap: 6,
+                            justifyContent: 'space-between',
+                            gap: 8,
                             marginTop: 8,
                             paddingTop: 6,
                             borderTop: '1px solid rgba(124,58,237,0.08)',
                           }}
                         >
-                          <span style={{ fontSize: 10.5, color: '#94a3b8' }}>Helpful?</span>
                           <button
                             type="button"
-                            onClick={() => handleFeedback(m, 'up')}
-                            disabled={feedbackBusyId === m.id}
-                            aria-label="Thumbs up"
-                            data-testid="feedback-thumbs-up"
+                            onClick={() => handleCopyMessage(String(m.id || m.content.slice(0, 24)), m.content)}
+                            aria-label="Copy message"
+                            data-testid="copy-message-btn"
                             style={{
                               display: 'inline-flex',
                               alignItems: 'center',
-                              gap: 3,
-                              padding: '2px 7px',
+                              gap: 4,
+                              padding: '2px 8px',
                               borderRadius: 6,
-                              border: m.feedback_rating === 'up' ? '1px solid #10b981' : '1px solid #e2e8f0',
-                              background: m.feedback_rating === 'up' ? '#ecfdf5' : 'transparent',
-                              color: m.feedback_rating === 'up' ? '#059669' : '#64748b',
-                              fontSize: 11,
+                              border: copiedMsgId === String(m.id || m.content.slice(0, 24)) ? '1px solid #10b981' : '1px solid #e2e8f0',
+                              background: copiedMsgId === String(m.id || m.content.slice(0, 24)) ? '#ecfdf5' : 'transparent',
+                              color: copiedMsgId === String(m.id || m.content.slice(0, 24)) ? '#059669' : '#64748b',
+                              fontSize: 10.5,
+                              fontWeight: 600,
                               cursor: 'pointer',
                             }}
                           >
-                            <ThumbsUp size={11} />
+                            {copiedMsgId === String(m.id || m.content.slice(0, 24)) ? (
+                              <>
+                                <Check size={11} /> Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={11} /> Copy
+                              </>
+                            )}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleFeedback(m, 'down')}
-                            disabled={feedbackBusyId === m.id}
-                            aria-label="Thumbs down"
-                            data-testid="feedback-thumbs-down"
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 3,
-                              padding: '2px 7px',
-                              borderRadius: 6,
-                              border: m.feedback_rating === 'down' ? '1px solid #f43f5e' : '1px solid #e2e8f0',
-                              background: m.feedback_rating === 'down' ? '#fff1f2' : 'transparent',
-                              color: m.feedback_rating === 'down' ? '#e11d48' : '#64748b',
-                              fontSize: 11,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            <ThumbsDown size={11} />
-                          </button>
+                          {m.id && !String(m.id).startsWith('temp-') && !String(m.id).startsWith('local-') && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <span style={{ fontSize: 10.5, color: '#94a3b8' }}>Helpful?</span>
+                              <button
+                                type="button"
+                                onClick={() => handleFeedback(m, 'up')}
+                                disabled={feedbackBusyId === m.id}
+                                aria-label="Thumbs up"
+                                data-testid="feedback-thumbs-up"
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 3,
+                                  padding: '2px 7px',
+                                  borderRadius: 6,
+                                  border: m.feedback_rating === 'up' ? '1px solid #10b981' : '1px solid #e2e8f0',
+                                  background: m.feedback_rating === 'up' ? '#ecfdf5' : 'transparent',
+                                  color: m.feedback_rating === 'up' ? '#059669' : '#64748b',
+                                  fontSize: 11,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <ThumbsUp size={11} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleFeedback(m, 'down')}
+                                disabled={feedbackBusyId === m.id}
+                                aria-label="Thumbs down"
+                                data-testid="feedback-thumbs-down"
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 3,
+                                  padding: '2px 7px',
+                                  borderRadius: 6,
+                                  border: m.feedback_rating === 'down' ? '1px solid #f43f5e' : '1px solid #e2e8f0',
+                                  background: m.feedback_rating === 'down' ? '#fff1f2' : 'transparent',
+                                  color: m.feedback_rating === 'down' ? '#e11d48' : '#64748b',
+                                  fontSize: 11,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <ThumbsDown size={11} />
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
 

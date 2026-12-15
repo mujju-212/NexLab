@@ -210,7 +210,7 @@ SLASH_COMMANDS: tuple[SlashCommandSpec, ...] = (
         name='/report',
         role_scope=('institution_admin', 'instructor', 'admin'),
         target_tool='generate_executive_report',
-        description='Generate a downloadable CSV, XLSX, or Markdown analytics/accreditation report',
+        description='Generate a downloadable CSV, XLSX, PDF, or Markdown analytics/accreditation report',
         prompt_template='Generate a downloadable report for: {args}',
     ),
     SlashCommandSpec(
