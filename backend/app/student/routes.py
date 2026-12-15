@@ -1508,7 +1508,9 @@ def submit_feedback():
 @student_bp.route('/lab-record/<subject_id>/download', methods=['GET'])
 @require_role('student')
 def download_lab_record(subject_id):
-    """Generate and return PDF lab record URL"""
+    """Stream official lab record PDF directly (or return authenticated download URL)."""
+    import io
+    from flask import send_file
     from app.models.institution import Institution
     inst = Institution.query.get(g.institution_id) if g.institution_id else None
     if inst and not inst.get_operational_settings().get('allow_student_certificates', True):
@@ -1519,9 +1521,23 @@ def download_lab_record(subject_id):
         return jsonify({'error': 'Subject not found'}), 404
     if not _student_enrolled_in_subject(subject_id):
         return jsonify({'error': 'You are not enrolled in this subject'}), 403
-    from app.services.pdf_service import generate_lab_record_pdf
-    pdf_url = generate_lab_record_pdf(g.user_id, subject_id, g.institution_id)
-    return jsonify({'pdf_url': pdf_url}), 200
+
+    from app.services.pdf_service import generate_lab_record_bytes
+    pdf_bytes, filename = generate_lab_record_bytes(g.user_id, subject_id, g.institution_id)
+    wants_stream = request.args.get('stream') in ('1', 'true', 'yes') or (
+        'application/pdf' in (request.headers.get('Accept') or '')
+    )
+    if wants_stream:
+        return send_file(
+            io.BytesIO(pdf_bytes),
+            mimetype='application/pdf',
+            as_attachment=True,
+            download_name=filename,
+        )
+    return jsonify({
+        'pdf_url': f'/api/student/lab-record/{subject_id}/download?stream=1',
+        'filename': filename,
+    }), 200
 
 
 # â”€â”€ Dashboard Aggregate â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

@@ -736,9 +736,7 @@
     z-index: 80;
     padding: 7px 12px;
     padding-top: calc(10px + env(safe-area-inset-top));
-    background: rgba(255, 255, 255, 0.92);
-    backdrop-filter: blur(24px) saturate(160%);
-    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    background: #ffffff;
     border-bottom: 1px solid rgba(124, 58, 237, 0.1);
   }
 
@@ -781,11 +779,9 @@
     right: 0;
     bottom: 0;
     z-index: 110;
-    background: rgba(255, 255, 255, 0.96);
-    backdrop-filter: blur(24px) saturate(160%);
-    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    background: #ffffff;
     border-top: 1px solid rgba(124, 58, 237, 0.12);
-    box-shadow: 0 -8px 30px -12px rgba(30, 20, 60, 0.16);
+    box-shadow: 0 -6px 20px -10px rgba(30, 20, 60, 0.14);
     padding: 6px 6px env(safe-area-inset-bottom);
   }
 
@@ -895,8 +891,7 @@
     position: fixed;
     inset: 0;
     z-index: 200;
-    background: rgba(30, 20, 60, 0.42);
-    backdrop-filter: blur(3px);
+    background: rgba(30, 20, 60, 0.44);
   }
 
   .pageTitle {
@@ -930,9 +925,7 @@
     height: 44px !important;
   }
   .mobileBottomNav {
-    background: rgba(255, 255, 255, 0.98) !important;
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: #ffffff !important;
     border-top: 1px solid #e2e8f0 !important;
   }
   .mobileBottomNav button,

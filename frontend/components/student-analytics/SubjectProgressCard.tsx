@@ -170,7 +170,7 @@ export const SubjectProgressCard: React.FC<SubjectProgressCardProps> = ({ subjec
                   </Link>
 
                   <a
-                    href={`/api/student/lab-record/${s.subject_id}/download`}
+                    href={`/api/student/lab-record/${s.subject_id}/download?stream=1`}
                     target="_blank"
                     rel="noreferrer"
                     style={{

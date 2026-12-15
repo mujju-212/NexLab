@@ -404,6 +404,37 @@ export const studentService = {
     return data.pdf_url;
   },
 
+  async downloadLabRecordPdf(subjectId: string, fallbackName = 'Lab_Record.pdf'): Promise<string> {
+    const res = await apiClient.get<Blob>(`/student/lab-record/${subjectId}/download?stream=1`, {
+      responseType: 'blob',
+    });
+    const contentType = String(res.headers['content-type'] || '');
+    if (contentType.includes('application/json')) {
+      const errText = await (res.data as Blob).text();
+      let msg = 'Failed to generate lab record PDF.';
+      try {
+        const parsed = JSON.parse(errText);
+        if (parsed?.error) msg = typeof parsed.error === 'string' ? parsed.error : msg;
+      } catch {
+        /* ignore parse error */
+      }
+      throw new Error(msg);
+    }
+    const cd = String(res.headers['content-disposition'] || '');
+    const match = cd.match(/filename\*?=(?:UTF-8''|")?([^";\r\n]+)"?/i);
+    const filename = match ? decodeURIComponent(match[1]) : fallbackName;
+    const blob = new Blob([res.data], { type: 'application/pdf' });
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+    return filename;
+  },
+
   // ── Student Announcements & Engagement ─────────────────────────────────────
   async getAnnouncements(): Promise<{ announcements: any[]; unread_count: number; total: number }> {
     const { data } = await apiClient.get('/student/announcements');

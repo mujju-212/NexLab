@@ -1689,9 +1689,7 @@
     display: block;
     position: absolute;
     inset: 0;
-    background: rgba(25, 12, 55, 0.35);
-    backdrop-filter: blur(4px);
-    -webkit-backdrop-filter: blur(4px);
+    background: rgba(25, 12, 55, 0.42);
     z-index: 45;
     animation: fadeIn 0.2s ease;
   }

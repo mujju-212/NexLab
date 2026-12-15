@@ -17,12 +17,8 @@ from datetime import datetime
 import os
 
 
-def generate_lab_record_pdf(student_id: str, subject_id: str, institution_id: str) -> str:
-    """
-    Generate PDF lab record for a student for a subject.
-    Returns either a Cloudinary secure URL (production) or a local file path (dev).
-    """
-    # ── Fetch all data ────────────────────────────────────────────────────
+def _build_lab_record_context(student_id: str, subject_id: str, institution_id: str) -> dict:
+    """Gather all student, subject, experiment, attendance, and mastery records."""
     student     = User.query.get(student_id)
     subject     = Subject.query.get(subject_id)
     institution = Institution.query.get(institution_id)
@@ -56,7 +52,6 @@ def generate_lab_record_pdf(student_id: str, subject_id: str, institution_id: st
             'date':       submission.submitted_at if submission else None,
         })
 
-    # Attendance summary (filter to sessions for this subject)
     from app.models.session import LabSession
     from app.models.academic import SectionSubject
     ss_ids = [
@@ -78,39 +73,224 @@ def generate_lab_record_pdf(student_id: str, subject_id: str, institution_id: st
     present_count  = sum(1 for a in all_attendances if a.status in ('present', 'late'))
     total_sessions = len(all_attendances)
 
-    # Mastery summary
     masteries = ConceptMastery.query.filter_by(
         student_id=student_id, institution_id=institution_id
     ).order_by(ConceptMastery.mastery_score.desc()).all()
 
-    # ── Render HTML ───────────────────────────────────────────────────────
+    return {
+        'student': student,
+        'subject': subject,
+        'institution': institution,
+        'lab_entries': lab_entries,
+        'present_count': present_count,
+        'total_sessions': total_sessions,
+        'masteries': masteries,
+        'generated_at': datetime.utcnow().strftime('%d %B %Y, %I:%M %p UTC'),
+    }
+
+
+def _render_reportlab_lab_record(data: dict) -> bytes:
+    """Pure-Python ReportLab fallback so lab records ALWAYS produce valid %PDF- bytes."""
+    import io
+    from xml.sax.saxutils import escape
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.platypus import HRFlowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    student = data['student']
+    subject = data['subject']
+    institution = data['institution']
+    lab_entries = data['lab_entries']
+    present_count = data['present_count']
+    total_sessions = data['total_sessions']
+    masteries = data['masteries']
+    generated_at = data['generated_at']
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=16 * mm,
+        rightMargin=16 * mm,
+        topMargin=16 * mm,
+        bottomMargin=16 * mm,
+        title=f"Lab Record — {subject.name if subject else 'Subject'}",
+        author='NexLab',
+    )
+
+    primary = colors.HexColor('#6D28D9')
+    soft = colors.HexColor('#F5F3FF')
+    border_col = colors.HexColor('#DDD6FE')
+    ink = colors.HexColor('#1F2937')
+    muted = colors.HexColor('#64748B')
+
+    styles = getSampleStyleSheet()
+    st_inst = ParagraphStyle('LRInst', parent=styles['Title'], fontName='Helvetica-Bold',
+                             fontSize=15, leading=19, textColor=primary, alignment=0, spaceAfter=2)
+    st_sub = ParagraphStyle('LRSub', parent=styles['Normal'], fontName='Helvetica-Bold',
+                            fontSize=11, leading=14, textColor=ink, spaceAfter=2)
+    st_meta = ParagraphStyle('LRMeta', parent=styles['Normal'], fontName='Helvetica',
+                             fontSize=8.5, leading=11.5, textColor=muted, spaceAfter=6)
+    st_h2 = ParagraphStyle('LRH2', parent=styles['Heading2'], fontName='Helvetica-Bold',
+                           fontSize=10.5, leading=14, textColor=colors.HexColor('#4C1D95'), spaceBefore=10, spaceAfter=4)
+    st_cell = ParagraphStyle('LRCell', parent=styles['Normal'], fontName='Helvetica',
+                             fontSize=8.2, leading=10.5, textColor=ink)
+    st_hdr = ParagraphStyle('LRHdr', parent=st_cell, fontName='Helvetica-Bold', textColor=colors.white)
+
+    story = [
+        Paragraph(escape(institution.name if institution else 'NexLab Institution'), st_inst),
+        Paragraph('Official Consolidated Subject Lab Record', st_sub),
+        Paragraph(f"Generated: {escape(generated_at)}", st_meta),
+        HRFlowable(width='100%', thickness=1, color=border_col, spaceAfter=8),
+    ]
+
+    att_pct = f"{round((present_count / total_sessions) * 100)}%" if total_sessions else '—'
+    meta_rows = [
+        [Paragraph('<b>Student Name</b>', st_cell), Paragraph(escape(student.full_name if student else 'Unknown'), st_cell),
+         Paragraph('<b>USN / Roll No</b>', st_cell), Paragraph(escape(getattr(student, 'roll_number', None) or '—'), st_cell)],
+        [Paragraph('<b>Subject</b>', st_cell), Paragraph(escape(f"{subject.name} ({subject.code})" if subject else 'Unknown'), st_cell),
+         Paragraph('<b>Attendance</b>', st_cell), Paragraph(escape(f"{present_count}/{total_sessions} ({att_pct})"), st_cell)],
+    ]
+    usable_w = A4[0] - 32 * mm
+    meta_tbl = Table(meta_rows, colWidths=[usable_w * 0.19, usable_w * 0.36, usable_w * 0.19, usable_w * 0.26])
+    meta_tbl.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), soft),
+        ('GRID', (0, 0), (-1, -1), 0.5, border_col),
+        ('LEFTPADDING', (0, 0), (-1, -1), 6),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+    ]))
+    story.append(meta_tbl)
+    story.append(Paragraph('Experiments & Evaluations', st_h2))
+
+    tbl_data = [[
+        Paragraph('#', st_hdr),
+        Paragraph('Experiment Title', st_hdr),
+        Paragraph('Status', st_hdr),
+        Paragraph('Tests Passed', st_hdr),
+        Paragraph('Submitted', st_hdr),
+        Paragraph('Grade', st_hdr),
+    ]]
+    for e in lab_entries:
+        exp = e['exp']
+        sub = e['submission']
+        gr = e['grade']
+        dt = e['date']
+        if sub:
+            status_lbl = 'Submitted'
+            passed = getattr(sub, 'test_cases_passed', None)
+            total = getattr(sub, 'test_cases_total', None) or getattr(sub, 'total_test_cases', None)
+            tests_lbl = f"{passed}/{total}" if (passed is not None and total) else '—'
+        else:
+            status_lbl = 'Pending'
+            tests_lbl = '—'
+        grade_lbl = f"{round(float(gr.final_grade), 1)}%" if (gr and gr.final_grade is not None) else '—'
+        dt_lbl = dt.strftime('%d %b %Y') if dt else '—'
+        tbl_data.append([
+            Paragraph(str(exp.exp_number or '—'), st_cell),
+            Paragraph(escape(exp.title or 'Experiment'), st_cell),
+            Paragraph(status_lbl, st_cell),
+            Paragraph(tests_lbl, st_cell),
+            Paragraph(dt_lbl, st_cell),
+            Paragraph(grade_lbl, st_cell),
+        ])
+
+    if len(tbl_data) == 1:
+        tbl_data.append([
+            Paragraph('—', st_cell),
+            Paragraph('No published experiments found for this subject.', st_cell),
+            Paragraph('—', st_cell), Paragraph('—', st_cell), Paragraph('—', st_cell), Paragraph('—', st_cell),
+        ])
+
+    exp_tbl = Table(
+        tbl_data,
+        colWidths=[usable_w * 0.06, usable_w * 0.39, usable_w * 0.14, usable_w * 0.14, usable_w * 0.15, usable_w * 0.12],
+        repeatRows=1,
+    )
+    exp_tbl.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), primary),
+        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, soft]),
+        ('GRID', (0, 0), (-1, -1), 0.4, border_col),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 5),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+    ]))
+    story.append(exp_tbl)
+
+    if masteries:
+        story.append(Paragraph('Top Concept Mastery', st_h2))
+        m_data = [[Paragraph('Concept', st_hdr), Paragraph('Mastery Score', st_hdr)]]
+        for m in masteries[:10]:
+            m_data.append([
+                Paragraph(escape(getattr(m, 'concept_tag', None) or 'Concept'), st_cell),
+                Paragraph(f"{round(float(getattr(m, 'mastery_score', 0) or 0) * (100 if float(getattr(m, 'mastery_score', 0) or 0) <= 1.0 else 1))}%", st_cell),
+            ])
+        m_tbl = Table(m_data, colWidths=[usable_w * 0.7, usable_w * 0.3], repeatRows=1)
+        m_tbl.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), primary),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, soft]),
+            ('GRID', (0, 0), (-1, -1), 0.4, border_col),
+            ('LEFTPADDING', (0, 0), (-1, -1), 6),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        story.append(m_tbl)
+
+    def _footer(canvas_obj, doc_obj):
+        canvas_obj.saveState()
+        canvas_obj.setFont('Helvetica', 8)
+        canvas_obj.setFillColor(muted)
+        canvas_obj.drawString(16 * mm, 9 * mm, 'NexLab · Faculty-Attested Digital Lab Record')
+        canvas_obj.drawRightString(A4[0] - 16 * mm, 9 * mm, f'Page {doc_obj.page}')
+        canvas_obj.restoreState()
+
+    doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
+    return buf.getvalue()
+
+
+def generate_lab_record_bytes(student_id: str, subject_id: str, institution_id: str) -> tuple[bytes, str]:
+    """Generate real PDF bytes and a safe download filename for a student's lab record."""
+    from werkzeug.utils import secure_filename
+    data = _build_lab_record_context(student_id, subject_id, institution_id)
+    student = data['student']
+    subject = data['subject']
+
     try:
-        html_string = render_template(
-            'lab_record/template.html',
-            student=student,
-            subject=subject,
-            institution=institution,
-            lab_entries=lab_entries,
-            present_count=present_count,
-            total_sessions=total_sessions,
-            masteries=masteries,
-            generated_at=datetime.utcnow().strftime('%d %B %Y, %I:%M %p UTC'),
-        )
+        html_string = render_template('lab_record/template.html', **data)
     except Exception as e:
         current_app.logger.warning(f"HTML template render failed: {e} — using plain HTML")
-        html_string = _fallback_html(student, subject, lab_entries, present_count, total_sessions)
+        html_string = _fallback_html(
+            student, subject, data['lab_entries'], data['present_count'], data['total_sessions']
+        )
 
-    # ── Generate PDF ──────────────────────────────────────────────────────
     pdf_bytes = _render_pdf(html_string)
+    if not (pdf_bytes and pdf_bytes.startswith(b'%PDF')):
+        pdf_bytes = _render_reportlab_lab_record(data)
 
-    # ── Upload or save locally ────────────────────────────────────────────
-    cloud_name = current_app.config.get('CLOUDINARY_CLOUD_NAME', '')
-    api_key    = current_app.config.get('CLOUDINARY_API_KEY', '')
+    safe_code = secure_filename((subject.code or subject.name) if subject else 'Subject') or 'Subject'
+    safe_roll = secure_filename(getattr(student, 'roll_number', None) or (student.full_name if student else 'Student')) or 'Student'
+    filename = f"Lab_Record_{safe_code}_{safe_roll}.pdf"
+    return pdf_bytes, filename
 
-    if cloud_name and api_key:
-        return _upload_cloudinary(pdf_bytes, institution_id, student_id, subject_id)
-    else:
-        return _save_local(pdf_bytes, institution_id, student_id, subject_id)
+
+def generate_lab_record_pdf(student_id: str, subject_id: str, institution_id: str) -> str:
+    """
+    Generate PDF lab record for a student for a subject and return an authenticated
+    backend download URL (avoids public Cloudinary raw-PDF 401 ACL failures).
+    """
+    pdf_bytes, _filename = generate_lab_record_bytes(student_id, subject_id, institution_id)
+    # Persist local copy cleanly for auditing/caching
+    try:
+        _save_local(pdf_bytes, institution_id, student_id, subject_id)
+    except Exception as exc:
+        current_app.logger.warning(f"Local lab record save skipped: {exc}")
+    return f"/api/student/lab-record/{subject_id}/download?stream=1"
 
 
 _SAFE_DATA_IMG_RE = __import__('re').compile(r'^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=\s]+$')

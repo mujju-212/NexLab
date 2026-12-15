@@ -198,9 +198,11 @@ body:has([aria-modal="true"]) [class*="copilotContainer"]:not([class*="copilotCo
 }
 
 /* ══ Smooth interaction polish (GPU-composited, zero layout thrashing) ══ */
+a, button, [role="button"] {
+  touch-action: manipulation;
+}
 button, [role="button"] {
   transition: transform var(--duration-fast) var(--ease),
-              box-shadow var(--duration-fast) var(--ease),
               opacity var(--duration-fast) var(--ease),
               background-color var(--duration-fast) var(--ease),
               border-color var(--duration-fast) var(--ease),
@@ -208,6 +210,14 @@ button, [role="button"] {
 }
 button:active:not(:disabled), [role="button"]:active:not([aria-disabled="true"]) {
   transform: scale(.98);
+}
+@media (max-width: 768px) {
+  button, [role="button"] {
+    transition: opacity 0.12s ease, background-color 0.12s ease;
+  }
+  button:active:not(:disabled), [role="button"]:active:not([aria-disabled="true"]) {
+    transform: none;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   button:active:not(:disabled), [role="button"]:active:not([aria-disabled="true"]) { transform: none; }

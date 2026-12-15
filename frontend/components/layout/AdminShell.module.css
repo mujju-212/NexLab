@@ -833,6 +833,13 @@
 
   .content {
     padding: 14px 14px calc(76px + env(safe-area-inset-bottom, 0px));
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+  }
+  .navScroll {
+    mask-image: none;
+    -webkit-mask-image: none;
+    -webkit-overflow-scrolling: touch;
   }
 
   .contentHeader {

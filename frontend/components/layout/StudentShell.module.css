@@ -715,14 +715,12 @@
     right: 0;
     height: calc(58px + env(safe-area-inset-bottom, 0px));
     padding-bottom: env(safe-area-inset-bottom, 0px);
-    background: rgba(255, 255, 255, 0.94);
-    backdrop-filter: blur(20px) saturate(180%);
-    -webkit-backdrop-filter: blur(20px) saturate(180%);
-    border-top: 1px solid rgba(226, 232, 240, 0.9);
+    background: #ffffff;
+    border-top: 1px solid rgba(226, 232, 240, 0.95);
     display: flex;
     align-items: stretch;
     z-index: 100;
-    box-shadow: 0 -3px 18px rgba(15, 23, 42, 0.06);
+    box-shadow: 0 -3px 16px rgba(15, 23, 42, 0.06);
   }
 
   .tabItem {
@@ -789,8 +787,7 @@
   }
   .bottomNav,
   .mobileBottomNav {
-    background: rgba(255, 255, 255, 0.97) !important;
-    backdrop-filter: blur(16px);
+    background: #ffffff !important;
     border-top: 1px solid #e2e8f0 !important;
   }
 }

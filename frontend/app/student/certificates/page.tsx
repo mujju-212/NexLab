@@ -115,20 +115,12 @@ export default function CertificatesPage() {
     setRecordMsg('');
     setRecordUrl(null);
     try {
-      const url = safeUrl(await studentService.getLabRecordUrl(recordSubject));
-      if (!url) {
-        setRecordMsg('Could not generate a valid lab record URL. Please try again.');
-        return;
-      }
-      setRecordUrl(url);
-      const popup = window.open(url, '_blank', 'noopener,noreferrer');
-      if (!popup || popup.closed || typeof popup.closed === 'undefined') {
-        setRecordMsg('Popup blocked by browser — use the direct link below to open or download your lab record PDF.');
-      } else {
-        setRecordMsg('Lab record PDF generated — opened in a new tab.');
-      }
+      const chosen = subjects.find((s) => s.subject_id === recordSubject);
+      const fallback = `Lab_Record_${chosen?.subject_code || 'Subject'}.pdf`;
+      const filename = await studentService.downloadLabRecordPdf(recordSubject, fallback);
+      setRecordMsg(`Downloaded ${filename} successfully.`);
     } catch (e) {
-      setRecordMsg(e instanceof Error ? e.message : 'Failed to generate lab record');
+      setRecordMsg(e instanceof Error ? e.message : 'Failed to generate lab record PDF.');
     } finally {
       setRecordBusy(false);
     }

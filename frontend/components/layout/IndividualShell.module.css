@@ -579,8 +579,7 @@
     position: fixed;
     inset: 0;
     z-index: 200;
-    background: rgba(15, 23, 42, 0.42);
-    backdrop-filter: blur(2px);
+    background: rgba(15, 23, 42, 0.44);
   }
 
   .content { padding: 8px 10px 72px; }
